@@ -301,6 +301,7 @@ func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 				return
 			}
 			setHeaders(w, asset)
+			w.Header().Set("Content-Length", "0")
 			w.WriteHeader(http.StatusCreated)
 
 		case http.MethodDelete:

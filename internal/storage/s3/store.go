@@ -1,9 +1,7 @@
 package s3
 
 import (
-	"bytes"
 	"context"
-	"crypto/hmac"
 	"crypto/md5"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -20,28 +18,56 @@ import (
 	"github.com/ccsert/arka/internal/spi"
 )
 
-// Config configures an S3-compatible BlobStore (AWS S3, RustFS, MinIO, Ceph RGW).
+const (
+	defaultMultipartThreshold int64 = 32 << 20 // 32 MiB
+	defaultPartSize           int64 = 16 << 20 // 16 MiB (S3 minimum is 5 MiB)
+)
+
+// Config configures an S3-compatible BlobStore (RustFS, AWS S3, MinIO, Ceph RGW).
 type Config struct {
-	Endpoint  string `json:"endpoint"`
-	Region    string `json:"region"`
-	Bucket    string `json:"bucket"`
-	AccessKey string `json:"accessKey"`
-	SecretKey string `json:"secretKey"`
-	PathStyle bool   `json:"pathStyle"`
+	Endpoint           string `json:"endpoint"`
+	Region             string `json:"region"`
+	Bucket             string `json:"bucket"`
+	AccessKey          string `json:"accessKey"`
+	SecretKey          string `json:"secretKey"`
+	PathStyle          bool   `json:"pathStyle"`
+	AutoCreateBucket   *bool  `json:"autoCreateBucket,omitempty"`
+	MultipartThreshold int64  `json:"multipartThreshold,omitempty"`
+	PartSize           int64  `json:"partSize,omitempty"`
 }
 
-// Store implements spi.BlobStore against any S3-compatible API using zero-dependency SigV4 signing.
+// Store implements spi.BlobStore and spi.PresignableBlobStore against any S3-compatible API
+// (primarily RustFS) using zero-dependency AWS SigV4 signing.
 type Store struct {
-	cfg    Config
-	client *http.Client
+	cfg                Config
+	baseURL            *url.URL
+	client             *http.Client
+	multipartThreshold int64
+	partSize           int64
 }
 
-func Factory(_ context.Context, raw json.RawMessage) (spi.BlobStore, error) {
+var (
+	_ spi.BlobStore            = (*Store)(nil)
+	_ spi.PresignableBlobStore = (*Store)(nil)
+)
+
+// Factory builds an S3 BlobStore from JSON storage-pool configuration and ensures the target
+// bucket exists when AutoCreateBucket is enabled (default: true).
+func Factory(ctx context.Context, raw json.RawMessage) (spi.BlobStore, error) {
 	var cfg Config
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return nil, fmt.Errorf("invalid s3 storage config: %w", err)
 	}
-	return New(cfg)
+	store, err := New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.AutoCreateBucket == nil || *cfg.AutoCreateBucket {
+		if err := store.EnsureBucket(ctx); err != nil {
+			return nil, fmt.Errorf("ensure s3 bucket %q: %w", cfg.Bucket, err)
+		}
+	}
+	return store, nil
 }
 
 func New(cfg Config) (*Store, error) {
@@ -52,20 +78,99 @@ func New(cfg Config) (*Store, error) {
 		cfg.Region = "us-east-1"
 	}
 	cfg.Endpoint = strings.TrimRight(cfg.Endpoint, "/")
+	parsed, err := url.Parse(cfg.Endpoint)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return nil, fmt.Errorf("invalid s3 endpoint %q", cfg.Endpoint)
+	}
+
+	threshold := cfg.MultipartThreshold
+	if threshold <= 0 {
+		threshold = defaultMultipartThreshold
+	}
+	partSize := cfg.PartSize
+	if partSize <= 0 {
+		partSize = defaultPartSize
+	}
+
+	transport := &http.Transport{
+		MaxIdleConns:        100,
+		MaxIdleConnsPerHost: 32,
+		IdleConnTimeout:     90 * time.Second,
+	}
 	return &Store{
-		cfg:    cfg,
-		client: &http.Client{Timeout: 5 * time.Minute},
+		cfg:                cfg,
+		baseURL:            parsed,
+		client:             &http.Client{Transport: transport, Timeout: 10 * time.Minute},
+		multipartThreshold: threshold,
+		partSize:           partSize,
 	}, nil
 }
 
 func (s *Store) Driver() string { return "s3" }
 
-func (s *Store) objectURL(key string) string {
-	return fmt.Sprintf("%s/%s/%s", s.cfg.Endpoint, url.PathEscape(s.cfg.Bucket), strings.TrimLeft(key, "/"))
+func (s *Store) bucketURL() *url.URL {
+	u := *s.baseURL
+	if s.cfg.PathStyle {
+		u.Path = strings.TrimRight(u.Path, "/") + "/" + s.cfg.Bucket
+	} else {
+		u.Host = s.cfg.Bucket + "." + u.Host
+		if u.Path == "" {
+			u.Path = "/"
+		}
+	}
+	return &u
+}
+
+func (s *Store) objectURL(key string) *url.URL {
+	u := *s.baseURL
+	cleanKey := strings.TrimLeft(key, "/")
+	if s.cfg.PathStyle {
+		u.Path = strings.TrimRight(u.Path, "/") + "/" + s.cfg.Bucket + "/" + cleanKey
+	} else {
+		u.Host = s.cfg.Bucket + "." + u.Host
+		u.Path = strings.TrimRight(u.Path, "/") + "/" + cleanKey
+	}
+	return &u
 }
 
 func blobKey(sha256Hex string) string {
 	return fmt.Sprintf("blobs/%s/%s/%s", sha256Hex[:2], sha256Hex[2:4], sha256Hex)
+}
+
+// EnsureBucket verifies the bucket exists and creates it on 404 (idempotent for RustFS / MinIO / S3).
+func (s *Store) EnsureBucket(ctx context.Context) error {
+	headReq, err := http.NewRequestWithContext(ctx, http.MethodHead, s.bucketURL().String(), nil)
+	if err != nil {
+		return err
+	}
+	s.signV4(headReq, emptySHA256)
+	resp, err := s.client.Do(headReq)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return nil
+	}
+	if resp.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("s3 head bucket failed (%d)", resp.StatusCode)
+	}
+
+	putReq, err := http.NewRequestWithContext(ctx, http.MethodPut, s.bucketURL().String(), nil)
+	if err != nil {
+		return err
+	}
+	s.signV4(putReq, emptySHA256)
+	putResp, err := s.client.Do(putReq)
+	if err != nil {
+		return err
+	}
+	defer putResp.Body.Close()
+	if putResp.StatusCode >= 300 && putResp.StatusCode != http.StatusConflict {
+		body, _ := io.ReadAll(io.LimitReader(putResp.Body, 1024))
+		return fmt.Errorf("s3 create bucket failed (%d): %s", putResp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return nil
 }
 
 func (s *Store) Put(ctx context.Context, r io.Reader) (spi.BlobDigest, error) {
@@ -86,9 +191,6 @@ func (s *Store) Put(ctx context.Context, r io.Reader) (spi.BlobDigest, error) {
 	if err != nil {
 		return spi.BlobDigest{}, err
 	}
-	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-		return spi.BlobDigest{}, err
-	}
 
 	digest := spi.BlobDigest{
 		SHA256:    hex.EncodeToString(h256.Sum(nil)),
@@ -97,7 +199,23 @@ func (s *Store) Put(ctx context.Context, r io.Reader) (spi.BlobDigest, error) {
 		SizeBytes: n,
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, s.objectURL(blobKey(digest.SHA256)), tmp)
+	// Content-addressed dedup: skip redundant upload when identical blob is already stored.
+	if exists, err := s.Exists(ctx, digest.SHA256); err == nil && exists {
+		return digest, nil
+	}
+
+	key := blobKey(digest.SHA256)
+	if n >= s.multipartThreshold {
+		if err := s.putMultipart(ctx, key, tmp, n); err != nil {
+			return spi.BlobDigest{}, err
+		}
+		return digest, nil
+	}
+
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		return spi.BlobDigest{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, s.objectURL(key).String(), tmp)
 	if err != nil {
 		return spi.BlobDigest{}, err
 	}
@@ -117,7 +235,7 @@ func (s *Store) Put(ctx context.Context, r io.Reader) (spi.BlobDigest, error) {
 }
 
 func (s *Store) Open(ctx context.Context, sha256Hex string) (io.ReadCloser, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.objectURL(blobKey(sha256Hex)), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.objectURL(blobKey(sha256Hex)).String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +257,7 @@ func (s *Store) Open(ctx context.Context, sha256Hex string) (io.ReadCloser, erro
 }
 
 func (s *Store) Exists(ctx context.Context, sha256Hex string) (bool, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, s.objectURL(blobKey(sha256Hex)), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, s.objectURL(blobKey(sha256Hex)).String(), nil)
 	if err != nil {
 		return false, err
 	}
@@ -152,11 +270,14 @@ func (s *Store) Exists(ctx context.Context, sha256Hex string) (bool, error) {
 	if resp.StatusCode == http.StatusNotFound {
 		return false, nil
 	}
-	return resp.StatusCode < 300, nil
+	if resp.StatusCode >= 300 {
+		return false, fmt.Errorf("s3 head object failed (%d)", resp.StatusCode)
+	}
+	return true, nil
 }
 
 func (s *Store) Delete(ctx context.Context, sha256Hex string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, s.objectURL(blobKey(sha256Hex)), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, s.objectURL(blobKey(sha256Hex)).String(), nil)
 	if err != nil {
 		return err
 	}
@@ -173,7 +294,7 @@ func (s *Store) Delete(ctx context.Context, sha256Hex string) error {
 }
 
 func (s *Store) Health(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, fmt.Sprintf("%s/%s", s.cfg.Endpoint, url.PathEscape(s.cfg.Bucket)), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, s.bucketURL().String(), nil)
 	if err != nil {
 		return err
 	}
@@ -189,55 +310,11 @@ func (s *Store) Health(ctx context.Context) error {
 	return nil
 }
 
-const emptySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-
-func (s *Store) signV4(req *http.Request, payloadHash string) {
-	now := time.Now().UTC()
-	amzDate := now.Format("20060102T150405Z")
-	dateStamp := now.Format("20060102")
-
-	req.Header.Set("Host", req.URL.Host)
-	req.Header.Set("X-Amz-Date", amzDate)
-	req.Header.Set("X-Amz-Content-Sha256", payloadHash)
-
-	canonicalURI := req.URL.EscapedPath()
-	if canonicalURI == "" {
-		canonicalURI = "/"
+// PresignGet generates a SigV4 presigned GET URL valid for ttl so clients can download
+// directly from RustFS / S3 without proxying bytes through Arka.
+func (s *Store) PresignGet(_ context.Context, sha256Hex string, ttl time.Duration) (string, error) {
+	if len(sha256Hex) < 4 {
+		return "", fmt.Errorf("invalid sha256 digest %q", sha256Hex)
 	}
-	canonicalHeaders := fmt.Sprintf("host:%s\nx-amz-content-sha256:%s\nx-amz-date:%s\n", req.URL.Host, payloadHash, amzDate)
-	signedHeaders := "host;x-amz-content-sha256;x-amz-date"
-	canonicalRequest := strings.Join([]string{
-		req.Method,
-		canonicalURI,
-		req.URL.RawQuery,
-		canonicalHeaders,
-		signedHeaders,
-		payloadHash,
-	}, "\n")
-
-	sum := sha256.Sum256([]byte(canonicalRequest))
-	scope := fmt.Sprintf("%s/%s/s3/aws4_request", dateStamp, s.cfg.Region)
-	stringToSign := strings.Join([]string{
-		"AWS4-HMAC-SHA256",
-		amzDate,
-		scope,
-		hex.EncodeToString(sum[:]),
-	}, "\n")
-
-	kDate := hmacSHA256([]byte("AWS4"+s.cfg.SecretKey), dateStamp)
-	kRegion := hmacSHA256(kDate, s.cfg.Region)
-	kService := hmacSHA256(kRegion, "s3")
-	kSigning := hmacSHA256(kService, "aws4_request")
-	signature := hex.EncodeToString(hmacSHA256(kSigning, stringToSign))
-
-	authHeader := fmt.Sprintf("AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s",
-		s.cfg.AccessKey, scope, signedHeaders, signature)
-	req.Header.Set("Authorization", authHeader)
-	_ = bytes.Buffer{}
-}
-
-func hmacSHA256(key []byte, data string) []byte {
-	mac := hmac.New(sha256.New, key)
-	_, _ = mac.Write([]byte(data))
-	return mac.Sum(nil)
+	return s.presignV4At(http.MethodGet, s.objectURL(blobKey(sha256Hex)), ttl, time.Now().UTC()), nil
 }

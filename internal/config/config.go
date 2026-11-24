@@ -17,10 +17,11 @@ type Config struct {
 	S3Endpoint       string
 	S3Region         string
 	S3Bucket         string
-	S3AccessKey      string
-	S3SecretKey      string
-	S3PathStyle      bool
-	AuthSigningKey   string
+	S3AccessKey        string
+	S3SecretKey        string
+	S3PathStyle        bool
+	S3AutoCreateBucket bool
+	AuthSigningKey     string
 	TokenTTL         time.Duration
 	BootstrapAdmin   string
 	BootstrapPass    string
@@ -39,10 +40,11 @@ func Load() (Config, error) {
 		S3Endpoint:      os.Getenv("ARKA_S3_ENDPOINT"),
 		S3Region:        envOr("ARKA_S3_REGION", "us-east-1"),
 		S3Bucket:        envOr("ARKA_S3_BUCKET", "arka-blobs"),
-		S3AccessKey:     os.Getenv("ARKA_S3_ACCESS_KEY"),
-		S3SecretKey:     os.Getenv("ARKA_S3_SECRET_KEY"),
-		S3PathStyle:     envOr("ARKA_S3_PATH_STYLE", "true") == "true",
-		AuthSigningKey:  envOr("ARKA_AUTH_SIGNING_KEY", "arka-dev-signing-key-change-me-in-production"),
+		S3AccessKey:        os.Getenv("ARKA_S3_ACCESS_KEY"),
+		S3SecretKey:        os.Getenv("ARKA_S3_SECRET_KEY"),
+		S3PathStyle:        envOr("ARKA_S3_PATH_STYLE", "true") == "true",
+		S3AutoCreateBucket: envOr("ARKA_S3_AUTO_CREATE_BUCKET", "true") == "true",
+		AuthSigningKey:     envOr("ARKA_AUTH_SIGNING_KEY", "arka-dev-signing-key-change-me-in-production"),
 		TokenTTL:        24 * time.Hour,
 		BootstrapAdmin:  envOr("ARKA_BOOTSTRAP_ADMIN_USER", "admin"),
 		BootstrapPass:   envOr("ARKA_BOOTSTRAP_ADMIN_PASSWORD", "arka-admin-dev"),

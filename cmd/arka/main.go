@@ -130,13 +130,15 @@ func runServer() error {
 
 	var poolCfg []byte
 	if cfg.StorageDriver == "s3" {
+		autoCreate := cfg.S3AutoCreateBucket
 		poolCfg, _ = json.Marshal(s3store.Config{
-			Endpoint:  cfg.S3Endpoint,
-			Region:    cfg.S3Region,
-			Bucket:    cfg.S3Bucket,
-			AccessKey: cfg.S3AccessKey,
-			SecretKey: cfg.S3SecretKey,
-			PathStyle: cfg.S3PathStyle,
+			Endpoint:         cfg.S3Endpoint,
+			Region:           cfg.S3Region,
+			Bucket:           cfg.S3Bucket,
+			AccessKey:        cfg.S3AccessKey,
+			SecretKey:        cfg.S3SecretKey,
+			PathStyle:        cfg.S3PathStyle,
+			AutoCreateBucket: &autoCreate,
 		})
 	} else {
 		poolCfg, _ = json.Marshal(fsstore.Config{RootDir: cfg.StorageFSRoot})

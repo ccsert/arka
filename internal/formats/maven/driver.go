@@ -186,6 +186,7 @@ func (d *Driver) serveUpload(w http.ResponseWriter, r *http.Request, repo domain
 			return
 		}
 		setHeaders(w, asset)
+		w.Header().Set("Content-Length", "0")
 		w.WriteHeader(http.StatusCreated)
 		return
 	}
@@ -209,6 +210,7 @@ func (d *Driver) serveUpload(w http.ResponseWriter, r *http.Request, repo domain
 		return
 	}
 	setHeaders(w, asset)
+	w.Header().Set("Content-Length", "0")
 	w.WriteHeader(http.StatusCreated)
 }
 

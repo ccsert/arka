@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 )
 
 // BlobDigest holds verified cryptographic digests computed in a single streaming pass.
@@ -30,6 +31,12 @@ type BlobStore interface {
 	Delete(ctx context.Context, sha256Hex string) error
 	// Health verifies backend connectivity/writability.
 	Health(ctx context.Context) error
+}
+
+// PresignableBlobStore is an optional BlobStore capability for generating
+// time-limited direct download URLs (e.g. RustFS / S3 SigV4 presigned GET).
+type PresignableBlobStore interface {
+	PresignGet(ctx context.Context, sha256Hex string, ttl time.Duration) (string, error)
 }
 
 // BlobStoreFactory constructs a BlobStore from pool JSON configuration.

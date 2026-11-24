@@ -15,5 +15,22 @@ services:
     volumes:
       - arka_pgdata:/var/lib/postgresql/data
 
+  rustfs:
+    image: rustfs/rustfs:1.0.4
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_ACCESS_KEY: ${ARKA_S3_ACCESS_KEY:-arka-rustfs}
+      RUSTFS_SECRET_KEY: ${ARKA_S3_SECRET_KEY:-arka-rustfs-dev-password}
+      RUSTFS_RPC_SECRET: ${RUSTFS_RPC_SECRET:-arka-rustfs-dev-rpc-secret-32chars-min}
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - arka_rustfs_data:/data
+
 volumes:
   arka_pgdata:
+  arka_rustfs_data:
