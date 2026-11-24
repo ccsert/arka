@@ -40,6 +40,8 @@ func main() {
 		repoCmd(),
 		assetCmd(),
 		migrationCmd(),
+		webhookCmd(),
+		gcCmd(),
 	)
 
 	if err := root.Execute(); err != nil {
@@ -243,7 +245,24 @@ func repoCmd() *cobra.Command {
 		},
 	}
 
-	cmd.AddCommand(listCmd, createCmd, deleteCmd)
+	promoteCmd := &cobra.Command{
+		Use:   "promote <repo-id>",
+		Short: "Promote a pull-through proxy repository to a standalone hosted repository",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			res, err := loadClient().PromoteRepository(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			if flagJSON {
+				return printJSON(res)
+			}
+			fmt.Printf("Promoted %s (%s) to hosted -> %s\n", res.Name, res.Format, res.EndpointURL)
+			return nil
+		},
+	}
+
+	cmd.AddCommand(listCmd, createCmd, promoteCmd, deleteCmd)
 	return cmd
 }
 
@@ -399,6 +418,147 @@ func migrationCmd() *cobra.Command {
 		},
 	}
 
-	cmd.AddCommand(addSrc, discoverCmd, startCmd, jobsCmd)
+	var provMode, provPrefix string
+	var provDryRun, provAnon bool
+	provisionCmd := &cobra.Command{
+		Use:   "provision <source-id>",
+		Short: "Batch-provision hosted or pull-through proxy repositories from a Nexus 3 source",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			res, err := loadClient().ProvisionFromMigrationSource(cmd.Context(), args[0], api.ProvisionFromSourceRequest{
+				Mode:          provMode,
+				NamePrefix:    provPrefix,
+				AnonymousRead: provAnon,
+				DryRun:        provDryRun,
+			})
+			if err != nil {
+				return err
+			}
+			if flagJSON {
+				return printJSON(res)
+			}
+			fmt.Printf("Provision (%s, dryRun=%v): created=%d planned=%d skipped=%d unsupported=%d failed=%d\n",
+				res.Mode, res.DryRun, res.Created, res.Planned, res.Skipped, res.Unsupported, res.Failed)
+			return nil
+		},
+	}
+	provisionCmd.Flags().StringVar(&provMode, "mode", "hosted", "Provision mode: hosted or pull_through_proxy")
+	provisionCmd.Flags().StringVar(&provPrefix, "prefix", "", "Optional target repository name prefix")
+	provisionCmd.Flags().BoolVar(&provAnon, "anonymous-read", false, "Allow anonymous read on created repositories")
+	provisionCmd.Flags().BoolVar(&provDryRun, "dry-run", false, "Preview provisioning plan without creating repositories")
+
+	resumeCmd := &cobra.Command{
+		Use:   "resume <job-id>",
+		Short: "Resume a failed or canceled migration job from its continuation token",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			res, err := loadClient().ResumeMigrationJob(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			if flagJSON {
+				return printJSON(res)
+			}
+			fmt.Printf("Resumed migration job %s (status=%s)\n", res.ID, res.Status)
+			return nil
+		},
+	}
+
+	cmd.AddCommand(addSrc, discoverCmd, provisionCmd, startCmd, resumeCmd, jobsCmd)
+	return cmd
+}
+
+func webhookCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "webhook", Short: "Manage domain event webhooks"}
+
+	listCmd := &cobra.Command{
+		Use:   "list",
+		Short: "List configured webhooks",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			res, err := loadClient().ListWebhooks(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if flagJSON {
+				return printJSON(res)
+			}
+			tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+			fmt.Fprintln(tw, "ID\tNAME\tURL\tENABLED\tEVENTS")
+			for _, w := range res.Items {
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%v\t%v\n", w.ID, w.Name, w.URL, w.Enabled, w.Events)
+			}
+			return tw.Flush()
+		},
+	}
+
+	var name, targetURL, secret string
+	var events []string
+	createCmd := &cobra.Command{
+		Use:   "create",
+		Short: "Create a webhook subscription",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			res, err := loadClient().CreateWebhook(cmd.Context(), api.CreateWebhookRequest{
+				Name:   name,
+				URL:    targetURL,
+				Secret: secret,
+				Events: events,
+			})
+			if err != nil {
+				return err
+			}
+			if flagJSON {
+				return printJSON(res)
+			}
+			fmt.Printf("Created webhook %s (%s) -> %s\n", res.Name, res.ID, res.URL)
+			return nil
+		},
+	}
+	createCmd.Flags().StringVar(&name, "name", "", "Webhook name")
+	createCmd.Flags().StringVar(&targetURL, "url", "", "Target callback URL")
+	createCmd.Flags().StringVar(&secret, "secret", "", "Optional HMAC-SHA256 signing secret")
+	createCmd.Flags().StringSliceVar(&events, "event", []string{"*"}, "Event actions to subscribe to")
+	_ = createCmd.MarkFlagRequired("name")
+	_ = createCmd.MarkFlagRequired("url")
+
+	deleteCmd := &cobra.Command{
+		Use:   "delete <webhook-id>",
+		Short: "Delete a webhook",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := loadClient().DeleteWebhook(cmd.Context(), args[0]); err != nil {
+				return err
+			}
+			fmt.Printf("Deleted webhook %s\n", args[0])
+			return nil
+		},
+	}
+
+	cmd.AddCommand(listCmd, createCmd, deleteCmd)
+	return cmd
+}
+
+func gcCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "gc", Short: "Storage garbage collection"}
+	var dryRun bool
+	var limit int
+	runCmd := &cobra.Command{
+		Use:   "run",
+		Short: "Scan and reclaim unreferenced physical blobs",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			res, err := loadClient().RunBlobGC(cmd.Context(), dryRun, limit)
+			if err != nil {
+				return err
+			}
+			if flagJSON {
+				return printJSON(res)
+			}
+			fmt.Printf("Blob GC (dryRun=%v): orphaned=%d deleted=%d reclaimedBytes=%d\n",
+				res.DryRun, res.OrphanedBlobs, res.DeletedBlobs, res.ReclaimedBytes)
+			return nil
+		},
+	}
+	runCmd.Flags().BoolVar(&dryRun, "dry-run", true, "Preview orphaned blobs without deleting")
+	runCmd.Flags().IntVar(&limit, "limit", 500, "Max blobs to process per pass")
+	cmd.AddCommand(runCmd)
 	return cmd
 }

@@ -21,6 +21,7 @@ type RepositoryStore interface {
 	GetRepositoryByName(ctx context.Context, name string) (domain.Repository, error)
 	ListRepositories(ctx context.Context, formatFilter string, typeFilter string) ([]domain.Repository, error)
 	UpdateRepository(ctx context.Context, repo domain.Repository) (domain.Repository, error)
+	PromoteRepositoryToHosted(ctx context.Context, id domain.RepoID) (domain.Repository, error)
 	DeleteRepository(ctx context.Context, id domain.RepoID) error
 }
 

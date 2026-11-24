@@ -1,0 +1,175 @@
+package api
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// --- Enhanced Nexus Migration & Zero-Downtime Cutover DTOs ---
+
+type ProvisionFromSourceRequest struct {
+	Mode            string   `json:"mode,omitempty" enum:",hosted,pull_through_proxy" doc:"hosted (default) or pull_through_proxy for zero-downtime migration"`
+	RepoNames       []string `json:"repoNames,omitempty" doc:"Optional subset of remote repository names to provision"`
+	NamePrefix      string   `json:"namePrefix,omitempty" maxLength:"32"`
+	AnonymousRead   bool     `json:"anonymousRead,omitempty"`
+	CacheTTLSeconds int      `json:"cacheTtlSeconds,omitempty" minimum:"0"`
+	DryRun          bool     `json:"dryRun,omitempty"`
+}
+
+type ProvisionedRepository struct {
+	SourceRepoName string `json:"sourceRepoName"`
+	TargetRepoName string `json:"targetRepoName"`
+	Format         string `json:"format"`
+	RawFormat      string `json:"rawFormat"`
+	RepoType       string `json:"repoType"`
+	UpstreamURL    string `json:"upstreamUrl,omitempty"`
+	Outcome        string `json:"outcome" enum:"created,planned,skipped_existing,unsupported,failed"`
+	RepoID         string `json:"repoId,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+}
+
+type ProvisionFromSourceResponse struct {
+	SourceID    string                  `json:"sourceId"`
+	SourceName  string                  `json:"sourceName"`
+	Mode        string                  `json:"mode"`
+	DryRun      bool                    `json:"dryRun"`
+	Created     int                     `json:"created"`
+	Planned     int                     `json:"planned"`
+	Skipped     int                     `json:"skipped"`
+	Unsupported int                     `json:"unsupported"`
+	Failed      int                     `json:"failed"`
+	Items       []ProvisionedRepository `json:"items"`
+}
+
+// --- Webhooks DTOs ---
+
+type Webhook struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	URL       string    `json:"url"`
+	HasSecret bool      `json:"hasSecret"`
+	Events    []string  `json:"events"`
+	Enabled   bool      `json:"enabled"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+type WebhookList struct {
+	Items []Webhook `json:"items"`
+	Total int       `json:"total"`
+}
+
+type CreateWebhookRequest struct {
+	Name    string   `json:"name" required:"true" minLength:"1" maxLength:"64"`
+	URL     string   `json:"url" required:"true" format:"uri"`
+	Secret  string   `json:"secret,omitempty" maxLength:"256"`
+	Events  []string `json:"events" required:"true" minItems:"1" doc:"Event actions to subscribe to (e.g. '*', 'repository.create', 'migration_job.complete')"`
+	Enabled *bool    `json:"enabled,omitempty"`
+}
+
+type WebhookDelivery struct {
+	ID           string          `json:"id"`
+	WebhookID    string          `json:"webhookId"`
+	EventAction  string          `json:"eventAction"`
+	Payload      json.RawMessage `json:"payload"`
+	StatusCode   int             `json:"statusCode"`
+	Success      bool            `json:"success"`
+	ErrorMessage string          `json:"errorMessage,omitempty"`
+	DurationMs   int64           `json:"durationMs"`
+	CreatedAt    time.Time       `json:"createdAt"`
+}
+
+type WebhookDeliveryList struct {
+	Items []WebhookDelivery `json:"items"`
+	Total int               `json:"total"`
+}
+
+// --- Retention & Blob GC DTOs ---
+
+type RetentionPolicy struct {
+	ID               string     `json:"id"`
+	RepoID           string     `json:"repoId"`
+	Enabled          bool       `json:"enabled"`
+	MaxAgeDays       int        `json:"maxAgeDays"`
+	KeepLastVersions int        `json:"keepLastVersions"`
+	PathPrefix       string     `json:"pathPrefix"`
+	LastRunAt        *time.Time `json:"lastRunAt,omitempty"`
+	CreatedAt        time.Time  `json:"createdAt"`
+	UpdatedAt        time.Time  `json:"updatedAt"`
+}
+
+type UpsertRetentionPolicyRequest struct {
+	Enabled          bool   `json:"enabled"`
+	MaxAgeDays       int    `json:"maxAgeDays" minimum:"0"`
+	KeepLastVersions int    `json:"keepLastVersions" minimum:"0"`
+	PathPrefix       string `json:"pathPrefix,omitempty"`
+}
+
+type RetentionRunRequest struct {
+	DryRun bool `json:"dryRun"`
+}
+
+type RetentionRunResult struct {
+	RepoID         string   `json:"repoId"`
+	DryRun         bool     `json:"dryRun"`
+	EvaluatedCount int64    `json:"evaluatedCount"`
+	DeletedAssets  int64    `json:"deletedAssets"`
+	ReclaimedBytes int64    `json:"reclaimedBytes"`
+	DeletedPaths   []string `json:"deletedPaths"`
+}
+
+type BlobGCRequest struct {
+	DryRun bool `json:"dryRun"`
+	Limit  int  `json:"limit,omitempty" minimum:"0" maximum:"5000"`
+}
+
+type BlobGCResult struct {
+	DryRun         bool  `json:"dryRun"`
+	OrphanedBlobs  int64 `json:"orphanedBlobs"`
+	DeletedBlobs   int64 `json:"deletedBlobs"`
+	ReclaimedBytes int64 `json:"reclaimedBytes"`
+}
+
+// --- OIDC DTOs ---
+
+type OIDCProvider struct {
+	ID              string    `json:"id"`
+	Name            string    `json:"name"`
+	IssuerURL       string    `json:"issuerUrl"`
+	ClientID        string    `json:"clientId"`
+	HasClientSecret bool      `json:"hasClientSecret"`
+	RedirectURL     string    `json:"redirectUrl"`
+	Scopes          []string  `json:"scopes"`
+	DefaultRole     string    `json:"defaultRole" enum:"admin,member"`
+	AdminGroups     []string  `json:"adminGroups"`
+	Enabled         bool      `json:"enabled"`
+	CreatedAt       time.Time `json:"createdAt"`
+	UpdatedAt       time.Time `json:"updatedAt"`
+}
+
+type OIDCProviderList struct {
+	Items []OIDCProvider `json:"items"`
+	Total int            `json:"total"`
+}
+
+type UpsertOIDCProviderRequest struct {
+	Name         string   `json:"name" required:"true" minLength:"1" maxLength:"64"`
+	IssuerURL    string   `json:"issuerUrl" required:"true" format:"uri"`
+	ClientID     string   `json:"clientId" required:"true" minLength:"1"`
+	ClientSecret string   `json:"clientSecret,omitempty"`
+	RedirectURL  string   `json:"redirectUrl" required:"true" format:"uri"`
+	Scopes       []string `json:"scopes,omitempty"`
+	DefaultRole  string   `json:"defaultRole,omitempty" enum:",admin,member"`
+	AdminGroups  []string `json:"adminGroups,omitempty"`
+	Enabled      *bool    `json:"enabled,omitempty"`
+}
+
+type OIDCStartLoginResponse struct {
+	AuthorizationURL string `json:"authorizationUrl"`
+	State            string `json:"state"`
+}
+
+type OIDCCallbackRequest struct {
+	Code  string `json:"code" required:"true" minLength:"1"`
+	State string `json:"state" required:"true" minLength:"1"`
+}

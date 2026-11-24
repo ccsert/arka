@@ -6,6 +6,7 @@ import { AuditsPage } from './pages/AuditsPage';
 import { LoginPage } from './pages/LoginPage';
 import { MigrationsPage } from './pages/MigrationsPage';
 import { OverviewPage } from './pages/OverviewPage';
+import { PlatformPage } from './pages/PlatformPage';
 import { RepositoriesPage } from './pages/RepositoriesPage';
 import { RepositoryDetailPage } from './pages/RepositoryDetailPage';
 
@@ -32,6 +33,7 @@ export function App() {
           <Route path="/repositories" element={<RepositoriesPage />} />
           <Route path="/repositories/:id" element={<RepositoryDetailPage />} />
           <Route path="/migrations" element={<MigrationsPage />} />
+          <Route path="/platform" element={<PlatformPage />} />
           <Route path="/access" element={<AccessPage />} />
           <Route path="/audits" element={<AuditsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

@@ -88,6 +88,26 @@ export type AuditEventList = {
     total: number;
 };
 
+export type BlobGcRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    dryRun: boolean;
+    limit?: number;
+};
+
+export type BlobGcResult = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    deletedBlobs: number;
+    dryRun: boolean;
+    orphanedBlobs: number;
+    reclaimedBytes: number;
+};
+
 export type ClientSnippet = {
     content: string;
     description: string;
@@ -164,6 +184,21 @@ export type CreateUserRequest = {
     password: string;
     role: 'admin' | 'member';
     username: string;
+};
+
+export type CreateWebhookRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    enabled?: boolean;
+    /**
+     * Event actions to subscribe to (e.g. '*', 'repository.create', 'migration_job.complete')
+     */
+    events: Array<string> | null;
+    name: string;
+    secret?: string;
+    url: string;
 };
 
 export type CurrentPrincipal = {
@@ -316,6 +351,52 @@ export type MigrationTestResponse = {
     ok: boolean;
 };
 
+export type OidcCallbackRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    code: string;
+    state: string;
+};
+
+export type OidcProvider = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    adminGroups: Array<string> | null;
+    clientId: string;
+    createdAt: string;
+    defaultRole: 'admin' | 'member';
+    enabled: boolean;
+    hasClientSecret: boolean;
+    id: string;
+    issuerUrl: string;
+    name: string;
+    redirectUrl: string;
+    scopes: Array<string> | null;
+    updatedAt: string;
+};
+
+export type OidcProviderList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<OidcProvider> | null;
+    total: number;
+};
+
+export type OidcStartLoginResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    authorizationUrl: string;
+    state: string;
+};
+
 export type OverviewStats = {
     /**
      * A URL to the JSON Schema for this object.
@@ -339,6 +420,54 @@ export type ProblemDetail = {
     status: number;
     title: string;
     type: string;
+};
+
+export type ProvisionFromSourceRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    anonymousRead?: boolean;
+    cacheTtlSeconds?: number;
+    dryRun?: boolean;
+    /**
+     * hosted (default) or pull_through_proxy for zero-downtime migration
+     */
+    mode?: '' | 'hosted' | 'pull_through_proxy';
+    namePrefix?: string;
+    /**
+     * Optional subset of remote repository names to provision
+     */
+    repoNames?: Array<string> | null;
+};
+
+export type ProvisionFromSourceResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    created: number;
+    dryRun: boolean;
+    failed: number;
+    items: Array<ProvisionedRepository> | null;
+    mode: string;
+    planned: number;
+    skipped: number;
+    sourceId: string;
+    sourceName: string;
+    unsupported: number;
+};
+
+export type ProvisionedRepository = {
+    format: string;
+    outcome: 'created' | 'planned' | 'skipped_existing' | 'unsupported' | 'failed';
+    rawFormat: string;
+    reason?: string;
+    repoId?: string;
+    repoType: string;
+    sourceRepoName: string;
+    targetRepoName: string;
+    upstreamUrl?: string;
 };
 
 export type RemoteRepository = {
@@ -395,6 +524,43 @@ export type RepositoryList = {
     total: number;
 };
 
+export type RetentionPolicy = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    createdAt: string;
+    enabled: boolean;
+    id: string;
+    keepLastVersions: number;
+    lastRunAt?: string;
+    maxAgeDays: number;
+    pathPrefix: string;
+    repoId: string;
+    updatedAt: string;
+};
+
+export type RetentionRunRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    dryRun: boolean;
+};
+
+export type RetentionRunResult = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    deletedAssets: number;
+    deletedPaths: Array<string> | null;
+    dryRun: boolean;
+    evaluatedCount: number;
+    reclaimedBytes: number;
+    repoId: string;
+};
+
 export type StartMigrationJobRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -444,6 +610,33 @@ export type UpsertGrantRequest = {
     userId: string;
 };
 
+export type UpsertOidcProviderRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    adminGroups?: Array<string> | null;
+    clientId: string;
+    clientSecret?: string;
+    defaultRole?: '' | 'admin' | 'member';
+    enabled?: boolean;
+    issuerUrl: string;
+    name: string;
+    redirectUrl: string;
+    scopes?: Array<string> | null;
+};
+
+export type UpsertRetentionPolicyRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    enabled: boolean;
+    keepLastVersions: number;
+    maxAgeDays: number;
+    pathPrefix?: string;
+};
+
 export type UpstreamConfigInput = {
     bearerToken?: string;
     cacheTtlSeconds?: number;
@@ -490,6 +683,55 @@ export type UserList = {
      */
     readonly $schema?: string;
     items: Array<User> | null;
+    total: number;
+};
+
+export type Webhook = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    createdAt: string;
+    enabled: boolean;
+    events: Array<string> | null;
+    hasSecret: boolean;
+    id: string;
+    name: string;
+    updatedAt: string;
+    url: string;
+};
+
+export type WebhookDelivery = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    createdAt: string;
+    durationMs: number;
+    errorMessage?: string;
+    eventAction: string;
+    id: string;
+    payload: unknown;
+    statusCode: number;
+    success: boolean;
+    webhookId: string;
+};
+
+export type WebhookDeliveryList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<WebhookDelivery> | null;
+    total: number;
+};
+
+export type WebhookList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<Webhook> | null;
     total: number;
 };
 
@@ -570,6 +812,137 @@ export type GetCurrentPrincipalResponses = {
 };
 
 export type GetCurrentPrincipalResponse = GetCurrentPrincipalResponses[keyof GetCurrentPrincipalResponses];
+
+export type ListOidcProvidersData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/oidc/providers';
+};
+
+export type ListOidcProvidersErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListOidcProvidersError = ListOidcProvidersErrors[keyof ListOidcProvidersErrors];
+
+export type ListOidcProvidersResponses = {
+    /**
+     * OK
+     */
+    200: OidcProviderList;
+};
+
+export type ListOidcProvidersResponse = ListOidcProvidersResponses[keyof ListOidcProvidersResponses];
+
+export type UpsertOidcProviderData = {
+    body: UpsertOidcProviderRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/oidc/providers';
+};
+
+export type UpsertOidcProviderErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type UpsertOidcProviderError = UpsertOidcProviderErrors[keyof UpsertOidcProviderErrors];
+
+export type UpsertOidcProviderResponses = {
+    /**
+     * OK
+     */
+    200: OidcProvider;
+};
+
+export type UpsertOidcProviderResponse = UpsertOidcProviderResponses[keyof UpsertOidcProviderResponses];
+
+export type DeleteOidcProviderData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/auth/oidc/providers/{id}';
+};
+
+export type DeleteOidcProviderErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type DeleteOidcProviderError = DeleteOidcProviderErrors[keyof DeleteOidcProviderErrors];
+
+export type DeleteOidcProviderResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteOidcProviderResponse = DeleteOidcProviderResponses[keyof DeleteOidcProviderResponses];
+
+export type CompleteOidcCallbackData = {
+    body: OidcCallbackRequest;
+    path: {
+        provider: string;
+    };
+    query?: never;
+    url: '/api/v1/auth/oidc/{provider}/callback';
+};
+
+export type CompleteOidcCallbackErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type CompleteOidcCallbackError = CompleteOidcCallbackErrors[keyof CompleteOidcCallbackErrors];
+
+export type CompleteOidcCallbackResponses = {
+    /**
+     * OK
+     */
+    200: LoginResponse;
+};
+
+export type CompleteOidcCallbackResponse = CompleteOidcCallbackResponses[keyof CompleteOidcCallbackResponses];
+
+export type StartOidcLoginData = {
+    body?: never;
+    path: {
+        provider: string;
+    };
+    query?: never;
+    url: '/api/v1/auth/oidc/{provider}/start';
+};
+
+export type StartOidcLoginErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type StartOidcLoginError = StartOidcLoginErrors[keyof StartOidcLoginErrors];
+
+export type StartOidcLoginResponses = {
+    /**
+     * OK
+     */
+    200: OidcStartLoginResponse;
+};
+
+export type StartOidcLoginResponse = StartOidcLoginResponses[keyof StartOidcLoginResponses];
 
 export type ListFormatsData = {
     body?: never;
@@ -700,6 +1073,33 @@ export type GetMigrationJobResponses = {
 
 export type GetMigrationJobResponse = GetMigrationJobResponses[keyof GetMigrationJobResponses];
 
+export type ResumeMigrationJobData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/migrations/jobs/{id}/resume';
+};
+
+export type ResumeMigrationJobErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ResumeMigrationJobError = ResumeMigrationJobErrors[keyof ResumeMigrationJobErrors];
+
+export type ResumeMigrationJobResponses = {
+    /**
+     * Accepted
+     */
+    202: MigrationJob;
+};
+
+export type ResumeMigrationJobResponse = ResumeMigrationJobResponses[keyof ResumeMigrationJobResponses];
+
 export type ListMigrationSourcesData = {
     body?: never;
     path?: never;
@@ -776,6 +1176,33 @@ export type DeleteMigrationSourceResponses = {
 };
 
 export type DeleteMigrationSourceResponse = DeleteMigrationSourceResponses[keyof DeleteMigrationSourceResponses];
+
+export type ProvisionFromMigrationSourceData = {
+    body: ProvisionFromSourceRequest;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/migrations/sources/{id}/provision';
+};
+
+export type ProvisionFromMigrationSourceErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ProvisionFromMigrationSourceError = ProvisionFromMigrationSourceErrors[keyof ProvisionFromMigrationSourceErrors];
+
+export type ProvisionFromMigrationSourceResponses = {
+    /**
+     * OK
+     */
+    200: ProvisionFromSourceResponse;
+};
+
+export type ProvisionFromMigrationSourceResponse = ProvisionFromMigrationSourceResponses[keyof ProvisionFromMigrationSourceResponses];
 
 export type DiscoverMigrationSourceRepositoriesData = {
     body?: never;
@@ -1169,6 +1596,114 @@ export type DeleteRepositoryGrantResponses = {
 
 export type DeleteRepositoryGrantResponse = DeleteRepositoryGrantResponses[keyof DeleteRepositoryGrantResponses];
 
+export type PromoteRepositoryData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/promote';
+};
+
+export type PromoteRepositoryErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type PromoteRepositoryError = PromoteRepositoryErrors[keyof PromoteRepositoryErrors];
+
+export type PromoteRepositoryResponses = {
+    /**
+     * OK
+     */
+    200: Repository;
+};
+
+export type PromoteRepositoryResponse = PromoteRepositoryResponses[keyof PromoteRepositoryResponses];
+
+export type GetRepositoryRetentionData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/retention';
+};
+
+export type GetRepositoryRetentionErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetRepositoryRetentionError = GetRepositoryRetentionErrors[keyof GetRepositoryRetentionErrors];
+
+export type GetRepositoryRetentionResponses = {
+    /**
+     * OK
+     */
+    200: RetentionPolicy;
+};
+
+export type GetRepositoryRetentionResponse = GetRepositoryRetentionResponses[keyof GetRepositoryRetentionResponses];
+
+export type UpsertRepositoryRetentionData = {
+    body: UpsertRetentionPolicyRequest;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/retention';
+};
+
+export type UpsertRepositoryRetentionErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type UpsertRepositoryRetentionError = UpsertRepositoryRetentionErrors[keyof UpsertRepositoryRetentionErrors];
+
+export type UpsertRepositoryRetentionResponses = {
+    /**
+     * OK
+     */
+    200: RetentionPolicy;
+};
+
+export type UpsertRepositoryRetentionResponse = UpsertRepositoryRetentionResponses[keyof UpsertRepositoryRetentionResponses];
+
+export type RunRepositoryRetentionData = {
+    body: RetentionRunRequest;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/retention/run';
+};
+
+export type RunRepositoryRetentionErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type RunRepositoryRetentionError = RunRepositoryRetentionErrors[keyof RunRepositoryRetentionErrors];
+
+export type RunRepositoryRetentionResponses = {
+    /**
+     * OK
+     */
+    200: RetentionRunResult;
+};
+
+export type RunRepositoryRetentionResponse = RunRepositoryRetentionResponses[keyof RunRepositoryRetentionResponses];
+
 export type GetRepositorySnippetsData = {
     body?: never;
     path: {
@@ -1220,6 +1755,31 @@ export type ListStoragePoolsResponses = {
 };
 
 export type ListStoragePoolsResponse = ListStoragePoolsResponses[keyof ListStoragePoolsResponses];
+
+export type RunBlobGcData = {
+    body: BlobGcRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/storage/gc';
+};
+
+export type RunBlobGcErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type RunBlobGcError = RunBlobGcErrors[keyof RunBlobGcErrors];
+
+export type RunBlobGcResponses = {
+    /**
+     * OK
+     */
+    200: BlobGcResult;
+};
+
+export type RunBlobGcResponse = RunBlobGcResponses[keyof RunBlobGcResponses];
 
 export type ListMyTokensData = {
     body?: never;
@@ -1347,6 +1907,139 @@ export type CreateUserResponses = {
 };
 
 export type CreateUserResponse = CreateUserResponses[keyof CreateUserResponses];
+
+export type ReplayWebhookDeliveryData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/webhook-deliveries/{id}/replay';
+};
+
+export type ReplayWebhookDeliveryErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ReplayWebhookDeliveryError = ReplayWebhookDeliveryErrors[keyof ReplayWebhookDeliveryErrors];
+
+export type ReplayWebhookDeliveryResponses = {
+    /**
+     * OK
+     */
+    200: WebhookDelivery;
+};
+
+export type ReplayWebhookDeliveryResponse = ReplayWebhookDeliveryResponses[keyof ReplayWebhookDeliveryResponses];
+
+export type ListWebhooksData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/webhooks';
+};
+
+export type ListWebhooksErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListWebhooksError = ListWebhooksErrors[keyof ListWebhooksErrors];
+
+export type ListWebhooksResponses = {
+    /**
+     * OK
+     */
+    200: WebhookList;
+};
+
+export type ListWebhooksResponse = ListWebhooksResponses[keyof ListWebhooksResponses];
+
+export type CreateWebhookData = {
+    body: CreateWebhookRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/webhooks';
+};
+
+export type CreateWebhookErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type CreateWebhookError = CreateWebhookErrors[keyof CreateWebhookErrors];
+
+export type CreateWebhookResponses = {
+    /**
+     * Created
+     */
+    201: Webhook;
+};
+
+export type CreateWebhookResponse = CreateWebhookResponses[keyof CreateWebhookResponses];
+
+export type DeleteWebhookData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/webhooks/{id}';
+};
+
+export type DeleteWebhookErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type DeleteWebhookError = DeleteWebhookErrors[keyof DeleteWebhookErrors];
+
+export type DeleteWebhookResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteWebhookResponse = DeleteWebhookResponses[keyof DeleteWebhookResponses];
+
+export type ListWebhookDeliveriesData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        limit?: number;
+    };
+    url: '/api/v1/webhooks/{id}/deliveries';
+};
+
+export type ListWebhookDeliveriesErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListWebhookDeliveriesError = ListWebhookDeliveriesErrors[keyof ListWebhookDeliveriesErrors];
+
+export type ListWebhookDeliveriesResponses = {
+    /**
+     * OK
+     */
+    200: WebhookDeliveryList;
+};
+
+export type ListWebhookDeliveriesResponse = ListWebhookDeliveriesResponses[keyof ListWebhookDeliveriesResponses];
 
 export type ClientOptions = {
     baseUrl: `${string}://${string}` | (string & {});

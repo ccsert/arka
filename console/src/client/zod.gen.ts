@@ -93,6 +93,20 @@ export const zAuditEventList = z.object({
     total: z.coerce.bigint()
 });
 
+export const zBlobGcRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    dryRun: z.boolean(),
+    limit: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(5000)).optional()
+});
+
+export const zBlobGcResult = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    deletedBlobs: z.coerce.bigint(),
+    dryRun: z.boolean(),
+    orphanedBlobs: z.coerce.bigint(),
+    reclaimedBytes: z.coerce.bigint()
+});
+
 export const zClientSnippet = z.object({
     content: z.string(),
     description: z.string(),
@@ -176,6 +190,18 @@ export const zCreateUserRequest = z.object({
         'member'
     ]),
     username: z.string().min(2).max(64)
+});
+
+export const zCreateWebhookRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    enabled: z.boolean().optional(),
+    events: z.union([
+        z.array(z.string()).min(1),
+        z.null()
+    ]),
+    name: z.string().min(1).max(64),
+    secret: z.string().max(256).optional(),
+    url: z.string().url()
 });
 
 export const zCurrentPrincipal = z.object({
@@ -330,6 +356,52 @@ export const zMigrationTestResponse = z.object({
     ok: z.boolean()
 });
 
+export const zOidcCallbackRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    code: z.string().min(1),
+    state: z.string().min(1)
+});
+
+export const zOidcProvider = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    adminGroups: z.union([
+        z.array(z.string()),
+        z.null()
+    ]),
+    clientId: z.string(),
+    createdAt: z.string().datetime(),
+    defaultRole: z.enum([
+        'admin',
+        'member'
+    ]),
+    enabled: z.boolean(),
+    hasClientSecret: z.boolean(),
+    id: z.string(),
+    issuerUrl: z.string(),
+    name: z.string(),
+    redirectUrl: z.string(),
+    scopes: z.union([
+        z.array(z.string()),
+        z.null()
+    ]),
+    updatedAt: z.string().datetime()
+});
+
+export const zOidcProviderList = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    items: z.union([
+        z.array(zOidcProvider),
+        z.null()
+    ]),
+    total: z.coerce.bigint()
+});
+
+export const zOidcStartLoginResponse = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    authorizationUrl: z.string(),
+    state: z.string()
+});
+
 export const zOverviewStats = z.object({
     '$schema': z.string().url().readonly().optional(),
     artifacts: z.coerce.bigint(),
@@ -347,6 +419,58 @@ export const zProblemDetail = z.object({
     status: z.coerce.bigint(),
     title: z.string(),
     type: z.string()
+});
+
+export const zProvisionFromSourceRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    anonymousRead: z.boolean().optional(),
+    cacheTtlSeconds: z.coerce.bigint().gte(BigInt(0)).optional(),
+    dryRun: z.boolean().optional(),
+    mode: z.enum([
+        '',
+        'hosted',
+        'pull_through_proxy'
+    ]).optional(),
+    namePrefix: z.string().max(32).optional(),
+    repoNames: z.union([
+        z.array(z.string()),
+        z.null()
+    ]).optional()
+});
+
+export const zProvisionedRepository = z.object({
+    format: z.string(),
+    outcome: z.enum([
+        'created',
+        'planned',
+        'skipped_existing',
+        'unsupported',
+        'failed'
+    ]),
+    rawFormat: z.string(),
+    reason: z.string().optional(),
+    repoId: z.string().optional(),
+    repoType: z.string(),
+    sourceRepoName: z.string(),
+    targetRepoName: z.string(),
+    upstreamUrl: z.string().optional()
+});
+
+export const zProvisionFromSourceResponse = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    created: z.coerce.bigint(),
+    dryRun: z.boolean(),
+    failed: z.coerce.bigint(),
+    items: z.union([
+        z.array(zProvisionedRepository),
+        z.null()
+    ]),
+    mode: z.string(),
+    planned: z.coerce.bigint(),
+    skipped: z.coerce.bigint(),
+    sourceId: z.string(),
+    sourceName: z.string(),
+    unsupported: z.coerce.bigint()
 });
 
 export const zRemoteRepository = z.object({
@@ -414,6 +538,37 @@ export const zRepositoryList = z.object({
     total: z.coerce.bigint()
 });
 
+export const zRetentionPolicy = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    createdAt: z.string().datetime(),
+    enabled: z.boolean(),
+    id: z.string(),
+    keepLastVersions: z.coerce.bigint(),
+    lastRunAt: z.string().datetime().optional(),
+    maxAgeDays: z.coerce.bigint(),
+    pathPrefix: z.string(),
+    repoId: z.string(),
+    updatedAt: z.string().datetime()
+});
+
+export const zRetentionRunRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    dryRun: z.boolean()
+});
+
+export const zRetentionRunResult = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    deletedAssets: z.coerce.bigint(),
+    deletedPaths: z.union([
+        z.array(z.string()),
+        z.null()
+    ]),
+    dryRun: z.boolean(),
+    evaluatedCount: z.coerce.bigint(),
+    reclaimedBytes: z.coerce.bigint(),
+    repoId: z.string()
+});
+
 export const zStartMigrationJobRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
     dryRun: z.boolean().optional(),
@@ -461,10 +616,87 @@ export const zUpsertGrantRequest = z.object({
     userId: z.string()
 });
 
+export const zUpsertOidcProviderRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    adminGroups: z.union([
+        z.array(z.string()),
+        z.null()
+    ]).optional(),
+    clientId: z.string().min(1),
+    clientSecret: z.string().optional(),
+    defaultRole: z.enum([
+        '',
+        'admin',
+        'member'
+    ]).optional(),
+    enabled: z.boolean().optional(),
+    issuerUrl: z.string().url(),
+    name: z.string().min(1).max(64),
+    redirectUrl: z.string().url(),
+    scopes: z.union([
+        z.array(z.string()),
+        z.null()
+    ]).optional()
+});
+
+export const zUpsertRetentionPolicyRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    enabled: z.boolean(),
+    keepLastVersions: z.coerce.bigint().gte(BigInt(0)),
+    maxAgeDays: z.coerce.bigint().gte(BigInt(0)),
+    pathPrefix: z.string().optional()
+});
+
 export const zUserList = z.object({
     '$schema': z.string().url().readonly().optional(),
     items: z.union([
         z.array(zUser),
+        z.null()
+    ]),
+    total: z.coerce.bigint()
+});
+
+export const zWebhook = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    createdAt: z.string().datetime(),
+    enabled: z.boolean(),
+    events: z.union([
+        z.array(z.string()),
+        z.null()
+    ]),
+    hasSecret: z.boolean(),
+    id: z.string(),
+    name: z.string(),
+    updatedAt: z.string().datetime(),
+    url: z.string()
+});
+
+export const zWebhookDelivery = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    createdAt: z.string().datetime(),
+    durationMs: z.coerce.bigint(),
+    errorMessage: z.string().optional(),
+    eventAction: z.string(),
+    id: z.string(),
+    payload: z.unknown(),
+    statusCode: z.coerce.bigint(),
+    success: z.boolean(),
+    webhookId: z.string()
+});
+
+export const zWebhookDeliveryList = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    items: z.union([
+        z.array(zWebhookDelivery),
+        z.null()
+    ]),
+    total: z.coerce.bigint()
+});
+
+export const zWebhookList = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    items: z.union([
+        z.array(zWebhook),
         z.null()
     ]),
     total: z.coerce.bigint()
@@ -505,6 +737,67 @@ export const zGetCurrentPrincipalData = z.object({
  * OK
  */
 export const zGetCurrentPrincipalResponse = zCurrentPrincipal;
+
+export const zListOidcProvidersData = z.object({
+    body: z.never().optional(),
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zListOidcProvidersResponse = zOidcProviderList;
+
+export const zUpsertOidcProviderData = z.object({
+    body: zUpsertOidcProviderRequest,
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zUpsertOidcProviderResponse = zOidcProvider;
+
+export const zDeleteOidcProviderData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * No Content
+ */
+export const zDeleteOidcProviderResponse = z.void();
+
+export const zCompleteOidcCallbackData = z.object({
+    body: zOidcCallbackRequest,
+    path: z.object({
+        provider: z.string().min(1)
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zCompleteOidcCallbackResponse = zLoginResponse;
+
+export const zStartOidcLoginData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        provider: z.string().min(1)
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zStartOidcLoginResponse = zOidcStartLoginResponse;
 
 export const zListFormatsData = z.object({
     body: z.never().optional(),
@@ -565,6 +858,19 @@ export const zGetMigrationJobData = z.object({
  */
 export const zGetMigrationJobResponse = zMigrationJob;
 
+export const zResumeMigrationJobData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * Accepted
+ */
+export const zResumeMigrationJobResponse = zMigrationJob;
+
 export const zListMigrationSourcesData = z.object({
     body: z.never().optional(),
     path: z.never().optional(),
@@ -599,6 +905,19 @@ export const zDeleteMigrationSourceData = z.object({
  * No Content
  */
 export const zDeleteMigrationSourceResponse = z.void();
+
+export const zProvisionFromMigrationSourceData = z.object({
+    body: zProvisionFromSourceRequest,
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zProvisionFromMigrationSourceResponse = zProvisionFromSourceResponse;
 
 export const zDiscoverMigrationSourceRepositoriesData = z.object({
     body: z.never().optional(),
@@ -795,6 +1114,58 @@ export const zDeleteRepositoryGrantData = z.object({
  */
 export const zDeleteRepositoryGrantResponse = z.void();
 
+export const zPromoteRepositoryData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zPromoteRepositoryResponse = zRepository;
+
+export const zGetRepositoryRetentionData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zGetRepositoryRetentionResponse = zRetentionPolicy;
+
+export const zUpsertRepositoryRetentionData = z.object({
+    body: zUpsertRetentionPolicyRequest,
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zUpsertRepositoryRetentionResponse = zRetentionPolicy;
+
+export const zRunRepositoryRetentionData = z.object({
+    body: zRetentionRunRequest,
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zRunRepositoryRetentionResponse = zRetentionRunResult;
+
 export const zGetRepositorySnippetsData = z.object({
     body: z.never().optional(),
     path: z.object({
@@ -818,6 +1189,17 @@ export const zListStoragePoolsData = z.object({
  * OK
  */
 export const zListStoragePoolsResponse = zStoragePoolList;
+
+export const zRunBlobGcData = z.object({
+    body: zBlobGcRequest,
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zRunBlobGcResponse = zBlobGcResult;
 
 export const zListMyTokensData = z.object({
     body: z.never().optional(),
@@ -875,3 +1257,66 @@ export const zCreateUserData = z.object({
  * Created
  */
 export const zCreateUserResponse = zUser;
+
+export const zReplayWebhookDeliveryData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zReplayWebhookDeliveryResponse = zWebhookDelivery;
+
+export const zListWebhooksData = z.object({
+    body: z.never().optional(),
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zListWebhooksResponse = zWebhookList;
+
+export const zCreateWebhookData = z.object({
+    body: zCreateWebhookRequest,
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * Created
+ */
+export const zCreateWebhookResponse = zWebhook;
+
+export const zDeleteWebhookData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * No Content
+ */
+export const zDeleteWebhookResponse = z.void();
+
+export const zListWebhookDeliveriesData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.object({
+        limit: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(200)).optional().default(BigInt(50))
+    }).optional()
+});
+
+/**
+ * OK
+ */
+export const zListWebhookDeliveriesResponse = zWebhookDeliveryList;

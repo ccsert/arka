@@ -109,7 +109,13 @@ func (k *Kernel) Formats() *spi.FormatRegistry                 { return k.format
 func (k *Kernel) MigrationDrivers() *spi.MigrationSourceRegistry { return k.migrationDrivers }
 func (k *Kernel) Auth() *auth.Service                          { return k.auth }
 func (k *Kernel) Store() spi.Store                             { return k.store }
+func (k *Kernel) Events() spi.EventBus                         { return k.events }
 func (k *Kernel) BaseURL() string                              { return k.baseURL }
+
+// ResolveBlobStore exposes pooled BlobStore lookup for retention/GC services.
+func (k *Kernel) ResolveBlobStore(ctx context.Context, poolID domain.PoolID) (spi.BlobStore, error) {
+	return k.blobStoreForPool(ctx, poolID)
+}
 
 // BootstrapAdmin seeds the initial administrator account if the users table is empty.
 func (k *Kernel) BootstrapAdmin(ctx context.Context, username, password string) error {

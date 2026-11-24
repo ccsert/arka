@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Play, PlugZap, RefreshCw, Trash2 } from 'lucide-react';
+import { Play, PlugZap, RefreshCw, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
 import {
   createMigrationSource,
   deleteMigrationSource,
@@ -8,6 +8,8 @@ import {
   listMigrationJobs,
   listMigrationSources,
   listRepositories,
+  provisionFromMigrationSource,
+  resumeMigrationJob,
   startMigrationJob,
   testMigrationSource,
 } from '../client/sdk.gen';
@@ -71,6 +73,19 @@ export function MigrationsPage() {
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['migrations', 'sources'] }),
   });
 
+  const provisionMut = useMutation({
+    mutationFn: async (mode: 'hosted' | 'pull_through_proxy') =>
+      unwrap(
+        await provisionFromMigrationSource({
+          path: { id: selectedSourceId },
+          body: { mode, anonymousRead: true },
+        }),
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['repositories'] });
+    },
+  });
+
   const startJobMut = useMutation({
     mutationFn: async (args: { sourceRepoName: string; targetRepoId: string; dryRun: boolean }) =>
       unwrap(
@@ -86,6 +101,11 @@ export function MigrationsPage() {
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['migrations', 'jobs'] }),
   });
 
+  const resumeJobMut = useMutation({
+    mutationFn: async (jobId: string) => unwrap(await resumeMigrationJob({ path: { id: jobId } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['migrations', 'jobs'] }),
+  });
+
   const handleAddSource = (e: FormEvent) => {
     e.preventDefault();
     createSrcMut.mutate();
@@ -98,7 +118,8 @@ export function MigrationsPage() {
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-zinc-100">Nexus 3 Migration</h1>
         <p className="mt-1 text-sm text-zinc-400">
-          Discover repositories from Sonatype Nexus 3 and run idempotent, SHA-256 verified imports.
+          Discover repositories from Sonatype Nexus 3, batch-provision hosted or zero-downtime
+          pull-through proxies, and run resumable SHA-256 verified imports.
         </p>
       </div>
 
@@ -168,7 +189,7 @@ export function MigrationsPage() {
                     onClick={() => testSrcMut.mutate(src.id)}
                     className="rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-800"
                   >
-                    <PlugZap className="inline h-3 w-3 mr-1" />
+                    <PlugZap className="mr-1 inline h-3 w-3" />
                     Test
                   </button>
                   <button
@@ -199,16 +220,43 @@ export function MigrationsPage() {
 
       {selectedSourceId && (
         <section className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-medium text-zinc-200">Discovered Nexus Repositories</h2>
-            <button
-              type="button"
-              onClick={() => void discoveryQuery.refetch()}
-              className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200"
-            >
-              <RefreshCw className="h-3 w-3" /> Refresh
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={provisionMut.isPending}
+                onClick={() => provisionMut.mutate('hosted')}
+                className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/15 px-2.5 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25"
+              >
+                <Sparkles className="h-3.5 w-3.5" /> Provision All Hosted
+              </button>
+              <button
+                type="button"
+                disabled={provisionMut.isPending}
+                onClick={() => provisionMut.mutate('pull_through_proxy')}
+                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25"
+              >
+                <Sparkles className="h-3.5 w-3.5" /> Provision Pull-Through Proxies
+              </button>
+              <button
+                type="button"
+                onClick={() => void discoveryQuery.refetch()}
+                className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200"
+              >
+                <RefreshCw className="h-3 w-3" /> Refresh
+              </button>
+            </div>
           </div>
+
+          {provisionMut.data && (
+            <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+              Batch provision ({provisionMut.data.mode}): created {provisionMut.data.created},
+              skipped existing {provisionMut.data.skipped}, unsupported{' '}
+              {provisionMut.data.unsupported}.
+            </div>
+          )}
+
           <div className="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/40">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-zinc-800 bg-zinc-900/80 uppercase text-zinc-400">
@@ -288,6 +336,7 @@ export function MigrationsPage() {
                 <th className="px-4 py-2.5">Discovered / Imported / Skipped / Failed</th>
                 <th className="px-4 py-2.5">Transferred</th>
                 <th className="px-4 py-2.5">Started</th>
+                <th className="px-4 py-2.5 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-800/70">
@@ -300,6 +349,17 @@ export function MigrationsPage() {
                   </td>
                   <td className="px-4 py-2.5 text-zinc-400">{formatBytes(j.bytesTransferred)}</td>
                   <td className="px-4 py-2.5 text-zinc-500">{formatDate(j.startedAt)}</td>
+                  <td className="px-4 py-2.5 text-right">
+                    {(j.status === 'failed' || j.status === 'canceled') && (
+                      <button
+                        type="button"
+                        onClick={() => resumeJobMut.mutate(j.id)}
+                        className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-300 hover:bg-amber-500/20"
+                      >
+                        <RotateCcw className="h-3 w-3" /> Resume
+                      </button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

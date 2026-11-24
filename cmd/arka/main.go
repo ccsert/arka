@@ -18,13 +18,18 @@ import (
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/events"
 	"github.com/ccsert/arka/internal/formats/maven"
+	"github.com/ccsert/arka/internal/formats/npm"
+	"github.com/ccsert/arka/internal/formats/oci"
+	"github.com/ccsert/arka/internal/formats/pypi"
 	"github.com/ccsert/arka/internal/formats/raw"
 	"github.com/ccsert/arka/internal/httpapi"
 	"github.com/ccsert/arka/internal/migration/nexus3"
+	"github.com/ccsert/arka/internal/retention"
 	"github.com/ccsert/arka/internal/spi"
 	fsstore "github.com/ccsert/arka/internal/storage/fs"
 	s3store "github.com/ccsert/arka/internal/storage/s3"
 	"github.com/ccsert/arka/internal/store/postgres"
+	"github.com/ccsert/arka/internal/webhooks"
 	"github.com/spf13/cobra"
 )
 
@@ -151,14 +156,21 @@ func runServer() error {
 	formatRegistry := spi.NewFormatRegistry()
 	formatRegistry.MustRegister(raw.New())
 	formatRegistry.MustRegister(maven.New())
+	formatRegistry.MustRegister(npm.New())
+	formatRegistry.MustRegister(pypi.New())
+	formatRegistry.MustRegister(oci.New())
 
 	// 4. Pluggable MigrationSource registry (Nexus 3 first-class driver).
 	migrationRegistry := spi.NewMigrationSourceRegistry()
 	migrationRegistry.MustRegister(nexus3.New())
 
-	// 5. Micro-kernel composition root.
+	// 5. Micro-kernel + Enterprise services composition root.
 	authSvc := auth.NewService(pgStore, cfg.AuthSigningKey, cfg.TokenTTL)
+	oidcSvc := auth.NewOIDCService(authSvc, pgStore, pgStore, nil)
 	bus := events.NewBus()
+
+	webhookDispatcher := webhooks.NewDispatcher(pgStore, nil)
+	webhookDispatcher.Attach(bus)
 
 	kernel := core.NewKernel(core.KernelOptions{
 		Store:            pgStore,
@@ -172,12 +184,18 @@ func runServer() error {
 		DefaultBlobStore: defaultBlobStore,
 	})
 
+	retentionSvc := retention.NewService(pgStore, pgStore, pgStore, kernel.ResolveBlobStore, bus)
+
 	if err := kernel.BootstrapAdmin(ctx, cfg.BootstrapAdmin, cfg.BootstrapPass); err != nil {
 		return fmt.Errorf("bootstrap admin user: %w", err)
 	}
 
 	apiServer := httpapi.NewServer(httpapi.ServerOptions{
 		Kernel:         kernel,
+		Enterprise:     pgStore,
+		Webhooks:       webhookDispatcher,
+		Retention:      retentionSvc,
+		OIDC:           oidcSvc,
 		ConsoleDistDir: cfg.ConsoleDistDir,
 	})
 
@@ -211,12 +229,15 @@ func runServer() error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
 
-	// Ordered graceful shutdown: HTTP first -> background migration jobs -> DB pool (via defer).
+	// Ordered graceful shutdown: HTTP first -> background migration jobs -> webhooks -> DB pool (via defer).
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("http shutdown error", "err", err)
 	}
 	if err := kernel.Shutdown(shutdownCtx); err != nil {
 		slog.Error("kernel background shutdown error", "err", err)
+	}
+	if err := webhookDispatcher.Shutdown(shutdownCtx); err != nil {
+		slog.Error("webhook dispatcher shutdown error", "err", err)
 	}
 	return nil
 }

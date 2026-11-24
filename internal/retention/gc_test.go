@@ -1,0 +1,355 @@
+package retention
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/events"
+	"github.com/ccsert/arka/internal/spi"
+)
+
+type fakeRepoStore struct {
+	spi.RepositoryStore
+	repos map[domain.RepoID]domain.Repository
+}
+
+func (f *fakeRepoStore) GetRepository(_ context.Context, id domain.RepoID) (domain.Repository, error) {
+	r, ok := f.repos[id]
+	if !ok {
+		return domain.Repository{}, domain.NotFound("repository not found")
+	}
+	return r, nil
+}
+
+type fakeArtifactStore struct {
+	spi.ArtifactStore
+	mu      sync.Mutex
+	assets  map[string]domain.Asset
+	deleted []string
+}
+
+func (f *fakeArtifactStore) ListAssets(_ context.Context, repoID domain.RepoID, prefix string, limit int, offset int) ([]domain.Asset, int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var matched []domain.Asset
+	for _, a := range f.assets {
+		if a.RepoID != repoID {
+			continue
+		}
+		if prefix != "" && !strings.HasPrefix(a.Path, prefix) {
+			continue
+		}
+		matched = append(matched, a)
+	}
+	total := int64(len(matched))
+	if offset >= len(matched) {
+		return nil, total, nil
+	}
+	end := offset + limit
+	if end > len(matched) {
+		end = len(matched)
+	}
+	return matched[offset:end], total, nil
+}
+
+func (f *fakeArtifactStore) DeleteAssetByPath(_ context.Context, repoID domain.RepoID, path string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := repoID.String() + ":" + path
+	if _, ok := f.assets[key]; !ok {
+		return domain.NotFound("asset not found")
+	}
+	delete(f.assets, key)
+	f.deleted = append(f.deleted, path)
+	return nil
+}
+
+type fakeRetentionStore struct {
+	spi.RetentionStore
+	mu             sync.Mutex
+	policies       map[domain.RepoID]domain.RetentionPolicy
+	orphans        []domain.Blob
+	referencedIDs  map[domain.BlobID]bool // simulates concurrent upload re-referencing blob before delete
+	opLog          []string
+	touchedAt      map[domain.RepoID]time.Time
+}
+
+func (f *fakeRetentionStore) GetRetentionPolicyByRepo(_ context.Context, repoID domain.RepoID) (domain.RetentionPolicy, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p, ok := f.policies[repoID]
+	if !ok {
+		return domain.RetentionPolicy{}, domain.NotFound("policy not found")
+	}
+	return p, nil
+}
+
+func (f *fakeRetentionStore) TouchRetentionPolicyRun(_ context.Context, repoID domain.RepoID, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p, ok := f.policies[repoID]
+	if !ok {
+		return domain.NotFound("policy not found")
+	}
+	p.LastRunAt = &at
+	f.policies[repoID] = p
+	f.touchedAt[repoID] = at
+	return nil
+}
+
+func (f *fakeRetentionStore) ListUnreferencedBlobs(_ context.Context, limit int) ([]domain.Blob, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if limit > 0 && len(f.orphans) > limit {
+		return append([]domain.Blob(nil), f.orphans[:limit]...), nil
+	}
+	return append([]domain.Blob(nil), f.orphans...), nil
+}
+
+func (f *fakeRetentionStore) DeleteBlobIfUnreferenced(_ context.Context, blobID domain.BlobID) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.opLog = append(f.opLog, "db-delete:"+blobID.String())
+	if f.referencedIDs[blobID] {
+		return false, nil
+	}
+	return true, nil
+}
+
+type fakeBlobStore struct {
+	mu           sync.Mutex
+	opLog        *[]string
+	deletedSHA   []string
+	blobIDByHash map[string]domain.BlobID
+}
+
+func (b *fakeBlobStore) Driver() string                                              { return "mem" }
+func (b *fakeBlobStore) Put(_ context.Context, _ io.Reader) (spi.BlobDigest, error)  { return spi.BlobDigest{}, nil }
+func (b *fakeBlobStore) Open(_ context.Context, _ string) (io.ReadCloser, error)     { return nil, nil }
+func (b *fakeBlobStore) Exists(_ context.Context, _ string) (bool, error)            { return true, nil }
+func (b *fakeBlobStore) Health(_ context.Context) error                              { return nil }
+func (b *fakeBlobStore) Delete(_ context.Context, sha256Hex string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.deletedSHA = append(b.deletedSHA, sha256Hex)
+	if b.opLog != nil {
+		id := b.blobIDByHash[sha256Hex]
+		*b.opLog = append(*b.opLog, "blob-delete:"+id.String())
+	}
+	return nil
+}
+
+func adminPrincipal() domain.Principal {
+	return domain.Principal{
+		UserID:        domain.NewUserID(),
+		Username:      "admin",
+		Role:          domain.RoleAdmin,
+		Authenticated: true,
+		AuthMethod:    "session",
+	}
+}
+
+func TestRunRepositoryRetentionDryRunAndLive(t *testing.T) {
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	repoID := domain.NewRepoID()
+
+	repos := &fakeRepoStore{
+		repos: map[domain.RepoID]domain.Repository{
+			repoID: {ID: repoID, Name: "snapshots", Format: "maven", Type: domain.RepoTypeHosted, Online: true},
+		},
+	}
+
+	makeAsset := func(path string, ageDays int, size int64) domain.Asset {
+		ts := now.Add(-time.Duration(ageDays) * 24 * time.Hour)
+		return domain.Asset{
+			ID:        domain.NewAssetID(),
+			RepoID:    repoID,
+			Path:      path,
+			SizeBytes: size,
+			CreatedAt: ts,
+			UpdatedAt: ts,
+		}
+	}
+
+	allAssets := []domain.Asset{
+		// Matching prefix "snapshots/" (5 assets):
+		makeAsset("snapshots/app-5.jar", 1, 100),  // kept (newest #1)
+		makeAsset("snapshots/app-4.jar", 5, 100),  // kept (newest #2)
+		makeAsset("snapshots/app-3.jar", 10, 100), // kept (not older than 30 days)
+		makeAsset("snapshots/app-2.jar", 45, 250), // deleted (outside keep=2 AND >30d)
+		makeAsset("snapshots/app-1.jar", 90, 350), // deleted (outside keep=2 AND >30d)
+		// Non-matching prefix (must never be touched):
+		makeAsset("releases/app-0.jar", 365, 999),
+	}
+	assetMap := make(map[string]domain.Asset, len(allAssets))
+	for _, a := range allAssets {
+		assetMap[repoID.String()+":"+a.Path] = a
+	}
+
+	artifacts := &fakeArtifactStore{assets: assetMap}
+	retStore := &fakeRetentionStore{
+		policies: map[domain.RepoID]domain.RetentionPolicy{
+			repoID: {
+				ID:               domain.NewRetentionPolicyID(),
+				RepoID:           repoID,
+				Enabled:          true,
+				MaxAgeDays:       30,
+				KeepLastVersions: 2,
+				PathPrefix:       "snapshots/",
+			},
+		},
+		touchedAt: make(map[domain.RepoID]time.Time),
+	}
+
+	bus := events.NewBus()
+	var auditEvents []spi.Event
+	bus.Subscribe(func(_ context.Context, ev spi.Event) {
+		auditEvents = append(auditEvents, ev)
+	})
+
+	svc := NewService(repos, artifacts, retStore, nil, bus)
+	svc.now = func() time.Time { return now }
+
+	ctx := context.Background()
+
+	// Non-admin must be rejected.
+	if _, err := svc.RunRepositoryRetention(ctx, domain.AnonymousPrincipal(), repoID, true); !domain.IsCode(err, domain.ErrCodeUnauthorized) {
+		t.Fatalf("expected unauthorized error for anonymous principal, got %v", err)
+	}
+
+	// 1) Dry-run: computes exact candidates without deleting assets or touching LastRunAt.
+	dryRes, err := svc.RunRepositoryRetention(ctx, adminPrincipal(), repoID, true)
+	if err != nil {
+		t.Fatalf("dry-run retention: %v", err)
+	}
+	if !dryRes.DryRun || dryRes.EvaluatedCount != 5 || dryRes.DeletedAssets != 2 || dryRes.ReclaimedBytes != 600 {
+		t.Fatalf("unexpected dry-run result: %+v", dryRes)
+	}
+	if len(artifacts.deleted) != 0 {
+		t.Fatalf("dry-run must not delete assets, deleted=%v", artifacts.deleted)
+	}
+	if _, touched := retStore.touchedAt[repoID]; touched {
+		t.Fatal("dry-run must not update LastRunAt")
+	}
+
+	// 2) Live run: deletes matched assets and updates LastRunAt.
+	liveRes, err := svc.RunRepositoryRetention(ctx, adminPrincipal(), repoID, false)
+	if err != nil {
+		t.Fatalf("live retention: %v", err)
+	}
+	if liveRes.DryRun || liveRes.EvaluatedCount != 5 || liveRes.DeletedAssets != 2 || liveRes.ReclaimedBytes != 600 {
+		t.Fatalf("unexpected live result: %+v", liveRes)
+	}
+	if len(artifacts.deleted) != 2 {
+		t.Fatalf("expected 2 deleted assets, got %v", artifacts.deleted)
+	}
+	if _, exists := artifacts.assets[repoID.String()+":releases/app-0.jar"]; !exists {
+		t.Fatal("asset outside PathPrefix was unexpectedly deleted")
+	}
+	if _, exists := artifacts.assets[repoID.String()+":snapshots/app-3.jar"]; !exists {
+		t.Fatal("asset younger than MaxAgeDays was unexpectedly deleted")
+	}
+	if got := retStore.touchedAt[repoID]; !got.Equal(now) {
+		t.Fatalf("expected TouchRetentionPolicyRun at %v, got %v", now, got)
+	}
+
+	// Verify typed audit events were emitted.
+	if len(auditEvents) != 2 {
+		t.Fatalf("expected 2 audit events (dry-run + live), got %d", len(auditEvents))
+	}
+	var detail retentionAuditDetail
+	if err := json.Unmarshal(auditEvents[1].Detail, &detail); err != nil {
+		t.Fatalf("unmarshal audit detail: %v", err)
+	}
+	if auditEvents[1].Action != "retention.run" || detail.DryRun || detail.DeletedAssets != 2 || detail.ReclaimedBytes != 600 {
+		t.Fatalf("unexpected audit event: %+v detail=%+v", auditEvents[1], detail)
+	}
+}
+
+func TestRunBlobGCDryRunAndRaceSafeOrdering(t *testing.T) {
+	poolID := domain.NewPoolID()
+	orphanSafe := domain.Blob{ID: domain.NewBlobID(), PoolID: poolID, SHA256: "aaaa1111", SizeBytes: 1024}
+	orphanRaced := domain.Blob{ID: domain.NewBlobID(), PoolID: poolID, SHA256: "bbbb2222", SizeBytes: 2048}
+
+	retStore := &fakeRetentionStore{
+		orphans: []domain.Blob{orphanSafe, orphanRaced},
+		// Simulate concurrent upload re-referencing orphanRaced right before DB delete!
+		referencedIDs: map[domain.BlobID]bool{
+			orphanRaced.ID: true,
+		},
+	}
+
+	bs := &fakeBlobStore{
+		opLog: &retStore.opLog,
+		blobIDByHash: map[string]domain.BlobID{
+			orphanSafe.SHA256:  orphanSafe.ID,
+			orphanRaced.SHA256: orphanRaced.ID,
+		},
+	}
+
+	bus := events.NewBus()
+	var auditEvents []spi.Event
+	bus.Subscribe(func(_ context.Context, ev spi.Event) {
+		auditEvents = append(auditEvents, ev)
+	})
+
+	svc := NewService(nil, nil, retStore, func(_ context.Context, pid domain.PoolID) (spi.BlobStore, error) {
+		if pid != poolID {
+			t.Fatalf("unexpected poolID %v", pid)
+		}
+		return bs, nil
+	}, bus)
+
+	ctx := context.Background()
+
+	// 1) Dry-run: reports orphans & reclaimable bytes, touches neither DB nor BlobStore.
+	dryRes, err := svc.RunBlobGC(ctx, adminPrincipal(), true, 100)
+	if err != nil {
+		t.Fatalf("dry-run blob gc: %v", err)
+	}
+	if !dryRes.DryRun || dryRes.OrphanedBlobs != 2 || dryRes.DeletedBlobs != 0 || dryRes.ReclaimedBytes != 3072 {
+		t.Fatalf("unexpected dry-run gc result: %+v", dryRes)
+	}
+	if len(retStore.opLog) != 0 || len(bs.deletedSHA) != 0 {
+		t.Fatalf("dry-run must not mutate DB or BlobStore: ops=%v deleted=%v", retStore.opLog, bs.deletedSHA)
+	}
+
+	// 2) Live run: deletes DB row strictly BEFORE physical bytes, and skips re-referenced blob!
+	liveRes, err := svc.RunBlobGC(ctx, adminPrincipal(), false, 100)
+	if err != nil {
+		t.Fatalf("live blob gc: %v", err)
+	}
+	if liveRes.DryRun || liveRes.OrphanedBlobs != 2 || liveRes.DeletedBlobs != 1 || liveRes.ReclaimedBytes != 1024 {
+		t.Fatalf("unexpected live gc result: %+v", liveRes)
+	}
+
+	// Verify exact operation order:
+	// 1. db-delete orphanSafe (succeeds)
+	// 2. blob-delete orphanSafe
+	// 3. db-delete orphanRaced (returns false -> NO blob-delete!)
+	wantOps := []string{
+		"db-delete:" + orphanSafe.ID.String(),
+		"blob-delete:" + orphanSafe.ID.String(),
+		"db-delete:" + orphanRaced.ID.String(),
+	}
+	if len(retStore.opLog) != len(wantOps) {
+		t.Fatalf("unexpected op log length:\n got: %v\nwant: %v", retStore.opLog, wantOps)
+	}
+	for i := range wantOps {
+		if retStore.opLog[i] != wantOps[i] {
+			t.Fatalf("op[%d] mismatch: got %q, want %q (full log: %v)", i, retStore.opLog[i], wantOps[i], retStore.opLog)
+		}
+	}
+	if len(bs.deletedSHA) != 1 || bs.deletedSHA[0] != orphanSafe.SHA256 {
+		t.Fatalf("expected only %q deleted from blob store, got %v", orphanSafe.SHA256, bs.deletedSHA)
+	}
+	if len(auditEvents) != 2 || auditEvents[1].Action != "blob_gc.run" {
+		t.Fatalf("expected 2 blob_gc.run audit events, got %+v", auditEvents)
+	}
+}

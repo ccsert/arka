@@ -277,6 +277,25 @@ func (s *Store) UpdateRepository(ctx context.Context, repo domain.Repository) (d
 	return out, nil
 }
 
+func (s *Store) PromoteRepositoryToHosted(ctx context.Context, id domain.RepoID) (domain.Repository, error) {
+	row := s.pool.QueryRow(ctx, `
+		UPDATE repositories
+		SET repo_type = 'hosted',
+		    upstream_config = NULL,
+		    updated_at = NOW()
+		WHERE id = $1 AND repo_type = 'proxy'
+		RETURNING id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, created_at, updated_at
+	`, id)
+	out, err := s.scanRepository(ctx, row)
+	if err != nil {
+		if domain.IsCode(err, domain.ErrCodeNotFound) {
+			return domain.Repository{}, domain.InvalidState("repository not found or is not a proxy repository")
+		}
+		return domain.Repository{}, err
+	}
+	return out, nil
+}
+
 func (s *Store) DeleteRepository(ctx context.Context, id domain.RepoID) error {
 	tag, err := s.pool.Exec(ctx, "DELETE FROM repositories WHERE id = $1", id)
 	if isForeignKeyViolation(err) {

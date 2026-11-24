@@ -13,6 +13,9 @@ import (
 	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/protocol"
+	"github.com/ccsert/arka/internal/retention"
+	"github.com/ccsert/arka/internal/spi"
+	"github.com/ccsert/arka/internal/webhooks"
 	"github.com/ccsert/arka/pkg/api"
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -91,14 +94,22 @@ func toAPIError(ctx context.Context, err error) error {
 
 // Server wraps the standard net/http handler and the Huma OpenAPI 3.1 API registry.
 type Server struct {
-	kernel  *core.Kernel
-	mux     *http.ServeMux
-	humaAPI huma.API
-	handler http.Handler
+	kernel     *core.Kernel
+	enterprise spi.EnterpriseStore
+	webhooks   *webhooks.Dispatcher
+	retention  *retention.Service
+	oidc       *auth.OIDCService
+	mux        *http.ServeMux
+	humaAPI    huma.API
+	handler    http.Handler
 }
 
 type ServerOptions struct {
 	Kernel         *core.Kernel
+	Enterprise     spi.EnterpriseStore
+	Webhooks       *webhooks.Dispatcher
+	Retention      *retention.Service
+	OIDC           *auth.OIDCService
 	ConsoleDistDir string
 }
 
@@ -125,20 +136,27 @@ func NewServer(opts ServerOptions) *Server {
 	humaAPI := humago.New(mux, humaCfg)
 
 	s := &Server{
-		kernel:  opts.Kernel,
-		mux:     mux,
-		humaAPI: humaAPI,
+		kernel:     opts.Kernel,
+		enterprise: opts.Enterprise,
+		webhooks:   opts.Webhooks,
+		retention:  opts.Retention,
+		oidc:       opts.OIDC,
+		mux:        mux,
+		humaAPI:    humaAPI,
 	}
 
 	s.registerSystemRoutes()
 	s.registerIdentityRoutes()
 	s.registerRepositoryRoutes()
 	s.registerMigrationRoutes()
+	s.registerEnterpriseRoutes()
 
-	// Mount unified Nexus-compatible data plane: /repository/{repo}/{path...}
+	// Mount unified Nexus-compatible data plane (/repository/{repo}/{path...}) and OCI Distribution v2 (/v2/).
 	if opts.Kernel != nil {
 		protoRouter := protocol.NewRouter(opts.Kernel)
 		mux.Handle("/repository/", protoRouter)
+		mux.HandleFunc("/v2", protoRouter.ServeV2)
+		mux.HandleFunc("/v2/", protoRouter.ServeV2)
 	}
 
 	// Optional static Console SPA hosting when built dist directory is provided.
@@ -171,7 +189,7 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 			principal, err := s.kernel.Auth().AuthenticateRequest(ctx, r)
 			if err != nil {
 				// Invalid explicit Authorization header fails closed immediately.
-				if strings.HasPrefix(r.URL.Path, "/repository/") {
+				if strings.HasPrefix(r.URL.Path, "/repository/") || r.URL.Path == "/v2" || strings.HasPrefix(r.URL.Path, "/v2/") {
 					w.Header().Set("WWW-Authenticate", `Basic realm="Arka"`)
 					http.Error(w, "unauthorized", http.StatusUnauthorized)
 					return

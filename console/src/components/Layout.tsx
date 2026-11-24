@@ -7,6 +7,7 @@ import {
   KeyRound,
   LayoutDashboard,
   LogOut,
+  Sliders,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 
@@ -14,6 +15,7 @@ const navItems = [
   { to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
   { to: '/repositories', label: 'Repositories', icon: Database, end: false },
   { to: '/migrations', label: 'Nexus Migration', icon: ArrowLeftRight, end: false },
+  { to: '/platform', label: 'Platform & GC', icon: Sliders, end: false },
   { to: '/access', label: 'Access & Tokens', icon: KeyRound, end: false },
   { to: '/audits', label: 'Audit Log', icon: FileClock, end: false },
 ] as const;

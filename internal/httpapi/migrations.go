@@ -295,6 +295,108 @@ func (s *Server) registerMigrationRoutes() {
 		}
 		return &struct{ Body api.MigrationJob }{Body: mapMigrationJob(job)}, nil
 	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "provisionFromMigrationSource",
+		Method:      http.MethodPost,
+		Path:        "/api/v1/migrations/sources/{id}/provision",
+		Summary:     "Batch-provision hosted or pull-through proxy repositories from a Nexus 3 source",
+		Tags:        []string{"Migrations"},
+	}, func(ctx context.Context, input *struct {
+		ID   string `path:"id" format:"uuid"`
+		Body api.ProvisionFromSourceRequest
+	}) (*struct{ Body api.ProvisionFromSourceResponse }, error) {
+		id, err := domain.ParseMigrationSourceID(input.ID)
+		if err != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid migration source id"))
+		}
+		res, err := s.kernel.ProvisionFromMigrationSource(ctx, auth.PrincipalFrom(ctx), core.ProvisionFromSourceInput{
+			SourceID:        id,
+			Mode:            input.Body.Mode,
+			RepoNames:       input.Body.RepoNames,
+			NamePrefix:      input.Body.NamePrefix,
+			AnonymousRead:   input.Body.AnonymousRead,
+			CacheTTLSeconds: input.Body.CacheTTLSeconds,
+			DryRun:          input.Body.DryRun,
+		})
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		items := make([]api.ProvisionedRepository, 0, len(res.Items))
+		for _, it := range res.Items {
+			repoID := ""
+			if !it.RepoID.IsZero() {
+				repoID = it.RepoID.String()
+			}
+			items = append(items, api.ProvisionedRepository{
+				SourceRepoName: it.SourceRepoName,
+				TargetRepoName: it.TargetRepoName,
+				Format:         it.Format,
+				RawFormat:      it.RawFormat,
+				RepoType:       string(it.RepoType),
+				UpstreamURL:    it.UpstreamURL,
+				Outcome:        it.Outcome,
+				RepoID:         repoID,
+				Reason:         it.Reason,
+			})
+		}
+		return &struct{ Body api.ProvisionFromSourceResponse }{
+			Body: api.ProvisionFromSourceResponse{
+				SourceID:    res.SourceID.String(),
+				SourceName:  res.SourceName,
+				Mode:        res.Mode,
+				DryRun:      res.DryRun,
+				Created:     res.Created,
+				Planned:     res.Planned,
+				Skipped:     res.Skipped,
+				Unsupported: res.Unsupported,
+				Failed:      res.Failed,
+				Items:       items,
+			},
+		}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID:   "resumeMigrationJob",
+		Method:        http.MethodPost,
+		Path:          "/api/v1/migrations/jobs/{id}/resume",
+		Summary:       "Resume a failed or canceled migration job from its saved continuation token",
+		DefaultStatus: http.StatusAccepted,
+		Tags:          []string{"Migrations"},
+	}, func(ctx context.Context, input *struct {
+		ID string `path:"id" format:"uuid"`
+	}) (*struct{ Body api.MigrationJob }, error) {
+		id, err := domain.ParseMigrationJobID(input.ID)
+		if err != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid migration job id"))
+		}
+		job, err := s.kernel.ResumeMigrationJob(ctx, auth.PrincipalFrom(ctx), id)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		return &struct{ Body api.MigrationJob }{Body: mapMigrationJob(job)}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "promoteRepository",
+		Method:      http.MethodPost,
+		Path:        "/api/v1/repositories/{id}/promote",
+		Summary:     "Atomically promote a pull-through proxy repository to a standalone hosted repository",
+		Tags:        []string{"Repositories"},
+	}, func(ctx context.Context, input *struct {
+		ID string `path:"id" format:"uuid"`
+	}) (*struct{ Body api.Repository }, error) {
+		id, err := domain.ParseRepoID(input.ID)
+		if err != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
+		}
+		repo, err := s.kernel.PromoteProxyToHosted(ctx, auth.PrincipalFrom(ctx), id)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		cnt, bytes, _ := s.kernel.Store().RepositoryStats(ctx, repo.ID)
+		return &struct{ Body api.Repository }{Body: mapRepository(s.kernel.BaseURL(), repo, cnt, bytes)}, nil
+	})
 }
 
 func mapMigrationSource(src domain.MigrationSource) api.MigrationSource {
