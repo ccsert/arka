@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Globe, HardDrive, Key, RotateCcw, ShieldCheck, Trash2, Webhook } from 'lucide-react';
+import { Globe, Key, RotateCcw, Trash2 } from 'lucide-react';
 import {
   createWebhook,
   deleteOidcProvider,
@@ -24,7 +24,6 @@ export function PlatformPage() {
   const qc = useQueryClient();
 
   const [gcLimit, setGcLimit] = useState(500);
-
   const [whName, setWhName] = useState('');
   const [whUrl, setWhUrl] = useState('');
   const [whSecret, setWhSecret] = useState('');
@@ -121,34 +120,28 @@ export function PlatformPage() {
   };
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+    <div>
+      <div className="border-b px-6 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
+        <h1 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
           {t('platform.title')}
         </h1>
-        <p className="mt-1 text-sm" style={{ color: 'var(--text-muted)' }}>
+        <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
           {t('platform.subtitle')}
         </p>
       </div>
 
       {/* Blob GC */}
-      <section className="arka-surface space-y-4 rounded-xl p-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400">
-              <HardDrive className="h-4.5 w-4.5" />
-            </span>
-            <div>
-              <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-                {t('platform.gcTitle')}
-              </div>
-              <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-                {t('platform.gcHint')}
-              </p>
+      <section className="border-b px-6 py-5 space-y-3" style={{ borderColor: 'var(--border-subtle)' }}>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+              {t('platform.gcTitle')}
             </div>
+            <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+              {t('platform.gcHint')}
+            </p>
           </div>
-
-          <div className="flex flex-wrap items-end gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <NumberInput
               value={gcLimit}
               onChange={setGcLimit}
@@ -156,7 +149,7 @@ export function PlatformPage() {
               max={5000}
               step={50}
               unit="blobs"
-              className="w-40"
+              className="w-36"
             />
             <Button variant="secondary" disabled={gcMut.isPending} onClick={() => gcMut.mutate(true)}>
               {t('platform.gcDryRun')}
@@ -168,36 +161,38 @@ export function PlatformPage() {
         </div>
         {gcMut.data && (
           <div
-            className="rounded-lg border p-3 text-xs"
+            className="rounded-md border px-3 py-2 text-xs"
             style={{
               backgroundColor: 'var(--bg-subtle)',
-              borderColor: 'var(--border-default)',
+              borderColor: 'var(--border-subtle)',
               color: 'var(--text-primary)',
             }}
           >
-            {gcMut.data.dryRun ? 'Dry-Run' : 'Completed'}: <b>{gcMut.data.orphanedBlobs}</b>{' '}
-            orphaned blobs found, <b>{gcMut.data.deletedBlobs}</b> deleted (
-            {formatBytes(gcMut.data.reclaimedBytes)}).
+            {gcMut.data.dryRun ? 'Dry-Run' : 'Completed'}: <b>{gcMut.data.orphanedBlobs}</b> orphaned,{' '}
+            <b>{gcMut.data.deletedBlobs}</b> deleted ({formatBytes(gcMut.data.reclaimedBytes)}).
           </div>
         )}
       </section>
 
       {/* Webhooks */}
-      <section className="space-y-3">
-        <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-          <Webhook className="h-4 w-4 text-violet-500" /> {t('platform.whTitle')}
+      <section className="border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+        <div
+          className="border-b px-6 py-2 text-xs font-medium"
+          style={{
+            backgroundColor: 'var(--bg-subtle)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          {t('platform.whTitle')}
         </div>
+
         <form
           onSubmit={handleCreateWh}
-          className="arka-surface grid grid-cols-1 gap-3 rounded-xl p-4 md:grid-cols-12"
+          className="grid grid-cols-1 gap-2.5 border-b px-6 py-4 md:grid-cols-12"
+          style={{ borderColor: 'var(--border-subtle)' }}
         >
-          <TextInput
-            value={whName}
-            onChange={setWhName}
-            required
-            placeholder="ci-notifier"
-            className="md:col-span-3"
-          />
+          <TextInput value={whName} onChange={setWhName} required placeholder="ci-notifier" className="md:col-span-3" />
           <TextInput
             type="url"
             value={whUrl}
@@ -222,91 +217,58 @@ export function PlatformPage() {
           </div>
         </form>
 
-        <div className="arka-surface overflow-hidden rounded-xl">
-          <table className="w-full text-left text-xs">
-            <thead
-              className="border-b uppercase"
-              style={{
-                backgroundColor: 'var(--bg-subtle)',
-                borderColor: 'var(--border-default)',
-                color: 'var(--text-muted)',
-              }}
-            >
-              <tr>
-                <th className="px-4 py-3 font-semibold">Name</th>
-                <th className="px-4 py-3 font-semibold">Target URL</th>
-                <th className="px-4 py-3 font-semibold">Events</th>
-                <th className="px-4 py-3 text-right font-semibold">{t('repos.colActions')}</th>
+        <table className="w-full text-left text-xs">
+          <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            {(webhooksQuery.data?.items ?? []).map((wh) => (
+              <tr key={wh.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
+                <td className="px-6 py-2.5 font-medium" style={{ color: 'var(--text-primary)' }}>
+                  {wh.name}
+                </td>
+                <td className="px-4 py-2.5 font-mono" style={{ color: 'var(--text-muted)' }}>
+                  {wh.url}
+                </td>
+                <td className="px-4 py-2.5 font-mono" style={{ color: 'var(--text-secondary)' }}>
+                  {(wh.events ?? []).join(', ')}
+                </td>
+                <td className="px-6 py-2.5 text-right space-x-1.5">
+                  <Button size="sm" variant="secondary" onClick={() => setSelectedWhId(wh.id)}>
+                    {t('platform.whDeliveries')}
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => deleteWhMut.mutate(wh.id)}
+                    className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <Trash2 className="inline h-3.5 w-3.5" />
+                  </button>
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y" style={{ borderColor: 'var(--border-default)' }}>
-              {(webhooksQuery.data?.items ?? []).map((wh) => (
-                <tr key={wh.id} style={{ borderColor: 'var(--border-default)' }}>
-                  <td className="px-4 py-3 font-semibold" style={{ color: 'var(--text-primary)' }}>
-                    {wh.name}
-                  </td>
-                  <td className="px-4 py-3 font-mono" style={{ color: 'var(--text-secondary)' }}>
-                    {wh.url}
-                  </td>
-                  <td className="px-4 py-3 font-mono text-violet-600 dark:text-violet-400">
-                    {(wh.events ?? []).join(', ')}
-                  </td>
-                  <td className="px-4 py-3 text-right space-x-1.5">
-                    <Button size="sm" variant="secondary" onClick={() => setSelectedWhId(wh.id)}>
-                      {t('platform.whDeliveries')}
-                    </Button>
-                    <button
-                      type="button"
-                      onClick={() => deleteWhMut.mutate(wh.id)}
-                      className="cursor-pointer rounded-lg p-1.5 hover:bg-rose-500/15 hover:text-rose-500"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      <Trash2 className="inline h-3.5 w-3.5" />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+            ))}
+          </tbody>
+        </table>
 
         {selectedWhId && (
-          <div className="arka-surface overflow-hidden rounded-xl">
+          <div className="border-t" style={{ borderColor: 'var(--border-subtle)' }}>
             <table className="w-full text-left text-xs">
-              <thead
-                className="border-b uppercase"
-                style={{
-                  backgroundColor: 'var(--bg-subtle)',
-                  borderColor: 'var(--border-default)',
-                  color: 'var(--text-muted)',
-                }}
-              >
-                <tr>
-                  <th className="px-4 py-2.5">Event</th>
-                  <th className="px-4 py-2.5">Status</th>
-                  <th className="px-4 py-2.5">Duration</th>
-                  <th className="px-4 py-2.5">Time</th>
-                  <th className="px-4 py-2.5 text-right">{t('platform.whReplay')}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y" style={{ borderColor: 'var(--border-default)' }}>
+              <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
                 {(deliveriesQuery.data?.items ?? []).map((d) => (
-                  <tr key={d.id} style={{ borderColor: 'var(--border-default)' }}>
-                    <td className="px-4 py-2.5 font-mono" style={{ color: 'var(--text-primary)' }}>
+                  <tr key={d.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <td className="px-6 py-2 font-mono" style={{ color: 'var(--text-primary)' }}>
                       {d.eventAction}
                     </td>
-                    <td className="px-4 py-2.5 font-semibold">
+                    <td className="px-4 py-2 font-medium">
                       <span className={d.success ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'}>
                         HTTP {d.statusCode}
                       </span>
                     </td>
-                    <td className="px-4 py-2.5" style={{ color: 'var(--text-muted)' }}>
+                    <td className="tabular-nums px-4 py-2" style={{ color: 'var(--text-muted)' }}>
                       {d.durationMs} ms
                     </td>
-                    <td className="px-4 py-2.5" style={{ color: 'var(--text-muted)' }}>
+                    <td className="tabular-nums px-4 py-2" style={{ color: 'var(--text-muted)' }}>
                       {formatDate(d.createdAt)}
                     </td>
-                    <td className="px-4 py-2.5 text-right">
+                    <td className="px-6 py-2 text-right">
                       <Button size="sm" variant="secondary" onClick={() => replayMut.mutate(d.id)}>
                         <RotateCcw className="h-3 w-3" /> {t('platform.whReplay')}
                       </Button>
@@ -320,21 +282,24 @@ export function PlatformPage() {
       </section>
 
       {/* OIDC */}
-      <section className="space-y-3">
-        <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-          <ShieldCheck className="h-4 w-4 text-emerald-500" /> {t('platform.oidcTitle')}
+      <section>
+        <div
+          className="border-b px-6 py-2 text-xs font-medium"
+          style={{
+            backgroundColor: 'var(--bg-subtle)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          {t('platform.oidcTitle')}
         </div>
+
         <form
           onSubmit={handleCreateOidc}
-          className="arka-surface grid grid-cols-1 gap-3 rounded-xl p-4 md:grid-cols-12"
+          className="grid grid-cols-1 gap-2.5 border-b px-6 py-4 md:grid-cols-12"
+          style={{ borderColor: 'var(--border-subtle)' }}
         >
-          <TextInput
-            value={oidcName}
-            onChange={setOidcName}
-            required
-            placeholder="corp-sso"
-            className="md:col-span-2"
-          />
+          <TextInput value={oidcName} onChange={setOidcName} required placeholder="corp-sso" className="md:col-span-2" />
           <TextInput
             type="url"
             value={oidcIssuer}
@@ -350,13 +315,7 @@ export function PlatformPage() {
             placeholder="arka-client-id"
             className="md:col-span-2"
           />
-          <TextInput
-            type="url"
-            value={oidcRedirect}
-            onChange={setOidcRedirect}
-            required
-            className="md:col-span-2"
-          />
+          <TextInput type="url" value={oidcRedirect} onChange={setOidcRedirect} required className="md:col-span-2" />
           <AppSelect
             value={oidcDefaultRole}
             onValueChange={(v) => {
@@ -375,54 +334,36 @@ export function PlatformPage() {
           </div>
         </form>
 
-        <div className="arka-surface overflow-hidden rounded-xl">
-          <table className="w-full text-left text-xs">
-            <thead
-              className="border-b uppercase"
-              style={{
-                backgroundColor: 'var(--bg-subtle)',
-                borderColor: 'var(--border-default)',
-                color: 'var(--text-muted)',
-              }}
-            >
-              <tr>
-                <th className="px-4 py-3 font-semibold">Name</th>
-                <th className="px-4 py-3 font-semibold">Issuer</th>
-                <th className="px-4 py-3 font-semibold">Client ID</th>
-                <th className="px-4 py-3 font-semibold">Default Role</th>
-                <th className="px-4 py-3 text-right font-semibold">{t('common.delete')}</th>
+        <table className="w-full text-left text-xs">
+          <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            {(oidcQuery.data?.items ?? []).map((p) => (
+              <tr key={p.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
+                <td className="px-6 py-2.5 font-medium" style={{ color: 'var(--text-primary)' }}>
+                  {p.name}
+                </td>
+                <td className="px-4 py-2.5 font-mono" style={{ color: 'var(--text-muted)' }}>
+                  {p.issuerUrl}
+                </td>
+                <td className="px-4 py-2.5 font-mono" style={{ color: 'var(--text-secondary)' }}>
+                  {p.clientId}
+                </td>
+                <td className="px-4 py-2.5 uppercase" style={{ color: 'var(--text-secondary)' }}>
+                  {p.defaultRole}
+                </td>
+                <td className="px-6 py-2.5 text-right">
+                  <button
+                    type="button"
+                    onClick={() => deleteOidcMut.mutate(p.id)}
+                    className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y" style={{ borderColor: 'var(--border-default)' }}>
-              {(oidcQuery.data?.items ?? []).map((p) => (
-                <tr key={p.id} style={{ borderColor: 'var(--border-default)' }}>
-                  <td className="px-4 py-3 font-semibold" style={{ color: 'var(--text-primary)' }}>
-                    {p.name}
-                  </td>
-                  <td className="px-4 py-3 font-mono" style={{ color: 'var(--text-secondary)' }}>
-                    {p.issuerUrl}
-                  </td>
-                  <td className="px-4 py-3 font-mono" style={{ color: 'var(--text-secondary)' }}>
-                    {p.clientId}
-                  </td>
-                  <td className="px-4 py-3 font-semibold uppercase text-emerald-600 dark:text-emerald-400">
-                    {p.defaultRole}
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => deleteOidcMut.mutate(p.id)}
-                      className="cursor-pointer rounded-lg p-1.5 hover:bg-rose-500/15 hover:text-rose-500"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+            ))}
+          </tbody>
+        </table>
       </section>
     </div>
   );

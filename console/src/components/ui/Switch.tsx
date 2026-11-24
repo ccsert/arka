@@ -16,32 +16,32 @@ export function AppSwitch({
   disabled,
 }: AppSwitchProps) {
   return (
-    <label className={`flex items-start gap-3 ${disabled ? 'opacity-60' : 'cursor-pointer'}`}>
+    <label className={`flex items-start gap-2.5 ${disabled ? 'opacity-55' : 'cursor-pointer'}`}>
       <SwitchPrimitive.Root
         checked={checked}
         onCheckedChange={onCheckedChange}
         disabled={disabled}
-        className="relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors outline-none focus-visible:ring-2"
+        className="relative mt-0.5 inline-flex h-[18px] w-8 shrink-0 items-center rounded-full border transition-colors outline-none"
         style={{
           backgroundColor: checked ? 'var(--accent)' : 'var(--bg-subtle)',
           borderColor: checked ? 'var(--accent)' : 'var(--border-strong)',
         }}
       >
         <SwitchPrimitive.Thumb
-          className={`block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
-            checked ? 'translate-x-4.5' : 'translate-x-0.5'
+          className={`block h-3 w-3 rounded-full bg-white shadow-xs transition-transform ${
+            checked ? 'translate-x-4' : 'translate-x-0.5'
           }`}
         />
       </SwitchPrimitive.Root>
       {(label || description) && (
         <div className="min-w-0">
           {label && (
-            <div className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+            <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
               {label}
             </div>
           )}
           {description && (
-            <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            <div className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
               {description}
             </div>
           )}

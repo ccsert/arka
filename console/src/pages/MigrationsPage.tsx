@@ -7,7 +7,6 @@ import {
   PlugZap,
   RefreshCw,
   RotateCcw,
-  Sparkles,
   Trash2,
   User,
 } from 'lucide-react';
@@ -128,118 +127,112 @@ export function MigrationsPage() {
   const hostedRepos = hostedReposQuery.data?.items ?? [];
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+    <div>
+      <div className="border-b px-6 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
+        <h1 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
           {t('mig.title')}
         </h1>
-        <p className="mt-1 text-sm" style={{ color: 'var(--text-muted)' }}>
+        <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
           {t('mig.subtitle')}
         </p>
       </div>
 
-      <section className="arka-surface rounded-xl p-5">
-        <h2 className="mb-3.5 text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-          {t('mig.addTitle')}
-        </h2>
-        <form onSubmit={handleAddSource} className="grid grid-cols-1 gap-3 md:grid-cols-12">
-          <TextInput
-            value={name}
-            onChange={setName}
-            required
-            placeholder="prod-nexus"
-            className="md:col-span-2"
-          />
-          <TextInput
-            type="url"
-            value={baseUrl}
-            onChange={setBaseUrl}
-            required
-            placeholder="https://nexus.internal"
-            leftIcon={<Globe className="h-3.5 w-3.5" />}
-            className="md:col-span-4"
-          />
-          <TextInput
-            value={username}
-            onChange={setUsername}
-            placeholder="username"
-            leftIcon={<User className="h-3.5 w-3.5" />}
-            className="md:col-span-2"
-          />
-          <TextInput
-            type="password"
-            value={password}
-            onChange={setPassword}
-            placeholder="password"
-            leftIcon={<Lock className="h-3.5 w-3.5" />}
-            className="md:col-span-2"
-          />
-          <div className="md:col-span-2">
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={createSrcMut.isPending}
-              className="w-full"
-            >
-              {t('mig.addBtn')}
-            </Button>
-          </div>
-        </form>
-      </section>
+      {/* Add Source inline form */}
+      <form
+        onSubmit={handleAddSource}
+        className="grid grid-cols-1 gap-2.5 border-b px-6 py-4 md:grid-cols-12"
+        style={{ borderColor: 'var(--border-subtle)' }}
+      >
+        <TextInput value={name} onChange={setName} required placeholder="prod-nexus" className="md:col-span-2" />
+        <TextInput
+          type="url"
+          value={baseUrl}
+          onChange={setBaseUrl}
+          required
+          placeholder="https://nexus.internal"
+          leftIcon={<Globe className="h-3.5 w-3.5" />}
+          className="md:col-span-4"
+        />
+        <TextInput
+          value={username}
+          onChange={setUsername}
+          placeholder="username"
+          leftIcon={<User className="h-3.5 w-3.5" />}
+          className="md:col-span-2"
+        />
+        <TextInput
+          type="password"
+          value={password}
+          onChange={setPassword}
+          placeholder="password"
+          leftIcon={<Lock className="h-3.5 w-3.5" />}
+          className="md:col-span-2"
+        />
+        <div className="md:col-span-2">
+          <Button type="submit" variant="primary" disabled={createSrcMut.isPending} className="w-full">
+            {t('mig.addBtn')}
+          </Button>
+        </div>
+      </form>
 
-      <section className="space-y-3">
-        <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+      {/* Sources list */}
+      <section className="border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+        <div
+          className="border-b px-6 py-2 text-xs font-medium"
+          style={{
+            backgroundColor: 'var(--bg-subtle)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-secondary)',
+          }}
+        >
           {t('mig.sourcesTitle')}
-        </h2>
+        </div>
         {(sourcesQuery.data?.items ?? []).length === 0 ? (
-          <div className="arka-surface rounded-xl p-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+          <div className="px-6 py-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
             {t('mig.noSources')}
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
             {(sourcesQuery.data?.items ?? []).map((src) => {
               const selected = selectedSourceId === src.id;
               return (
                 <div
                   key={src.id}
-                  className="arka-surface rounded-xl p-4 transition-all"
+                  className="lin-row flex flex-wrap items-center justify-between gap-3 px-6 py-3"
                   style={{
-                    borderColor: selected ? 'var(--accent)' : 'var(--border-default)',
-                    backgroundColor: selected ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: selected ? 'var(--bg-active)' : undefined,
                   }}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                        {src.name}
-                      </div>
-                      <div className="truncate font-mono text-xs" style={{ color: 'var(--text-muted)' }}>
-                        {src.baseUrl}
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <Button size="sm" variant="secondary" onClick={() => testSrcMut.mutate(src.id)}>
-                        <PlugZap className="h-3.5 w-3.5 text-amber-500" />
-                        {t('mig.test')}
-                      </Button>
-                      <Button size="sm" variant="primary" onClick={() => setSelectedSourceId(src.id)}>
-                        {t('mig.discover')}
-                      </Button>
-                      <button
-                        type="button"
-                        onClick={() => deleteSrcMut.mutate(src.id)}
-                        className="cursor-pointer rounded-lg p-1.5 hover:bg-rose-500/15 hover:text-rose-500"
-                        style={{ color: 'var(--text-muted)' }}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                      {src.name}
+                    </span>
+                    <span className="truncate font-mono text-xs" style={{ color: 'var(--text-muted)' }}>
+                      {src.baseUrl}
+                    </span>
+                    {testSrcMut.data && (
+                      <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                        {testSrcMut.data.ok ? '· OK' : `· ${testSrcMut.data.message}`}
+                      </span>
+                    )}
                   </div>
-                  {testSrcMut.data && (
-                    <div className="mt-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                      {testSrcMut.data.ok ? '✓ Connected' : `✗ ${testSrcMut.data.message}`}
-                    </div>
-                  )}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button size="sm" variant="secondary" onClick={() => testSrcMut.mutate(src.id)}>
+                      <PlugZap className="h-3 w-3" /> {t('mig.test')}
+                    </Button>
+                    <Button size="sm" variant="primary" onClick={() => setSelectedSourceId(src.id)}>
+                      {t('mig.discover')}
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => deleteSrcMut.mutate(src.id)}
+                      className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -247,192 +240,178 @@ export function MigrationsPage() {
         )}
       </section>
 
+      {/* Discovered repositories */}
       {selectedSourceId && (
-        <section className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+        <section className="border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 border-b px-6 py-2"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
               {t('mig.discoveredTitle')}
-            </h2>
-            <div className="flex flex-wrap items-center gap-2">
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 size="sm"
                 variant="primary"
                 disabled={provisionMut.isPending}
                 onClick={() => provisionMut.mutate('hosted')}
               >
-                <Sparkles className="h-3.5 w-3.5" /> {t('mig.provisionHosted')}
+                {t('mig.provisionHosted')}
               </Button>
               <Button
                 size="sm"
-                variant="emerald"
+                variant="secondary"
                 disabled={provisionMut.isPending}
                 onClick={() => provisionMut.mutate('pull_through_proxy')}
               >
-                <Sparkles className="h-3.5 w-3.5" /> {t('mig.provisionProxy')}
+                {t('mig.provisionProxy')}
               </Button>
-              <Button size="sm" variant="secondary" onClick={() => void discoveryQuery.refetch()}>
-                <RefreshCw className="h-3.5 w-3.5" /> {t('common.refresh')}
+              <Button size="sm" variant="ghost" onClick={() => void discoveryQuery.refetch()}>
+                <RefreshCw className="h-3.5 w-3.5" />
               </Button>
             </div>
           </div>
 
           {provisionMut.data && (
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/12 px-4 py-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-              Batch provision ({provisionMut.data.mode}): created {provisionMut.data.created},
-              skipped {provisionMut.data.skipped}, unsupported {provisionMut.data.unsupported}.
+            <div
+              className="border-b px-6 py-2 text-xs"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              Provision ({provisionMut.data.mode}): created <b>{provisionMut.data.created}</b>,
+              skipped <b>{provisionMut.data.skipped}</b>, unsupported <b>{provisionMut.data.unsupported}</b>.
             </div>
           )}
 
-          <div className="arka-surface overflow-hidden rounded-xl">
-            <table className="w-full text-left text-xs">
-              <thead
-                className="border-b uppercase"
-                style={{
-                  backgroundColor: 'var(--bg-subtle)',
-                  borderColor: 'var(--border-default)',
-                  color: 'var(--text-muted)',
-                }}
-              >
-                <tr>
-                  <th className="px-4 py-3 font-semibold">Source Repo</th>
-                  <th className="px-4 py-3 font-semibold">Format</th>
-                  <th className="px-4 py-3 font-semibold">Target Hosted Repo</th>
-                  <th className="px-4 py-3 text-right font-semibold">Sync</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y" style={{ borderColor: 'var(--border-default)' }}>
-                {(discoveryQuery.data?.items ?? []).map((remote) => {
-                  const matchingTargets = hostedRepos.filter((r) => r.format === remote.format);
-                  const chosenTarget = targetByRemote[remote.name] ?? matchingTargets[0]?.id ?? '';
-                  return (
-                    <tr key={remote.name} style={{ borderColor: 'var(--border-default)' }}>
-                      <td className="px-4 py-3 font-semibold" style={{ color: 'var(--text-primary)' }}>
-                        {remote.name}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2 font-mono" style={{ color: 'var(--text-secondary)' }}>
-                          {remote.format && <FormatIcon format={remote.format} size="sm" />}
-                          <span>
-                            {remote.rawFormat} → {remote.format || 'unsupported'}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        {remote.supported ? (
-                          matchingTargets.length > 0 ? (
-                            <AppSelect
-                              value={chosenTarget}
-                              onValueChange={(val) =>
-                                setTargetByRemote((prev) => ({ ...prev, [remote.name]: val }))
-                              }
-                              options={matchingTargets.map((m) => ({
-                                value: m.id,
-                                label: m.name,
-                              }))}
-                              className="w-52"
-                            />
-                          ) : (
-                            <span style={{ color: 'var(--text-muted)' }}>
-                              Click &quot;{t('mig.provisionHosted')}&quot;
-                            </span>
-                          )
-                        ) : (
-                          <span style={{ color: 'var(--text-muted)' }}>{remote.unsupported}</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        {remote.supported && chosenTarget && (
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            onClick={() =>
-                              startJobMut.mutate({
-                                sourceRepoName: remote.name,
-                                targetRepoId: chosenTarget,
-                                dryRun: false,
-                              })
-                            }
-                          >
-                            <Play className="h-3 w-3" /> {t('mig.import')}
-                          </Button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-
-      <section className="space-y-3">
-        <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-          {t('mig.jobsTitle')}
-        </h2>
-        <div className="arka-surface overflow-hidden rounded-xl">
           <table className="w-full text-left text-xs">
-            <thead
-              className="border-b uppercase"
-              style={{
-                backgroundColor: 'var(--bg-subtle)',
-                borderColor: 'var(--border-default)',
-                color: 'var(--text-muted)',
-              }}
-            >
-              <tr>
-                <th className="px-4 py-3 font-semibold">Source Repo</th>
-                <th className="px-4 py-3 font-semibold">Status</th>
-                <th className="px-4 py-3 font-semibold">Discovered / Imported / Skipped / Failed</th>
-                <th className="px-4 py-3 font-semibold">Transferred</th>
-                <th className="px-4 py-3 font-semibold">Started</th>
-                <th className="px-4 py-3 text-right font-semibold">{t('repos.colActions')}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y" style={{ borderColor: 'var(--border-default)' }}>
-              {(jobsQuery.data?.items ?? []).length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center" style={{ color: 'var(--text-muted)' }}>
-                    {t('mig.noJobs')}
-                  </td>
-                </tr>
-              ) : (
-                (jobsQuery.data?.items ?? []).map((j) => (
-                  <tr key={j.id} style={{ borderColor: 'var(--border-default)' }}>
-                    <td className="px-4 py-3 font-semibold" style={{ color: 'var(--text-primary)' }}>
-                      {j.sourceRepoName}
+            <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+              {(discoveryQuery.data?.items ?? []).map((remote) => {
+                const matchingTargets = hostedRepos.filter((r) => r.format === remote.format);
+                const chosenTarget = targetByRemote[remote.name] ?? matchingTargets[0]?.id ?? '';
+                return (
+                  <tr key={remote.name} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <td className="px-6 py-2.5 font-medium" style={{ color: 'var(--text-primary)' }}>
+                      {remote.name}
                     </td>
-                    <td className="px-4 py-3">
-                      <span className="rounded-full bg-blue-500/12 px-2.5 py-0.5 font-medium capitalize text-blue-600 dark:text-blue-400">
-                        {j.status}
+                    <td className="px-4 py-2.5 font-mono" style={{ color: 'var(--text-muted)' }}>
+                      <span className="inline-flex items-center gap-2">
+                        {remote.format && <FormatIcon format={remote.format} size="sm" />}
+                        {remote.rawFormat} → {remote.format || 'unsupported'}
                       </span>
                     </td>
-                    <td className="px-4 py-3 font-mono" style={{ color: 'var(--text-secondary)' }}>
-                      {j.totalDiscovered} / {j.importedCount} / {j.skippedCount} / {j.failedCount}
+                    <td className="px-4 py-2.5">
+                      {remote.supported ? (
+                        matchingTargets.length > 0 ? (
+                          <AppSelect
+                            value={chosenTarget}
+                            onValueChange={(val) =>
+                              setTargetByRemote((prev) => ({ ...prev, [remote.name]: val }))
+                            }
+                            options={matchingTargets.map((m) => ({ value: m.id, label: m.name }))}
+                            className="w-52"
+                          />
+                        ) : (
+                          <span style={{ color: 'var(--text-muted)' }}>—</span>
+                        )
+                      ) : (
+                        <span style={{ color: 'var(--text-muted)' }}>{remote.unsupported}</span>
+                      )}
                     </td>
-                    <td className="px-4 py-3" style={{ color: 'var(--text-muted)' }}>
-                      {formatBytes(j.bytesTransferred)}
-                    </td>
-                    <td className="px-4 py-3" style={{ color: 'var(--text-muted)' }}>
-                      {formatDate(j.startedAt)}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      {(j.status === 'failed' || j.status === 'canceled') && (
+                    <td className="px-6 py-2.5 text-right">
+                      {remote.supported && chosenTarget && (
                         <Button
                           size="sm"
-                          variant="secondary"
-                          onClick={() => resumeJobMut.mutate(j.id)}
+                          variant="primary"
+                          onClick={() =>
+                            startJobMut.mutate({
+                              sourceRepoName: remote.name,
+                              targetRepoId: chosenTarget,
+                              dryRun: false,
+                            })
+                          }
                         >
-                          <RotateCcw className="h-3 w-3 text-amber-500" /> {t('mig.resume')}
+                          <Play className="h-3 w-3" /> {t('mig.import')}
                         </Button>
                       )}
                     </td>
                   </tr>
-                ))
-              )}
+                );
+              })}
             </tbody>
           </table>
+        </section>
+      )}
+
+      {/* Jobs */}
+      <section>
+        <div
+          className="border-b px-6 py-2 text-xs font-medium"
+          style={{
+            backgroundColor: 'var(--bg-subtle)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          {t('mig.jobsTitle')}
         </div>
+        <table className="w-full text-left text-xs">
+          <thead
+            className="border-b text-[11px] font-medium uppercase tracking-wider"
+            style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+          >
+            <tr>
+              <th className="px-6 py-2.5">Source Repo</th>
+              <th className="px-4 py-2.5">Status</th>
+              <th className="px-4 py-2.5">Disc / Imp / Skip / Fail</th>
+              <th className="px-4 py-2.5">Transferred</th>
+              <th className="px-4 py-2.5">Started</th>
+              <th className="px-6 py-2.5 text-right">{t('repos.colActions')}</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            {(jobsQuery.data?.items ?? []).length === 0 ? (
+              <tr>
+                <td colSpan={6} className="px-6 py-10 text-center" style={{ color: 'var(--text-muted)' }}>
+                  {t('mig.noJobs')}
+                </td>
+              </tr>
+            ) : (
+              (jobsQuery.data?.items ?? []).map((j) => (
+                <tr key={j.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <td className="px-6 py-2.5 font-medium" style={{ color: 'var(--text-primary)' }}>
+                    {j.sourceRepoName}
+                  </td>
+                  <td className="px-4 py-2.5 capitalize" style={{ color: 'var(--accent-text)' }}>
+                    {j.status}
+                  </td>
+                  <td className="tabular-nums px-4 py-2.5 font-mono" style={{ color: 'var(--text-secondary)' }}>
+                    {j.totalDiscovered} / {j.importedCount} / {j.skippedCount} / {j.failedCount}
+                  </td>
+                  <td className="tabular-nums px-4 py-2.5" style={{ color: 'var(--text-muted)' }}>
+                    {formatBytes(j.bytesTransferred)}
+                  </td>
+                  <td className="tabular-nums px-4 py-2.5" style={{ color: 'var(--text-muted)' }}>
+                    {formatDate(j.startedAt)}
+                  </td>
+                  <td className="px-6 py-2.5 text-right">
+                    {(j.status === 'failed' || j.status === 'canceled') && (
+                      <Button size="sm" variant="secondary" onClick={() => resumeJobMut.mutate(j.id)}>
+                        <RotateCcw className="h-3 w-3" /> {t('mig.resume')}
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
       </section>
     </div>
   );

@@ -13,9 +13,6 @@ interface NumberInputProps {
   className?: string;
 }
 
-/**
- * Custom stepper NumberInput — completely replaces native browser number spinbuttons.
- */
 export function NumberInput({
   label,
   value,
@@ -30,10 +27,8 @@ export function NumberInput({
   const [focused, setFocused] = useState(false);
 
   const clamp = (n: number) => Math.max(min, Math.min(max, n));
-
   const adjust = (delta: number) => {
-    if (disabled) return;
-    onChange(clamp(value + delta));
+    if (!disabled) onChange(clamp(value + delta));
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -49,28 +44,28 @@ export function NumberInput({
   return (
     <div className={className}>
       {label && (
-        <label className="mb-1.5 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+        <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
           {label}
         </label>
       )}
       <div
-        className="flex h-9 items-center overflow-hidden rounded-lg border transition-all"
+        className="flex h-8 items-center overflow-hidden rounded-md border transition-colors"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: focused ? 'var(--accent)' : 'var(--border-strong)',
-          boxShadow: focused ? '0 0 0 3px var(--accent-soft)' : 'var(--shadow-sm)',
-          opacity: disabled ? 0.6 : 1,
+          boxShadow: focused ? '0 0 0 2px var(--accent-soft)' : 'none',
+          opacity: disabled ? 0.55 : 1,
         }}
       >
         <button
           type="button"
           disabled={disabled || value <= min}
           onClick={() => adjust(-step)}
-          className="flex h-full w-8 shrink-0 items-center justify-center border-r transition-colors hover:bg-blue-500/10 disabled:opacity-35"
-          style={{ borderColor: 'var(--border-default)', color: 'var(--text-secondary)' }}
+          className="flex h-full w-7 shrink-0 cursor-pointer items-center justify-center border-r transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-35"
+          style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
           aria-label="Decrease"
         >
-          <Minus className="h-3.5 w-3.5" />
+          <Minus className="h-3 w-3" />
         </button>
 
         <input
@@ -83,21 +78,14 @@ export function NumberInput({
           onKeyDown={handleKeyDown}
           onChange={(e) => {
             const digits = e.target.value.replace(/[^0-9]/g, '');
-            if (digits === '') {
-              onChange(min);
-              return;
-            }
-            onChange(clamp(parseInt(digits, 10)));
+            onChange(digits === '' ? min : clamp(parseInt(digits, 10)));
           }}
-          className="min-w-0 flex-1 bg-transparent px-2.5 text-center font-mono text-sm font-medium outline-none"
+          className="tabular-nums min-w-0 flex-1 bg-transparent px-2 text-center font-mono text-[13px] font-medium outline-none"
           style={{ color: 'var(--text-primary)' }}
         />
 
         {unit && (
-          <span
-            className="pr-2 text-[11px] font-medium select-none"
-            style={{ color: 'var(--text-muted)' }}
-          >
+          <span className="pr-2 text-[11px] select-none" style={{ color: 'var(--text-muted)' }}>
             {unit}
           </span>
         )}
@@ -106,11 +94,11 @@ export function NumberInput({
           type="button"
           disabled={disabled || value >= max}
           onClick={() => adjust(step)}
-          className="flex h-full w-8 shrink-0 items-center justify-center border-l transition-colors hover:bg-blue-500/10 disabled:opacity-35"
-          style={{ borderColor: 'var(--border-default)', color: 'var(--text-secondary)' }}
+          className="flex h-full w-7 shrink-0 cursor-pointer items-center justify-center border-l transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-35"
+          style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
           aria-label="Increase"
         >
-          <Plus className="h-3.5 w-3.5" />
+          <Plus className="h-3 w-3" />
         </button>
       </div>
     </div>

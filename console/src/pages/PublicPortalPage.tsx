@@ -1,19 +1,9 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import {
-  ArrowRight,
-  Check,
-  Copy,
-  Database,
-  Globe,
-  HardDrive,
-  Layers,
-  Package,
-  Search,
-} from 'lucide-react';
+import { Check, ChevronRight, Copy, Search } from 'lucide-react';
 import { listFormats, listRepositories } from '../client/sdk.gen';
-import { AccessBadge, FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
+import { FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
 import { TextInput } from '../components/ui/Input';
 import { formatBytes, unwrap } from '../lib/api';
 import { useI18n } from '../lib/i18n';
@@ -35,7 +25,6 @@ export function PublicPortalPage() {
       unwrap(await listRepositories({ query: formatFilter ? { format: formatFilter } : undefined })),
   });
 
-  // Always scope this portal strictly to anonymously readable public repositories.
   const allPublicRepos = (reposQuery.data?.items ?? []).filter((r) => r.anonymousRead);
   const filteredRepos = allPublicRepos.filter((r) => {
     const q = search.trim().toLowerCase();
@@ -54,73 +43,60 @@ export function PublicPortalPage() {
   const copyEndpoint = (id: string, url: string) => {
     void navigator.clipboard.writeText(url);
     setCopiedId(id);
-    setTimeout(() => setCopiedId(''), 1600);
+    setTimeout(() => setCopiedId(''), 1500);
   };
 
   return (
-    <div className="space-y-6">
-      {/* Hero Banner */}
-      <section className="relative overflow-hidden rounded-2xl border border-blue-500/20 bg-gradient-to-br from-blue-600/12 via-cyan-500/8 to-emerald-500/10 p-6">
-        <div className="relative z-10 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-          <div className="max-w-2xl">
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-blue-500/25 bg-blue-500/12 px-3 py-1 text-xs font-semibold text-blue-600 dark:text-blue-300">
-              <Globe className="h-3.5 w-3.5" />
-              {t('public.badge')}
-            </div>
-            <h1
-              className="mt-3 text-2xl font-bold tracking-tight"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              {t('public.title')}
-            </h1>
-            <p className="mt-1.5 text-sm" style={{ color: 'var(--text-secondary)' }}>
-              {t('public.subtitle')}
-            </p>
-          </div>
+    <div>
+      {/* Clean flat header — zero gradient hero banner */}
+      <div
+        className="flex flex-wrap items-end justify-between gap-4 border-b px-6 py-4"
+        style={{ borderColor: 'var(--border-subtle)' }}
+      >
+        <div>
+          <h1 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            {t('public.title')}
+          </h1>
+          <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+            {t('public.subtitle')}
+          </p>
         </div>
 
-        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <MiniStat icon={Database} color="#2563eb" label={t('public.statRepos')} value={String(allPublicRepos.length)} />
-          <MiniStat icon={Layers} color="#059669" label={t('public.statAssets')} value={String(totalAssets)} />
-          <MiniStat icon={HardDrive} color="#d97706" label={t('public.statSize')} value={formatBytes(totalBytes)} />
-          <MiniStat icon={Package} color="#7c3aed" label={t('public.statFormats')} value={String(formatList.length)} />
+        <div className="tabular-nums flex items-center gap-5 text-xs" style={{ color: 'var(--text-muted)' }}>
+          <span>
+            <b style={{ color: 'var(--text-primary)' }}>{allPublicRepos.length}</b> {t('public.statRepos')}
+          </span>
+          <span>
+            <b style={{ color: 'var(--text-primary)' }}>{totalAssets}</b> {t('public.statAssets')}
+          </span>
+          <span>
+            <b style={{ color: 'var(--text-primary)' }}>{formatBytes(totalBytes)}</b>
+          </span>
         </div>
-      </section>
+      </div>
 
-      {/* Filters & Search */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setFormatFilter('')}
-            className="cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-medium transition-all"
-            style={{
-              backgroundColor: formatFilter === '' ? 'var(--accent)' : 'var(--bg-surface)',
-              borderColor: formatFilter === '' ? 'var(--accent)' : 'var(--border-default)',
-              color: formatFilter === '' ? '#ffffff' : 'var(--text-secondary)',
-            }}
-          >
+      {/* Filter toolbar */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-2.5"
+        style={{
+          backgroundColor: 'var(--bg-subtle)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        <div className="flex flex-wrap items-center gap-1">
+          <FilterTab active={formatFilter === ''} onClick={() => setFormatFilter('')}>
             {t('common.allFormats')}
-          </button>
-          {formatList.map((f) => {
-            const active = formatFilter === f.name;
-            return (
-              <button
-                key={f.name}
-                type="button"
-                onClick={() => setFormatFilter(f.name)}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-all"
-                style={{
-                  backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                  borderColor: active ? 'var(--accent)' : 'var(--border-default)',
-                  color: active ? 'var(--accent-text)' : 'var(--text-secondary)',
-                }}
-              >
-                <FormatIcon format={f.name} size="sm" />
-                <span>{f.displayName}</span>
-              </button>
-            );
-          })}
+          </FilterTab>
+          {formatList.map((f) => (
+            <FilterTab
+              key={f.name}
+              active={formatFilter === f.name}
+              onClick={() => setFormatFilter(f.name)}
+            >
+              <FormatIcon format={f.name} size="sm" />
+              <span>{f.displayName}</span>
+            </FilterTab>
+          ))}
         </div>
 
         <TextInput
@@ -129,91 +105,79 @@ export function PublicPortalPage() {
           clearable
           placeholder={t('common.search')}
           leftIcon={<Search className="h-3.5 w-3.5" />}
-          className="w-full sm:w-64"
+          className="w-full sm:w-60"
         />
       </div>
 
-      {/* Repository Cards */}
+      {/* High-density repository rows */}
       {filteredRepos.length === 0 ? (
-        <div
-          className="arka-surface rounded-2xl p-12 text-center text-sm"
-          style={{ color: 'var(--text-muted)' }}
-        >
+        <div className="px-6 py-14 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
           {t('public.empty')}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+        <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
           {filteredRepos.map((repo) => (
             <div
               key={repo.id}
-              className="arka-surface group flex flex-col justify-between rounded-xl p-4 transition-all hover:-translate-y-0.5"
+              className="lin-row flex flex-wrap items-center justify-between gap-4 px-6 py-3"
+              style={{ borderColor: 'var(--border-subtle)' }}
             >
-              <div>
-                <div className="flex items-start justify-between gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <FormatIcon format={repo.format} size="md" />
+                <div className="min-w-0">
                   <div className="flex items-center gap-2.5">
-                    <FormatIcon format={repo.format} size="md" />
-                    <div className="min-w-0">
-                      <Link
-                        to={`/public/repositories/${repo.id}`}
-                        className="block truncate text-sm font-semibold transition-colors hover:text-blue-500"
-                        style={{ color: 'var(--text-primary)' }}
-                      >
-                        {repo.name}
-                      </Link>
-                      <div className="mt-0.5 flex items-center gap-1.5">
-                        <RepoTypeBadge type={repo.type} />
-                        <AccessBadge anonymousRead={repo.anonymousRead} />
-                      </div>
-                    </div>
+                    <Link
+                      to={`/public/repositories/${repo.id}`}
+                      className="truncate text-[13px] font-semibold transition-colors hover:underline"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      {repo.name}
+                    </Link>
+                    <RepoTypeBadge type={repo.type} />
                   </div>
-                </div>
-
-                {repo.description && (
-                  <p className="mt-3 line-clamp-2 text-xs" style={{ color: 'var(--text-muted)' }}>
-                    {repo.description}
-                  </p>
-                )}
-
-                <div
-                  className="mt-3 flex items-center justify-between rounded-lg border px-2.5 py-1.5 font-mono text-[11px]"
-                  style={{
-                    backgroundColor: 'var(--bg-subtle)',
-                    borderColor: 'var(--border-default)',
-                    color: 'var(--text-secondary)',
-                  }}
-                >
-                  <span className="truncate">/repository/{repo.name}/</span>
-                  <button
-                    type="button"
-                    onClick={() => copyEndpoint(repo.id, repo.endpointUrl)}
-                    className="ml-2 shrink-0 cursor-pointer rounded p-0.5 hover:text-blue-500"
-                    title={t('common.copy')}
-                  >
-                    {copiedId === repo.id ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-500" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                  </button>
+                  {repo.description && (
+                    <p className="mt-0.5 truncate text-xs" style={{ color: 'var(--text-muted)' }}>
+                      {repo.description}
+                    </p>
+                  )}
                 </div>
               </div>
 
-              <div
-                className="mt-4 flex items-center justify-between border-t pt-3 text-xs"
-                style={{ borderColor: 'var(--border-default)' }}
-              >
-                <div style={{ color: 'var(--text-muted)' }}>
-                  <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                    {repo.assetCount}
-                  </span>{' '}
-                  {t('repos.colAssets')} · {formatBytes(repo.totalBytes)}
+              <div className="flex shrink-0 items-center gap-4">
+                <div
+                  className="hidden items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[11px] lg:flex"
+                  style={{
+                    backgroundColor: 'var(--bg-subtle)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <span>/repository/{repo.name}/</span>
+                  <button
+                    type="button"
+                    onClick={() => copyEndpoint(repo.id, repo.endpointUrl)}
+                    className="cursor-pointer p-0.5 hover:opacity-75"
+                    title={t('common.copy')}
+                  >
+                    {copiedId === repo.id ? (
+                      <Check className="h-3 w-3 text-emerald-500" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                  </button>
                 </div>
+
+                <span className="tabular-nums w-24 text-right text-xs" style={{ color: 'var(--text-muted)' }}>
+                  {repo.assetCount} · {formatBytes(repo.totalBytes)}
+                </span>
+
                 <Link
                   to={`/public/repositories/${repo.id}`}
-                  className="inline-flex items-center gap-1 font-medium text-blue-600 hover:text-blue-500 dark:text-blue-400"
+                  className="inline-flex items-center gap-0.5 text-xs font-medium transition-colors hover:underline"
+                  style={{ color: 'var(--accent-text)' }}
                 >
                   {t('public.openRepo')}
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5" />
                 </Link>
               </div>
             </div>
@@ -224,28 +188,26 @@ export function PublicPortalPage() {
   );
 }
 
-function MiniStat({
-  icon: Icon,
-  color,
-  label,
-  value,
+function FilterTab({
+  active,
+  onClick,
+  children,
 }: {
-  icon: typeof Database;
-  color: string;
-  label: string;
-  value: string;
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
 }) {
   return (
-    <div className="arka-surface rounded-xl px-3.5 py-3">
-      <div className="flex items-center justify-between">
-        <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
-          {label}
-        </span>
-        <Icon className="h-4 w-4" style={{ color }} />
-      </div>
-      <div className="mt-1 text-xl font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-        {value}
-      </div>
-    </div>
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors"
+      style={{
+        backgroundColor: active ? 'var(--bg-active)' : 'transparent',
+        color: active ? 'var(--text-primary)' : 'var(--text-muted)',
+      }}
+    >
+      {children}
+    </button>
   );
 }

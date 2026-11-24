@@ -11,65 +11,61 @@ export function AuditsPage() {
   });
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+    <div>
+      <div className="border-b px-6 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
+        <h1 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
           {t('audits.title')}
         </h1>
-        <p className="mt-1 text-sm" style={{ color: 'var(--text-muted)' }}>
+        <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
           {t('audits.subtitle')}
         </p>
       </div>
 
-      <div className="arka-surface overflow-hidden rounded-xl">
-        <table className="w-full text-left text-xs">
-          <thead
-            className="border-b uppercase"
-            style={{
-              backgroundColor: 'var(--bg-subtle)',
-              borderColor: 'var(--border-default)',
-              color: 'var(--text-muted)',
-            }}
-          >
-            <tr>
-              <th className="px-4 py-3 font-semibold">Time</th>
-              <th className="px-4 py-3 font-semibold">Actor</th>
-              <th className="px-4 py-3 font-semibold">Action</th>
-              <th className="px-4 py-3 font-semibold">Resource</th>
-              <th className="px-4 py-3 font-semibold">Outcome</th>
-              <th className="px-4 py-3 font-semibold">Request ID</th>
+      <table className="w-full text-left text-xs">
+        <thead
+          className="border-b text-[11px] font-medium uppercase tracking-wider"
+          style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+        >
+          <tr>
+            <th className="px-6 py-2.5">Time</th>
+            <th className="px-4 py-2.5">Actor</th>
+            <th className="px-4 py-2.5">Action</th>
+            <th className="px-4 py-2.5">Resource</th>
+            <th className="px-4 py-2.5">Outcome</th>
+            <th className="px-6 py-2.5">Request ID</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+          {(audits.data?.items ?? []).map((ev) => (
+            <tr key={ev.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
+              <td className="tabular-nums px-6 py-2.5" style={{ color: 'var(--text-muted)' }}>
+                {formatDate(ev.createdAt)}
+              </td>
+              <td className="px-4 py-2.5 font-medium" style={{ color: 'var(--text-primary)' }}>
+                {ev.actor}
+              </td>
+              <td className="px-4 py-2.5 font-mono" style={{ color: 'var(--accent-text)' }}>
+                {ev.action}
+              </td>
+              <td className="px-4 py-2.5 font-mono" style={{ color: 'var(--text-secondary)' }}>
+                {ev.resourceType}:{ev.resourceId.slice(0, 8)}
+              </td>
+              <td className="px-4 py-2.5">
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: ev.outcome === 'success' || ev.outcome === 'completed' ? '#10b981' : '#f59e0b' }}
+                  />
+                  <span style={{ color: 'var(--text-secondary)' }}>{ev.outcome}</span>
+                </span>
+              </td>
+              <td className="px-6 py-2.5 font-mono" style={{ color: 'var(--text-muted)' }}>
+                {ev.requestId || '—'}
+              </td>
             </tr>
-          </thead>
-          <tbody className="divide-y" style={{ borderColor: 'var(--border-default)' }}>
-            {(audits.data?.items ?? []).map((ev) => (
-              <tr
-                key={ev.id}
-                className="transition-colors hover:bg-blue-500/5"
-                style={{ borderColor: 'var(--border-default)' }}
-              >
-                <td className="px-4 py-3" style={{ color: 'var(--text-muted)' }}>
-                  {formatDate(ev.createdAt)}
-                </td>
-                <td className="px-4 py-3 font-semibold" style={{ color: 'var(--text-primary)' }}>
-                  {ev.actor}
-                </td>
-                <td className="px-4 py-3 font-mono font-medium text-blue-600 dark:text-blue-400">
-                  {ev.action}
-                </td>
-                <td className="px-4 py-3 font-mono" style={{ color: 'var(--text-secondary)' }}>
-                  {ev.resourceType}:{ev.resourceId.slice(0, 8)}
-                </td>
-                <td className="px-4 py-3 font-semibold text-emerald-600 dark:text-emerald-400">
-                  {ev.outcome}
-                </td>
-                <td className="px-4 py-3 font-mono" style={{ color: 'var(--text-muted)' }}>
-                  {ev.requestId || '—'}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

@@ -36,18 +36,18 @@ export function TextInput({
   return (
     <div className={className}>
       {label && (
-        <label className="mb-1.5 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+        <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
           {label}
           {required && <span className="ml-0.5 text-rose-500">*</span>}
         </label>
       )}
       <div
-        className="flex h-9 items-center gap-2 rounded-lg border px-3 transition-all"
+        className="flex h-8 items-center gap-2 rounded-md border px-2.5 transition-colors"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: focused ? 'var(--accent)' : 'var(--border-strong)',
-          boxShadow: focused ? '0 0 0 3px var(--accent-soft)' : 'var(--shadow-sm)',
-          opacity: disabled ? 0.6 : 1,
+          boxShadow: focused ? '0 0 0 2px var(--accent-soft)' : 'none',
+          opacity: disabled ? 0.55 : 1,
         }}
       >
         {leftIcon && (
@@ -64,25 +64,25 @@ export function TextInput({
           placeholder={placeholder}
           required={required}
           disabled={disabled}
-          className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:opacity-50"
+          className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:opacity-50"
           style={{ color: 'var(--text-primary)' }}
         />
         {clearable && value && !disabled && (
           <button
             type="button"
             onClick={() => onChange('')}
-            className="rounded p-0.5 transition-colors hover:opacity-80"
+            className="cursor-pointer rounded p-0.5 hover:opacity-80"
             style={{ color: 'var(--text-muted)' }}
             aria-label="Clear"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-3 w-3" />
           </button>
         )}
         {type === 'password' && (
           <button
             type="button"
             onClick={() => setReveal((v) => !v)}
-            className="rounded p-0.5 transition-colors hover:opacity-80"
+            className="cursor-pointer rounded p-0.5 hover:opacity-80"
             style={{ color: 'var(--text-muted)' }}
             aria-label={reveal ? 'Hide password' : 'Show password'}
           >

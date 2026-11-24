@@ -33,18 +33,17 @@ export function AppSelect({
   return (
     <div className={className}>
       {label && (
-        <label className="mb-1.5 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+        <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
           {label}
         </label>
       )}
       <SelectPrimitive.Root value={value} onValueChange={onValueChange} disabled={disabled}>
         <SelectPrimitive.Trigger
-          className="flex h-9 w-full items-center justify-between gap-2 rounded-lg border px-3 text-sm outline-none transition-all focus:ring-2"
+          className="flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 text-[13px] outline-none transition-colors focus:border-[var(--accent)]"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-strong)',
             color: 'var(--text-primary)',
-            boxShadow: 'var(--shadow-sm)',
           }}
         >
           <span className="flex min-w-0 items-center gap-2 truncate">
@@ -52,22 +51,22 @@ export function AppSelect({
             <SelectPrimitive.Value placeholder={placeholder} />
           </span>
           <SelectPrimitive.Icon>
-            <ChevronDown className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
+            <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
           </SelectPrimitive.Icon>
         </SelectPrimitive.Trigger>
 
         <SelectPrimitive.Portal>
           <SelectPrimitive.Content
             position="popper"
-            sideOffset={6}
-            className="arka-elevated z-50 max-h-72 min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-xl p-1"
+            sideOffset={4}
+            className="lin-popover z-50 max-h-64 min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-lg p-1"
           >
             <SelectPrimitive.Viewport className="space-y-0.5">
               {options.map((opt) => (
                 <SelectPrimitive.Item
                   key={opt.value}
                   value={opt.value}
-                  className="relative flex cursor-pointer select-none items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-sm outline-none transition-colors data-[highlighted]:bg-blue-500/12"
+                  className="relative flex cursor-pointer select-none items-center justify-between gap-2 rounded-md px-2 py-1.5 text-[13px] outline-none transition-colors data-[highlighted]:bg-[var(--bg-hover)]"
                   style={{ color: 'var(--text-primary)' }}
                 >
                   <div className="flex min-w-0 items-center gap-2">
@@ -82,7 +81,7 @@ export function AppSelect({
                     </div>
                   </div>
                   <SelectPrimitive.ItemIndicator>
-                    <Check className="h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />
+                    <Check className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
                   </SelectPrimitive.ItemIndicator>
                 </SelectPrimitive.Item>
               ))}

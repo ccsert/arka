@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, Database, HardDrive, Layers, Package } from 'lucide-react';
-import { getOverview, listFormats } from '../client/sdk.gen';
-import { FormatIcon, getFormatStyle } from '../components/ui/FormatIcon';
+import { ArrowRight, Check } from 'lucide-react';
+import { getOverview, listFormats, listRepositories } from '../client/sdk.gen';
+import { Button } from '../components/ui/Button';
+import { AccessBadge, FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
 import { formatBytes, unwrap } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 
@@ -19,156 +20,173 @@ export function OverviewPage() {
     queryFn: async () => unwrap(await listFormats()),
   });
 
+  const repos = useQuery({
+    queryKey: ['repositories', 'overview'],
+    queryFn: async () => unwrap(await listRepositories()),
+  });
+
   const stats = overview.data;
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+    <div>
+      {/* Page header */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-4"
+        style={{ borderColor: 'var(--border-subtle)' }}
+      >
         <div>
-          <h1 className="text-2xl font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+          <h1 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
             {t('overview.title')}
           </h1>
-          <p className="mt-1 text-sm" style={{ color: 'var(--text-muted)' }}>
+          <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
             {t('overview.subtitle')}
           </p>
         </div>
-        <Link
-          to="/migrations"
-          className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-violet-600 px-4 py-2 text-xs font-semibold text-white shadow-sm shadow-blue-500/20 transition-all hover:opacity-95"
-        >
-          {t('overview.ctaMigrate')} <ArrowRight className="h-3.5 w-3.5" />
+        <Link to="/migrations">
+          <Button variant="primary" size="sm">
+            {t('overview.ctaMigrate')}
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Button>
         </Link>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard
-          icon={Database}
-          accent="#2563eb"
-          softBg="rgba(37, 99, 235, 0.12)"
-          label={t('overview.statRepos')}
-          value={String(stats?.repositories ?? 0)}
-        />
-        <StatCard
-          icon={Package}
-          accent="#7c3aed"
-          softBg="rgba(124, 58, 237, 0.12)"
-          label={t('overview.statArtifacts')}
-          value={String(stats?.artifacts ?? 0)}
-        />
-        <StatCard
-          icon={Layers}
-          accent="#059669"
-          softBg="rgba(5, 150, 105, 0.12)"
-          label={t('overview.statAssets')}
-          value={String(stats?.assets ?? 0)}
-        />
-        <StatCard
-          icon={HardDrive}
-          accent="#d97706"
-          softBg="rgba(217, 119, 6, 0.12)"
+      {/* Hairline metric strip — zero floating card clutter */}
+      <div
+        className="grid grid-cols-2 divide-y border-b sm:grid-cols-4 sm:divide-x sm:divide-y-0"
+        style={{ borderColor: 'var(--border-subtle)' }}
+      >
+        <MetricCell label={t('overview.statRepos')} value={String(stats?.repositories ?? 0)} />
+        <MetricCell label={t('overview.statArtifacts')} value={String(stats?.artifacts ?? 0)} />
+        <MetricCell label={t('overview.statAssets')} value={String(stats?.assets ?? 0)} />
+        <MetricCell
           label={t('overview.statStorage')}
           value={formatBytes(stats?.totalBytes ?? 0)}
           sub={t('overview.uniqueBlobs', { count: stats?.uniqueBlobs ?? 0 })}
         />
       </div>
 
-      <section className="space-y-4">
-        <div>
-          <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+      {/* Format plugins table — clean hairline rows */}
+      <section className="border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+        <div
+          className="flex items-center justify-between border-b px-6 py-2.5"
+          style={{
+            backgroundColor: 'var(--bg-subtle)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
             {t('overview.formatsTitle')}
-          </h2>
-          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            {t('overview.formatsHint')}
-          </p>
+          </span>
+          <span className="font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            /api/v1/formats · {(formats.data?.items ?? []).length}
+          </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {(formats.data?.items ?? []).map((fmt) => {
-            const st = getFormatStyle(fmt.name);
-            return (
-              <div
-                key={fmt.name}
-                className="arka-surface relative overflow-hidden rounded-xl p-4 transition-all hover:-translate-y-0.5"
-              >
-                <div
-                  className="absolute inset-x-0 top-0 h-0.5"
-                  style={{ backgroundColor: st.accentHex }}
-                />
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <FormatIcon format={fmt.name} size="lg" />
-                    <div>
-                      <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-                        {fmt.displayName}
-                      </div>
-                      <span
-                        className="mt-0.5 inline-block rounded px-1.5 py-0.5 font-mono text-[11px]"
-                        style={{
-                          backgroundColor: 'var(--bg-subtle)',
-                          color: 'var(--text-secondary)',
-                        }}
-                      >
-                        {fmt.name}
-                      </span>
-                    </div>
+        <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+          {(formats.data?.items ?? []).map((fmt) => (
+            <div
+              key={fmt.name}
+              className="lin-row flex flex-wrap items-center justify-between gap-4 px-6 py-3"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <FormatIcon format={fmt.name} size="md" />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                      {fmt.displayName}
+                    </span>
+                    <span
+                      className="rounded px-1.5 py-0.5 font-mono text-[11px]"
+                      style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
+                    >
+                      {fmt.name}
+                    </span>
                   </div>
-                </div>
-                <p className="mt-3 text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                  {fmt.description}
-                </p>
-                <div className="mt-3.5 flex flex-wrap gap-1.5 text-[11px]">
-                  {fmt.capabilities.hosted && <CapabilityBadge label={t('common.hosted')} />}
-                  {fmt.capabilities.proxy && <CapabilityBadge label={t('common.proxy')} />}
-                  {fmt.capabilities.group && <CapabilityBadge label={t('common.group')} />}
-                  {fmt.capabilities.nexusPathCompat && (
-                    <CapabilityBadge label={t('overview.nexusCompat')} accent="blue" />
-                  )}
+                  <p className="mt-0.5 truncate text-xs" style={{ color: 'var(--text-muted)' }}>
+                    {fmt.description}
+                  </p>
                 </div>
               </div>
-            );
-          })}
+
+              <div className="flex shrink-0 items-center gap-3 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                {fmt.capabilities.hosted && <CapFlag label={t('common.hosted')} />}
+                {fmt.capabilities.proxy && <CapFlag label={t('common.proxy')} />}
+                {fmt.capabilities.group && <CapFlag label={t('common.group')} />}
+                {fmt.capabilities.nexusPathCompat && <CapFlag label="Nexus /repository/*" />}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Active repositories quick list */}
+      <section>
+        <div
+          className="flex items-center justify-between border-b px-6 py-2.5"
+          style={{
+            backgroundColor: 'var(--bg-subtle)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+            {t('repos.title')}
+          </span>
+          <Link
+            to="/repositories"
+            className="text-xs font-medium transition-colors hover:underline"
+            style={{ color: 'var(--accent-text)' }}
+          >
+            {t('repos.title')} →
+          </Link>
+        </div>
+
+        <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+          {(repos.data?.items ?? []).slice(0, 8).map((repo) => (
+            <Link
+              key={repo.id}
+              to={`/repositories/${repo.id}`}
+              className="lin-row flex items-center justify-between gap-4 px-6 py-2.5 text-[13px]"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <FormatIcon format={repo.format} size="sm" />
+                <span className="truncate font-medium" style={{ color: 'var(--text-primary)' }}>
+                  {repo.name}
+                </span>
+                <span className="hidden font-mono text-xs sm:inline" style={{ color: 'var(--text-muted)' }}>
+                  /repository/{repo.name}/
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-4">
+                <RepoTypeBadge type={repo.type} />
+                <AccessBadge anonymousRead={repo.anonymousRead} />
+                <span className="tabular-nums w-16 text-right text-xs" style={{ color: 'var(--text-muted)' }}>
+                  {repo.assetCount} · {formatBytes(repo.totalBytes)}
+                </span>
+              </div>
+            </Link>
+          ))}
         </div>
       </section>
     </div>
   );
 }
 
-function StatCard({
-  icon: Icon,
-  accent,
-  softBg,
-  label,
-  value,
-  sub,
-}: {
-  icon: typeof Database;
-  accent: string;
-  softBg: string;
-  label: string;
-  value: string;
-  sub?: string;
-}) {
+function MetricCell({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className="arka-surface rounded-xl p-4">
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
-          {label}
-        </span>
-        <span
-          className="flex h-8 w-8 items-center justify-center rounded-lg"
-          style={{ backgroundColor: softBg, color: accent }}
-        >
-          <Icon className="h-4 w-4" />
-        </span>
+    <div className="px-6 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
+      <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+        {label}
       </div>
       <div
-        className="mt-2.5 text-2xl font-bold tracking-tight"
+        className="tabular-nums mt-1 text-xl font-semibold tracking-tight"
         style={{ color: 'var(--text-primary)' }}
       >
         {value}
       </div>
       {sub && (
-        <div className="mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+        <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
           {sub}
         </div>
       )}
@@ -176,21 +194,11 @@ function StatCard({
   );
 }
 
-function CapabilityBadge({
-  label,
-  accent = 'emerald',
-}: {
-  label: string;
-  accent?: 'emerald' | 'blue';
-}) {
-  const cls =
-    accent === 'blue'
-      ? 'border-blue-500/25 bg-blue-500/12 text-blue-600 dark:text-blue-300'
-      : 'border-emerald-500/25 bg-emerald-500/12 text-emerald-600 dark:text-emerald-300';
+function CapFlag({ label }: { label: string }) {
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium ${cls}`}>
-      <CheckCircle2 className="h-3 w-3" />
-      {label}
+    <span className="inline-flex items-center gap-1">
+      <Check className="h-3 w-3 text-emerald-500" />
+      <span>{label}</span>
     </span>
   );
 }

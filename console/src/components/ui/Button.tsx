@@ -18,29 +18,30 @@ export function Button({
   children,
   ...rest
 }: ButtonProps) {
-  const sizeCls = size === 'sm' ? 'h-8 px-2.5 text-xs' : 'h-9 px-3.5 text-xs';
+  const sizeCls = size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-8 px-3 text-[13px]';
 
   const variantStyles: Record<ButtonVariant, { cls: string; style?: React.CSSProperties }> = {
     primary: {
-      cls: 'bg-blue-600 text-white hover:bg-blue-500 shadow-xs',
+      cls: 'text-white hover:brightness-110',
+      style: { backgroundColor: 'var(--accent)' },
     },
     emerald: {
-      cls: 'bg-emerald-600 text-white hover:bg-emerald-500 shadow-xs',
+      cls: 'bg-emerald-600 text-white hover:bg-emerald-500',
     },
     danger: {
-      cls: 'border border-rose-500/35 bg-rose-500/12 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20',
+      cls: 'border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10',
+      style: { backgroundColor: 'transparent' },
     },
     secondary: {
-      cls: 'border hover:opacity-90',
+      cls: 'border hover:bg-[var(--bg-hover)]',
       style: {
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-strong)',
         color: 'var(--text-primary)',
-        boxShadow: 'var(--shadow-sm)',
       },
     },
     ghost: {
-      cls: 'hover:bg-blue-500/10',
+      cls: 'hover:bg-[var(--bg-hover)]',
       style: { color: 'var(--text-secondary)' },
     },
   };
@@ -49,7 +50,7 @@ export function Button({
   return (
     <button
       {...rest}
-      className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg font-medium transition-all disabled:cursor-not-allowed disabled:opacity-50 ${sizeCls} ${v.cls} ${className}`}
+      className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md font-medium transition-all disabled:cursor-not-allowed disabled:opacity-45 ${sizeCls} ${v.cls} ${className}`}
       style={{ ...v.style, ...rest.style }}
     >
       {children}
@@ -63,8 +64,7 @@ export function ThemeLangControls({ compact = false }: { compact?: boolean }) {
 
   const cycleTheme = () => {
     const order: ThemeMode[] = ['light', 'dark', 'system'];
-    const idx = order.indexOf(mode);
-    const next = order[(idx + 1) % order.length] ?? 'light';
+    const next = order[(order.indexOf(mode) + 1) % order.length] ?? 'light';
     setMode(next);
   };
 
@@ -73,19 +73,19 @@ export function ThemeLangControls({ compact = false }: { compact?: boolean }) {
     mode === 'light' ? t('theme.light') : mode === 'dark' ? t('theme.dark') : t('theme.system');
 
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex items-center gap-1">
       <button
         type="button"
         onClick={cycleTheme}
         title={themeLabel}
-        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2 text-xs font-medium transition-colors hover:opacity-85"
+        className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
         style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-default)',
+          backgroundColor: 'transparent',
+          borderColor: 'var(--border-subtle)',
           color: 'var(--text-secondary)',
         }}
       >
-        <ThemeIcon className="h-3.5 w-3.5 text-amber-500" />
+        <ThemeIcon className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
         {!compact && <span>{themeLabel}</span>}
       </button>
 
@@ -93,14 +93,14 @@ export function ThemeLangControls({ compact = false }: { compact?: boolean }) {
         type="button"
         onClick={toggleLocale}
         title={locale === 'zh-CN' ? 'Switch to English' : '切换为简体中文'}
-        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2 text-xs font-medium transition-colors hover:opacity-85"
+        className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
         style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-default)',
+          backgroundColor: 'transparent',
+          borderColor: 'var(--border-subtle)',
           color: 'var(--text-secondary)',
         }}
       >
-        <Languages className="h-3.5 w-3.5 text-blue-500" />
+        <Languages className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
         <span>{locale === 'zh-CN' ? 'EN' : '中文'}</span>
       </button>
     </div>

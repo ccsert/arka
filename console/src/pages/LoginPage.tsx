@@ -32,37 +32,46 @@ export function LoginPage() {
   return (
     <div
       className="relative flex min-h-screen flex-col items-center justify-center px-4"
-      style={{ backgroundColor: 'var(--bg-canvas)' }}
+      style={{ backgroundColor: 'var(--bg-app)' }}
     >
-      <div className="absolute top-5 right-6">
+      <div className="absolute top-4 right-5">
         <ThemeLangControls />
       </div>
 
-      <div className="arka-elevated w-full max-w-md rounded-2xl p-7">
-        <div className="mb-6 flex items-center gap-3.5">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 via-indigo-600 to-cyan-500 text-white shadow-lg shadow-blue-500/25">
-            <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2.1">
+      <div
+        className="w-full max-w-sm rounded-xl border p-6"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        <div className="mb-5 flex items-center gap-2.5">
+          <span
+            className="flex h-7 w-7 items-center justify-center rounded-md text-white"
+            style={{ backgroundColor: 'var(--accent)' }}
+          >
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.3">
               <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z" strokeLinejoin="round" />
               <path d="M12 22V12M3 7l9 5 9-5" strokeLinejoin="round" />
             </svg>
-          </div>
+          </span>
           <div>
-            <h1 className="text-lg font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            <h1 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
               {t('login.title')}
             </h1>
             <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              {t('login.subtitle')}
+              {t('brand.subtitle')}
             </p>
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-3.5">
           <TextInput
             label={t('login.username')}
             value={username}
             onChange={setUsername}
             required
-            leftIcon={<User className="h-4 w-4" />}
+            leftIcon={<User className="h-3.5 w-3.5" />}
           />
           <TextInput
             label={t('login.password')}
@@ -71,34 +80,30 @@ export function LoginPage() {
             onChange={setPassword}
             required
             placeholder="arka-admin-dev"
-            leftIcon={<Lock className="h-4 w-4" />}
+            leftIcon={<Lock className="h-3.5 w-3.5" />}
           />
 
           {loginMutation.isError && (
-            <div className="rounded-lg border border-rose-500/35 bg-rose-500/12 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
+            <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-600 dark:text-rose-400">
               {loginMutation.error.message}
             </div>
           )}
 
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={loginMutation.isPending}
-            className="w-full h-10 text-sm"
-          >
+          <Button type="submit" variant="primary" disabled={loginMutation.isPending} className="w-full">
             {loginMutation.isPending ? t('login.submitting') : t('login.submit')}
           </Button>
         </form>
 
         <div
-          className="mt-5 border-t pt-4 text-center"
-          style={{ borderColor: 'var(--border-default)' }}
+          className="mt-4 border-t pt-3.5 text-center"
+          style={{ borderColor: 'var(--border-subtle)' }}
         >
           <Link
             to="/public"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 hover:text-blue-500 dark:text-blue-400"
+            className="inline-flex items-center gap-1.5 text-xs font-medium transition-colors hover:underline"
+            style={{ color: 'var(--text-secondary)' }}
           >
-            <Compass className="h-3.5 w-3.5" />
+            <Compass className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
             {t('login.backPublic')}
           </Link>
         </div>

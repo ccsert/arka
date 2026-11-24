@@ -29,25 +29,27 @@ export function FileDropzone({ file, onFileChange, placeholder }: FileDropzonePr
       />
       {file ? (
         <div
-          className="flex h-9 items-center justify-between gap-2 rounded-lg border px-3 text-xs"
+          className="flex h-8 items-center justify-between gap-2 rounded-md border px-2.5 text-xs"
           style={{
             backgroundColor: 'var(--accent-soft)',
-            borderColor: 'var(--accent-border)',
+            borderColor: 'var(--accent)',
             color: 'var(--text-primary)',
           }}
         >
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
             <Paperclip className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
             <span className="truncate font-medium">{file.name}</span>
-            <span className="shrink-0 font-mono opacity-70">({formatBytes(file.size)})</span>
+            <span className="tabular-nums shrink-0 font-mono text-[11px] opacity-75">
+              {formatBytes(file.size)}
+            </span>
           </div>
           <button
             type="button"
             onClick={() => onFileChange(null)}
-            className="rounded p-0.5 hover:opacity-75"
+            className="cursor-pointer rounded p-0.5 hover:opacity-75"
             aria-label="Remove file"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-3 w-3" />
           </button>
         </div>
       ) : (
@@ -64,14 +66,14 @@ export function FileDropzone({ file, onFileChange, placeholder }: FileDropzonePr
           }}
           onDragLeave={() => setDragging(false)}
           onDrop={handleDrop}
-          className="flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-dashed px-3 text-xs transition-colors"
+          className="flex h-8 cursor-pointer items-center gap-2 rounded-md border border-dashed px-2.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
           style={{
             backgroundColor: dragging ? 'var(--accent-soft)' : 'var(--bg-surface)',
             borderColor: dragging ? 'var(--accent)' : 'var(--border-strong)',
             color: 'var(--text-muted)',
           }}
         >
-          <FileUp className="h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />
+          <FileUp className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />
           <span className="truncate">{placeholder}</span>
         </div>
       )}
