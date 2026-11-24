@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (Go 1.26)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: true
+
+      - name: Run unit tests with race detector
+        run: go test -race ./...
+
+      - name: Run architecture boundary tests
+        run: go test -v ./internal/archtest/...
+
+      - name: Verify OpenAPI contract has no drift
+        run: make openapi && git diff --exit-code api/openapi.json
+
+      - name: Build server and CLI binaries
+        run: make build
+
+  console:
+    name: Console (Node 24 + pnpm)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: console/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm --dir console install --frozen-lockfile
+
+      - name: Typecheck console
+        run: pnpm --dir console run typecheck
+
+      - name: Build console
+        run: pnpm --dir console run build
+
+  e2e:
+    name: E2E (PostgreSQL 16)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: arka
+          POSTGRES_USER: arka
+          POSTGRES_PASSWORD: arka-dev-password
+        ports:
+          - 5439:5432
+        options: >-
+          --health-cmd "pg_isready -U arka -d arka"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: true
+
+      - name: Run E2E test suite
+        env:
+          ARKA_E2E_DATABASE_URL: postgres://arka:arka-dev-password@localhost:5439/arka?sslmode=disable
+        run: make test-e2e

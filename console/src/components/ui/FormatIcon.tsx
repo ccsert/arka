@@ -1,6 +1,7 @@
 import { Box, FolderArchive } from 'lucide-react';
 import {
   siApachemaven,
+  siConan,
   siDebian,
   siDocker,
   siGo,
@@ -33,6 +34,7 @@ const BRAND_ICONS: Record<string, BrandEntry> = {
   helm: { icon: siHelm, lightColor: `#${siHelm.hex}`, darkColor: '#6d82ff' },
   nuget: { icon: siNuget, lightColor: `#${siNuget.hex}`, darkColor: '#3b9eff' },
   rubygems: { icon: siRubygems, lightColor: `#${siRubygems.hex}`, darkColor: '#f27059' },
+  conan: { icon: siConan, lightColor: `#${siConan.hex}`, darkColor: '#7bb3eb' },
 };
 
 /**

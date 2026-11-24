@@ -1,25 +1,31 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowUpRight, Check, Copy, Download, Trash2, Upload } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Check, Copy, Download, Shield, Trash2, Upload } from 'lucide-react';
 import {
   deleteRepositoryAsset,
+  deleteRepositoryGrant,
   getRepository,
   getRepositoryRetention,
   getRepositorySnippets,
   listRepositoryArtifacts,
   listRepositoryAssets,
+  listRepositoryGrants,
+  listUsers,
   promoteRepository,
   runRepositoryRetention,
   updateRepository,
+  upsertRepositoryGrant,
   upsertRepositoryRetention,
 } from '../client/sdk.gen';
+import type { User } from '../client/types.gen';
 import { Button } from '../components/ui/Button';
 import { FileDropzone } from '../components/ui/FileDropzone';
 import { AccessBadge, FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
 import { TextInput } from '../components/ui/Input';
 import { NumberInput } from '../components/ui/NumberInput';
+import { AppSelect } from '../components/ui/Select';
 import { AppSwitch } from '../components/ui/Switch';
 import { formatBytes, formatDate, getStoredToken, unwrap, unwrapVoid } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -41,6 +47,9 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
   const [keepLastVersions, setKeepLastVersions] = useState(5);
   const [pathPrefix, setPathPrefix] = useState('');
   const [retentionEnabled, setRetentionEnabled] = useState(true);
+
+  const [grantUserId, setGrantUserId] = useState('');
+  const [grantPermission, setGrantPermission] = useState<'read' | 'write' | 'admin'>('read');
 
   const repoQuery = useQuery({
     queryKey: ['repository', id],
@@ -72,6 +81,26 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
     retry: false,
     queryFn: async () => unwrap(await getRepositoryRetention({ path: { id } })),
   });
+
+  const grantsQuery = useQuery({
+    queryKey: ['repository', id, 'grants'],
+    enabled: Boolean(id) && Boolean(canAdmin),
+    queryFn: async () => unwrap(await listRepositoryGrants({ path: { id } })),
+  });
+
+  const usersQuery = useQuery({
+    queryKey: ['users'],
+    enabled: Boolean(canAdmin),
+    queryFn: async () => unwrap(await listUsers()),
+  });
+
+  const userById = useMemo(() => {
+    const map = new Map<string, User>();
+    for (const u of usersQuery.data?.items ?? []) {
+      map.set(u.id, u);
+    }
+    return map;
+  }, [usersQuery.data]);
 
   useEffect(() => {
     if (retentionQuery.data) {
@@ -117,6 +146,27 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
     mutationFn: async (assetPath: string) =>
       unwrapVoid(await deleteRepositoryAsset({ path: { id }, query: { path: assetPath } })),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['repository', id] }),
+  });
+
+  const upsertGrantMut = useMutation({
+    mutationFn: async () =>
+      unwrap(
+        await upsertRepositoryGrant({
+          path: { id },
+          body: { userId: grantUserId, permission: grantPermission },
+        }),
+      ),
+    onSuccess: () => {
+      setGrantUserId('');
+      setGrantPermission('read');
+      void qc.invalidateQueries({ queryKey: ['repository', id, 'grants'] });
+    },
+  });
+
+  const deleteGrantMut = useMutation({
+    mutationFn: async (grantId: string) =>
+      unwrapVoid(await deleteRepositoryGrant({ path: { id, grantId } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repository', id, 'grants'] }),
   });
 
   const uploadMut = useMutation({
@@ -485,25 +535,171 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
         )}
 
         {canAdmin && (
-          <Tabs.Content value="settings" className="max-w-xl divide-y px-6 py-2" style={{ borderColor: 'var(--border-subtle)' }}>
-            <div className="py-4" style={{ borderColor: 'var(--border-subtle)' }}>
-              <AppSwitch
-                checked={repo.anonymousRead}
-                disabled={updateSettingsMut.isPending}
-                onCheckedChange={(checked) => updateSettingsMut.mutate({ anonymousRead: checked })}
-                label={t('repos.fieldAnon')}
-                description={t('repos.fieldAnonHint')}
-              />
+          <Tabs.Content value="settings" className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div className="max-w-xl divide-y px-6 py-2" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div className="py-4" style={{ borderColor: 'var(--border-subtle)' }}>
+                <AppSwitch
+                  checked={repo.anonymousRead}
+                  disabled={updateSettingsMut.isPending}
+                  onCheckedChange={(checked) => updateSettingsMut.mutate({ anonymousRead: checked })}
+                  label={t('repos.fieldAnon')}
+                  description={t('repos.fieldAnonHint')}
+                />
+              </div>
+              <div className="py-4" style={{ borderColor: 'var(--border-subtle)' }}>
+                <AppSwitch
+                  checked={repo.online}
+                  disabled={updateSettingsMut.isPending}
+                  onCheckedChange={(checked) => updateSettingsMut.mutate({ online: checked })}
+                  label={t('repoDetail.onlineLabel')}
+                  description={t('repoDetail.onlineHint')}
+                />
+              </div>
             </div>
-            <div className="py-4" style={{ borderColor: 'var(--border-subtle)' }}>
-              <AppSwitch
-                checked={repo.online}
-                disabled={updateSettingsMut.isPending}
-                onCheckedChange={(checked) => updateSettingsMut.mutate({ online: checked })}
-                label={t('repoDetail.onlineLabel')}
-                description={t('repoDetail.onlineHint')}
-              />
-            </div>
+
+            {/* Repository RBAC Grants */}
+            <section className="max-w-3xl space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div>
+                <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  <Shield className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+                  {t('repoDetail.grantsTitle')}
+                </div>
+                <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                  {t('repoDetail.grantsHint')}
+                </p>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!grantUserId) return;
+                  upsertGrantMut.mutate();
+                }}
+                className="grid grid-cols-1 items-end gap-2.5 sm:grid-cols-12"
+              >
+                <AppSelect
+                  label={t('repoDetail.grantsUser')}
+                  value={grantUserId}
+                  onValueChange={setGrantUserId}
+                  placeholder={t('repoDetail.grantsSelectUser')}
+                  options={(usersQuery.data?.items ?? []).map((u) => ({
+                    value: u.id,
+                    label: u.username,
+                    description: u.displayName || u.role,
+                  }))}
+                  className="sm:col-span-5"
+                />
+                <AppSelect
+                  label={t('repoDetail.grantsPermission')}
+                  value={grantPermission}
+                  onValueChange={(v) => {
+                    if (v === 'read' || v === 'write' || v === 'admin') setGrantPermission(v);
+                  }}
+                  options={[
+                    { value: 'read', label: t('repoDetail.grantsPermRead') },
+                    { value: 'write', label: t('repoDetail.grantsPermWrite') },
+                    { value: 'admin', label: t('repoDetail.grantsPermAdmin') },
+                  ]}
+                  className="sm:col-span-4"
+                />
+                <div className="sm:col-span-3">
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    disabled={!grantUserId || upsertGrantMut.isPending}
+                    className="w-full"
+                  >
+                    {upsertGrantMut.isPending ? t('common.saving') : t('repoDetail.grantsAdd')}
+                  </Button>
+                </div>
+              </form>
+
+              {upsertGrantMut.isError && (
+                <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-600 dark:text-rose-400">
+                  {upsertGrantMut.error.message}
+                </div>
+              )}
+
+              <div className="overflow-hidden rounded-lg border" style={{ borderColor: 'var(--border-subtle)' }}>
+                <table className="w-full text-left text-xs">
+                  <thead
+                    className="border-b text-[11px] font-medium uppercase tracking-wider"
+                    style={{
+                      backgroundColor: 'var(--bg-subtle)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    <tr>
+                      <th className="px-4 py-2">{t('repoDetail.grantsColUser')}</th>
+                      <th className="px-4 py-2">{t('repoDetail.grantsColPermission')}</th>
+                      <th className="px-4 py-2">{t('repoDetail.grantsColGrantedAt')}</th>
+                      <th className="px-4 py-2 text-right">{t('repos.colActions')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                    {(grantsQuery.data?.items ?? []).length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="px-4 py-6 text-center" style={{ color: 'var(--text-muted)' }}>
+                          {t('repoDetail.grantsEmpty')}
+                        </td>
+                      </tr>
+                    ) : (
+                      (grantsQuery.data?.items ?? []).map((g) => {
+                        const user = userById.get(g.userId);
+                        const permDot =
+                          g.permission === 'admin'
+                            ? '#8b5cf6'
+                            : g.permission === 'write'
+                              ? '#f59e0b'
+                              : '#10b981';
+                        return (
+                          <tr key={g.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
+                            <td className="px-4 py-2.5">
+                              <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                                {user?.username ?? g.userId}
+                              </div>
+                              {user?.displayName && (
+                                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                  {user.displayName}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <span
+                                className="inline-flex items-center gap-1.5 font-medium uppercase"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full"
+                                  style={{ backgroundColor: permDot }}
+                                />
+                                {g.permission}
+                              </span>
+                            </td>
+                            <td className="tabular-nums px-4 py-2.5" style={{ color: 'var(--text-muted)' }}>
+                              {formatDate(g.createdAt)}
+                            </td>
+                            <td className="px-4 py-2.5 text-right">
+                              <button
+                                type="button"
+                                disabled={deleteGrantMut.isPending}
+                                onClick={() => deleteGrantMut.mutate(g.id)}
+                                className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500 disabled:opacity-45"
+                                style={{ color: 'var(--text-muted)' }}
+                                title={t('common.delete')}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
           </Tabs.Content>
         )}
       </Tabs.Root>

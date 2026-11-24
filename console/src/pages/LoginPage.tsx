@@ -1,13 +1,14 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useMutation } from '@tanstack/react-query';
-import { Compass, Lock, User } from 'lucide-react';
-import { login } from '../client/sdk.gen';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { Compass, KeyRound, Lock, User } from 'lucide-react';
+import { listOidcProviders, login, startOidcLogin } from '../client/sdk.gen';
 import { Button, ThemeLangControls } from '../components/ui/Button';
 import { TextInput } from '../components/ui/Input';
 import { unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
+import { OIDC_PROVIDER_STORAGE_KEY } from './OidcCallbackPage';
 
 export function LoginPage() {
   const { setToken } = useAuth();
@@ -15,12 +16,36 @@ export function LoginPage() {
   const navigate = useNavigate();
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('');
+  const [pendingProvider, setPendingProvider] = useState('');
+
+  const oidcQuery = useQuery({
+    queryKey: ['oidc', 'providers', 'public'],
+    retry: false,
+    queryFn: async () => unwrap(await listOidcProviders()),
+  });
+
+  const enabledProviders = (oidcQuery.data?.items ?? []).filter((p) => p.enabled);
 
   const loginMutation = useMutation({
     mutationFn: async () => unwrap(await login({ body: { username, password } })),
     onSuccess: (res) => {
       setToken(res.token);
       navigate('/', { replace: true });
+    },
+  });
+
+  const ssoMutation = useMutation({
+    mutationFn: async (provider: string) => {
+      setPendingProvider(provider);
+      const res = unwrap(await startOidcLogin({ path: { provider } }));
+      sessionStorage.setItem(OIDC_PROVIDER_STORAGE_KEY, provider);
+      return res;
+    },
+    onSuccess: (res) => {
+      window.location.href = res.authorizationUrl;
+    },
+    onError: () => {
+      setPendingProvider('');
     },
   });
 
@@ -93,6 +118,45 @@ export function LoginPage() {
             {loginMutation.isPending ? t('login.submitting') : t('login.submit')}
           </Button>
         </form>
+
+        {enabledProviders.length > 0 && (
+          <div className="mt-4 space-y-2.5">
+            <div className="flex items-center gap-2.5">
+              <div className="h-px flex-1" style={{ backgroundColor: 'var(--border-subtle)' }} />
+              <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                {t('login.ssoDivider')}
+              </span>
+              <div className="h-px flex-1" style={{ backgroundColor: 'var(--border-subtle)' }} />
+            </div>
+
+            {ssoMutation.isError && (
+              <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-600 dark:text-rose-400">
+                {ssoMutation.error.message}
+              </div>
+            )}
+
+            <div className="space-y-2">
+              {enabledProviders.map((provider) => {
+                const isRedirecting = ssoMutation.isPending && pendingProvider === provider.name;
+                return (
+                  <Button
+                    key={provider.id}
+                    type="button"
+                    variant="secondary"
+                    disabled={ssoMutation.isPending}
+                    onClick={() => ssoMutation.mutate(provider.name)}
+                    className="w-full"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+                    {isRedirecting
+                      ? t('login.ssoRedirecting', { provider: provider.name })
+                      : t('login.ssoContinue', { provider: provider.name })}
+                  </Button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div
           className="mt-4 border-t pt-3.5 text-center"

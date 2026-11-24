@@ -135,14 +135,14 @@ func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 	}
 	restPath := strings.TrimPrefix(strings.TrimPrefix(trimmed, "v2"), "/")
 	v2Prefix := joinPrefix(req.BaseURL, fmt.Sprintf("/repository/%s/v2", req.Repository.Name))
-	d.serveV2Internal(w, r, req.Repository, restPath, req.Principal, v2Prefix, rt)
+	d.serveV2Internal(w, r, req.Repository, restPath, req.Principal, req.BaseURL, v2Prefix, rt)
 }
 
 // ServeV2 handles standard Docker Registry /v2/{repo}/{restPath...} requests mounted by the protocol router.
 func (d *Driver) ServeV2(w http.ResponseWriter, r *http.Request, repo domain.Repository, restPath string, principal domain.Principal, baseURL string, rt spi.Runtime) {
 	w.Header().Set("Docker-Distribution-Api-Version", "registry/2.0")
 	v2Prefix := joinPrefix(baseURL, fmt.Sprintf("/v2/%s", repo.Name))
-	d.serveV2Internal(w, r, repo, strings.TrimLeft(strings.TrimSpace(restPath), "/"), principal, v2Prefix, rt)
+	d.serveV2Internal(w, r, repo, strings.TrimLeft(strings.TrimSpace(restPath), "/"), principal, baseURL, v2Prefix, rt)
 }
 
 type ociRouteKind int
@@ -228,12 +228,15 @@ func parseV2Route(restPath string) (ociRoute, error) {
 	return ociRoute{kind: routeUnknown}, nil
 }
 
-func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo domain.Repository, restPath string, principal domain.Principal, v2Prefix string, rt spi.Runtime) {
+func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo domain.Repository, restPath string, principal domain.Principal, baseURL, v2Prefix string, rt spi.Runtime) {
 	route, err := parseV2Route(restPath)
 	if err != nil {
 		writeOCIError(w, http.StatusBadRequest, "NAME_INVALID", err.Error())
 		return
 	}
+
+	pullScope := buildRepositoryScope(repo.Name, route.imageName, "pull")
+	pushScope := buildRepositoryScope(repo.Name, route.imageName, "push")
 
 	switch route.kind {
 	case routeVersionCheck:
@@ -243,7 +246,7 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 			return
 		}
 		if err := rt.Authorize(r.Context(), principal, repo, domain.PermRead); err != nil {
-			writeDomainOCIError(w, err)
+			writeDomainOCIErrorWithChallenge(w, err, baseURL, "")
 			return
 		}
 		body := []byte("{}")
@@ -265,7 +268,7 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 			return
 		}
 		if err := rt.Authorize(r.Context(), principal, repo, domain.PermWrite); err != nil {
-			writeDomainOCIError(w, err)
+			writeDomainOCIErrorWithChallenge(w, err, baseURL, pushScope)
 			return
 		}
 		d.handleBlobUploadStart(w, r, repo, route.imageName, v2Prefix, rt)
@@ -276,7 +279,7 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 			return
 		}
 		if err := rt.Authorize(r.Context(), principal, repo, domain.PermWrite); err != nil {
-			writeDomainOCIError(w, err)
+			writeDomainOCIErrorWithChallenge(w, err, baseURL, pushScope)
 			return
 		}
 		switch r.Method {
@@ -295,7 +298,7 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 		switch r.Method {
 		case http.MethodGet, http.MethodHead:
 			if err := rt.Authorize(r.Context(), principal, repo, domain.PermRead); err != nil {
-				writeDomainOCIError(w, err)
+				writeDomainOCIErrorWithChallenge(w, err, baseURL, pullScope)
 				return
 			}
 			d.handleBlobRead(w, r, repo, principal, route.imageName, route.ref, rt)
@@ -305,7 +308,7 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 				return
 			}
 			if err := rt.Authorize(r.Context(), principal, repo, domain.PermWrite); err != nil {
-				writeDomainOCIError(w, err)
+				writeDomainOCIErrorWithChallenge(w, err, baseURL, pushScope)
 				return
 			}
 			hexDigest, ok := parseSHA256Digest(route.ref)
@@ -314,7 +317,7 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 				return
 			}
 			if err := rt.DeleteAsset(r.Context(), repo, "blobs/"+hexDigest); err != nil {
-				writeDomainOCIError(w, err)
+				writeDomainOCIErrorWithChallenge(w, err, baseURL, pushScope)
 				return
 			}
 			w.WriteHeader(http.StatusAccepted)
@@ -327,7 +330,7 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 		switch r.Method {
 		case http.MethodGet, http.MethodHead:
 			if err := rt.Authorize(r.Context(), principal, repo, domain.PermRead); err != nil {
-				writeDomainOCIError(w, err)
+				writeDomainOCIErrorWithChallenge(w, err, baseURL, pullScope)
 				return
 			}
 			d.handleManifestRead(w, r, repo, principal, route.imageName, route.ref, rt)
@@ -337,7 +340,7 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 				return
 			}
 			if err := rt.Authorize(r.Context(), principal, repo, domain.PermWrite); err != nil {
-				writeDomainOCIError(w, err)
+				writeDomainOCIErrorWithChallenge(w, err, baseURL, pushScope)
 				return
 			}
 			d.handleManifestPut(w, r, repo, route.imageName, route.ref, v2Prefix, rt)
@@ -347,7 +350,7 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 				return
 			}
 			if err := rt.Authorize(r.Context(), principal, repo, domain.PermWrite); err != nil {
-				writeDomainOCIError(w, err)
+				writeDomainOCIErrorWithChallenge(w, err, baseURL, pushScope)
 				return
 			}
 			assetPath, ok := manifestAssetPath(route.imageName, route.ref)
@@ -356,7 +359,7 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 				return
 			}
 			if err := rt.DeleteAsset(r.Context(), repo, assetPath); err != nil {
-				writeDomainOCIError(w, err)
+				writeDomainOCIErrorWithChallenge(w, err, baseURL, pushScope)
 				return
 			}
 			w.WriteHeader(http.StatusAccepted)
@@ -372,7 +375,7 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 			return
 		}
 		if err := rt.Authorize(r.Context(), principal, repo, domain.PermRead); err != nil {
-			writeDomainOCIError(w, err)
+			writeDomainOCIErrorWithChallenge(w, err, baseURL, pullScope)
 			return
 		}
 		d.handleTagsList(w, r, repo, principal, route.imageName, rt)
@@ -1088,12 +1091,16 @@ func writeOCIError(w http.ResponseWriter, status int, code, message string) {
 }
 
 func writeDomainOCIError(w http.ResponseWriter, err error) {
+	writeDomainOCIErrorWithChallenge(w, err, "", "")
+}
+
+func writeDomainOCIErrorWithChallenge(w http.ResponseWriter, err error, baseURL, scope string) {
 	if de, ok := domain.AsError(err); ok {
 		code := "UNKNOWN"
 		switch de.Code {
 		case domain.ErrCodeUnauthorized:
 			code = "UNAUTHORIZED"
-			w.Header().Set("WWW-Authenticate", `Basic realm="Arka"`)
+			w.Header().Set("WWW-Authenticate", BuildBearerChallenge(baseURL, scope))
 		case domain.ErrCodeForbidden:
 			code = "DENIED"
 		case domain.ErrCodeNotFound:

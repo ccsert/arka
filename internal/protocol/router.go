@@ -1,8 +1,11 @@
 package protocol
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/core"
@@ -71,14 +74,70 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	driver.Serve(w, r, req, rt.kernel)
 }
 
+// ServeV2Token implements the standard Docker / OCI Distribution Bearer Token endpoint (/v2/token).
+// Supports Basic Auth (username:password or username:arkat_* API token) and returns a canonical arka1.* token.
+func (rt *Router) ServeV2Token(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		w.Header().Set("Allow", "GET, POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	principal := auth.PrincipalFrom(r.Context())
+	if !principal.Authenticated {
+		w.Header().Set("WWW-Authenticate", `Basic realm="Arka"`)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"errors":[{"code":"UNAUTHORIZED","message":"authentication required"}]}`))
+		return
+	}
+
+	user, err := rt.kernel.Store().GetUser(r.Context(), principal.UserID)
+	if err != nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	token, exp, err := rt.kernel.Auth().IssueSessionToken(user)
+	if err != nil {
+		http.Error(w, "failed to issue token", http.StatusInternalServerError)
+		return
+	}
+
+	now := time.Now().UTC()
+	expiresIn := int(time.Until(exp).Seconds())
+	if expiresIn < 60 {
+		expiresIn = 60
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(struct {
+		Token       string `json:"token"`
+		AccessToken string `json:"access_token"`
+		ExpiresIn   int    `json:"expires_in"`
+		IssuedAt    string `json:"issued_at"`
+	}{
+		Token:       token,
+		AccessToken: token,
+		ExpiresIn:   expiresIn,
+		IssuedAt:    now.Format(time.RFC3339),
+	})
+}
+
 // ServeV2 handles standard Docker / OCI Distribution v2 endpoints mounted at /v2/.
 func (rt *Router) ServeV2(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Docker-Distribution-Api-Version", "registry/2.0")
 
+	if r.URL.Path == "/v2/token" {
+		rt.ServeV2Token(w, r)
+		return
+	}
+
 	if r.URL.Path == "/v2" || r.URL.Path == "/v2/" {
 		principal := auth.PrincipalFrom(r.Context())
 		if !principal.Authenticated {
-			w.Header().Set("WWW-Authenticate", `Basic realm="Arka"`)
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm="%s/v2/token",service="arka"`, strings.TrimRight(rt.kernel.BaseURL(), "/")))
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"errors":[{"code":"UNAUTHORIZED","message":"authentication required"}]}`))

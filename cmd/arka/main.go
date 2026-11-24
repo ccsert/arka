@@ -17,6 +17,10 @@ import (
 	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/events"
+	"github.com/ccsert/arka/internal/formats/cargo"
+	"github.com/ccsert/arka/internal/formats/conan"
+	"github.com/ccsert/arka/internal/formats/golang"
+	"github.com/ccsert/arka/internal/formats/helm"
 	"github.com/ccsert/arka/internal/formats/maven"
 	"github.com/ccsert/arka/internal/formats/npm"
 	"github.com/ccsert/arka/internal/formats/oci"
@@ -159,6 +163,10 @@ func runServer() error {
 	formatRegistry.MustRegister(npm.New())
 	formatRegistry.MustRegister(pypi.New())
 	formatRegistry.MustRegister(oci.New())
+	formatRegistry.MustRegister(golang.New())
+	formatRegistry.MustRegister(cargo.New())
+	formatRegistry.MustRegister(helm.New())
+	formatRegistry.MustRegister(conan.New())
 
 	// 4. Pluggable MigrationSource registry (Nexus 3 first-class driver).
 	migrationRegistry := spi.NewMigrationSourceRegistry()

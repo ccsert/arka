@@ -5,6 +5,7 @@ import { AccessPage } from './pages/AccessPage';
 import { AuditsPage } from './pages/AuditsPage';
 import { LoginPage } from './pages/LoginPage';
 import { MigrationsPage } from './pages/MigrationsPage';
+import { OidcCallbackPage } from './pages/OidcCallbackPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { PlatformPage } from './pages/PlatformPage';
 import { PublicPortalPage } from './pages/PublicPortalPage';
@@ -33,6 +34,7 @@ export function App() {
           path="/login"
           element={isAuthenticated ? <Navigate to="/" replace /> : <LoginPage />}
         />
+        <Route path="/auth/oidc/callback" element={<OidcCallbackPage />} />
 
         <Route element={<Layout />}>
           {/* Anonymous Public Portal — always accessible with zero login friction */}

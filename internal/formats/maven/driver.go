@@ -214,6 +214,12 @@ func (d *Driver) serveUpload(w http.ResponseWriter, r *http.Request, repo domain
 
 func (d *Driver) serveRead(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, cleanPath string, coord *spi.Coordinate, rt spi.Runtime) {
 	ctx := r.Context()
+	if metaPath, checksumAlgo, isMeta := splitMetadataRequest(cleanPath); isMeta {
+		if err := d.serveMetadata(w, r, req, metaPath, checksumAlgo, rt); err != nil {
+			writeError(w, err)
+		}
+		return
+	}
 	switch req.Repository.Type {
 	case domain.RepoTypeHosted:
 		if !d.tryLocalOrSyntheticChecksum(w, r, req.Repository, cleanPath, rt) {
@@ -239,6 +245,208 @@ func (d *Driver) serveRead(w http.ResponseWriter, r *http.Request, req spi.Proto
 		}
 		http.Error(w, "maven artifact not found", http.StatusNotFound)
 	}
+}
+
+func (d *Driver) serveMetadata(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, metaPath, checksumAlgo string, rt spi.Runtime) error {
+	ctx := r.Context()
+	var xmlBytes []byte
+	var ok bool
+
+	switch req.Repository.Type {
+	case domain.RepoTypeHosted:
+		xmlBytes, _, ok = d.resolveHostedMetadata(ctx, req.Repository, metaPath, rt)
+	case domain.RepoTypeProxy:
+		xmlBytes, _, ok = d.resolveProxyMetadata(ctx, req.Repository, metaPath, rt)
+	case domain.RepoTypeGroup:
+		var err error
+		xmlBytes, err = d.resolveGroupMetadata(ctx, req.Repository, req.Principal, metaPath, rt)
+		if err != nil {
+			return err
+		}
+		ok = len(xmlBytes) > 0
+	default:
+		return domain.NotFound("maven metadata not found")
+	}
+
+	if !ok || len(xmlBytes) == 0 {
+		return domain.NotFound("maven metadata not found")
+	}
+
+	serveMetadataBytes(w, r, xmlBytes, checksumAlgo)
+	return nil
+}
+
+func (d *Driver) resolveHostedMetadata(ctx context.Context, repo domain.Repository, metaPath string, rt spi.Runtime) ([]byte, *MavenMetadata, bool) {
+	groupID, artifactID, prefix, hasGAV := parseMetadataGAV(metaPath)
+
+	var explicitBytes []byte
+	var explicitMeta *MavenMetadata
+	hasExplicit := false
+	if _, rc, err := rt.GetAsset(ctx, repo, metaPath); err == nil {
+		raw, readErr := io.ReadAll(rc)
+		_ = rc.Close()
+		if readErr == nil && len(raw) > 0 {
+			hasExplicit = true
+			explicitBytes = raw
+			if parsed, parseErr := ParseMavenMetadata(raw); parseErr == nil {
+				explicitMeta = parsed
+			}
+		}
+	}
+
+	var genMeta *MavenMetadata
+	if hasGAV {
+		if assets, err := rt.ListAssets(ctx, repo.ID, prefix, 2000); err == nil && len(assets) > 0 {
+			gen := GenerateMavenMetadata(groupID, artifactID, assets)
+			if len(gen.Versioning.Versions) > 0 {
+				genMeta = gen
+			}
+		}
+	}
+
+	// Preserve version-level SNAPSHOT metadata verbatim when explicitly stored and no child versions exist.
+	if hasExplicit && explicitMeta != nil && explicitMeta.Version != "" && len(explicitMeta.Versioning.Versions) == 0 && genMeta == nil {
+		return explicitBytes, explicitMeta, true
+	}
+
+	// If explicit file exists but is non-standard XML and no generated versions exist, serve verbatim.
+	if hasExplicit && explicitMeta == nil && genMeta == nil {
+		return explicitBytes, nil, true
+	}
+
+	if explicitMeta != nil && genMeta != nil {
+		merged := MergeMavenMetadata(explicitMeta, genMeta)
+		if merged.GroupID == "" {
+			merged.GroupID = groupID
+		}
+		if merged.ArtifactID == "" {
+			merged.ArtifactID = artifactID
+		}
+		xmlBytes, err := MarshalMavenMetadata(merged)
+		if err != nil {
+			return explicitBytes, explicitMeta, true
+		}
+		return xmlBytes, merged, true
+	}
+
+	if genMeta != nil {
+		xmlBytes, err := MarshalMavenMetadata(genMeta)
+		if err != nil {
+			return nil, nil, false
+		}
+		return xmlBytes, genMeta, true
+	}
+
+	if explicitMeta != nil {
+		if len(explicitMeta.Versioning.Versions) > 0 {
+			merged := MergeMavenMetadata(explicitMeta)
+			if merged.GroupID == "" {
+				merged.GroupID = groupID
+			}
+			if merged.ArtifactID == "" {
+				merged.ArtifactID = artifactID
+			}
+			if xmlBytes, err := MarshalMavenMetadata(merged); err == nil {
+				return xmlBytes, merged, true
+			}
+		}
+		return explicitBytes, explicitMeta, true
+	}
+
+	return nil, nil, false
+}
+
+func (d *Driver) resolveProxyMetadata(ctx context.Context, repo domain.Repository, metaPath string, rt spi.Runtime) ([]byte, *MavenMetadata, bool) {
+	if _, rc, err := rt.GetAsset(ctx, repo, metaPath); err == nil {
+		raw, readErr := io.ReadAll(rc)
+		_ = rc.Close()
+		if readErr == nil && len(raw) > 0 {
+			parsed, _ := ParseMavenMetadata(raw)
+			return raw, parsed, true
+		}
+	}
+
+	up, err := rt.FetchUpstream(ctx, repo, metaPath)
+	if err != nil {
+		return nil, nil, false
+	}
+	defer up.Body.Close()
+	if up.StatusCode != http.StatusOK {
+		return nil, nil, false
+	}
+	raw, err := io.ReadAll(up.Body)
+	if err != nil || len(raw) == 0 {
+		return nil, nil, false
+	}
+	ct := up.ContentType
+	if ct == "" {
+		ct = "application/xml"
+	}
+	_, _ = rt.PutAsset(ctx, spi.PutAssetRequest{
+		Repository:   repo,
+		RelPath:      metaPath,
+		ContentType:  ct,
+		Body:         bytes.NewReader(raw),
+		UpstreamETag: up.ETag,
+		IsProxyCache: true,
+	})
+	parsed, _ := ParseMavenMetadata(raw)
+	return raw, parsed, true
+}
+
+func (d *Driver) resolveGroupMetadata(ctx context.Context, group domain.Repository, principal domain.Principal, metaPath string, rt spi.Runtime) ([]byte, error) {
+	members, err := rt.ResolveGroupMembers(ctx, group, principal)
+	if err != nil {
+		return nil, err
+	}
+	groupID, artifactID, _, _ := parseMetadataGAV(metaPath)
+
+	var docs []*MavenMetadata
+	var fallbackRaw []byte
+
+	for _, m := range members {
+		var raw []byte
+		var meta *MavenMetadata
+		var ok bool
+		switch m.Type {
+		case domain.RepoTypeHosted:
+			raw, meta, ok = d.resolveHostedMetadata(ctx, m, metaPath, rt)
+		case domain.RepoTypeProxy:
+			raw, meta, ok = d.resolveProxyMetadata(ctx, m, metaPath, rt)
+		default:
+			continue
+		}
+		if !ok {
+			continue
+		}
+		if fallbackRaw == nil && len(raw) > 0 {
+			fallbackRaw = raw
+		}
+		if meta != nil && (len(meta.Versioning.Versions) > 0 || meta.Versioning.Latest != "" || meta.Versioning.Release != "") {
+			docs = append(docs, meta)
+		}
+	}
+
+	if len(docs) > 0 {
+		merged := MergeMavenMetadata(docs...)
+		if merged.GroupID == "" {
+			merged.GroupID = groupID
+		}
+		if merged.ArtifactID == "" {
+			merged.ArtifactID = artifactID
+		}
+		xmlBytes, err := MarshalMavenMetadata(merged)
+		if err != nil {
+			return nil, err
+		}
+		return xmlBytes, nil
+	}
+
+	if len(fallbackRaw) > 0 {
+		return fallbackRaw, nil
+	}
+
+	return nil, domain.NotFound("maven metadata not found")
 }
 
 func (d *Driver) tryLocalOrSyntheticChecksum(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, rt spi.Runtime) bool {

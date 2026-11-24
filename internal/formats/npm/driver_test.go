@@ -480,3 +480,216 @@ func TestDescriptorAndSnippets(t *testing.T) {
 		t.Fatalf("unexpected publish snippet: %s", snippets[1].Content)
 	}
 }
+
+func TestPingAndWhoami(t *testing.T) {
+	d := New()
+	rt := newMockRuntime()
+	repo := domain.Repository{ID: domain.NewRepoID(), Name: "npm-hosted", Format: "npm", Type: domain.RepoTypeHosted}
+
+	// GET /-/ping -> 200 OK {}
+	pingReq := httptest.NewRequest(http.MethodGet, "/repository/npm-hosted/-/ping", nil)
+	pingRec := httptest.NewRecorder()
+	d.Serve(pingRec, pingReq, spi.ProtocolRequest{Repository: repo, RelPath: "-/ping"}, rt)
+	if pingRec.Code != http.StatusOK || strings.TrimSpace(pingRec.Body.String()) != "{}" {
+		t.Fatalf("ping failed: status=%d body=%q", pingRec.Code, pingRec.Body.String())
+	}
+
+	// GET /-/whoami unauthenticated -> 401
+	anonReq := httptest.NewRequest(http.MethodGet, "/repository/npm-hosted/-/whoami", nil)
+	anonRec := httptest.NewRecorder()
+	d.Serve(anonRec, anonReq, spi.ProtocolRequest{
+		Repository: repo,
+		RelPath:    "-/whoami",
+		Principal:  domain.AnonymousPrincipal(),
+	}, rt)
+	if anonRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for anonymous whoami, got %d: %s", anonRec.Code, anonRec.Body.String())
+	}
+
+	// GET /-/whoami authenticated -> 200 {"username":"alice"}
+	authReq := httptest.NewRequest(http.MethodGet, "/repository/npm-hosted/-/whoami", nil)
+	authRec := httptest.NewRecorder()
+	d.Serve(authRec, authReq, spi.ProtocolRequest{
+		Repository: repo,
+		RelPath:    "-/whoami",
+		Principal: domain.Principal{
+			Username:      "alice",
+			Role:          domain.RoleMember,
+			Authenticated: true,
+			AuthMethod:    "token",
+		},
+	}, rt)
+	if authRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for authenticated whoami, got %d: %s", authRec.Code, authRec.Body.String())
+	}
+	var whoResp struct {
+		Username string `json:"username"`
+	}
+	if err := json.Unmarshal(authRec.Body.Bytes(), &whoResp); err != nil || whoResp.Username != "alice" {
+		t.Fatalf("unexpected whoami body: %q (err=%v)", authRec.Body.String(), err)
+	}
+}
+
+func TestSearchEndpoint(t *testing.T) {
+	d := New()
+	rt := newMockRuntime()
+	hosted := domain.Repository{ID: domain.NewRepoID(), Name: "npm-hosted", Format: "npm", Type: domain.RepoTypeHosted}
+	hosted2 := domain.Repository{ID: domain.NewRepoID(), Name: "npm-extra", Format: "npm", Type: domain.RepoTypeHosted}
+	group := domain.Repository{ID: domain.NewRepoID(), Name: "npm-group", Format: "npm", Type: domain.RepoTypeGroup}
+	rt.groupMap[group.ID] = []domain.Repository{hosted, hosted2}
+
+	_, _ = d.ImportAsset(context.Background(), rt, hosted, "@acme/ui-kit", "application/json", strings.NewReader(`{
+		"name": "@acme/ui-kit",
+		"description": "Design system React components",
+		"dist-tags": {"latest": "2.1.0"},
+		"versions": {"2.1.0": {"name": "@acme/ui-kit", "version": "2.1.0"}}
+	}`), "")
+	_, _ = d.ImportAsset(context.Background(), rt, hosted, "lodash", "application/json", strings.NewReader(`{
+		"name": "lodash",
+		"dist-tags": {"latest": "4.17.21"},
+		"versions": {"4.17.21": {"name": "lodash", "version": "4.17.21", "description": "Modular utility library"}}
+	}`), "")
+	_, _ = d.ImportAsset(context.Background(), rt, hosted2, "acme-cli", "application/json", strings.NewReader(`{
+		"name": "acme-cli",
+		"description": "CLI toolkit for Acme",
+		"dist-tags": {"latest": "1.0.0"},
+		"versions": {"1.0.0": {"name": "acme-cli", "version": "1.0.0"}}
+	}`), "")
+
+	// Search by text "acme" with size=1 through group -> matches 2 total, returns 1 object (@acme/ui-kit sorted first)
+	req := httptest.NewRequest(http.MethodGet, "/repository/npm-group/-/v1/search?text=acme&size=1", nil)
+	rec := httptest.NewRecorder()
+	d.Serve(rec, req, spi.ProtocolRequest{Repository: group, RelPath: "-/v1/search"}, rt)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Objects []struct {
+			Package struct {
+				Name        string `json:"name"`
+				Version     string `json:"version"`
+				Description string `json:"description"`
+			} `json:"package"`
+		} `json:"objects"`
+		Total int `json:"total"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal search response: %v", err)
+	}
+	if resp.Total != 2 || len(resp.Objects) != 1 {
+		t.Fatalf("expected total=2 len(objects)=1, got total=%d len=%d", resp.Total, len(resp.Objects))
+	}
+	if resp.Objects[0].Package.Name != "@acme/ui-kit" || resp.Objects[0].Package.Version != "2.1.0" || resp.Objects[0].Package.Description != "Design system React components" {
+		t.Fatalf("unexpected first search object: %+v", resp.Objects[0].Package)
+	}
+
+	// Search by version-level description "utility" on hosted repo
+	req2 := httptest.NewRequest(http.MethodGet, "/repository/npm-hosted/-/v1/search?text=utility", nil)
+	rec2 := httptest.NewRecorder()
+	d.Serve(rec2, req2, spi.ProtocolRequest{Repository: hosted, RelPath: "-/v1/search"}, rt)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("search 2 failed: %d %s", rec2.Code, rec2.Body.String())
+	}
+	var resp2 npmSearchResponse
+	if err := json.Unmarshal(rec2.Body.Bytes(), &resp2); err != nil {
+		t.Fatalf("unmarshal search 2: %v", err)
+	}
+	if resp2.Total != 1 || len(resp2.Objects) != 1 || resp2.Objects[0].Package.Name != "lodash" || resp2.Objects[0].Package.Description != "Modular utility library" {
+		t.Fatalf("unexpected search 2 result: %+v", resp2)
+	}
+}
+
+func TestDistTagsCRUD(t *testing.T) {
+	d := New()
+	rt := newMockRuntime()
+	repo := domain.Repository{ID: domain.NewRepoID(), Name: "npm-hosted", Format: "npm", Type: domain.RepoTypeHosted}
+	proxy := domain.Repository{ID: domain.NewRepoID(), Name: "npm-proxy", Format: "npm", Type: domain.RepoTypeProxy}
+
+	pack := `{
+		"name": "@acme/pkg",
+		"dist-tags": {"latest": "1.0.0"},
+		"versions": {
+			"1.0.0": {"name": "@acme/pkg", "version": "1.0.0"},
+			"1.1.0-beta.1": {"name": "@acme/pkg", "version": "1.1.0-beta.1"}
+		}
+	}`
+	_, _ = d.ImportAsset(context.Background(), rt, repo, "@acme/pkg", "application/json", strings.NewReader(pack), "")
+
+	// 1. GET dist-tags (scoped encoded path)
+	getReq := httptest.NewRequest(http.MethodGet, "/repository/npm-hosted/-/package/@acme%2fpkg/dist-tags", nil)
+	getRec := httptest.NewRecorder()
+	d.Serve(getRec, getReq, spi.ProtocolRequest{Repository: repo, RelPath: "-/package/@acme%2fpkg/dist-tags"}, rt)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET dist-tags failed: %d %s", getRec.Code, getRec.Body.String())
+	}
+	var tags map[string]string
+	if err := json.Unmarshal(getRec.Body.Bytes(), &tags); err != nil || tags["latest"] != "1.0.0" {
+		t.Fatalf("unexpected dist-tags: %v (err=%v)", tags, err)
+	}
+
+	// 2. PUT dist-tags/beta with valid version "1.1.0-beta.1"
+	putReq := httptest.NewRequest(http.MethodPut, "/repository/npm-hosted/-/package/@acme%2fpkg/dist-tags/beta", strings.NewReader(`"1.1.0-beta.1"`))
+	putRec := httptest.NewRecorder()
+	d.Serve(putRec, putReq, spi.ProtocolRequest{Repository: repo, RelPath: "-/package/@acme%2fpkg/dist-tags/beta"}, rt)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT dist-tags/beta failed: %d %s", putRec.Code, putRec.Body.String())
+	}
+
+	// Verify GET reflects beta tag
+	getRec2 := httptest.NewRecorder()
+	d.Serve(getRec2, getReq, spi.ProtocolRequest{Repository: repo, RelPath: "-/package/@acme%2fpkg/dist-tags"}, rt)
+	tags = nil
+	_ = json.Unmarshal(getRec2.Body.Bytes(), &tags)
+	if tags["latest"] != "1.0.0" || tags["beta"] != "1.1.0-beta.1" {
+		t.Fatalf("expected latest and beta dist-tags, got %v", tags)
+	}
+
+	// 3. PUT dist-tags/canary with non-existent version -> 400
+	badPutReq := httptest.NewRequest(http.MethodPut, "/repository/npm-hosted/-/package/@acme%2fpkg/dist-tags/canary", strings.NewReader(`"9.9.9"`))
+	badPutRec := httptest.NewRecorder()
+	d.Serve(badPutRec, badPutReq, spi.ProtocolRequest{Repository: repo, RelPath: "-/package/@acme%2fpkg/dist-tags/canary"}, rt)
+	if badPutRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for non-existent version, got %d: %s", badPutRec.Code, badPutRec.Body.String())
+	}
+
+	// 4. PUT on non-hosted repo -> 405
+	proxyPutReq := httptest.NewRequest(http.MethodPut, "/repository/npm-proxy/-/package/@acme%2fpkg/dist-tags/beta", strings.NewReader(`"1.1.0-beta.1"`))
+	proxyPutRec := httptest.NewRecorder()
+	d.Serve(proxyPutRec, proxyPutReq, spi.ProtocolRequest{Repository: proxy, RelPath: "-/package/@acme%2fpkg/dist-tags/beta"}, rt)
+	if proxyPutRec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 for PUT dist-tag on proxy repo, got %d", proxyPutRec.Code)
+	}
+
+	// 5. PUT enforces PermWrite
+	rt.authErr = domain.Forbidden("write denied")
+	unauthPutRec := httptest.NewRecorder()
+	d.Serve(unauthPutRec, putReq, spi.ProtocolRequest{Repository: repo, RelPath: "-/package/@acme%2fpkg/dist-tags/beta"}, rt)
+	if unauthPutRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when write denied, got %d", unauthPutRec.Code)
+	}
+	rt.authErr = nil
+
+	// 6. DELETE dist-tags/latest forbidden while versions/tags exist -> 400
+	delLatestReq := httptest.NewRequest(http.MethodDelete, "/repository/npm-hosted/-/package/@acme%2fpkg/dist-tags/latest", nil)
+	delLatestRec := httptest.NewRecorder()
+	d.Serve(delLatestRec, delLatestReq, spi.ProtocolRequest{Repository: repo, RelPath: "-/package/@acme%2fpkg/dist-tags/latest"}, rt)
+	if delLatestRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when deleting latest dist-tag, got %d: %s", delLatestRec.Code, delLatestRec.Body.String())
+	}
+
+	// 7. DELETE dist-tags/beta succeeds and removes beta tag from stored packument
+	delBetaReq := httptest.NewRequest(http.MethodDelete, "/repository/npm-hosted/-/package/@acme%2fpkg/dist-tags/beta", nil)
+	delBetaRec := httptest.NewRecorder()
+	d.Serve(delBetaRec, delBetaReq, spi.ProtocolRequest{Repository: repo, RelPath: "-/package/@acme%2fpkg/dist-tags/beta"}, rt)
+	if delBetaRec.Code != http.StatusOK {
+		t.Fatalf("DELETE dist-tags/beta failed: %d %s", delBetaRec.Code, delBetaRec.Body.String())
+	}
+
+	getRec3 := httptest.NewRecorder()
+	d.Serve(getRec3, getReq, spi.ProtocolRequest{Repository: repo, RelPath: "-/package/@acme%2fpkg/dist-tags"}, rt)
+	tags = nil
+	_ = json.Unmarshal(getRec3.Body.Bytes(), &tags)
+	if _, stillHasBeta := tags["beta"]; stillHasBeta || tags["latest"] != "1.0.0" {
+		t.Fatalf("expected beta removed and latest kept, got %v", tags)
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -113,6 +114,29 @@ func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 	}
 
 	segs := strings.Split(cleanPath, "/")
+
+	// Handle npm CLI system & package-management endpoints under /repository/{repo}/-/...
+	if len(segs) >= 2 && segs[0] == "-" {
+		switch {
+		case len(segs) == 2 && segs[1] == "ping":
+			d.servePing(w, r)
+			return
+		case len(segs) == 2 && segs[1] == "whoami":
+			d.serveWhoami(w, r, req)
+			return
+		case len(segs) == 3 && segs[1] == "v1" && segs[2] == "search":
+			d.serveSearch(w, r, req, rt)
+			return
+		default:
+			if distPkg, distTag, ok := parseDistTagsRoute(segs); ok {
+				d.serveDistTags(w, r, req, distPkg, distTag, rt)
+				return
+			}
+			writeJSONError(w, http.StatusNotFound, "npm endpoint not found")
+			return
+		}
+	}
+
 	isTarball := isTarballSegs(segs)
 	pkg, scope, pkgName, isPkg := parsePackageFromSegs(segs)
 
@@ -397,31 +421,35 @@ func (d *Driver) servePublish(w http.ResponseWriter, r *http.Request, req spi.Pr
 }
 
 func (d *Driver) servePackumentRead(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, pkg string, rt spi.Runtime) {
-	ctx := r.Context()
+	raw, err := d.loadPackumentBytes(r.Context(), req, pkg, rt)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	rewritten := rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg)
+	writeJSONBytes(w, r, rewritten)
+}
+
+func (d *Driver) loadPackumentBytes(ctx context.Context, req spi.ProtocolRequest, pkg string, rt spi.Runtime) ([]byte, error) {
 	switch req.Repository.Type {
 	case domain.RepoTypeHosted:
 		raw, err := d.loadLocalPackument(ctx, req.Repository, pkg, rt)
 		if err != nil {
-			writeJSONError(w, http.StatusNotFound, "Not found")
-			return
+			return nil, domain.NotFound("Not found")
 		}
-		rewritten := rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg)
-		writeJSONBytes(w, r, rewritten)
+		return raw, nil
 
 	case domain.RepoTypeProxy:
 		raw, err := d.loadProxyPackument(ctx, req.Repository, pkg, req.BaseURL, rt)
 		if err != nil {
-			writeJSONError(w, http.StatusNotFound, "Not found")
-			return
+			return nil, domain.NotFound("Not found")
 		}
-		rewritten := rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg)
-		writeJSONBytes(w, r, rewritten)
+		return raw, nil
 
 	case domain.RepoTypeGroup:
 		members, err := rt.ResolveGroupMembers(ctx, req.Repository, req.Principal)
 		if err != nil {
-			writeDomainError(w, err)
-			return
+			return nil, err
 		}
 		var merged map[string]json.RawMessage
 		for _, m := range members {
@@ -450,17 +478,475 @@ func (d *Driver) servePackumentRead(w http.ResponseWriter, r *http.Request, req 
 			}
 		}
 		if merged == nil {
-			writeJSONError(w, http.StatusNotFound, "Not found")
-			return
+			return nil, domain.NotFound("Not found")
 		}
 		out, err := json.Marshal(merged)
 		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, "failed to serialize merged packument")
+			return nil, err
+		}
+		return out, nil
+	default:
+		return nil, domain.NotFound("Not found")
+	}
+}
+
+// --- Real npm CLI Endpoints (/-/ping, /-/whoami, /-/v1/search, /-/package/{pkg}/dist-tags) ---
+
+func (d *Driver) servePing(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	writeJSONBytes(w, r, []byte("{}"))
+}
+
+func (d *Driver) serveWhoami(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if !req.Principal.Authenticated || strings.TrimSpace(req.Principal.Username) == "" {
+		writeDomainError(w, domain.Unauthorized("authentication required"))
+		return
+	}
+	body, _ := json.Marshal(struct {
+		Username string `json:"username"`
+	}{Username: req.Principal.Username})
+	writeJSONBytes(w, r, body)
+}
+
+type npmSearchPackage struct {
+	Name        string   `json:"name"`
+	Version     string   `json:"version"`
+	Description string   `json:"description"`
+	Keywords    []string `json:"keywords,omitempty"`
+	Date        string   `json:"date,omitempty"`
+}
+
+type npmSearchObject struct {
+	Package npmSearchPackage `json:"package"`
+}
+
+type npmSearchResponse struct {
+	Objects []npmSearchObject `json:"objects"`
+	Total   int               `json:"total"`
+	Time    string            `json:"time"`
+}
+
+func (d *Driver) serveSearch(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, rt spi.Runtime) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	ctx := r.Context()
+	if err := rt.Authorize(ctx, req.Principal, req.Repository, domain.PermRead); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+
+	queryText := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("text")))
+	size := 20
+	if rawSize := strings.TrimSpace(r.URL.Query().Get("size")); rawSize != "" {
+		if parsed, err := strconv.Atoi(rawSize); err == nil && parsed > 0 {
+			size = parsed
+		}
+	}
+	if size > 250 {
+		size = 250
+	}
+	from := 0
+	if rawFrom := strings.TrimSpace(r.URL.Query().Get("from")); rawFrom != "" {
+		if parsed, err := strconv.Atoi(rawFrom); err == nil && parsed > 0 {
+			from = parsed
+		}
+	}
+
+	var repos []domain.Repository
+	switch req.Repository.Type {
+	case domain.RepoTypeHosted, domain.RepoTypeProxy:
+		repos = []domain.Repository{req.Repository}
+	case domain.RepoTypeGroup:
+		members, err := rt.ResolveGroupMembers(ctx, req.Repository, req.Principal)
+		if err != nil {
+			writeDomainError(w, err)
 			return
 		}
-		rewritten := rewritePackumentTarballs(out, req.BaseURL, req.Repository.Name, pkg)
-		writeJSONBytes(w, r, rewritten)
+		repos = members
 	}
+
+	seen := make(map[string]struct{})
+	matched := make([]npmSearchObject, 0)
+
+	for _, target := range repos {
+		assets, err := rt.ListAssets(ctx, target.ID, "", 5000)
+		if err != nil {
+			continue
+		}
+		for _, asset := range assets {
+			if !strings.HasSuffix(asset.Path, "/packument.json") {
+				continue
+			}
+			pkgPath := strings.TrimSuffix(asset.Path, "/packument.json")
+			if _, exists := seen[pkgPath]; exists {
+				continue
+			}
+			raw, err := d.loadLocalPackument(ctx, target, pkgPath, rt)
+			if err != nil || len(raw) == 0 {
+				continue
+			}
+			summary, ok := extractSearchPackage(pkgPath, raw)
+			if !ok {
+				continue
+			}
+			seen[pkgPath] = struct{}{}
+			if queryText != "" && !matchesSearchQuery(summary, queryText) {
+				continue
+			}
+			matched = append(matched, npmSearchObject{Package: summary})
+		}
+	}
+
+	sort.Slice(matched, func(i, j int) bool {
+		return matched[i].Package.Name < matched[j].Package.Name
+	})
+
+	total := len(matched)
+	if from > total {
+		from = total
+	}
+	end := from + size
+	if end > total {
+		end = total
+	}
+	page := matched[from:end]
+	if page == nil {
+		page = make([]npmSearchObject, 0)
+	}
+
+	respBody, _ := json.Marshal(npmSearchResponse{
+		Objects: page,
+		Total:   total,
+		Time:    time.Now().UTC().Format(time.RFC3339),
+	})
+	writeJSONBytes(w, r, respBody)
+}
+
+func extractSearchPackage(fallbackName string, raw []byte) (npmSearchPackage, bool) {
+	var doc struct {
+		Name        string                     `json:"name"`
+		Description string                     `json:"description"`
+		Keywords    []string                   `json:"keywords"`
+		DistTags    map[string]string          `json:"dist-tags"`
+		Versions    map[string]json.RawMessage `json:"versions"`
+		Time        map[string]string          `json:"time"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return npmSearchPackage{}, false
+	}
+	name := strings.TrimSpace(doc.Name)
+	if name == "" {
+		name = fallbackName
+	}
+	version := strings.TrimSpace(doc.DistTags["latest"])
+	if version == "" && len(doc.Versions) > 0 {
+		keys := make([]string, 0, len(doc.Versions))
+		for k := range doc.Versions {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		version = keys[len(keys)-1]
+	}
+
+	desc := strings.TrimSpace(doc.Description)
+	keywords := doc.Keywords
+	if version != "" {
+		if rawVer, ok := doc.Versions[version]; ok && len(rawVer) > 0 {
+			var vMeta struct {
+				Description string   `json:"description"`
+				Keywords    []string `json:"keywords"`
+			}
+			if json.Unmarshal(rawVer, &vMeta) == nil {
+				if desc == "" {
+					desc = strings.TrimSpace(vMeta.Description)
+				}
+				if len(keywords) == 0 && len(vMeta.Keywords) > 0 {
+					keywords = vMeta.Keywords
+				}
+			}
+		}
+	}
+
+	date := doc.Time[version]
+	if date == "" {
+		date = doc.Time["modified"]
+	}
+
+	return npmSearchPackage{
+		Name:        name,
+		Version:     version,
+		Description: desc,
+		Keywords:    keywords,
+		Date:        date,
+	}, true
+}
+
+func matchesSearchQuery(pkg npmSearchPackage, q string) bool {
+	if strings.Contains(strings.ToLower(pkg.Name), q) {
+		return true
+	}
+	if strings.Contains(strings.ToLower(pkg.Description), q) {
+		return true
+	}
+	for _, kw := range pkg.Keywords {
+		if strings.Contains(strings.ToLower(kw), q) {
+			return true
+		}
+	}
+	return false
+}
+
+func parseDistTagsRoute(segs []string) (pkg, tag string, ok bool) {
+	if len(segs) < 4 || segs[0] != "-" || segs[1] != "package" {
+		return "", "", false
+	}
+	if strings.HasPrefix(segs[2], "@") {
+		if len(segs) < 5 || len(segs[2]) <= 1 || segs[4] != "dist-tags" {
+			return "", "", false
+		}
+		pkg = segs[2] + "/" + segs[3]
+		if len(segs) == 5 {
+			return pkg, "", true
+		}
+		if len(segs) == 6 {
+			return pkg, segs[5], true
+		}
+		return "", "", false
+	}
+	if segs[3] != "dist-tags" {
+		return "", "", false
+	}
+	pkg = segs[2]
+	if len(segs) == 4 {
+		return pkg, "", true
+	}
+	if len(segs) == 5 {
+		return pkg, segs[4], true
+	}
+	return "", "", false
+}
+
+func (d *Driver) serveDistTags(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, pkg, tag string, rt spi.Runtime) {
+	ctx := r.Context()
+
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
+		if err := rt.Authorize(ctx, req.Principal, req.Repository, domain.PermRead); err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		raw, err := d.loadPackumentBytes(ctx, req, pkg, rt)
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		var doc map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "invalid stored packument")
+			return
+		}
+		distTags := make(map[string]string)
+		if rawTags, ok := doc["dist-tags"]; ok && len(rawTags) > 0 {
+			_ = json.Unmarshal(rawTags, &distTags)
+		}
+		if tag != "" {
+			ver, exists := distTags[tag]
+			if !exists {
+				writeJSONError(w, http.StatusNotFound, "dist-tag not found")
+				return
+			}
+			body, _ := json.Marshal(ver)
+			writeJSONBytes(w, r, body)
+			return
+		}
+		body, _ := json.Marshal(distTags)
+		writeJSONBytes(w, r, body)
+
+	case http.MethodPut:
+		if req.Repository.Type != domain.RepoTypeHosted {
+			writeJSONError(w, http.StatusMethodNotAllowed, "dist-tags update requires a hosted repository")
+			return
+		}
+		if err := rt.Authorize(ctx, req.Principal, req.Repository, domain.PermWrite); err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		raw, err := d.loadLocalPackument(ctx, req.Repository, pkg, rt)
+		if err != nil {
+			writeJSONError(w, http.StatusNotFound, "Not found")
+			return
+		}
+		var doc map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+			writeJSONError(w, http.StatusInternalServerError, "invalid stored packument")
+			return
+		}
+		versions := make(map[string]json.RawMessage)
+		if rawVers, ok := doc["versions"]; ok && len(rawVers) > 0 {
+			_ = json.Unmarshal(rawVers, &versions)
+		}
+		distTags := make(map[string]string)
+		if rawTags, ok := doc["dist-tags"]; ok && len(rawTags) > 0 {
+			_ = json.Unmarshal(rawTags, &distTags)
+		}
+
+		bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "failed to read dist-tag body")
+			return
+		}
+
+		if tag != "" {
+			ver, err := parseDistTagVersionBody(bodyBytes)
+			if err != nil || ver == "" {
+				writeJSONError(w, http.StatusBadRequest, "invalid version in dist-tag request")
+				return
+			}
+			if _, exists := versions[ver]; !exists {
+				writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("version %q does not exist for package %q", ver, pkg))
+				return
+			}
+			distTags[tag] = ver
+		} else {
+			var incomingTags map[string]string
+			if err := json.Unmarshal(bodyBytes, &incomingTags); err != nil || len(incomingTags) == 0 {
+				writeJSONError(w, http.StatusBadRequest, "invalid dist-tags map payload")
+				return
+			}
+			for tName, ver := range incomingTags {
+				tName = strings.TrimSpace(tName)
+				ver = strings.TrimSpace(ver)
+				if tName == "" || ver == "" {
+					writeJSONError(w, http.StatusBadRequest, "dist-tag name and version cannot be empty")
+					return
+				}
+				if _, exists := versions[ver]; !exists {
+					writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("version %q does not exist for package %q", ver, pkg))
+					return
+				}
+			}
+			for tName, ver := range incomingTags {
+				distTags[strings.TrimSpace(tName)] = strings.TrimSpace(ver)
+			}
+		}
+
+		if err := d.saveUpdatedDistTags(ctx, req.Repository, pkg, doc, distTags, rt); err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		respBody, _ := json.Marshal(struct {
+			OK       bool              `json:"ok"`
+			DistTags map[string]string `json:"dist-tags"`
+		}{OK: true, DistTags: distTags})
+		writeJSONBytes(w, r, respBody)
+
+	case http.MethodDelete:
+		if req.Repository.Type != domain.RepoTypeHosted {
+			writeJSONError(w, http.StatusMethodNotAllowed, "dist-tags delete requires a hosted repository")
+			return
+		}
+		if err := rt.Authorize(ctx, req.Principal, req.Repository, domain.PermWrite); err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		if tag == "" {
+			writeJSONError(w, http.StatusBadRequest, "dist-tag name is required for delete")
+			return
+		}
+		raw, err := d.loadLocalPackument(ctx, req.Repository, pkg, rt)
+		if err != nil {
+			writeJSONError(w, http.StatusNotFound, "Not found")
+			return
+		}
+		var doc map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+			writeJSONError(w, http.StatusInternalServerError, "invalid stored packument")
+			return
+		}
+		versions := make(map[string]json.RawMessage)
+		if rawVers, ok := doc["versions"]; ok && len(rawVers) > 0 {
+			_ = json.Unmarshal(rawVers, &versions)
+		}
+		distTags := make(map[string]string)
+		if rawTags, ok := doc["dist-tags"]; ok && len(rawTags) > 0 {
+			_ = json.Unmarshal(rawTags, &distTags)
+		}
+		if tag == "latest" && (len(distTags) > 1 || len(versions) > 0) {
+			writeJSONError(w, http.StatusBadRequest, "cannot delete latest dist-tag while package versions or other dist-tags exist")
+			return
+		}
+		if _, exists := distTags[tag]; !exists {
+			writeJSONError(w, http.StatusNotFound, "dist-tag not found")
+			return
+		}
+		delete(distTags, tag)
+
+		if err := d.saveUpdatedDistTags(ctx, req.Repository, pkg, doc, distTags, rt); err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		respBody, _ := json.Marshal(struct {
+			OK       bool              `json:"ok"`
+			DistTags map[string]string `json:"dist-tags"`
+		}{OK: true, DistTags: distTags})
+		writeJSONBytes(w, r, respBody)
+
+	default:
+		w.Header().Set("Allow", "GET, HEAD, PUT, DELETE")
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func parseDistTagVersionBody(raw []byte) (string, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return "", domain.InvalidInput("empty dist-tag version")
+	}
+	if trimmed[0] == '"' {
+		var ver string
+		if err := json.Unmarshal(trimmed, &ver); err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(ver), nil
+	}
+	if trimmed[0] == '{' || trimmed[0] == '[' {
+		return "", domain.InvalidInput("expected JSON string version")
+	}
+	return strings.TrimSpace(string(trimmed)), nil
+}
+
+func (d *Driver) saveUpdatedDistTags(ctx context.Context, repo domain.Repository, pkg string, doc map[string]json.RawMessage, distTags map[string]string, rt spi.Runtime) error {
+	doc["dist-tags"] = mustMarshalRaw(distTags)
+	timeMap := make(map[string]string)
+	if rawTime, ok := doc["time"]; ok && len(rawTime) > 0 {
+		_ = json.Unmarshal(rawTime, &timeMap)
+	}
+	timeMap["modified"] = time.Now().UTC().Format(time.RFC3339Nano)
+	doc["time"] = mustMarshalRaw(timeMap)
+
+	updatedBytes, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	_, err = rt.PutAsset(ctx, spi.PutAssetRequest{
+		Repository:  repo,
+		RelPath:     pkg + "/packument.json",
+		ContentType: "application/json",
+		Body:        bytes.NewReader(updatedBytes),
+	})
+	return err
 }
 
 func (d *Driver) loadLocalPackument(ctx context.Context, repo domain.Repository, pkg string, rt spi.Runtime) ([]byte, error) {
