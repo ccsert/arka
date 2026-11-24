@@ -1,8 +1,16 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowUpRight, Download, Trash2, Upload } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Check,
+  Copy,
+  Download,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import {
   deleteRepositoryAsset,
   getRepository,
@@ -12,15 +20,31 @@ import {
   listRepositoryAssets,
   promoteRepository,
   runRepositoryRetention,
+  updateRepository,
   upsertRepositoryRetention,
 } from '../client/sdk.gen';
+import { Button } from '../components/ui/Button';
+import { FileDropzone } from '../components/ui/FileDropzone';
+import { AccessBadge, FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
+import { TextInput } from '../components/ui/Input';
+import { NumberInput } from '../components/ui/NumberInput';
+import { AppSwitch } from '../components/ui/Switch';
 import { formatBytes, formatDate, getStoredToken, unwrap, unwrapVoid } from '../lib/api';
+import { useAuth } from '../lib/auth';
+import { useI18n } from '../lib/i18n';
 
-export function RepositoryDetailPage() {
+export function RepositoryDetailPage({ publicMode = false }: { publicMode?: boolean }) {
   const { id = '' } = useParams();
+  const { t } = useI18n();
+  const { principal } = useAuth();
   const qc = useQueryClient();
+
+  const canAdmin = !publicMode && principal?.authenticated && principal.role === 'admin';
+
   const [uploadPath, setUploadPath] = useState('');
   const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [copiedTitle, setCopiedTitle] = useState('');
+
   const [maxAgeDays, setMaxAgeDays] = useState(30);
   const [keepLastVersions, setKeepLastVersions] = useState(5);
   const [pathPrefix, setPathPrefix] = useState('');
@@ -52,14 +76,32 @@ export function RepositoryDetailPage() {
 
   const retentionQuery = useQuery({
     queryKey: ['repository', id, 'retention'],
-    enabled: Boolean(id),
+    enabled: Boolean(id) && Boolean(canAdmin),
     retry: false,
     queryFn: async () => unwrap(await getRepositoryRetention({ path: { id } })),
   });
 
+  useEffect(() => {
+    if (retentionQuery.data) {
+      setMaxAgeDays(retentionQuery.data.maxAgeDays);
+      setKeepLastVersions(retentionQuery.data.keepLastVersions);
+      setPathPrefix(retentionQuery.data.pathPrefix);
+      setRetentionEnabled(retentionQuery.data.enabled);
+    }
+  }, [retentionQuery.data]);
+
   const promoteMut = useMutation({
     mutationFn: async () => unwrap(await promoteRepository({ path: { id } })),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['repository', id] }),
+  });
+
+  const updateSettingsMut = useMutation({
+    mutationFn: async (patch: { anonymousRead?: boolean; online?: boolean }) =>
+      unwrap(await updateRepository({ path: { id }, body: patch })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['repository', id] });
+      void qc.invalidateQueries({ queryKey: ['repositories'] });
+    },
   });
 
   const saveRetentionMut = useMutation({
@@ -87,9 +129,7 @@ export function RepositoryDetailPage() {
   const deleteAssetMut = useMutation({
     mutationFn: async (assetPath: string) =>
       unwrapVoid(await deleteRepositoryAsset({ path: { id }, query: { path: assetPath } })),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['repository', id] });
-    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repository', id] }),
   });
 
   const uploadMut = useMutation({
@@ -117,7 +157,11 @@ export function RepositoryDetailPage() {
 
   const repo = repoQuery.data;
   if (!repo) {
-    return <div className="text-sm text-zinc-400">Loading repository...</div>;
+    return (
+      <div className="text-sm" style={{ color: 'var(--text-muted)' }}>
+        {t('common.loading')}
+      </div>
+    );
   }
 
   const handleUpload = (e: FormEvent) => {
@@ -125,156 +169,225 @@ export function RepositoryDetailPage() {
     uploadMut.mutate();
   };
 
+  const copySnippet = (title: string, content: string) => {
+    void navigator.clipboard.writeText(content);
+    setCopiedTitle(title);
+    setTimeout(() => setCopiedTitle(''), 1600);
+  };
+
   return (
     <div className="space-y-6">
       <div>
         <Link
-          to="/repositories"
-          className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200"
+          to={publicMode ? '/public' : '/repositories'}
+          className="inline-flex items-center gap-1.5 text-xs font-medium transition-colors hover:text-blue-500"
+          style={{ color: 'var(--text-muted)' }}
         >
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to Repositories
+          <ArrowLeft className="h-3.5 w-3.5" />
+          {publicMode ? t('nav.publicBrowse') : t('repoDetail.back')}
         </Link>
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-semibold text-zinc-100">{repo.name}</h1>
-            <p className="mt-1 font-mono text-xs text-zinc-400">{repo.endpointUrl}</p>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <FormatIcon format={repo.format} size="lg" />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
+                  {repo.name}
+                </h1>
+                <RepoTypeBadge type={repo.type} />
+                <AccessBadge anonymousRead={repo.anonymousRead} />
+              </div>
+              <p className="mt-1 font-mono text-xs" style={{ color: 'var(--text-muted)' }}>
+                {repo.endpointUrl}
+              </p>
+            </div>
           </div>
-          <div className="flex items-center gap-2 text-xs">
-            {repo.type === 'proxy' && (
-              <button
-                type="button"
-                disabled={promoteMut.isPending}
-                onClick={() => promoteMut.mutate()}
-                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/15 px-3 py-1 font-medium text-emerald-200 hover:bg-emerald-500/25"
-              >
-                <ArrowUpRight className="h-3.5 w-3.5" /> Promote to Hosted
-              </button>
-            )}
-            <span className="rounded bg-zinc-800 px-2.5 py-1 font-mono text-zinc-200">
-              {repo.format}
-            </span>
-            <span className="rounded bg-zinc-800 px-2.5 py-1 capitalize text-zinc-200">
-              {repo.type}
-            </span>
-          </div>
+
+          {canAdmin && repo.type === 'proxy' && (
+            <Button
+              variant="emerald"
+              disabled={promoteMut.isPending}
+              onClick={() => promoteMut.mutate()}
+            >
+              <ArrowUpRight className="h-3.5 w-3.5" />
+              {t('repoDetail.promote')}
+            </Button>
+          )}
         </div>
       </div>
 
       <Tabs.Root defaultValue="assets" className="space-y-4">
-        <Tabs.List className="flex gap-1 border-b border-zinc-800">
-          <TabTrigger value="assets">Assets ({assetsQuery.data?.total ?? 0})</TabTrigger>
-          <TabTrigger value="artifacts">Artifacts ({artifactsQuery.data?.total ?? 0})</TabTrigger>
-          <TabTrigger value="snippets">Client Setup</TabTrigger>
-          <TabTrigger value="retention">Retention</TabTrigger>
+        <Tabs.List
+          className="flex flex-wrap gap-1 border-b"
+          style={{ borderColor: 'var(--border-default)' }}
+        >
+          <TabTrigger value="assets">
+            {t('repoDetail.tabAssets')} ({assetsQuery.data?.total ?? 0})
+          </TabTrigger>
+          <TabTrigger value="artifacts">
+            {t('repoDetail.tabArtifacts')} ({artifactsQuery.data?.total ?? 0})
+          </TabTrigger>
+          <TabTrigger value="snippets">{t('repoDetail.tabSnippets')}</TabTrigger>
+          {canAdmin && <TabTrigger value="retention">{t('repoDetail.tabRetention')}</TabTrigger>}
+          {canAdmin && <TabTrigger value="settings">{t('repoDetail.tabSettings')}</TabTrigger>}
         </Tabs.List>
 
         <Tabs.Content value="assets" className="space-y-4">
-          {repo.type === 'hosted' && (
+          {canAdmin && repo.type === 'hosted' && (
             <form
               onSubmit={handleUpload}
-              className="flex flex-wrap items-end gap-3 rounded-lg border border-zinc-800 bg-zinc-900/50 p-4"
+              className="arka-surface grid grid-cols-1 items-end gap-3 rounded-xl p-4 md:grid-cols-12"
             >
-              <div className="min-w-56 flex-1">
-                <label className="mb-1 block text-xs text-zinc-400">
-                  Target path (e.g. com/acme/demo/1.0.0/demo-1.0.0.jar)
-                </label>
-                <input
-                  value={uploadPath}
-                  onChange={(e) => setUploadPath(e.target.value)}
-                  placeholder="releases/v1.0.0/app.tar.gz"
-                  className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-sm text-zinc-100"
+              <TextInput
+                label={t('repoDetail.uploadPath')}
+                value={uploadPath}
+                onChange={setUploadPath}
+                placeholder="releases/v1.0.0/app.tar.gz"
+                className="md:col-span-5"
+              />
+              <div className="md:col-span-5">
+                <FileDropzone
+                  file={uploadFile}
+                  onFileChange={setUploadFile}
+                  placeholder={t('repoDetail.dropzone')}
                 />
               </div>
-              <div>
-                <label className="mb-1 block text-xs text-zinc-400">File</label>
-                <input
-                  type="file"
-                  onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
-                  className="text-xs text-zinc-300"
-                />
+              <div className="md:col-span-2">
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={!uploadFile || uploadMut.isPending}
+                  className="w-full"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  {uploadMut.isPending ? t('repoDetail.uploading') : t('repoDetail.uploadBtn')}
+                </Button>
               </div>
-              <button
-                type="submit"
-                disabled={!uploadFile || uploadMut.isPending}
-                className="inline-flex items-center gap-1.5 rounded-md bg-indigo-500 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
-              >
-                <Upload className="h-3.5 w-3.5" />
-                {uploadMut.isPending ? 'Uploading...' : 'Upload'}
-              </button>
               {uploadMut.isError && (
-                <div className="w-full text-xs text-red-400">{uploadMut.error.message}</div>
+                <div className="text-xs text-rose-500 md:col-span-12">{uploadMut.error.message}</div>
               )}
             </form>
           )}
 
-          <div className="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/40">
+          <div className="arka-surface overflow-hidden rounded-xl">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-zinc-800 bg-zinc-900/80 uppercase text-zinc-400">
+              <thead
+                className="border-b uppercase"
+                style={{
+                  backgroundColor: 'var(--bg-subtle)',
+                  borderColor: 'var(--border-default)',
+                  color: 'var(--text-muted)',
+                }}
+              >
                 <tr>
-                  <th className="px-4 py-2.5">Path</th>
-                  <th className="px-4 py-2.5">Size</th>
-                  <th className="px-4 py-2.5">SHA-256</th>
-                  <th className="px-4 py-2.5">Updated</th>
-                  <th className="px-4 py-2.5 text-right">Actions</th>
+                  <th className="px-4 py-3 font-semibold">Path</th>
+                  <th className="px-4 py-3 font-semibold">Size</th>
+                  <th className="px-4 py-3 font-semibold">SHA-256</th>
+                  <th className="px-4 py-3 font-semibold">Updated</th>
+                  <th className="px-4 py-3 text-right font-semibold">{t('repos.colActions')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-800/70">
-                {(assetsQuery.data?.items ?? []).map((a) => (
-                  <tr key={a.id} className="hover:bg-zinc-800/30">
-                    <td className="px-4 py-2.5 font-mono text-zinc-200">{a.path}</td>
-                    <td className="px-4 py-2.5 text-zinc-400">{formatBytes(a.sizeBytes)}</td>
-                    <td className="px-4 py-2.5 font-mono text-zinc-400">
-                      {a.sha256.slice(0, 16)}...
-                    </td>
-                    <td className="px-4 py-2.5 text-zinc-500">{formatDate(a.updatedAt)}</td>
-                    <td className="px-4 py-2.5 text-right">
-                      <div className="inline-flex items-center gap-1">
-                        <a
-                          href={`/repository/${encodeURIComponent(repo.name)}/${a.path}`}
-                          className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-                          title="Download"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                        </a>
-                        {repo.type === 'hosted' && (
-                          <button
-                            type="button"
-                            onClick={() => deleteAssetMut.mutate(a.path)}
-                            className="rounded p-1 text-zinc-500 hover:bg-red-500/10 hover:text-red-400"
-                            title="Delete asset"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </div>
+              <tbody className="divide-y" style={{ borderColor: 'var(--border-default)' }}>
+                {(assetsQuery.data?.items ?? []).length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-10 text-center" style={{ color: 'var(--text-muted)' }}>
+                      {t('repoDetail.noAssets')}
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  (assetsQuery.data?.items ?? []).map((a) => (
+                    <tr
+                      key={a.id}
+                      className="transition-colors hover:bg-blue-500/5"
+                      style={{ borderColor: 'var(--border-default)' }}
+                    >
+                      <td className="px-4 py-3 font-mono font-medium" style={{ color: 'var(--text-primary)' }}>
+                        {a.path}
+                      </td>
+                      <td className="px-4 py-3" style={{ color: 'var(--text-secondary)' }}>
+                        {formatBytes(a.sizeBytes)}
+                      </td>
+                      <td className="px-4 py-3 font-mono" style={{ color: 'var(--text-muted)' }}>
+                        {a.sha256.slice(0, 16)}...
+                      </td>
+                      <td className="px-4 py-3" style={{ color: 'var(--text-muted)' }}>
+                        {formatDate(a.updatedAt)}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <a
+                            href={`/repository/${encodeURIComponent(repo.name)}/${a.path}`}
+                            className="rounded-lg p-1.5 transition-colors hover:bg-blue-500/15 hover:text-blue-500"
+                            style={{ color: 'var(--text-secondary)' }}
+                            title={t('common.download')}
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                          </a>
+                          {canAdmin && repo.type === 'hosted' && (
+                            <button
+                              type="button"
+                              onClick={() => deleteAssetMut.mutate(a.path)}
+                              className="cursor-pointer rounded-lg p-1.5 transition-colors hover:bg-rose-500/15 hover:text-rose-500"
+                              style={{ color: 'var(--text-muted)' }}
+                              title={t('common.delete')}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
         </Tabs.Content>
 
         <Tabs.Content value="artifacts">
-          <div className="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/40">
+          <div className="arka-surface overflow-hidden rounded-xl">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-zinc-800 bg-zinc-900/80 uppercase text-zinc-400">
+              <thead
+                className="border-b uppercase"
+                style={{
+                  backgroundColor: 'var(--bg-subtle)',
+                  borderColor: 'var(--border-default)',
+                  color: 'var(--text-muted)',
+                }}
+              >
                 <tr>
-                  <th className="px-4 py-2.5">Namespace / Group</th>
-                  <th className="px-4 py-2.5">Name</th>
-                  <th className="px-4 py-2.5">Version</th>
-                  <th className="px-4 py-2.5">Updated</th>
+                  <th className="px-4 py-3 font-semibold">Namespace / Group</th>
+                  <th className="px-4 py-3 font-semibold">Name</th>
+                  <th className="px-4 py-3 font-semibold">Version</th>
+                  <th className="px-4 py-3 font-semibold">Updated</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-800/70">
-                {(artifactsQuery.data?.items ?? []).map((art) => (
-                  <tr key={art.id}>
-                    <td className="px-4 py-2.5 font-mono text-zinc-400">{art.namespace || '—'}</td>
-                    <td className="px-4 py-2.5 font-medium text-zinc-200">{art.name}</td>
-                    <td className="px-4 py-2.5 font-mono text-indigo-300">{art.version}</td>
-                    <td className="px-4 py-2.5 text-zinc-500">{formatDate(art.updatedAt)}</td>
+              <tbody className="divide-y" style={{ borderColor: 'var(--border-default)' }}>
+                {(artifactsQuery.data?.items ?? []).length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-4 py-10 text-center" style={{ color: 'var(--text-muted)' }}>
+                      {t('repoDetail.noArtifacts')}
+                    </td>
                   </tr>
-                ))}
+                ) : (
+                  (artifactsQuery.data?.items ?? []).map((art) => (
+                    <tr key={art.id} style={{ borderColor: 'var(--border-default)' }}>
+                      <td className="px-4 py-3 font-mono" style={{ color: 'var(--text-muted)' }}>
+                        {art.namespace || '—'}
+                      </td>
+                      <td className="px-4 py-3 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {art.name}
+                      </td>
+                      <td className="px-4 py-3 font-mono font-semibold text-blue-600 dark:text-blue-400">
+                        {art.version}
+                      </td>
+                      <td className="px-4 py-3" style={{ color: 'var(--text-muted)' }}>
+                        {formatDate(art.updatedAt)}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -282,98 +395,164 @@ export function RepositoryDetailPage() {
 
         <Tabs.Content value="snippets" className="space-y-4">
           {(snippetsQuery.data?.items ?? []).map((sn) => (
-            <div key={sn.title} className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4">
-              <div className="text-sm font-medium text-zinc-100">{sn.title}</div>
-              <p className="mt-0.5 text-xs text-zinc-400">{sn.description}</p>
-              <pre className="mt-3 overflow-x-auto rounded-md border border-zinc-800 bg-zinc-950 p-3 font-mono text-xs text-zinc-200">
+            <div key={sn.title} className="arka-surface rounded-xl p-4">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    {sn.title}
+                  </div>
+                  <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                    {sn.description}
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => copySnippet(sn.title, sn.content)}
+                >
+                  {copiedTitle === sn.title ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                      {t('common.copied')}
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      {t('common.copy')}
+                    </>
+                  )}
+                </Button>
+              </div>
+              <pre
+                className="mt-3 overflow-x-auto rounded-lg p-3.5 font-mono text-xs leading-relaxed"
+                style={{ backgroundColor: 'var(--bg-code)', color: 'var(--text-code)' }}
+              >
                 {sn.content}
               </pre>
             </div>
           ))}
         </Tabs.Content>
 
-        <Tabs.Content value="retention" className="space-y-4">
-          <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4 space-y-4">
-            <div className="text-sm font-medium text-zinc-100">Retention Policy</div>
-            {retentionQuery.data && (
-              <div className="text-xs text-zinc-400">
-                Active policy: keep last {retentionQuery.data.keepLastVersions}, max age{' '}
-                {retentionQuery.data.maxAgeDays}d, last run{' '}
-                {formatDate(retentionQuery.data.lastRunAt)}
-              </div>
-            )}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {canAdmin && (
+          <Tabs.Content value="retention" className="space-y-4">
+            <div className="arka-surface space-y-5 rounded-xl p-5">
               <div>
-                <label className="mb-1 block text-xs text-zinc-400">Keep Last N Assets</label>
-                <input
-                  type="number"
-                  min={0}
+                <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  {t('repoDetail.retentionTitle')}
+                </div>
+                {retentionQuery.data && (
+                  <div className="mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Last run: {formatDate(retentionQuery.data.lastRunAt)}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <NumberInput
+                  label={t('repoDetail.keepLast')}
                   value={keepLastVersions}
-                  onChange={(e) => setKeepLastVersions(Number(e.target.value))}
-                  className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-sm text-zinc-100"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-zinc-400">Max Age (Days, 0=any)</label>
-                <input
-                  type="number"
+                  onChange={setKeepLastVersions}
                   min={0}
+                  max={10000}
+                />
+                <NumberInput
+                  label={t('repoDetail.maxAge')}
                   value={maxAgeDays}
-                  onChange={(e) => setMaxAgeDays(Number(e.target.value))}
-                  className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-sm text-zinc-100"
+                  onChange={setMaxAgeDays}
+                  min={0}
+                  max={3650}
+                  unit="d"
                 />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-zinc-400">Path Prefix Filter</label>
-                <input
+                <TextInput
+                  label={t('repoDetail.pathPrefix')}
                   value={pathPrefix}
-                  onChange={(e) => setPathPrefix(e.target.value)}
+                  onChange={setPathPrefix}
                   placeholder="snapshots/"
-                  className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-sm text-zinc-100"
                 />
               </div>
-            </div>
-            <label className="flex items-center gap-2 text-xs text-zinc-300">
-              <input
-                type="checkbox"
+
+              <AppSwitch
                 checked={retentionEnabled}
-                onChange={(e) => setRetentionEnabled(e.target.checked)}
+                onCheckedChange={setRetentionEnabled}
+                label={t('repoDetail.enablePolicy')}
               />
-              Enable retention policy
-            </label>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => saveRetentionMut.mutate()}
-                className="rounded-md bg-indigo-500 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-400"
-              >
-                Save Policy
-              </button>
-              <button
-                type="button"
-                onClick={() => runRetentionMut.mutate(true)}
-                className="rounded-md border border-zinc-700 px-3.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
-              >
-                Dry-Run Sweep
-              </button>
-              <button
-                type="button"
-                onClick={() => runRetentionMut.mutate(false)}
-                className="rounded-md border border-red-500/40 bg-red-500/10 px-3.5 py-1.5 text-xs font-medium text-red-300 hover:bg-red-500/20"
-              >
-                Execute Cleanup
-              </button>
-            </div>
-            {runRetentionMut.data && (
-              <div className="rounded-md border border-zinc-800 bg-zinc-950 p-3 text-xs text-zinc-300">
-                {runRetentionMut.data.dryRun ? 'Dry-run' : 'Executed'}: evaluated{' '}
-                {runRetentionMut.data.evaluatedCount}, matched/deleted{' '}
-                {runRetentionMut.data.deletedAssets} assets (
-                {formatBytes(runRetentionMut.data.reclaimedBytes)}).
+
+              <div className="flex flex-wrap gap-2">
+                <Button variant="primary" onClick={() => saveRetentionMut.mutate()}>
+                  {saveRetentionMut.isPending ? t('common.saving') : t('common.save')}
+                </Button>
+                <Button variant="secondary" onClick={() => runRetentionMut.mutate(true)}>
+                  {t('repoDetail.dryRun')}
+                </Button>
+                <Button variant="danger" onClick={() => runRetentionMut.mutate(false)}>
+                  {t('repoDetail.execCleanup')}
+                </Button>
               </div>
-            )}
-          </div>
-        </Tabs.Content>
+
+              {runRetentionMut.data && (
+                <div
+                  className="rounded-lg border p-3 text-xs"
+                  style={{
+                    backgroundColor: 'var(--bg-subtle)',
+                    borderColor: 'var(--border-default)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  {runRetentionMut.data.dryRun ? 'Dry-Run' : 'Executed'}: evaluated{' '}
+                  <b>{runRetentionMut.data.evaluatedCount}</b>, deleted{' '}
+                  <b>{runRetentionMut.data.deletedAssets}</b> assets (
+                  {formatBytes(runRetentionMut.data.reclaimedBytes)}).
+                </div>
+              )}
+            </div>
+          </Tabs.Content>
+        )}
+
+        {canAdmin && (
+          <Tabs.Content value="settings" className="space-y-4">
+            <div className="arka-surface space-y-5 rounded-xl p-5">
+              <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+                {t('repoDetail.settingsTitle')}
+              </div>
+
+              <div className="space-y-4">
+                <div
+                  className="rounded-xl border p-4"
+                  style={{
+                    backgroundColor: 'var(--bg-subtle)',
+                    borderColor: 'var(--border-default)',
+                  }}
+                >
+                  <AppSwitch
+                    checked={repo.anonymousRead}
+                    disabled={updateSettingsMut.isPending}
+                    onCheckedChange={(checked) =>
+                      updateSettingsMut.mutate({ anonymousRead: checked })
+                    }
+                    label={t('repos.fieldAnon')}
+                    description={t('repos.fieldAnonHint')}
+                  />
+                </div>
+
+                <div
+                  className="rounded-xl border p-4"
+                  style={{
+                    backgroundColor: 'var(--bg-subtle)',
+                    borderColor: 'var(--border-default)',
+                  }}
+                >
+                  <AppSwitch
+                    checked={repo.online}
+                    disabled={updateSettingsMut.isPending}
+                    onCheckedChange={(checked) => updateSettingsMut.mutate({ online: checked })}
+                    label={t('repoDetail.onlineLabel')}
+                    description={t('repoDetail.onlineHint')}
+                  />
+                </div>
+              </div>
+            </div>
+          </Tabs.Content>
+        )}
       </Tabs.Root>
     </div>
   );
@@ -383,7 +562,8 @@ function TabTrigger({ value, children }: { value: string; children: React.ReactN
   return (
     <Tabs.Trigger
       value={value}
-      className="border-b-2 border-transparent px-3 py-2 text-xs font-medium text-zinc-400 hover:text-zinc-200 data-[state=active]:border-indigo-500 data-[state=active]:text-zinc-100"
+      className="cursor-pointer border-b-2 border-transparent px-3.5 py-2.5 text-xs font-semibold transition-colors data-[state=active]:border-blue-600 data-[state=active]:text-blue-600 dark:data-[state=active]:border-blue-400 dark:data-[state=active]:text-blue-400"
+      style={{ color: 'var(--text-muted)' }}
     >
       {children}
     </Tabs.Trigger>

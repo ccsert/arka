@@ -1,6 +1,16 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Play, PlugZap, RefreshCw, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
+import {
+  Globe,
+  Lock,
+  Play,
+  PlugZap,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+  Trash2,
+  User,
+} from 'lucide-react';
 import {
   createMigrationSource,
   deleteMigrationSource,
@@ -13,9 +23,15 @@ import {
   startMigrationJob,
   testMigrationSource,
 } from '../client/sdk.gen';
+import { Button } from '../components/ui/Button';
+import { FormatIcon } from '../components/ui/FormatIcon';
+import { TextInput } from '../components/ui/Input';
+import { AppSelect } from '../components/ui/Select';
 import { formatBytes, formatDate, unwrap, unwrapVoid } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 
 export function MigrationsPage() {
+  const { t } = useI18n();
   const qc = useQueryClient();
   const [name, setName] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
@@ -81,9 +97,7 @@ export function MigrationsPage() {
           body: { mode, anonymousRead: true },
         }),
       ),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['repositories'] });
-    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repositories'] }),
   });
 
   const startJobMut = useMutation({
@@ -116,193 +130,221 @@ export function MigrationsPage() {
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="text-xl font-semibold tracking-tight text-zinc-100">Nexus 3 Migration</h1>
-        <p className="mt-1 text-sm text-zinc-400">
-          Discover repositories from Sonatype Nexus 3, batch-provision hosted or zero-downtime
-          pull-through proxies, and run resumable SHA-256 verified imports.
+        <h1 className="text-2xl font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+          {t('mig.title')}
+        </h1>
+        <p className="mt-1 text-sm" style={{ color: 'var(--text-muted)' }}>
+          {t('mig.subtitle')}
         </p>
       </div>
 
-      <section className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4">
-        <h2 className="mb-3 text-sm font-medium text-zinc-200">Register Nexus 3 Source</h2>
-        <form onSubmit={handleAddSource} className="grid grid-cols-1 gap-3 md:grid-cols-5">
-          <input
+      <section className="arka-surface rounded-xl p-5">
+        <h2 className="mb-3.5 text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+          {t('mig.addTitle')}
+        </h2>
+        <form onSubmit={handleAddSource} className="grid grid-cols-1 gap-3 md:grid-cols-12">
+          <TextInput
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={setName}
             required
             placeholder="prod-nexus"
-            className="rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100"
+            className="md:col-span-2"
           />
-          <input
+          <TextInput
             type="url"
             value={baseUrl}
-            onChange={(e) => setBaseUrl(e.target.value)}
+            onChange={setBaseUrl}
             required
             placeholder="https://nexus.internal"
-            className="rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 md:col-span-2"
+            leftIcon={<Globe className="h-3.5 w-3.5" />}
+            className="md:col-span-4"
           />
-          <input
+          <TextInput
             value={username}
-            onChange={(e) => setUsername(e.target.value)}
+            onChange={setUsername}
             placeholder="username"
-            className="rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100"
+            leftIcon={<User className="h-3.5 w-3.5" />}
+            className="md:col-span-2"
           />
-          <div className="flex gap-2">
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="password"
-              className="min-w-0 flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100"
-            />
-            <button
+          <TextInput
+            type="password"
+            value={password}
+            onChange={setPassword}
+            placeholder="password"
+            leftIcon={<Lock className="h-3.5 w-3.5" />}
+            className="md:col-span-2"
+          />
+          <div className="md:col-span-2">
+            <Button
               type="submit"
+              variant="primary"
               disabled={createSrcMut.isPending}
-              className="rounded-md bg-indigo-500 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-400"
+              className="w-full"
             >
-              Add
-            </button>
+              {t('mig.addBtn')}
+            </Button>
           </div>
         </form>
       </section>
 
       <section className="space-y-3">
-        <h2 className="text-sm font-medium text-zinc-200">Configured Sources</h2>
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {(sourcesQuery.data?.items ?? []).map((src) => (
-            <div
-              key={src.id}
-              className={`rounded-lg border p-4 ${
-                selectedSourceId === src.id
-                  ? 'border-indigo-500 bg-indigo-500/5'
-                  : 'border-zinc-800 bg-zinc-900/40'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="font-medium text-zinc-100">{src.name}</div>
-                  <div className="font-mono text-xs text-zinc-400">{src.baseUrl}</div>
+        <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+          {t('mig.sourcesTitle')}
+        </h2>
+        {(sourcesQuery.data?.items ?? []).length === 0 ? (
+          <div className="arka-surface rounded-xl p-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+            {t('mig.noSources')}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {(sourcesQuery.data?.items ?? []).map((src) => {
+              const selected = selectedSourceId === src.id;
+              return (
+                <div
+                  key={src.id}
+                  className="arka-surface rounded-xl p-4 transition-all"
+                  style={{
+                    borderColor: selected ? 'var(--accent)' : 'var(--border-default)',
+                    backgroundColor: selected ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {src.name}
+                      </div>
+                      <div className="truncate font-mono text-xs" style={{ color: 'var(--text-muted)' }}>
+                        {src.baseUrl}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <Button size="sm" variant="secondary" onClick={() => testSrcMut.mutate(src.id)}>
+                        <PlugZap className="h-3.5 w-3.5 text-amber-500" />
+                        {t('mig.test')}
+                      </Button>
+                      <Button size="sm" variant="primary" onClick={() => setSelectedSourceId(src.id)}>
+                        {t('mig.discover')}
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => deleteSrcMut.mutate(src.id)}
+                        className="cursor-pointer rounded-lg p-1.5 hover:bg-rose-500/15 hover:text-rose-500"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  {testSrcMut.data && (
+                    <div className="mt-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                      {testSrcMut.data.ok ? '✓ Connected' : `✗ ${testSrcMut.data.message}`}
+                    </div>
+                  )}
                 </div>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => testSrcMut.mutate(src.id)}
-                    className="rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-800"
-                  >
-                    <PlugZap className="mr-1 inline h-3 w-3" />
-                    Test
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedSourceId(src.id)}
-                    className="rounded bg-zinc-800 px-2.5 py-1 text-xs text-zinc-100 hover:bg-zinc-700"
-                  >
-                    Discover
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => deleteSrcMut.mutate(src.id)}
-                    className="rounded p-1 text-zinc-500 hover:text-red-400"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-              {testSrcMut.data && (
-                <div className="mt-2 text-xs text-zinc-400">
-                  Last check: {testSrcMut.data.ok ? 'OK' : `Failed (${testSrcMut.data.message})`}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {selectedSourceId && (
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-medium text-zinc-200">Discovered Nexus Repositories</h2>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
+            <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+              {t('mig.discoveredTitle')}
+            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="primary"
                 disabled={provisionMut.isPending}
                 onClick={() => provisionMut.mutate('hosted')}
-                className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/15 px-2.5 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25"
               >
-                <Sparkles className="h-3.5 w-3.5" /> Provision All Hosted
-              </button>
-              <button
-                type="button"
+                <Sparkles className="h-3.5 w-3.5" /> {t('mig.provisionHosted')}
+              </Button>
+              <Button
+                size="sm"
+                variant="emerald"
                 disabled={provisionMut.isPending}
                 onClick={() => provisionMut.mutate('pull_through_proxy')}
-                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25"
               >
-                <Sparkles className="h-3.5 w-3.5" /> Provision Pull-Through Proxies
-              </button>
-              <button
-                type="button"
-                onClick={() => void discoveryQuery.refetch()}
-                className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200"
-              >
-                <RefreshCw className="h-3 w-3" /> Refresh
-              </button>
+                <Sparkles className="h-3.5 w-3.5" /> {t('mig.provisionProxy')}
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => void discoveryQuery.refetch()}>
+                <RefreshCw className="h-3.5 w-3.5" /> {t('common.refresh')}
+              </Button>
             </div>
           </div>
 
           {provisionMut.data && (
-            <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/12 px-4 py-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
               Batch provision ({provisionMut.data.mode}): created {provisionMut.data.created},
-              skipped existing {provisionMut.data.skipped}, unsupported{' '}
-              {provisionMut.data.unsupported}.
+              skipped {provisionMut.data.skipped}, unsupported {provisionMut.data.unsupported}.
             </div>
           )}
 
-          <div className="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/40">
+          <div className="arka-surface overflow-hidden rounded-xl">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-zinc-800 bg-zinc-900/80 uppercase text-zinc-400">
+              <thead
+                className="border-b uppercase"
+                style={{
+                  backgroundColor: 'var(--bg-subtle)',
+                  borderColor: 'var(--border-default)',
+                  color: 'var(--text-muted)',
+                }}
+              >
                 <tr>
-                  <th className="px-4 py-2.5">Source Repo</th>
-                  <th className="px-4 py-2.5">Format</th>
-                  <th className="px-4 py-2.5">Target Arka Hosted Repo</th>
-                  <th className="px-4 py-2.5 text-right">Sync</th>
+                  <th className="px-4 py-3 font-semibold">Source Repo</th>
+                  <th className="px-4 py-3 font-semibold">Format</th>
+                  <th className="px-4 py-3 font-semibold">Target Hosted Repo</th>
+                  <th className="px-4 py-3 text-right font-semibold">Sync</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-800/70">
+              <tbody className="divide-y" style={{ borderColor: 'var(--border-default)' }}>
                 {(discoveryQuery.data?.items ?? []).map((remote) => {
                   const matchingTargets = hostedRepos.filter((r) => r.format === remote.format);
                   const chosenTarget = targetByRemote[remote.name] ?? matchingTargets[0]?.id ?? '';
                   return (
-                    <tr key={remote.name}>
-                      <td className="px-4 py-2.5 font-medium text-zinc-200">{remote.name}</td>
-                      <td className="px-4 py-2.5 font-mono text-zinc-400">
-                        {remote.rawFormat} → {remote.format || 'unsupported'}
+                    <tr key={remote.name} style={{ borderColor: 'var(--border-default)' }}>
+                      <td className="px-4 py-3 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {remote.name}
                       </td>
-                      <td className="px-4 py-2.5">
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2 font-mono" style={{ color: 'var(--text-secondary)' }}>
+                          {remote.format && <FormatIcon format={remote.format} size="sm" />}
+                          <span>
+                            {remote.rawFormat} → {remote.format || 'unsupported'}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
                         {remote.supported ? (
-                          <select
-                            value={chosenTarget}
-                            onChange={(e) =>
-                              setTargetByRemote((prev) => ({
-                                ...prev,
-                                [remote.name]: e.target.value,
-                              }))
-                            }
-                            className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-200"
-                          >
-                            {matchingTargets.map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.name}
-                              </option>
-                            ))}
-                          </select>
+                          matchingTargets.length > 0 ? (
+                            <AppSelect
+                              value={chosenTarget}
+                              onValueChange={(val) =>
+                                setTargetByRemote((prev) => ({ ...prev, [remote.name]: val }))
+                              }
+                              options={matchingTargets.map((m) => ({
+                                value: m.id,
+                                label: m.name,
+                              }))}
+                              className="w-52"
+                            />
+                          ) : (
+                            <span style={{ color: 'var(--text-muted)' }}>
+                              Click &quot;{t('mig.provisionHosted')}&quot;
+                            </span>
+                          )
                         ) : (
-                          <span className="text-zinc-500">{remote.unsupported}</span>
+                          <span style={{ color: 'var(--text-muted)' }}>{remote.unsupported}</span>
                         )}
                       </td>
-                      <td className="px-4 py-2.5 text-right">
+                      <td className="px-4 py-3 text-right">
                         {remote.supported && chosenTarget && (
-                          <button
-                            type="button"
+                          <Button
+                            size="sm"
+                            variant="primary"
                             onClick={() =>
                               startJobMut.mutate({
                                 sourceRepoName: remote.name,
@@ -310,10 +352,9 @@ export function MigrationsPage() {
                                 dryRun: false,
                               })
                             }
-                            className="inline-flex items-center gap-1 rounded bg-indigo-500 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-400"
                           >
-                            <Play className="h-3 w-3" /> Import
-                          </button>
+                            <Play className="h-3 w-3" /> {t('mig.import')}
+                          </Button>
                         )}
                       </td>
                     </tr>
@@ -326,42 +367,69 @@ export function MigrationsPage() {
       )}
 
       <section className="space-y-3">
-        <h2 className="text-sm font-medium text-zinc-200">Migration Jobs</h2>
-        <div className="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/40">
+        <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+          {t('mig.jobsTitle')}
+        </h2>
+        <div className="arka-surface overflow-hidden rounded-xl">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-zinc-800 bg-zinc-900/80 uppercase text-zinc-400">
+            <thead
+              className="border-b uppercase"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-default)',
+                color: 'var(--text-muted)',
+              }}
+            >
               <tr>
-                <th className="px-4 py-2.5">Source Repo</th>
-                <th className="px-4 py-2.5">Status</th>
-                <th className="px-4 py-2.5">Discovered / Imported / Skipped / Failed</th>
-                <th className="px-4 py-2.5">Transferred</th>
-                <th className="px-4 py-2.5">Started</th>
-                <th className="px-4 py-2.5 text-right">Action</th>
+                <th className="px-4 py-3 font-semibold">Source Repo</th>
+                <th className="px-4 py-3 font-semibold">Status</th>
+                <th className="px-4 py-3 font-semibold">Discovered / Imported / Skipped / Failed</th>
+                <th className="px-4 py-3 font-semibold">Transferred</th>
+                <th className="px-4 py-3 font-semibold">Started</th>
+                <th className="px-4 py-3 text-right font-semibold">{t('repos.colActions')}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-800/70">
-              {(jobsQuery.data?.items ?? []).map((j) => (
-                <tr key={j.id}>
-                  <td className="px-4 py-2.5 font-medium text-zinc-200">{j.sourceRepoName}</td>
-                  <td className="px-4 py-2.5 capitalize text-indigo-300">{j.status}</td>
-                  <td className="px-4 py-2.5 font-mono text-zinc-300">
-                    {j.totalDiscovered} / {j.importedCount} / {j.skippedCount} / {j.failedCount}
-                  </td>
-                  <td className="px-4 py-2.5 text-zinc-400">{formatBytes(j.bytesTransferred)}</td>
-                  <td className="px-4 py-2.5 text-zinc-500">{formatDate(j.startedAt)}</td>
-                  <td className="px-4 py-2.5 text-right">
-                    {(j.status === 'failed' || j.status === 'canceled') && (
-                      <button
-                        type="button"
-                        onClick={() => resumeJobMut.mutate(j.id)}
-                        className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-300 hover:bg-amber-500/20"
-                      >
-                        <RotateCcw className="h-3 w-3" /> Resume
-                      </button>
-                    )}
+            <tbody className="divide-y" style={{ borderColor: 'var(--border-default)' }}>
+              {(jobsQuery.data?.items ?? []).length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center" style={{ color: 'var(--text-muted)' }}>
+                    {t('mig.noJobs')}
                   </td>
                 </tr>
-              ))}
+              ) : (
+                (jobsQuery.data?.items ?? []).map((j) => (
+                  <tr key={j.id} style={{ borderColor: 'var(--border-default)' }}>
+                    <td className="px-4 py-3 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      {j.sourceRepoName}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="rounded-full bg-blue-500/12 px-2.5 py-0.5 font-medium capitalize text-blue-600 dark:text-blue-400">
+                        {j.status}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 font-mono" style={{ color: 'var(--text-secondary)' }}>
+                      {j.totalDiscovered} / {j.importedCount} / {j.skippedCount} / {j.failedCount}
+                    </td>
+                    <td className="px-4 py-3" style={{ color: 'var(--text-muted)' }}>
+                      {formatBytes(j.bytesTransferred)}
+                    </td>
+                    <td className="px-4 py-3" style={{ color: 'var(--text-muted)' }}>
+                      {formatDate(j.startedAt)}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      {(j.status === 'failed' || j.status === 'canceled') && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => resumeJobMut.mutate(j.id)}
+                        >
+                          <RotateCcw className="h-3 w-3 text-amber-500" /> {t('mig.resume')}
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

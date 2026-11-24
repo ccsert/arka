@@ -2,18 +2,26 @@ import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2, X } from 'lucide-react';
+import { Globe, Plus, Search, Trash2, X } from 'lucide-react';
 import {
   createRepository,
   deleteRepository,
   listFormats,
   listRepositories,
 } from '../client/sdk.gen';
+import { Button } from '../components/ui/Button';
+import { AccessBadge, FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
+import { TextInput } from '../components/ui/Input';
+import { AppSelect } from '../components/ui/Select';
+import { AppSwitch } from '../components/ui/Switch';
 import { formatBytes, unwrap, unwrapVoid } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 
 export function RepositoriesPage() {
+  const { t } = useI18n();
   const qc = useQueryClient();
   const [formatFilter, setFormatFilter] = useState('');
+  const [search, setSearch] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
 
   const formats = useQuery({
@@ -32,33 +40,40 @@ export function RepositoriesPage() {
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['repositories'] }),
   });
 
-  const repoList = repos.data?.items ?? [];
+  const allRepos = repos.data?.items ?? [];
+  const repoList = allRepos.filter((r) => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      r.name.toLowerCase().includes(q) ||
+      r.format.toLowerCase().includes(q) ||
+      r.type.toLowerCase().includes(q)
+    );
+  });
   const formatList = formats.data?.items ?? [];
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-zinc-100">Repositories</h1>
-          <p className="mt-1 text-sm text-zinc-400">
-            Hosted, proxy, and group repositories served under Nexus-compatible{' '}
-            <code className="text-zinc-300">/repository/&lt;name&gt;/</code>.
+          <h1 className="text-2xl font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            {t('repos.title')}
+          </h1>
+          <p className="mt-1 text-sm" style={{ color: 'var(--text-muted)' }}>
+            {t('repos.subtitle')}
           </p>
         </div>
 
         <Dialog.Root open={dialogOpen} onOpenChange={setDialogOpen}>
           <Dialog.Trigger asChild>
-            <button
-              type="button"
-              className="inline-flex items-center gap-1.5 rounded-md bg-indigo-500 px-3.5 py-2 text-sm font-medium text-white hover:bg-indigo-400"
-            >
+            <Button variant="primary">
               <Plus className="h-4 w-4" />
-              New Repository
-            </button>
+              {t('repos.new')}
+            </Button>
           </Dialog.Trigger>
           <CreateRepositoryDialog
-            formats={formatList.map((f) => f.name)}
-            existingRepos={repoList}
+            formats={formatList.map((f) => ({ name: f.name, displayName: f.displayName }))}
+            existingRepos={allRepos}
             onCreated={() => {
               setDialogOpen(false);
               void qc.invalidateQueries({ queryKey: ['repositories'] });
@@ -67,91 +82,138 @@ export function RepositoriesPage() {
         </Dialog.Root>
       </div>
 
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setFormatFilter('')}
-          className={`rounded-md px-2.5 py-1 text-xs font-medium ${
-            formatFilter === ''
-              ? 'bg-zinc-800 text-zinc-100'
-              : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
-          }`}
-        >
-          All Formats
-        </button>
-        {formatList.map((f) => (
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
-            key={f.name}
             type="button"
-            onClick={() => setFormatFilter(f.name)}
-            className={`rounded-md px-2.5 py-1 text-xs font-medium ${
-              formatFilter === f.name
-                ? 'bg-zinc-800 text-zinc-100'
-                : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
-            }`}
+            onClick={() => setFormatFilter('')}
+            className="cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-medium transition-all"
+            style={{
+              backgroundColor: formatFilter === '' ? 'var(--accent)' : 'var(--bg-surface)',
+              borderColor: formatFilter === '' ? 'var(--accent)' : 'var(--border-default)',
+              color: formatFilter === '' ? '#ffffff' : 'var(--text-secondary)',
+            }}
           >
-            {f.displayName}
+            {t('common.allFormats')}
           </button>
-        ))}
+          {formatList.map((f) => {
+            const active = formatFilter === f.name;
+            return (
+              <button
+                key={f.name}
+                type="button"
+                onClick={() => setFormatFilter(f.name)}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-all"
+                style={{
+                  backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                  borderColor: active ? 'var(--accent)' : 'var(--border-default)',
+                  color: active ? 'var(--accent-text)' : 'var(--text-secondary)',
+                }}
+              >
+                <FormatIcon format={f.name} size="sm" />
+                <span>{f.displayName}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <TextInput
+          value={search}
+          onChange={setSearch}
+          clearable
+          placeholder={t('common.search')}
+          leftIcon={<Search className="h-3.5 w-3.5" />}
+          className="w-full sm:w-64"
+        />
       </div>
 
-      <div className="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/40">
-        <table className="w-full text-left text-sm">
-          <thead className="border-b border-zinc-800 bg-zinc-900/80 text-xs uppercase text-zinc-400">
-            <tr>
-              <th className="px-4 py-3 font-medium">Name</th>
-              <th className="px-4 py-3 font-medium">Format</th>
-              <th className="px-4 py-3 font-medium">Type</th>
-              <th className="px-4 py-3 font-medium">Assets</th>
-              <th className="px-4 py-3 font-medium">Size</th>
-              <th className="px-4 py-3 font-medium">Nexus Endpoint</th>
-              <th className="px-4 py-3 text-right font-medium">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-zinc-800/70">
-            {repoList.length === 0 ? (
+      <div className="arka-surface overflow-hidden rounded-xl">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead
+              className="border-b text-xs uppercase"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-default)',
+                color: 'var(--text-muted)',
+              }}
+            >
               <tr>
-                <td colSpan={7} className="px-4 py-10 text-center text-sm text-zinc-500">
-                  No repositories yet. Create one to start publishing or proxying artifacts.
-                </td>
+                <th className="px-4 py-3 font-semibold">{t('repos.colName')}</th>
+                <th className="px-4 py-3 font-semibold">{t('repos.colType')}</th>
+                <th className="px-4 py-3 font-semibold">{t('repos.colAccess')}</th>
+                <th className="px-4 py-3 font-semibold">{t('repos.colAssets')}</th>
+                <th className="px-4 py-3 font-semibold">{t('repos.colSize')}</th>
+                <th className="px-4 py-3 font-semibold">{t('repos.colEndpoint')}</th>
+                <th className="px-4 py-3 text-right font-semibold">{t('repos.colActions')}</th>
               </tr>
-            ) : (
-              repoList.map((repo) => (
-                <tr key={repo.id} className="hover:bg-zinc-800/30">
-                  <td className="px-4 py-3 font-medium">
-                    <Link
-                      to={`/repositories/${repo.id}`}
-                      className="text-indigo-400 hover:text-indigo-300"
-                    >
-                      {repo.name}
-                    </Link>
-                  </td>
-                  <td className="px-4 py-3 font-mono text-xs text-zinc-300">{repo.format}</td>
-                  <td className="px-4 py-3">
-                    <span className="rounded bg-zinc-800 px-2 py-0.5 text-xs capitalize text-zinc-300">
-                      {repo.type}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-zinc-300">{repo.assetCount}</td>
-                  <td className="px-4 py-3 text-zinc-400">{formatBytes(repo.totalBytes)}</td>
-                  <td className="px-4 py-3 font-mono text-xs text-zinc-400">
-                    /repository/{repo.name}/
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => deleteMut.mutate(repo.id)}
-                      className="rounded p-1.5 text-zinc-500 hover:bg-red-500/10 hover:text-red-400"
-                      title="Delete repository"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+            </thead>
+            <tbody className="divide-y" style={{ borderColor: 'var(--border-default)' }}>
+              {repoList.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={7}
+                    className="px-4 py-12 text-center text-sm"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {t('repos.empty')}
                   </td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              ) : (
+                repoList.map((repo) => (
+                  <tr
+                    key={repo.id}
+                    className="transition-colors hover:bg-blue-500/5"
+                    style={{ borderColor: 'var(--border-default)' }}
+                  >
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-2.5">
+                        <FormatIcon format={repo.format} size="sm" />
+                        <div>
+                          <Link
+                            to={`/repositories/${repo.id}`}
+                            className="font-semibold text-blue-600 hover:text-blue-500 dark:text-blue-400"
+                          >
+                            {repo.name}
+                          </Link>
+                          <div className="font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                            {repo.format}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <RepoTypeBadge type={repo.type} />
+                    </td>
+                    <td className="px-4 py-3">
+                      <AccessBadge anonymousRead={repo.anonymousRead} />
+                    </td>
+                    <td className="px-4 py-3 font-medium" style={{ color: 'var(--text-primary)' }}>
+                      {repo.assetCount}
+                    </td>
+                    <td className="px-4 py-3 text-xs" style={{ color: 'var(--text-muted)' }}>
+                      {formatBytes(repo.totalBytes)}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-xs" style={{ color: 'var(--text-secondary)' }}>
+                      /repository/{repo.name}/
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => deleteMut.mutate(repo.id)}
+                        className="cursor-pointer rounded-lg p-1.5 transition-colors hover:bg-rose-500/15 hover:text-rose-500"
+                        style={{ color: 'var(--text-muted)' }}
+                        title={t('common.delete')}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );
@@ -162,12 +224,13 @@ function CreateRepositoryDialog({
   existingRepos,
   onCreated,
 }: {
-  formats: string[];
+  formats: { name: string; displayName: string }[];
   existingRepos: { id: string; name: string; format: string; type: string }[];
   onCreated: () => void;
 }) {
+  const { t } = useI18n();
   const [name, setName] = useState('');
-  const [format, setFormat] = useState(formats[0] ?? 'raw');
+  const [format, setFormat] = useState(formats[0]?.name ?? 'maven');
   const [type, setType] = useState<'hosted' | 'proxy' | 'group'>('hosted');
   const [description, setDescription] = useState('');
   const [anonymousRead, setAnonymousRead] = useState(true);
@@ -210,150 +273,143 @@ function CreateRepositoryDialog({
 
   return (
     <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 bg-black/70 backdrop-blur-xs" />
-      <Dialog.Content className="fixed top-1/2 left-1/2 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-xl border border-zinc-800 bg-zinc-900 p-6 shadow-2xl">
-        <div className="mb-4 flex items-center justify-between">
-          <Dialog.Title className="text-base font-semibold text-zinc-100">
-            Create Repository
+      <Dialog.Overlay className="fixed inset-0 z-40 bg-black/55 backdrop-blur-xs" />
+      <Dialog.Content className="arka-elevated fixed top-1/2 left-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl p-6">
+        <div className="mb-5 flex items-center justify-between">
+          <Dialog.Title className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
+            {t('repos.dialogTitle')}
           </Dialog.Title>
-          <Dialog.Close className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100">
+          <Dialog.Close
+            className="cursor-pointer rounded-lg p-1.5 transition-colors hover:bg-blue-500/10"
+            style={{ color: 'var(--text-muted)' }}
+          >
             <X className="h-4 w-4" />
           </Dialog.Close>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-300">Format</label>
-              <select
-                value={format}
-                onChange={(e) => {
-                  setFormat(e.target.value);
-                  setMemberIds([]);
-                }}
-                className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100"
-              >
-                {formats.map((f) => (
-                  <option key={f} value={f}>
-                    {f}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-300">Type</label>
-              <select
-                value={type}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (v === 'hosted' || v === 'proxy' || v === 'group') setType(v);
-                }}
-                className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100"
-              >
-                <option value="hosted">Hosted</option>
-                <option value="proxy">Proxy (Upstream / Pull-Through)</option>
-                <option value="group">Group</option>
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-300">Name</label>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-              placeholder="maven-releases"
-              className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100"
+            <AppSelect
+              label={t('repos.fieldFormat')}
+              value={format}
+              onValueChange={(v) => {
+                setFormat(v);
+                setMemberIds([]);
+              }}
+              options={formats.map((f) => ({
+                value: f.name,
+                label: f.displayName,
+                icon: <FormatIcon format={f.name} size="sm" />,
+              }))}
+            />
+            <AppSelect
+              label={t('repos.fieldType')}
+              value={type}
+              onValueChange={(v) => {
+                if (v === 'hosted' || v === 'proxy' || v === 'group') setType(v);
+              }}
+              options={[
+                { value: 'hosted', label: t('common.hosted') },
+                { value: 'proxy', label: t('common.proxy') },
+                { value: 'group', label: t('common.group') },
+              ]}
             />
           </div>
 
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-300">Description</label>
-            <input
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Optional description"
-              className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100"
-            />
-          </div>
+          <TextInput
+            label={t('repos.fieldName')}
+            value={name}
+            onChange={setName}
+            required
+            placeholder="maven-releases"
+          />
+
+          <TextInput
+            label={t('repos.fieldDesc')}
+            value={description}
+            onChange={setDescription}
+            placeholder="..."
+          />
 
           {type === 'proxy' && (
-            <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-300">
-                Upstream URL (Maven Central or Legacy Nexus 3)
-              </label>
-              <input
-                type="url"
-                value={upstreamUrl}
-                onChange={(e) => setUpstreamUrl(e.target.value)}
-                required
-                placeholder="https://repo1.maven.org/maven2"
-                className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100"
-              />
-            </div>
+            <TextInput
+              label={t('repos.fieldUpstream')}
+              type="url"
+              value={upstreamUrl}
+              onChange={setUpstreamUrl}
+              required
+              placeholder="https://repo1.maven.org/maven2"
+              leftIcon={<Globe className="h-3.5 w-3.5" />}
+            />
           )}
 
           {type === 'group' && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-300">
-                Member Repositories ({format})
+              <label
+                className="mb-1.5 block text-xs font-medium"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {t('repos.fieldMembers')}
               </label>
-              <div className="max-h-36 space-y-1.5 overflow-y-auto rounded-md border border-zinc-800 bg-zinc-950 p-2">
+              <div
+                className="max-h-40 space-y-2 overflow-y-auto rounded-xl border p-3"
+                style={{
+                  backgroundColor: 'var(--bg-subtle)',
+                  borderColor: 'var(--border-default)',
+                }}
+              >
                 {eligibleMembers.length === 0 ? (
-                  <p className="text-xs text-zinc-500">No hosted/proxy {format} repositories yet.</p>
+                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    {t('repos.noMembers')}
+                  </p>
                 ) : (
                   eligibleMembers.map((m) => (
-                    <label key={m.id} className="flex items-center gap-2 text-xs text-zinc-200">
-                      <input
-                        type="checkbox"
-                        checked={memberIds.includes(m.id)}
-                        onChange={(e) =>
-                          setMemberIds((prev) =>
-                            e.target.checked ? [...prev, m.id] : prev.filter((x) => x !== m.id),
-                          )
-                        }
-                      />
-                      <span>{m.name}</span>
-                      <span className="text-zinc-500">({m.type})</span>
-                    </label>
+                    <AppSwitch
+                      key={m.id}
+                      checked={memberIds.includes(m.id)}
+                      onCheckedChange={(checked) =>
+                        setMemberIds((prev) =>
+                          checked ? [...prev, m.id] : prev.filter((x) => x !== m.id),
+                        )
+                      }
+                      label={`${m.name} (${m.type})`}
+                    />
                   ))
                 )}
               </div>
             </div>
           )}
 
-          <label className="flex items-center gap-2 text-xs text-zinc-300">
-            <input
-              type="checkbox"
+          <div
+            className="rounded-xl border p-3"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              borderColor: 'var(--border-default)',
+            }}
+          >
+            <AppSwitch
               checked={anonymousRead}
-              onChange={(e) => setAnonymousRead(e.target.checked)}
+              onCheckedChange={setAnonymousRead}
+              label={t('repos.fieldAnon')}
+              description={t('repos.fieldAnonHint')}
             />
-            Allow anonymous read access
-          </label>
+          </div>
 
           {createMut.isError && (
-            <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+            <div className="rounded-lg border border-rose-500/35 bg-rose-500/12 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
               {createMut.error.message}
             </div>
           )}
 
           <div className="flex justify-end gap-2 pt-2">
             <Dialog.Close asChild>
-              <button
-                type="button"
-                className="rounded-md border border-zinc-700 px-3.5 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800"
-              >
-                Cancel
-              </button>
+              <Button type="button" variant="secondary">
+                {t('common.cancel')}
+              </Button>
             </Dialog.Close>
-            <button
-              type="submit"
-              disabled={createMut.isPending}
-              className="rounded-md bg-indigo-500 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
-            >
-              {createMut.isPending ? 'Creating...' : 'Create'}
-            </button>
+            <Button type="submit" variant="primary" disabled={createMut.isPending}>
+              {createMut.isPending ? t('common.creating') : t('common.create')}
+            </Button>
           </div>
         </form>
       </Dialog.Content>

@@ -1,8 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { listAuditEvents } from '../client/sdk.gen';
 import { formatDate, unwrap } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 
 export function AuditsPage() {
+  const { t } = useI18n();
   const audits = useQuery({
     queryKey: ['audits'],
     queryFn: async () => unwrap(await listAuditEvents({ query: { limit: 100 } })),
@@ -11,35 +13,58 @@ export function AuditsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-semibold tracking-tight text-zinc-100">Audit Log</h1>
-        <p className="mt-1 text-sm text-zinc-400">
-          Immutable operational events streamed via Arka&apos;s domain EventBus.
+        <h1 className="text-2xl font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+          {t('audits.title')}
+        </h1>
+        <p className="mt-1 text-sm" style={{ color: 'var(--text-muted)' }}>
+          {t('audits.subtitle')}
         </p>
       </div>
 
-      <div className="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/40">
+      <div className="arka-surface overflow-hidden rounded-xl">
         <table className="w-full text-left text-xs">
-          <thead className="border-b border-zinc-800 bg-zinc-900/80 uppercase text-zinc-400">
+          <thead
+            className="border-b uppercase"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              borderColor: 'var(--border-default)',
+              color: 'var(--text-muted)',
+            }}
+          >
             <tr>
-              <th className="px-4 py-2.5">Time</th>
-              <th className="px-4 py-2.5">Actor</th>
-              <th className="px-4 py-2.5">Action</th>
-              <th className="px-4 py-2.5">Resource</th>
-              <th className="px-4 py-2.5">Outcome</th>
-              <th className="px-4 py-2.5">Request ID</th>
+              <th className="px-4 py-3 font-semibold">Time</th>
+              <th className="px-4 py-3 font-semibold">Actor</th>
+              <th className="px-4 py-3 font-semibold">Action</th>
+              <th className="px-4 py-3 font-semibold">Resource</th>
+              <th className="px-4 py-3 font-semibold">Outcome</th>
+              <th className="px-4 py-3 font-semibold">Request ID</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-zinc-800/70">
+          <tbody className="divide-y" style={{ borderColor: 'var(--border-default)' }}>
             {(audits.data?.items ?? []).map((ev) => (
-              <tr key={ev.id}>
-                <td className="px-4 py-2.5 text-zinc-500">{formatDate(ev.createdAt)}</td>
-                <td className="px-4 py-2.5 font-medium text-zinc-200">{ev.actor}</td>
-                <td className="px-4 py-2.5 font-mono text-indigo-300">{ev.action}</td>
-                <td className="px-4 py-2.5 font-mono text-zinc-400">
+              <tr
+                key={ev.id}
+                className="transition-colors hover:bg-blue-500/5"
+                style={{ borderColor: 'var(--border-default)' }}
+              >
+                <td className="px-4 py-3" style={{ color: 'var(--text-muted)' }}>
+                  {formatDate(ev.createdAt)}
+                </td>
+                <td className="px-4 py-3 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  {ev.actor}
+                </td>
+                <td className="px-4 py-3 font-mono font-medium text-blue-600 dark:text-blue-400">
+                  {ev.action}
+                </td>
+                <td className="px-4 py-3 font-mono" style={{ color: 'var(--text-secondary)' }}>
                   {ev.resourceType}:{ev.resourceId.slice(0, 8)}
                 </td>
-                <td className="px-4 py-2.5 text-emerald-400">{ev.outcome}</td>
-                <td className="px-4 py-2.5 font-mono text-zinc-500">{ev.requestId || '—'}</td>
+                <td className="px-4 py-3 font-semibold text-emerald-600 dark:text-emerald-400">
+                  {ev.outcome}
+                </td>
+                <td className="px-4 py-3 font-mono" style={{ color: 'var(--text-muted)' }}>
+                  {ev.requestId || '—'}
+                </td>
               </tr>
             ))}
           </tbody>

@@ -7,36 +7,53 @@ import { LoginPage } from './pages/LoginPage';
 import { MigrationsPage } from './pages/MigrationsPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { PlatformPage } from './pages/PlatformPage';
+import { PublicPortalPage } from './pages/PublicPortalPage';
 import { RepositoriesPage } from './pages/RepositoriesPage';
 import { RepositoryDetailPage } from './pages/RepositoryDetailPage';
 
 export function App() {
   const { principal, loading } = useAuth();
+  const isAuthenticated = Boolean(principal?.authenticated);
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-zinc-950 text-sm text-zinc-400">
-        Connecting to Arka...
+      <div
+        className="flex min-h-screen items-center justify-center text-sm"
+        style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-muted)' }}
+      >
+        Arka...
       </div>
     );
-  }
-
-  if (!principal) {
-    return <LoginPage />;
   }
 
   return (
     <BrowserRouter>
       <Routes>
+        <Route
+          path="/login"
+          element={isAuthenticated ? <Navigate to="/" replace /> : <LoginPage />}
+        />
+
         <Route element={<Layout />}>
-          <Route index element={<OverviewPage />} />
-          <Route path="/repositories" element={<RepositoriesPage />} />
-          <Route path="/repositories/:id" element={<RepositoryDetailPage />} />
-          <Route path="/migrations" element={<MigrationsPage />} />
-          <Route path="/platform" element={<PlatformPage />} />
-          <Route path="/access" element={<AccessPage />} />
-          <Route path="/audits" element={<AuditsPage />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          {/* Anonymous Public Portal — always accessible with zero login friction */}
+          <Route path="/public" element={<PublicPortalPage />} />
+          <Route path="/public/repositories/:id" element={<RepositoryDetailPage publicMode />} />
+
+          {/* Authenticated Management Console */}
+          {isAuthenticated ? (
+            <>
+              <Route index element={<OverviewPage />} />
+              <Route path="/repositories" element={<RepositoriesPage />} />
+              <Route path="/repositories/:id" element={<RepositoryDetailPage />} />
+              <Route path="/migrations" element={<MigrationsPage />} />
+              <Route path="/platform" element={<PlatformPage />} />
+              <Route path="/access" element={<AccessPage />} />
+              <Route path="/audits" element={<AuditsPage />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </>
+          ) : (
+            <Route path="*" element={<Navigate to="/public" replace />} />
+          )}
         </Route>
       </Routes>
     </BrowserRouter>
