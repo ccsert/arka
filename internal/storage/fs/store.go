@@ -1,0 +1,179 @@
+package fs
+
+import (
+	"context"
+	"crypto/md5"
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+
+	"github.com/ccsert/arka/internal/spi"
+)
+
+var hexSHA256Re = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+// Config configures the local content-addressed filesystem BlobStore.
+type Config struct {
+	RootDir string `json:"rootDir"`
+}
+
+// Store implements spi.BlobStore on local POSIX filesystems using atomic temp+rename writes.
+type Store struct {
+	root string
+}
+
+func Factory(_ context.Context, raw json.RawMessage) (spi.BlobStore, error) {
+	var cfg Config
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return nil, fmt.Errorf("invalid fs storage config: %w", err)
+	}
+	return New(cfg.RootDir)
+}
+
+func New(rootDir string) (*Store, error) {
+	if rootDir == "" {
+		return nil, fmt.Errorf("fs blob store rootDir is required")
+	}
+	abs, err := filepath.Abs(rootDir)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Join(abs, ".tmp"), 0o755); err != nil {
+		return nil, fmt.Errorf("create fs blob root: %w", err)
+	}
+	return &Store{root: abs}, nil
+}
+
+func (s *Store) Driver() string { return "fs" }
+
+func (s *Store) blobPath(sha256Hex string) (string, error) {
+	if !hexSHA256Re.MatchString(sha256Hex) {
+		return "", fmt.Errorf("invalid sha256 digest %q", sha256Hex)
+	}
+	return filepath.Join(s.root, sha256Hex[:2], sha256Hex[2:4], sha256Hex), nil
+}
+
+func (s *Store) Put(ctx context.Context, r io.Reader) (spi.BlobDigest, error) {
+	if err := ctx.Err(); err != nil {
+		return spi.BlobDigest{}, err
+	}
+	tmp, err := os.CreateTemp(filepath.Join(s.root, ".tmp"), "blob-*")
+	if err != nil {
+		return spi.BlobDigest{}, fmt.Errorf("create temp blob: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	h256 := sha256.New()
+	h1 := sha1.New()
+	hmd5 := md5.New()
+	mw := io.MultiWriter(tmp, h256, h1, hmd5)
+
+	n, err := io.Copy(mw, r)
+	if err != nil {
+		return spi.BlobDigest{}, fmt.Errorf("stream blob bytes: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return spi.BlobDigest{}, fmt.Errorf("fsync temp blob: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return spi.BlobDigest{}, fmt.Errorf("close temp blob: %w", err)
+	}
+
+	digest := spi.BlobDigest{
+		SHA256:    hex.EncodeToString(h256.Sum(nil)),
+		SHA1:      hex.EncodeToString(h1.Sum(nil)),
+		MD5:       hex.EncodeToString(hmd5.Sum(nil)),
+		SizeBytes: n,
+	}
+
+	dst, err := s.blobPath(digest.SHA256)
+	if err != nil {
+		return spi.BlobDigest{}, err
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return spi.BlobDigest{}, fmt.Errorf("create blob shard dir: %w", err)
+	}
+	if _, statErr := os.Stat(dst); statErr == nil {
+		// Content-addressed duplicate already exists; discard temp file cleanly.
+		_ = os.Remove(tmpPath)
+		cleanup = false
+		return digest, nil
+	}
+	if err := os.Rename(tmpPath, dst); err != nil {
+		return spi.BlobDigest{}, fmt.Errorf("commit blob rename: %w", err)
+	}
+	cleanup = false
+	return digest, nil
+}
+
+func (s *Store) Open(ctx context.Context, sha256Hex string) (io.ReadCloser, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	p, err := s.blobPath(sha256Hex)
+	if err != nil {
+		return nil, err
+	}
+	return os.Open(p)
+}
+
+func (s *Store) Exists(ctx context.Context, sha256Hex string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	p, err := s.blobPath(sha256Hex)
+	if err != nil {
+		return false, err
+	}
+	_, err = os.Stat(p)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
+}
+
+func (s *Store) Delete(ctx context.Context, sha256Hex string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p, err := s.blobPath(sha256Hex)
+	if err != nil {
+		return err
+	}
+	err = os.Remove(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func (s *Store) Health(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	info, err := os.Stat(s.root)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory", s.root)
+	}
+	return nil
+}

@@ -1,0 +1,239 @@
+package domain
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// RepoType defines the operational mode of a repository.
+type RepoType string
+
+const (
+	RepoTypeHosted RepoType = "hosted"
+	RepoTypeProxy  RepoType = "proxy"
+	RepoTypeGroup  RepoType = "group"
+)
+
+func (t RepoType) Valid() bool {
+	return t == RepoTypeHosted || t == RepoTypeProxy || t == RepoTypeGroup
+}
+
+// Role defines platform-level user roles.
+type Role string
+
+const (
+	RoleAdmin     Role = "admin"
+	RoleMember    Role = "member"
+	RoleAnonymous Role = "anonymous"
+)
+
+func (r Role) Valid() bool {
+	return r == RoleAdmin || r == RoleMember
+}
+
+// Permission defines repository-scoped actions.
+type Permission string
+
+const (
+	PermRead  Permission = "read"
+	PermWrite Permission = "write"
+	PermAdmin Permission = "admin"
+)
+
+func (p Permission) Valid() bool {
+	return p == PermRead || p == PermWrite || p == PermAdmin
+}
+
+// StoragePool represents a named physical blob storage backend (fs, s3, ...).
+type StoragePool struct {
+	ID        PoolID
+	Name      string
+	Driver    string
+	Config    json.RawMessage
+	IsDefault bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// UpstreamConfig configures proxy or pull-through migration upstream settings.
+// Note: Secrets live only in domain/store and are never serialized directly to HTTP DTOs.
+type UpstreamConfig struct {
+	URL                 string
+	Username            string
+	Password            string
+	BearerToken         string
+	CacheTTLSeconds     int
+	NegativeCacheTTLSec int
+	PullThroughPersist  bool // When true, cached upstream objects are also indexed as durable local assets.
+}
+
+// Repository is the core format-agnostic repository entity.
+type Repository struct {
+	ID            RepoID
+	Name          string
+	Format        string
+	Type          RepoType
+	PoolID        PoolID
+	Description   string
+	AnonymousRead bool
+	Online        bool
+	Upstream      *UpstreamConfig
+	FormatConfig  json.RawMessage
+	MemberIDs     []RepoID
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+// Blob is a deduplicated, content-addressed binary object stored in a StoragePool.
+type Blob struct {
+	ID        BlobID
+	PoolID    PoolID
+	SHA256    string
+	SHA1      string
+	MD5       string
+	SizeBytes int64
+	CreatedAt time.Time
+}
+
+// Artifact is a logical package/component version within a Repository.
+type Artifact struct {
+	ID         ArtifactID
+	RepoID     RepoID
+	Namespace  string
+	Name       string
+	Version    string
+	Attributes json.RawMessage
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+// Asset is a concrete addressable file path inside /repository/{repo}/{path}.
+type Asset struct {
+	ID           AssetID
+	RepoID       RepoID
+	ArtifactID   *ArtifactID
+	BlobID       BlobID
+	Path         string
+	ContentType  string
+	SizeBytes    int64
+	SHA256       string
+	SHA1         string
+	MD5          string
+	UpstreamETag string
+	CachedAt     *time.Time
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+// User represents a local or federated identity.
+type User struct {
+	ID           UserID
+	Username     string
+	DisplayName  string
+	Email        string
+	Role         Role
+	PasswordHash string // Never exposed in API DTOs.
+	Disabled     bool
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+// APIToken represents a hashed long-lived credential for CI/CD or CLI access.
+type APIToken struct {
+	ID          TokenID
+	UserID      UserID
+	Name        string
+	TokenPrefix string
+	TokenHash   string // Never exposed in API DTOs.
+	Scopes      []string
+	ExpiresAt   *time.Time
+	LastUsedAt  *time.Time
+	RevokedAt   *time.Time
+	CreatedAt   time.Time
+}
+
+// Grant binds a User to a Repository with a specific Permission.
+type Grant struct {
+	ID         GrantID
+	UserID     UserID
+	RepoID     RepoID
+	Permission Permission
+	CreatedAt  time.Time
+}
+
+// Principal is the authenticated actor attached to a request context.
+type Principal struct {
+	UserID        UserID
+	Username      string
+	Role          Role
+	Authenticated bool
+	AuthMethod    string // "session", "token", "basic", "anonymous"
+}
+
+func AnonymousPrincipal() Principal {
+	return Principal{
+		Username:      "anonymous",
+		Role:          RoleAnonymous,
+		Authenticated: false,
+		AuthMethod:    "anonymous",
+	}
+}
+
+// MigrationSource configures an external registry (e.g. Nexus 3) to import from.
+type MigrationSource struct {
+	ID          MigrationSourceID
+	Name        string
+	Driver      string // e.g. "nexus3"
+	BaseURL     string
+	Username    string
+	Password    string // Never exposed in API DTOs.
+	BearerToken string // Never exposed in API DTOs.
+	Config      json.RawMessage
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+// MigrationJobStatus tracks lifecycle of a migration execution.
+type MigrationJobStatus string
+
+const (
+	MigrationStatusPending   MigrationJobStatus = "pending"
+	MigrationStatusRunning   MigrationJobStatus = "running"
+	MigrationStatusCompleted MigrationJobStatus = "completed"
+	MigrationStatusFailed    MigrationJobStatus = "failed"
+	MigrationStatusCanceled  MigrationJobStatus = "canceled"
+)
+
+// MigrationJob tracks synchronizing assets from a remote source repository into a local Arka repository.
+type MigrationJob struct {
+	ID                MigrationJobID
+	SourceID          MigrationSourceID
+	SourceRepoName    string
+	TargetRepoID      RepoID
+	Status            MigrationJobStatus
+	DryRun            bool
+	ContinuationToken string
+	TotalDiscovered   int64
+	ImportedCount     int64
+	SkippedCount      int64
+	FailedCount       int64
+	BytesTransferred  int64
+	LastError         string
+	StartedAt         *time.Time
+	CompletedAt       *time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
+// AuditEvent is an immutable operational record produced via the domain EventBus.
+type AuditEvent struct {
+	ID           AuditEventID
+	Actor        string
+	Action       string
+	ResourceType string
+	ResourceID   string
+	Outcome      string // "success" or "failure"
+	Detail       json.RawMessage
+	RequestID    string
+	CreatedAt    time.Time
+}

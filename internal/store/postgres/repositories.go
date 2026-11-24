@@ -1,0 +1,292 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/ccsert/arka/internal/domain"
+	"github.com/jackc/pgx/v5"
+)
+
+// upstreamRow is strictly internal to the postgres package for JSONB marshaling.
+type upstreamRow struct {
+	URL                 string `json:"url"`
+	Username            string `json:"username,omitempty"`
+	Password            string `json:"password,omitempty"`
+	BearerToken         string `json:"bearerToken,omitempty"`
+	CacheTTLSeconds     int    `json:"cacheTtlSeconds,omitempty"`
+	NegativeCacheTTLSec int    `json:"negativeCacheTtlSeconds,omitempty"`
+	PullThroughPersist  bool   `json:"pullThroughPersist,omitempty"`
+}
+
+func encodeUpstream(u *domain.UpstreamConfig) ([]byte, error) {
+	if u == nil {
+		return nil, nil
+	}
+	return json.Marshal(upstreamRow{
+		URL:                 u.URL,
+		Username:            u.Username,
+		Password:            u.Password,
+		BearerToken:         u.BearerToken,
+		CacheTTLSeconds:     u.CacheTTLSeconds,
+		NegativeCacheTTLSec: u.NegativeCacheTTLSec,
+		PullThroughPersist:  u.PullThroughPersist,
+	})
+}
+
+func decodeUpstream(raw []byte) (*domain.UpstreamConfig, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var r upstreamRow
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return nil, err
+	}
+	return &domain.UpstreamConfig{
+		URL:                 r.URL,
+		Username:            r.Username,
+		Password:            r.Password,
+		BearerToken:         r.BearerToken,
+		CacheTTLSeconds:     r.CacheTTLSeconds,
+		NegativeCacheTTLSec: r.NegativeCacheTTLSec,
+		PullThroughPersist:  r.PullThroughPersist,
+	}, nil
+}
+
+func (s *Store) CreateRepository(ctx context.Context, repo domain.Repository) (domain.Repository, error) {
+	if repo.ID.IsZero() {
+		repo.ID = domain.NewRepoID()
+	}
+	upstreamJSON, err := encodeUpstream(repo.Upstream)
+	if err != nil {
+		return domain.Repository{}, domain.Internal("encode upstream config", err)
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return domain.Repository{}, domain.Internal("begin tx", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var out domain.Repository
+	var rawUpstream []byte
+	var repoType string
+	err = tx.QueryRow(ctx, `
+		INSERT INTO repositories (id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
+		RETURNING id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, created_at, updated_at
+	`, repo.ID, repo.Name, repo.Format, string(repo.Type), repo.PoolID, repo.Description, repo.AnonymousRead, repo.Online, upstreamJSON, ensureJSON(repo.FormatConfig)).Scan(
+		&out.ID, &out.Name, &out.Format, &repoType, &out.PoolID, &out.Description,
+		&out.AnonymousRead, &out.Online, &rawUpstream, &out.FormatConfig, &out.CreatedAt, &out.UpdatedAt,
+	)
+	if isUniqueViolation(err) {
+		return domain.Repository{}, domain.Conflict("repository with this name already exists")
+	}
+	if err != nil {
+		return domain.Repository{}, domain.Internal("insert repository", err)
+	}
+	out.Type = domain.RepoType(repoType)
+	out.Upstream, err = decodeUpstream(rawUpstream)
+	if err != nil {
+		return domain.Repository{}, domain.Internal("decode upstream", err)
+	}
+
+	if out.Type == domain.RepoTypeGroup && len(repo.MemberIDs) > 0 {
+		for idx, memberID := range repo.MemberIDs {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO group_members (group_id, member_id, position) VALUES ($1, $2, $3)
+			`, out.ID, memberID, idx); err != nil {
+				return domain.Repository{}, domain.InvalidInput("invalid group member repository")
+			}
+		}
+		out.MemberIDs = append([]domain.RepoID(nil), repo.MemberIDs...)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Repository{}, domain.Internal("commit create repository", err)
+	}
+	return out, nil
+}
+
+func (s *Store) loadMembers(ctx context.Context, groupID domain.RepoID) ([]domain.RepoID, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT member_id FROM group_members WHERE group_id = $1 ORDER BY position ASC
+	`, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []domain.RepoID
+	for rows.Next() {
+		var id domain.RepoID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func (s *Store) scanRepository(ctx context.Context, row pgx.Row) (domain.Repository, error) {
+	var out domain.Repository
+	var rawUpstream []byte
+	var repoType string
+	err := row.Scan(
+		&out.ID, &out.Name, &out.Format, &repoType, &out.PoolID, &out.Description,
+		&out.AnonymousRead, &out.Online, &rawUpstream, &out.FormatConfig, &out.CreatedAt, &out.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Repository{}, domain.NotFound("repository not found")
+	}
+	if err != nil {
+		return domain.Repository{}, domain.Internal("query repository", err)
+	}
+	out.Type = domain.RepoType(repoType)
+	out.Upstream, err = decodeUpstream(rawUpstream)
+	if err != nil {
+		return domain.Repository{}, domain.Internal("decode upstream", err)
+	}
+	if out.Type == domain.RepoTypeGroup {
+		out.MemberIDs, err = s.loadMembers(ctx, out.ID)
+		if err != nil {
+			return domain.Repository{}, domain.Internal("load group members", err)
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) GetRepository(ctx context.Context, id domain.RepoID) (domain.Repository, error) {
+	row := s.pool.QueryRow(ctx, `
+		SELECT id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, created_at, updated_at
+		FROM repositories WHERE id = $1
+	`, id)
+	return s.scanRepository(ctx, row)
+}
+
+func (s *Store) GetRepositoryByName(ctx context.Context, name string) (domain.Repository, error) {
+	row := s.pool.QueryRow(ctx, `
+		SELECT id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, created_at, updated_at
+		FROM repositories WHERE name = $1
+	`, name)
+	return s.scanRepository(ctx, row)
+}
+
+func (s *Store) ListRepositories(ctx context.Context, formatFilter string, typeFilter string) ([]domain.Repository, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, created_at, updated_at
+		FROM repositories
+		WHERE ($1 = '' OR format = $1)
+		  AND ($2 = '' OR repo_type = $2)
+		ORDER BY name ASC
+	`, formatFilter, typeFilter)
+	if err != nil {
+		return nil, domain.Internal("list repositories", err)
+	}
+	defer rows.Close()
+
+	var repos []domain.Repository
+	for rows.Next() {
+		var r domain.Repository
+		var rawUpstream []byte
+		var repoType string
+		if err := rows.Scan(
+			&r.ID, &r.Name, &r.Format, &repoType, &r.PoolID, &r.Description,
+			&r.AnonymousRead, &r.Online, &rawUpstream, &r.FormatConfig, &r.CreatedAt, &r.UpdatedAt,
+		); err != nil {
+			return nil, domain.Internal("scan repository", err)
+		}
+		r.Type = domain.RepoType(repoType)
+		r.Upstream, err = decodeUpstream(rawUpstream)
+		if err != nil {
+			return nil, domain.Internal("decode upstream", err)
+		}
+		repos = append(repos, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, domain.Internal("iterate repositories", err)
+	}
+	for i := range repos {
+		if repos[i].Type == domain.RepoTypeGroup {
+			members, err := s.loadMembers(ctx, repos[i].ID)
+			if err != nil {
+				return nil, domain.Internal("load group members", err)
+			}
+			repos[i].MemberIDs = members
+		}
+	}
+	return repos, nil
+}
+
+func (s *Store) UpdateRepository(ctx context.Context, repo domain.Repository) (domain.Repository, error) {
+	upstreamJSON, err := encodeUpstream(repo.Upstream)
+	if err != nil {
+		return domain.Repository{}, domain.Internal("encode upstream", err)
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return domain.Repository{}, domain.Internal("begin update repo tx", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var out domain.Repository
+	var rawUpstream []byte
+	var repoType string
+	err = tx.QueryRow(ctx, `
+		UPDATE repositories
+		SET description = $2,
+		    anonymous_read = $3,
+		    online = $4,
+		    upstream_config = $5,
+		    format_config = $6::jsonb,
+		    updated_at = NOW()
+		WHERE id = $1
+		RETURNING id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, created_at, updated_at
+	`, repo.ID, repo.Description, repo.AnonymousRead, repo.Online, upstreamJSON, ensureJSON(repo.FormatConfig)).Scan(
+		&out.ID, &out.Name, &out.Format, &repoType, &out.PoolID, &out.Description,
+		&out.AnonymousRead, &out.Online, &rawUpstream, &out.FormatConfig, &out.CreatedAt, &out.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Repository{}, domain.NotFound("repository not found")
+	}
+	if err != nil {
+		return domain.Repository{}, domain.Internal("update repository", err)
+	}
+	out.Type = domain.RepoType(repoType)
+	out.Upstream, err = decodeUpstream(rawUpstream)
+	if err != nil {
+		return domain.Repository{}, domain.Internal("decode upstream", err)
+	}
+
+	if out.Type == domain.RepoTypeGroup && repo.MemberIDs != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM group_members WHERE group_id = $1", out.ID); err != nil {
+			return domain.Repository{}, domain.Internal("clear group members", err)
+		}
+		for idx, memberID := range repo.MemberIDs {
+			if _, err := tx.Exec(ctx, "INSERT INTO group_members (group_id, member_id, position) VALUES ($1, $2, $3)", out.ID, memberID, idx); err != nil {
+				return domain.Repository{}, domain.InvalidInput("invalid group member repository")
+			}
+		}
+		out.MemberIDs = append([]domain.RepoID(nil), repo.MemberIDs...)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Repository{}, domain.Internal("commit update repository", err)
+	}
+	return out, nil
+}
+
+func (s *Store) DeleteRepository(ctx context.Context, id domain.RepoID) error {
+	tag, err := s.pool.Exec(ctx, "DELETE FROM repositories WHERE id = $1", id)
+	if isForeignKeyViolation(err) {
+		return domain.Conflict("repository is still referenced by a group")
+	}
+	if err != nil {
+		return domain.Internal("delete repository", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.NotFound("repository not found")
+	}
+	return nil
+}

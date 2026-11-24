@@ -1,0 +1,222 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/ccsert/arka/internal/auth"
+	"github.com/ccsert/arka/internal/config"
+	"github.com/ccsert/arka/internal/core"
+	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/events"
+	"github.com/ccsert/arka/internal/formats/maven"
+	"github.com/ccsert/arka/internal/formats/raw"
+	"github.com/ccsert/arka/internal/httpapi"
+	"github.com/ccsert/arka/internal/migration/nexus3"
+	"github.com/ccsert/arka/internal/spi"
+	fsstore "github.com/ccsert/arka/internal/storage/fs"
+	s3store "github.com/ccsert/arka/internal/storage/s3"
+	"github.com/ccsert/arka/internal/store/postgres"
+	"github.com/spf13/cobra"
+)
+
+func main() {
+	root := &cobra.Command{
+		Use:   "arka",
+		Short: "Arka — cloud-native artifact registry with drop-in Nexus 3 compatibility",
+	}
+
+	root.AddCommand(serveCmd(), migrateCmd(), openapiCmd())
+
+	if err := root.Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func openapiCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "openapi",
+		Short: "Export the Code-First OpenAPI 3.1 specification as JSON",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			srv := httpapi.NewServer(httpapi.ServerOptions{})
+			data, err := srv.OpenAPIJSON()
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Println(string(data))
+			return err
+		},
+	}
+}
+
+func migrateCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "migrate",
+		Short: "Run advisory-locked PostgreSQL schema migrations",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg, err := config.Load()
+			if err != nil {
+				return err
+			}
+			store, err := postgres.Open(cmd.Context(), cfg.DatabaseURL)
+			if err != nil {
+				return err
+			}
+			defer store.Close()
+			if err := store.Migrate(cmd.Context()); err != nil {
+				return err
+			}
+			slog.Info("database migrations applied cleanly")
+			return nil
+		},
+	}
+}
+
+func serveCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "serve",
+		Short: "Start the Arka HTTP server (/api/v1 management + /repository/* Nexus-compatible data plane)",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			return runServer()
+		},
+	}
+}
+
+func runServer() error {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	slog.SetDefault(logger)
+
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	// 1. Single shared PostgreSQL pool + advisory-locked migrations.
+	pgStore, err := postgres.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pgStore.Close()
+
+	if err := pgStore.Migrate(ctx); err != nil {
+		return fmt.Errorf("apply migrations: %w", err)
+	}
+
+	// 2. Pluggable BlobStore registry + default storage pool.
+	blobRegistry := spi.NewBlobStoreRegistry()
+	blobRegistry.MustRegister("fs", fsstore.Factory)
+	blobRegistry.MustRegister("s3", s3store.Factory)
+
+	var poolCfg []byte
+	if cfg.StorageDriver == "s3" {
+		poolCfg, _ = json.Marshal(s3store.Config{
+			Endpoint:  cfg.S3Endpoint,
+			Region:    cfg.S3Region,
+			Bucket:    cfg.S3Bucket,
+			AccessKey: cfg.S3AccessKey,
+			SecretKey: cfg.S3SecretKey,
+			PathStyle: cfg.S3PathStyle,
+		})
+	} else {
+		poolCfg, _ = json.Marshal(fsstore.Config{RootDir: cfg.StorageFSRoot})
+	}
+
+	defaultPool, err := pgStore.EnsureDefaultPool(ctx, domain.StoragePool{
+		Name:      "default",
+		Driver:    cfg.StorageDriver,
+		Config:    poolCfg,
+		IsDefault: true,
+	})
+	if err != nil {
+		return err
+	}
+	defaultBlobStore, err := blobRegistry.Build(ctx, defaultPool.Driver, defaultPool.Config)
+	if err != nil {
+		return fmt.Errorf("init default blob store: %w", err)
+	}
+
+	// 3. Pluggable FormatDriver registry (add new formats here — zero core switches!).
+	formatRegistry := spi.NewFormatRegistry()
+	formatRegistry.MustRegister(raw.New())
+	formatRegistry.MustRegister(maven.New())
+
+	// 4. Pluggable MigrationSource registry (Nexus 3 first-class driver).
+	migrationRegistry := spi.NewMigrationSourceRegistry()
+	migrationRegistry.MustRegister(nexus3.New())
+
+	// 5. Micro-kernel composition root.
+	authSvc := auth.NewService(pgStore, cfg.AuthSigningKey, cfg.TokenTTL)
+	bus := events.NewBus()
+
+	kernel := core.NewKernel(core.KernelOptions{
+		Store:            pgStore,
+		Formats:          formatRegistry,
+		BlobStores:       blobRegistry,
+		MigrationDrivers: migrationRegistry,
+		Auth:             authSvc,
+		Events:           bus,
+		BaseURL:          cfg.BaseURL,
+		DefaultPoolID:    defaultPool.ID,
+		DefaultBlobStore: defaultBlobStore,
+	})
+
+	if err := kernel.BootstrapAdmin(ctx, cfg.BootstrapAdmin, cfg.BootstrapPass); err != nil {
+		return fmt.Errorf("bootstrap admin user: %w", err)
+	}
+
+	apiServer := httpapi.NewServer(httpapi.ServerOptions{
+		Kernel:         kernel,
+		ConsoleDistDir: cfg.ConsoleDistDir,
+	})
+
+	httpSrv := &http.Server{
+		Addr:              cfg.ListenAddr,
+		Handler:           apiServer.Handler(),
+		ReadHeaderTimeout: 15 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		slog.Info("arka server listening",
+			"addr", cfg.ListenAddr,
+			"baseUrl", cfg.BaseURL,
+			"storageDriver", cfg.StorageDriver,
+			"formats", len(formatRegistry.Descriptors()),
+		)
+		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+		slog.Info("shutting down arka server cleanly")
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	defer cancel()
+
+	// Ordered graceful shutdown: HTTP first -> background migration jobs -> DB pool (via defer).
+	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
+		slog.Error("http shutdown error", "err", err)
+	}
+	if err := kernel.Shutdown(shutdownCtx); err != nil {
+		slog.Error("kernel background shutdown error", "err", err)
+	}
+	return nil
+}

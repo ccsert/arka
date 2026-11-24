@@ -1,0 +1,333 @@
+package httpapi
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/ccsert/arka/internal/auth"
+	"github.com/ccsert/arka/internal/core"
+	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/pkg/api"
+	"github.com/danielgtaylor/huma/v2"
+)
+
+func (s *Server) registerSystemRoutes() {
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "getHealth",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/health",
+		Summary:     "Check server and PostgreSQL readiness",
+		Tags:        []string{"System"},
+	}, func(ctx context.Context, _ *struct{}) (*struct{ Body api.HealthResponse }, error) {
+		if err := s.kernel.Store().Health(ctx); err != nil {
+			return nil, toAPIError(ctx, domain.StorageError("database unhealthy", err))
+		}
+		return &struct{ Body api.HealthResponse }{
+			Body: api.HealthResponse{Status: "ok", Version: Version},
+		}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "getOverview",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/overview",
+		Summary:     "Get high-level registry metrics",
+		Tags:        []string{"System"},
+	}, func(ctx context.Context, _ *struct{}) (*struct{ Body api.OverviewStats }, error) {
+		p := auth.PrincipalFrom(ctx)
+		if !p.Authenticated {
+			return nil, toAPIError(ctx, domain.Unauthorized("authentication required"))
+		}
+		st, err := s.kernel.Store().OverviewStats(ctx)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		return &struct{ Body api.OverviewStats }{
+			Body: api.OverviewStats{
+				Repositories: st.Repositories,
+				Artifacts:    st.Artifacts,
+				Assets:       st.Assets,
+				UniqueBlobs:  st.UniqueBlobs,
+				TotalBytes:   st.TotalBytes,
+			},
+		}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "listAuditEvents",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/audits",
+		Summary:     "List audit events (admin only)",
+		Tags:        []string{"System"},
+	}, func(ctx context.Context, input *struct {
+		Limit  int `query:"limit" default:"50" minimum:"1" maximum:"200"`
+		Offset int `query:"offset" default:"0" minimum:"0"`
+	}) (*struct{ Body api.AuditEventList }, error) {
+		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		evs, total, err := s.kernel.Store().ListAuditEvents(ctx, input.Limit, input.Offset)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		items := make([]api.AuditEvent, 0, len(evs))
+		for _, e := range evs {
+			items = append(items, api.AuditEvent{
+				ID:           e.ID.String(),
+				Actor:        e.Actor,
+				Action:       e.Action,
+				ResourceType: e.ResourceType,
+				ResourceID:   e.ResourceID,
+				Outcome:      e.Outcome,
+				Detail:       e.Detail,
+				RequestID:    e.RequestID,
+				CreatedAt:    e.CreatedAt,
+			})
+		}
+		return &struct{ Body api.AuditEventList }{Body: api.AuditEventList{Items: items, Total: total}}, nil
+	})
+}
+
+func (s *Server) registerMigrationRoutes() {
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "listMigrationSources",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/migrations/sources",
+		Summary:     "List configured external migration sources (e.g. Nexus 3)",
+		Tags:        []string{"Migrations"},
+	}, func(ctx context.Context, _ *struct{}) (*struct{ Body api.MigrationSourceList }, error) {
+		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		sources, err := s.kernel.Store().ListMigrationSources(ctx)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		items := make([]api.MigrationSource, 0, len(sources))
+		for _, src := range sources {
+			items = append(items, mapMigrationSource(src))
+		}
+		return &struct{ Body api.MigrationSourceList }{Body: api.MigrationSourceList{Items: items, Total: len(items)}}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID:   "createMigrationSource",
+		Method:        http.MethodPost,
+		Path:          "/api/v1/migrations/sources",
+		Summary:       "Register an external migration source (e.g. Nexus 3)",
+		DefaultStatus: http.StatusCreated,
+		Tags:          []string{"Migrations"},
+	}, func(ctx context.Context, input *struct{ Body api.CreateMigrationSourceRequest }) (*struct{ Body api.MigrationSource }, error) {
+		src, err := s.kernel.CreateMigrationSource(ctx, auth.PrincipalFrom(ctx), core.CreateMigrationSourceInput{
+			Name:        input.Body.Name,
+			Driver:      input.Body.Driver,
+			BaseURL:     input.Body.BaseURL,
+			Username:    input.Body.Username,
+			Password:    input.Body.Password,
+			BearerToken: input.Body.BearerToken,
+		})
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		return &struct{ Body api.MigrationSource }{Body: mapMigrationSource(src)}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID:   "deleteMigrationSource",
+		Method:        http.MethodDelete,
+		Path:          "/api/v1/migrations/sources/{id}",
+		Summary:       "Delete a migration source",
+		DefaultStatus: http.StatusNoContent,
+		Tags:          []string{"Migrations"},
+	}, func(ctx context.Context, input *struct {
+		ID string `path:"id" format:"uuid"`
+	}) (*struct{}, error) {
+		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		id, err := domain.ParseMigrationSourceID(input.ID)
+		if err != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid migration source id"))
+		}
+		if err := s.kernel.Store().DeleteMigrationSource(ctx, id); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		return &struct{}{}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "testMigrationSource",
+		Method:      http.MethodPost,
+		Path:        "/api/v1/migrations/sources/{id}/test",
+		Summary:     "Test connectivity and credentials against a migration source",
+		Tags:        []string{"Migrations"},
+	}, func(ctx context.Context, input *struct {
+		ID string `path:"id" format:"uuid"`
+	}) (*struct{ Body api.MigrationTestResponse }, error) {
+		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		id, err := domain.ParseMigrationSourceID(input.ID)
+		if err != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid migration source id"))
+		}
+		src, err := s.kernel.Store().GetMigrationSource(ctx, id)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		drv, ok := s.kernel.MigrationDrivers().Get(src.Driver)
+		if !ok {
+			return nil, toAPIError(ctx, domain.InvalidState("migration driver unavailable"))
+		}
+		if err := drv.TestConnection(ctx, src); err != nil {
+			return &struct{ Body api.MigrationTestResponse }{
+				Body: api.MigrationTestResponse{OK: false, Message: err.Error()},
+			}, nil
+		}
+		return &struct{ Body api.MigrationTestResponse }{
+			Body: api.MigrationTestResponse{OK: true, Message: "connection succeeded"},
+		}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "discoverMigrationSourceRepositories",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/migrations/sources/{id}/repositories",
+		Summary:     "Discover repositories on an external migration source",
+		Tags:        []string{"Migrations"},
+	}, func(ctx context.Context, input *struct {
+		ID string `path:"id" format:"uuid"`
+	}) (*struct{ Body api.RemoteRepositoryList }, error) {
+		id, err := domain.ParseMigrationSourceID(input.ID)
+		if err != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid migration source id"))
+		}
+		repos, err := s.kernel.DiscoverMigrationSource(ctx, auth.PrincipalFrom(ctx), id)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		items := make([]api.RemoteRepository, 0, len(repos))
+		for _, r := range repos {
+			items = append(items, api.RemoteRepository{
+				Name:        r.Name,
+				Format:      r.Format,
+				RawFormat:   r.RawFormat,
+				Type:        r.Type,
+				URL:         r.URL,
+				Online:      r.Online,
+				Supported:   r.Supported,
+				Unsupported: r.Unsupported,
+			})
+		}
+		return &struct{ Body api.RemoteRepositoryList }{Body: api.RemoteRepositoryList{Items: items, Total: len(items)}}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "listMigrationJobs",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/migrations/jobs",
+		Summary:     "List recent migration jobs",
+		Tags:        []string{"Migrations"},
+	}, func(ctx context.Context, input *struct {
+		Limit int `query:"limit" default:"50" minimum:"1" maximum:"200"`
+	}) (*struct{ Body api.MigrationJobList }, error) {
+		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		jobs, err := s.kernel.Store().ListMigrationJobs(ctx, input.Limit)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		items := make([]api.MigrationJob, 0, len(jobs))
+		for _, j := range jobs {
+			items = append(items, mapMigrationJob(j))
+		}
+		return &struct{ Body api.MigrationJobList }{Body: api.MigrationJobList{Items: items, Total: len(items)}}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID:   "startMigrationJob",
+		Method:        http.MethodPost,
+		Path:          "/api/v1/migrations/jobs",
+		Summary:       "Start a checksum-verified migration job from a source repository",
+		DefaultStatus: http.StatusAccepted,
+		Tags:          []string{"Migrations"},
+	}, func(ctx context.Context, input *struct{ Body api.StartMigrationJobRequest }) (*struct{ Body api.MigrationJob }, error) {
+		srcID, err := domain.ParseMigrationSourceID(input.Body.SourceID)
+		if err != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid sourceId"))
+		}
+		targetID, err := domain.ParseRepoID(input.Body.TargetRepoID)
+		if err != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid targetRepoId"))
+		}
+		job, err := s.kernel.StartMigrationJob(ctx, auth.PrincipalFrom(ctx), core.StartMigrationJobInput{
+			SourceID:       srcID,
+			SourceRepoName: input.Body.SourceRepoName,
+			TargetRepoID:   targetID,
+			DryRun:         input.Body.DryRun,
+		})
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		return &struct{ Body api.MigrationJob }{Body: mapMigrationJob(job)}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "getMigrationJob",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/migrations/jobs/{id}",
+		Summary:     "Get migration job status and progress",
+		Tags:        []string{"Migrations"},
+	}, func(ctx context.Context, input *struct {
+		ID string `path:"id" format:"uuid"`
+	}) (*struct{ Body api.MigrationJob }, error) {
+		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		id, err := domain.ParseMigrationJobID(input.ID)
+		if err != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid migration job id"))
+		}
+		job, err := s.kernel.Store().GetMigrationJob(ctx, id)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		return &struct{ Body api.MigrationJob }{Body: mapMigrationJob(job)}, nil
+	})
+}
+
+func mapMigrationSource(src domain.MigrationSource) api.MigrationSource {
+	return api.MigrationSource{
+		ID:             src.ID.String(),
+		Name:           src.Name,
+		Driver:         src.Driver,
+		BaseURL:        src.BaseURL,
+		Username:       src.Username,
+		HasPassword:    src.Password != "",
+		HasBearerToken: src.BearerToken != "",
+		CreatedAt:      src.CreatedAt,
+		UpdatedAt:      src.UpdatedAt,
+	}
+}
+
+func mapMigrationJob(j domain.MigrationJob) api.MigrationJob {
+	return api.MigrationJob{
+		ID:               j.ID.String(),
+		SourceID:         j.SourceID.String(),
+		SourceRepoName:   j.SourceRepoName,
+		TargetRepoID:     j.TargetRepoID.String(),
+		Status:           string(j.Status),
+		DryRun:           j.DryRun,
+		TotalDiscovered:  j.TotalDiscovered,
+		ImportedCount:    j.ImportedCount,
+		SkippedCount:     j.SkippedCount,
+		FailedCount:      j.FailedCount,
+		BytesTransferred: j.BytesTransferred,
+		LastError:        j.LastError,
+		StartedAt:        j.StartedAt,
+		CompletedAt:      j.CompletedAt,
+		CreatedAt:        j.CreatedAt,
+		UpdatedAt:        j.UpdatedAt,
+	}
+}

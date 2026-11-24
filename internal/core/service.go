@@ -1,0 +1,366 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ccsert/arka/internal/auth"
+	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
+)
+
+var validRepoNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
+
+// Kernel is the format-agnostic micro-kernel orchestrating repositories, assets, auth, events, and migrations.
+type Kernel struct {
+	store            spi.Store
+	formats          *spi.FormatRegistry
+	blobStores       *spi.BlobStoreRegistry
+	migrationDrivers *spi.MigrationSourceRegistry
+	auth             *auth.Service
+	events           spi.EventBus
+	httpClient       *http.Client
+	baseURL          string
+	defaultPoolID    domain.PoolID
+
+	poolMu    sync.RWMutex
+	poolCache map[domain.PoolID]spi.BlobStore
+
+	bgMu     sync.Mutex
+	bgWG     sync.WaitGroup
+	bgCtx    context.Context
+	bgCancel context.CancelFunc
+}
+
+type KernelOptions struct {
+	Store            spi.Store
+	Formats          *spi.FormatRegistry
+	BlobStores       *spi.BlobStoreRegistry
+	MigrationDrivers *spi.MigrationSourceRegistry
+	Auth             *auth.Service
+	Events           spi.EventBus
+	BaseURL          string
+	DefaultPoolID    domain.PoolID
+	DefaultBlobStore spi.BlobStore
+}
+
+func NewKernel(opts KernelOptions) *Kernel {
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+	poolCache := make(map[domain.PoolID]spi.BlobStore)
+	if !opts.DefaultPoolID.IsZero() && opts.DefaultBlobStore != nil {
+		poolCache[opts.DefaultPoolID] = opts.DefaultBlobStore
+	}
+	k := &Kernel{
+		store:            opts.Store,
+		formats:          opts.Formats,
+		blobStores:       opts.BlobStores,
+		migrationDrivers: opts.MigrationDrivers,
+		auth:             opts.Auth,
+		events:           opts.Events,
+		httpClient:       &http.Client{Timeout: 2 * time.Minute},
+		baseURL:          strings.TrimRight(opts.BaseURL, "/"),
+		defaultPoolID:    opts.DefaultPoolID,
+		poolCache:        poolCache,
+		bgCtx:            bgCtx,
+		bgCancel:         bgCancel,
+	}
+
+	// Wire audit recording cleanly via EventBus — zero audit calls embedded inside Store.
+	k.events.Subscribe(func(ctx context.Context, ev spi.Event) {
+		_ = k.store.InsertAuditEvent(ctx, domain.AuditEvent{
+			ID:           domain.NewAuditEventID(),
+			Actor:        ev.Actor,
+			Action:       ev.Action,
+			ResourceType: ev.ResourceType,
+			ResourceID:   ev.ResourceID,
+			Outcome:      ev.Outcome,
+			Detail:       ev.Detail,
+			RequestID:    ev.RequestID,
+			CreatedAt:    ev.OccurredAt,
+		})
+	})
+
+	return k
+}
+
+// Shutdown cancels background jobs (e.g. running migrations) and waits cleanly before DB pools close.
+func (k *Kernel) Shutdown(ctx context.Context) error {
+	k.bgCancel()
+	done := make(chan struct{})
+	go func() {
+		k.bgWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (k *Kernel) Formats() *spi.FormatRegistry                 { return k.formats }
+func (k *Kernel) MigrationDrivers() *spi.MigrationSourceRegistry { return k.migrationDrivers }
+func (k *Kernel) Auth() *auth.Service                          { return k.auth }
+func (k *Kernel) Store() spi.Store                             { return k.store }
+func (k *Kernel) BaseURL() string                              { return k.baseURL }
+
+// BootstrapAdmin seeds the initial administrator account if the users table is empty.
+func (k *Kernel) BootstrapAdmin(ctx context.Context, username, password string) error {
+	count, err := k.store.CountUsers(ctx)
+	if err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		return err
+	}
+	_, err = k.store.CreateUser(ctx, domain.User{
+		ID:           domain.NewUserID(),
+		Username:     username,
+		DisplayName:  "Platform Administrator",
+		Role:         domain.RoleAdmin,
+		PasswordHash: hash,
+	})
+	return err
+}
+
+func (k *Kernel) blobStoreForPool(ctx context.Context, poolID domain.PoolID) (spi.BlobStore, error) {
+	k.poolMu.RLock()
+	bs, ok := k.poolCache[poolID]
+	k.poolMu.RUnlock()
+	if ok {
+		return bs, nil
+	}
+	pool, err := k.store.GetPool(ctx, poolID)
+	if err != nil {
+		return nil, err
+	}
+	built, err := k.blobStores.Build(ctx, pool.Driver, pool.Config)
+	if err != nil {
+		return nil, domain.StorageError("initialize blob store for pool", err)
+	}
+	k.poolMu.Lock()
+	k.poolCache[poolID] = built
+	k.poolMu.Unlock()
+	return built, nil
+}
+
+type CreateRepositoryInput struct {
+	Name          string
+	Format        string
+	Type          domain.RepoType
+	PoolID        domain.PoolID
+	Description   string
+	AnonymousRead bool
+	Upstream      *domain.UpstreamConfig
+	FormatConfig  json.RawMessage
+	MemberIDs     []domain.RepoID
+}
+
+func (k *Kernel) CreateRepository(ctx context.Context, actor domain.Principal, in CreateRepositoryInput) (domain.Repository, error) {
+	if err := auth.RequireAdmin(actor); err != nil {
+		return domain.Repository{}, err
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	if !validRepoNameRe.MatchString(in.Name) {
+		return domain.Repository{}, domain.InvalidInput("repository name must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+	}
+	driver, ok := k.formats.Get(in.Format)
+	if !ok {
+		return domain.Repository{}, domain.UnsupportedFormat(in.Format)
+	}
+	if !in.Type.Valid() {
+		return domain.Repository{}, domain.InvalidInput("repository type must be hosted, proxy, or group")
+	}
+	caps := driver.Descriptor().Capabilities
+	if (in.Type == domain.RepoTypeHosted && !caps.Hosted) ||
+		(in.Type == domain.RepoTypeProxy && !caps.Proxy) ||
+		(in.Type == domain.RepoTypeGroup && !caps.Group) {
+		return domain.Repository{}, domain.InvalidInput(fmt.Sprintf("format %q does not support repository type %q", in.Format, in.Type))
+	}
+	if err := driver.ValidateConfig(in.FormatConfig); err != nil {
+		return domain.Repository{}, domain.InvalidInput(err.Error())
+	}
+
+	if in.Type == domain.RepoTypeProxy {
+		if in.Upstream == nil || strings.TrimSpace(in.Upstream.URL) == "" {
+			return domain.Repository{}, domain.InvalidInput("proxy repository requires upstream.url")
+		}
+		if in.Upstream.CacheTTLSeconds <= 0 {
+			in.Upstream.CacheTTLSeconds = 3600
+		}
+	}
+	if in.Type == domain.RepoTypeGroup {
+		if err := k.validateGroupMembers(ctx, in.Format, domain.RepoID{}, in.MemberIDs); err != nil {
+			return domain.Repository{}, err
+		}
+	}
+
+	poolID := in.PoolID
+	if poolID.IsZero() {
+		poolID = k.defaultPoolID
+	}
+
+	repo, err := k.store.CreateRepository(ctx, domain.Repository{
+		ID:            domain.NewRepoID(),
+		Name:          in.Name,
+		Format:        in.Format,
+		Type:          in.Type,
+		PoolID:        poolID,
+		Description:   in.Description,
+		AnonymousRead: in.AnonymousRead,
+		Online:        true,
+		Upstream:      in.Upstream,
+		FormatConfig:  in.FormatConfig,
+		MemberIDs:     in.MemberIDs,
+	})
+	if err != nil {
+		return domain.Repository{}, err
+	}
+
+	k.emit(ctx, actor, "repository.create", "repository", repo.ID.String(), "success", map[string]string{
+		"name":   repo.Name,
+		"format": repo.Format,
+		"type":   string(repo.Type),
+	})
+	return repo, nil
+}
+
+func (k *Kernel) validateGroupMembers(ctx context.Context, format string, selfID domain.RepoID, memberIDs []domain.RepoID) error {
+	seen := make(map[domain.RepoID]struct{}, len(memberIDs))
+	for _, mid := range memberIDs {
+		if !selfID.IsZero() && mid == selfID {
+			return domain.InvalidInput("group repository cannot include itself")
+		}
+		if _, dup := seen[mid]; dup {
+			return domain.InvalidInput("duplicate group member repository")
+		}
+		seen[mid] = struct{}{}
+		member, err := k.store.GetRepository(ctx, mid)
+		if err != nil {
+			return domain.InvalidInput(fmt.Sprintf("group member %s not found", mid))
+		}
+		if member.Format != format {
+			return domain.InvalidInput(fmt.Sprintf("group member %q format %q does not match group format %q", member.Name, member.Format, format))
+		}
+		if member.Type == domain.RepoTypeGroup {
+			return domain.InvalidInput("nested group repositories are not allowed in v1")
+		}
+	}
+	return nil
+}
+
+type UpdateRepositoryInput struct {
+	ID            domain.RepoID
+	Description   *string
+	AnonymousRead *bool
+	Online        *bool
+	Upstream      *domain.UpstreamConfig
+	FormatConfig  json.RawMessage
+	MemberIDs     []domain.RepoID
+}
+
+func (k *Kernel) UpdateRepository(ctx context.Context, actor domain.Principal, in UpdateRepositoryInput) (domain.Repository, error) {
+	if err := auth.RequireAdmin(actor); err != nil {
+		return domain.Repository{}, err
+	}
+	existing, err := k.store.GetRepository(ctx, in.ID)
+	if err != nil {
+		return domain.Repository{}, err
+	}
+	if in.Description != nil {
+		existing.Description = *in.Description
+	}
+	if in.AnonymousRead != nil {
+		existing.AnonymousRead = *in.AnonymousRead
+	}
+	if in.Online != nil {
+		existing.Online = *in.Online
+	}
+	if in.Upstream != nil && existing.Type == domain.RepoTypeProxy {
+		// Preserve existing secrets if omitted on patch.
+		if in.Upstream.Password == "" && existing.Upstream != nil {
+			in.Upstream.Password = existing.Upstream.Password
+		}
+		if in.Upstream.BearerToken == "" && existing.Upstream != nil {
+			in.Upstream.BearerToken = existing.Upstream.BearerToken
+		}
+		existing.Upstream = in.Upstream
+	}
+	if len(in.FormatConfig) > 0 {
+		if driver, ok := k.formats.Get(existing.Format); ok {
+			if err := driver.ValidateConfig(in.FormatConfig); err != nil {
+				return domain.Repository{}, domain.InvalidInput(err.Error())
+			}
+		}
+		existing.FormatConfig = in.FormatConfig
+	}
+	if in.MemberIDs != nil && existing.Type == domain.RepoTypeGroup {
+		if err := k.validateGroupMembers(ctx, existing.Format, existing.ID, in.MemberIDs); err != nil {
+			return domain.Repository{}, err
+		}
+		existing.MemberIDs = in.MemberIDs
+	}
+
+	updated, err := k.store.UpdateRepository(ctx, existing)
+	if err != nil {
+		return domain.Repository{}, err
+	}
+	k.emit(ctx, actor, "repository.update", "repository", updated.ID.String(), "success", map[string]string{"name": updated.Name})
+	return updated, nil
+}
+
+func (k *Kernel) DeleteRepository(ctx context.Context, actor domain.Principal, id domain.RepoID) error {
+	if err := auth.RequireAdmin(actor); err != nil {
+		return err
+	}
+	if err := k.store.DeleteRepository(ctx, id); err != nil {
+		return err
+	}
+	k.emit(ctx, actor, "repository.delete", "repository", id.String(), "success", nil)
+	return nil
+}
+
+func (k *Kernel) ListRepositories(ctx context.Context, actor domain.Principal, formatFilter, typeFilter string) ([]domain.Repository, error) {
+	all, err := k.store.ListRepositories(ctx, formatFilter, typeFilter)
+	if err != nil {
+		return nil, err
+	}
+	if actor.Authenticated && actor.Role == domain.RoleAdmin {
+		return all, nil
+	}
+	visible := make([]domain.Repository, 0, len(all))
+	for _, r := range all {
+		if k.auth.AuthorizeRepository(ctx, actor, r, domain.PermRead) == nil {
+			visible = append(visible, r)
+		}
+	}
+	return visible, nil
+}
+
+func (k *Kernel) emit(ctx context.Context, actor domain.Principal, action, resourceType, resourceID, outcome string, detail any) {
+	var raw json.RawMessage
+	if detail != nil {
+		raw, _ = json.Marshal(detail)
+	}
+	k.events.Publish(ctx, spi.Event{
+		Action:       action,
+		Actor:        actor.Username,
+		ResourceType: resourceType,
+		ResourceID:   resourceID,
+		Outcome:      outcome,
+		RequestID:    auth.RequestIDFrom(ctx),
+		Detail:       raw,
+		OccurredAt:   time.Now().UTC(),
+	})
+}

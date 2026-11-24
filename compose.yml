@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: arka
+      POSTGRES_USER: arka
+      POSTGRES_PASSWORD: arka-dev-password
+    ports:
+      - "5439:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U arka -d arka"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+    volumes:
+      - arka_pgdata:/var/lib/postgresql/data
+
+volumes:
+  arka_pgdata:

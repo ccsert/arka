@@ -1,0 +1,432 @@
+package httpapi
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/ccsert/arka/internal/auth"
+	"github.com/ccsert/arka/internal/core"
+	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/pkg/api"
+	"github.com/danielgtaylor/huma/v2"
+)
+
+func (s *Server) registerRepositoryRoutes() {
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "listFormats",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/formats",
+		Summary:     "List registered package format drivers",
+		Tags:        []string{"Formats"},
+	}, func(ctx context.Context, _ *struct{}) (*struct{ Body api.FormatList }, error) {
+		descs := s.kernel.Formats().Descriptors()
+		items := make([]api.FormatDescriptor, 0, len(descs))
+		for _, d := range descs {
+			items = append(items, api.FormatDescriptor{
+				Name:        d.Name,
+				DisplayName: d.DisplayName,
+				Description: d.Description,
+				Capabilities: api.FormatCapabilities{
+					Hosted:          d.Capabilities.Hosted,
+					Proxy:           d.Capabilities.Proxy,
+					Group:           d.Capabilities.Group,
+					NexusPathCompat: d.Capabilities.NexusPathCompat,
+				},
+			})
+		}
+		return &struct{ Body api.FormatList }{Body: api.FormatList{Items: items, Total: len(items)}}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "listStoragePools",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/storage-pools",
+		Summary:     "List configured blob storage pools",
+		Tags:        []string{"Storage"},
+	}, func(ctx context.Context, _ *struct{}) (*struct{ Body api.StoragePoolList }, error) {
+		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		pools, err := s.kernel.Store().ListPools(ctx)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		items := make([]api.StoragePool, 0, len(pools))
+		for _, p := range pools {
+			items = append(items, api.StoragePool{
+				ID:        p.ID.String(),
+				Name:      p.Name,
+				Driver:    p.Driver,
+				IsDefault: p.IsDefault,
+				CreatedAt: p.CreatedAt,
+			})
+		}
+		return &struct{ Body api.StoragePoolList }{Body: api.StoragePoolList{Items: items, Total: len(items)}}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "listRepositories",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/repositories",
+		Summary:     "List visible repositories",
+		Tags:        []string{"Repositories"},
+	}, func(ctx context.Context, input *struct {
+		Format string `query:"format" doc:"Filter by format name"`
+		Type   string `query:"type" enum:",hosted,proxy,group" doc:"Filter by repository type"`
+	}) (*struct{ Body api.RepositoryList }, error) {
+		repos, err := s.kernel.ListRepositories(ctx, auth.PrincipalFrom(ctx), input.Format, input.Type)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		items := make([]api.Repository, 0, len(repos))
+		for _, r := range repos {
+			cnt, bytes, _ := s.kernel.Store().RepositoryStats(ctx, r.ID)
+			items = append(items, mapRepository(s.kernel.BaseURL(), r, cnt, bytes))
+		}
+		return &struct{ Body api.RepositoryList }{Body: api.RepositoryList{Items: items, Total: len(items)}}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID:   "createRepository",
+		Method:        http.MethodPost,
+		Path:          "/api/v1/repositories",
+		Summary:       "Create a hosted, proxy, or group repository",
+		DefaultStatus: http.StatusCreated,
+		Tags:          []string{"Repositories"},
+	}, func(ctx context.Context, input *struct{ Body api.CreateRepositoryRequest }) (*struct{ Body api.Repository }, error) {
+		var poolID domain.PoolID
+		if input.Body.PoolID != "" {
+			var err error
+			poolID, err = domain.ParsePoolID(input.Body.PoolID)
+			if err != nil {
+				return nil, toAPIError(ctx, domain.InvalidInput("invalid poolId UUID"))
+			}
+		}
+		memberIDs, err := parseRepoIDs(input.Body.MemberIDs)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		repo, err := s.kernel.CreateRepository(ctx, auth.PrincipalFrom(ctx), core.CreateRepositoryInput{
+			Name:          input.Body.Name,
+			Format:        input.Body.Format,
+			Type:          domain.RepoType(input.Body.Type),
+			PoolID:        poolID,
+			Description:   input.Body.Description,
+			AnonymousRead: input.Body.AnonymousRead,
+			Upstream:      mapUpstreamInput(input.Body.Upstream),
+			MemberIDs:     memberIDs,
+		})
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		return &struct{ Body api.Repository }{Body: mapRepository(s.kernel.BaseURL(), repo, 0, 0)}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "getRepository",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/repositories/{id}",
+		Summary:     "Get repository details",
+		Tags:        []string{"Repositories"},
+	}, func(ctx context.Context, input *struct {
+		ID string `path:"id" format:"uuid"`
+	}) (*struct{ Body api.Repository }, error) {
+		id, err := domain.ParseRepoID(input.ID)
+		if err != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
+		}
+		repo, err := s.kernel.Store().GetRepository(ctx, id)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		if err := s.kernel.Auth().AuthorizeRepository(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		cnt, bytes, _ := s.kernel.Store().RepositoryStats(ctx, repo.ID)
+		return &struct{ Body api.Repository }{Body: mapRepository(s.kernel.BaseURL(), repo, cnt, bytes)}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "updateRepository",
+		Method:      http.MethodPatch,
+		Path:        "/api/v1/repositories/{id}",
+		Summary:     "Update repository settings",
+		Tags:        []string{"Repositories"},
+	}, func(ctx context.Context, input *struct {
+		ID   string `path:"id" format:"uuid"`
+		Body api.UpdateRepositoryRequest
+	}) (*struct{ Body api.Repository }, error) {
+		id, err := domain.ParseRepoID(input.ID)
+		if err != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
+		}
+		var members []domain.RepoID
+		if input.Body.MemberIDs != nil {
+			members, err = parseRepoIDs(input.Body.MemberIDs)
+			if err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+		}
+		repo, err := s.kernel.UpdateRepository(ctx, auth.PrincipalFrom(ctx), core.UpdateRepositoryInput{
+			ID:            id,
+			Description:   input.Body.Description,
+			AnonymousRead: input.Body.AnonymousRead,
+			Online:        input.Body.Online,
+			Upstream:      mapUpstreamInput(input.Body.Upstream),
+			MemberIDs:     members,
+		})
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		cnt, bytes, _ := s.kernel.Store().RepositoryStats(ctx, repo.ID)
+		return &struct{ Body api.Repository }{Body: mapRepository(s.kernel.BaseURL(), repo, cnt, bytes)}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID:   "deleteRepository",
+		Method:        http.MethodDelete,
+		Path:          "/api/v1/repositories/{id}",
+		Summary:       "Delete a repository",
+		DefaultStatus: http.StatusNoContent,
+		Tags:          []string{"Repositories"},
+	}, func(ctx context.Context, input *struct {
+		ID string `path:"id" format:"uuid"`
+	}) (*struct{}, error) {
+		id, err := domain.ParseRepoID(input.ID)
+		if err != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
+		}
+		if err := s.kernel.DeleteRepository(ctx, auth.PrincipalFrom(ctx), id); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		return &struct{}{}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "getRepositorySnippets",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/repositories/{id}/snippets",
+		Summary:     "Get format-specific client configuration snippets",
+		Tags:        []string{"Repositories"},
+	}, func(ctx context.Context, input *struct {
+		ID string `path:"id" format:"uuid"`
+	}) (*struct{ Body api.ClientSnippetList }, error) {
+		id, err := domain.ParseRepoID(input.ID)
+		if err != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
+		}
+		repo, err := s.kernel.Store().GetRepository(ctx, id)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		if err := s.kernel.Auth().AuthorizeRepository(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		drv, ok := s.kernel.Formats().Get(repo.Format)
+		if !ok {
+			return nil, toAPIError(ctx, domain.UnsupportedFormat(repo.Format))
+		}
+		raw := drv.ClientSnippets(s.kernel.BaseURL(), repo)
+		items := make([]api.ClientSnippet, 0, len(raw))
+		for _, sn := range raw {
+			items = append(items, api.ClientSnippet{
+				Title:       sn.Title,
+				Language:    sn.Language,
+				Description: sn.Description,
+				Content:     sn.Content,
+			})
+		}
+		return &struct{ Body api.ClientSnippetList }{Body: api.ClientSnippetList{Items: items, Total: len(items)}}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "listRepositoryArtifacts",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/repositories/{id}/artifacts",
+		Summary:     "List logical artifacts in a repository",
+		Tags:        []string{"Artifacts"},
+	}, func(ctx context.Context, input *struct {
+		ID     string `path:"id" format:"uuid"`
+		Query  string `query:"q"`
+		Limit  int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
+		Offset int    `query:"offset" default:"0" minimum:"0"`
+	}) (*struct{ Body api.ArtifactList }, error) {
+		id, err := domain.ParseRepoID(input.ID)
+		if err != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
+		}
+		repo, err := s.kernel.Store().GetRepository(ctx, id)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		if err := s.kernel.Auth().AuthorizeRepository(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		arts, total, err := s.kernel.Store().ListArtifacts(ctx, repo.ID, input.Query, input.Limit, input.Offset)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		items := make([]api.Artifact, 0, len(arts))
+		for _, a := range arts {
+			items = append(items, api.Artifact{
+				ID:         a.ID.String(),
+				RepoID:     a.RepoID.String(),
+				Namespace:  a.Namespace,
+				Name:       a.Name,
+				Version:    a.Version,
+				Attributes: a.Attributes,
+				CreatedAt:  a.CreatedAt,
+				UpdatedAt:  a.UpdatedAt,
+			})
+		}
+		return &struct{ Body api.ArtifactList }{Body: api.ArtifactList{Items: items, Total: total}}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "listRepositoryAssets",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/repositories/{id}/assets",
+		Summary:     "List addressable assets in a repository",
+		Tags:        []string{"Artifacts"},
+	}, func(ctx context.Context, input *struct {
+		ID     string `path:"id" format:"uuid"`
+		Prefix string `query:"prefix"`
+		Limit  int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
+		Offset int    `query:"offset" default:"0" minimum:"0"`
+	}) (*struct{ Body api.AssetList }, error) {
+		id, err := domain.ParseRepoID(input.ID)
+		if err != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
+		}
+		repo, err := s.kernel.Store().GetRepository(ctx, id)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		if err := s.kernel.Auth().AuthorizeRepository(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		assets, total, err := s.kernel.Store().ListAssets(ctx, repo.ID, input.Prefix, input.Limit, input.Offset)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		items := make([]api.Asset, 0, len(assets))
+		for _, a := range assets {
+			var artID *string
+			if a.ArtifactID != nil {
+				s := a.ArtifactID.String()
+				artID = &s
+			}
+			items = append(items, api.Asset{
+				ID:           a.ID.String(),
+				RepoID:       a.RepoID.String(),
+				ArtifactID:   artID,
+				Path:         a.Path,
+				DownloadURL:  s.kernel.BaseURL() + "/repository/" + repo.Name + "/" + a.Path,
+				ContentType:  a.ContentType,
+				SizeBytes:    a.SizeBytes,
+				SHA256:       a.SHA256,
+				SHA1:         a.SHA1,
+				MD5:          a.MD5,
+				UpstreamETag: a.UpstreamETag,
+				CachedAt:     a.CachedAt,
+				CreatedAt:    a.CreatedAt,
+				UpdatedAt:    a.UpdatedAt,
+			})
+		}
+		return &struct{ Body api.AssetList }{Body: api.AssetList{Items: items, Total: total}}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID:   "deleteRepositoryAsset",
+		Method:        http.MethodDelete,
+		Path:          "/api/v1/repositories/{id}/assets",
+		Summary:       "Delete an asset by repository-relative path",
+		DefaultStatus: http.StatusNoContent,
+		Tags:          []string{"Artifacts"},
+	}, func(ctx context.Context, input *struct {
+		ID   string `path:"id" format:"uuid"`
+		Path string `query:"path" required:"true" minLength:"1"`
+	}) (*struct{}, error) {
+		id, err := domain.ParseRepoID(input.ID)
+		if err != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
+		}
+		repo, err := s.kernel.Store().GetRepository(ctx, id)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		if err := s.kernel.Auth().AuthorizeRepository(ctx, auth.PrincipalFrom(ctx), repo, domain.PermWrite); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		if err := s.kernel.DeleteAsset(ctx, repo, input.Path); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		return &struct{}{}, nil
+	})
+}
+
+func mapRepository(baseURL string, r domain.Repository, assetCount, totalBytes int64) api.Repository {
+	memberIDs := make([]string, 0, len(r.MemberIDs))
+	for _, id := range r.MemberIDs {
+		memberIDs = append(memberIDs, id.String())
+	}
+	var upstream *api.UpstreamConfigView
+	if r.Upstream != nil {
+		upstream = &api.UpstreamConfigView{
+			URL:                 r.Upstream.URL,
+			Username:            r.Upstream.Username,
+			HasPassword:         r.Upstream.Password != "",
+			HasBearerToken:      r.Upstream.BearerToken != "",
+			CacheTTLSeconds:     r.Upstream.CacheTTLSeconds,
+			NegativeCacheTTLSec: r.Upstream.NegativeCacheTTLSec,
+			PullThroughPersist:  r.Upstream.PullThroughPersist,
+		}
+	}
+	return api.Repository{
+		ID:            r.ID.String(),
+		Name:          r.Name,
+		Format:        r.Format,
+		Type:          string(r.Type),
+		PoolID:        r.PoolID.String(),
+		Description:   r.Description,
+		AnonymousRead: r.AnonymousRead,
+		Online:        r.Online,
+		EndpointURL:   baseURL + "/repository/" + r.Name + "/",
+		Upstream:      upstream,
+		MemberIDs:     memberIDs,
+		AssetCount:    assetCount,
+		TotalBytes:    totalBytes,
+		CreatedAt:     r.CreatedAt,
+		UpdatedAt:     r.UpdatedAt,
+	}
+}
+
+func mapUpstreamInput(in *api.UpstreamConfigInput) *domain.UpstreamConfig {
+	if in == nil {
+		return nil
+	}
+	return &domain.UpstreamConfig{
+		URL:                 in.URL,
+		Username:            in.Username,
+		Password:            in.Password,
+		BearerToken:         in.BearerToken,
+		CacheTTLSeconds:     in.CacheTTLSeconds,
+		NegativeCacheTTLSec: in.NegativeCacheTTLSec,
+		PullThroughPersist:  in.PullThroughPersist,
+	}
+}
+
+func parseRepoIDs(raw []string) ([]domain.RepoID, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	out := make([]domain.RepoID, 0, len(raw))
+	for _, s := range raw {
+		id, err := domain.ParseRepoID(s)
+		if err != nil {
+			return nil, domain.InvalidInput("invalid member repository id: " + s)
+		}
+		out = append(out, id)
+	}
+	return out, nil
+}

@@ -1,0 +1,20 @@
+# Binaries & build outputs
+bin/
+dist/
+coverage.out
+
+# Local runtime data
+.arka-data/
+.env
+.env.local
+
+# Node / Console
+console/node_modules/
+console/dist/
+console/.vite/
+console/tsconfig.tsbuildinfo
+
+# OS / Editor
+.DS_Store
+.idea/
+.vscode/

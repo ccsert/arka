@@ -1,0 +1,404 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"text/tabwriter"
+
+	"github.com/ccsert/arka/pkg/api"
+	"github.com/ccsert/arka/pkg/client"
+	"github.com/spf13/cobra"
+)
+
+type cliConfig struct {
+	URL   string `json:"url"`
+	Token string `json:"token"`
+}
+
+var (
+	flagURL   string
+	flagToken string
+	flagJSON  bool
+)
+
+func main() {
+	root := &cobra.Command{
+		Use:   "arkactl",
+		Short: "Arka operator & CI command-line interface",
+	}
+
+	root.PersistentFlags().StringVar(&flagURL, "url", "", "Arka server URL (overrides ARKA_URL and saved config)")
+	root.PersistentFlags().StringVar(&flagToken, "token", "", "Bearer session or API token (overrides ARKA_TOKEN)")
+	root.PersistentFlags().BoolVar(&flagJSON, "json", false, "Emit machine-readable JSON output")
+
+	root.AddCommand(
+		loginCmd(),
+		healthCmd(),
+		formatsCmd(),
+		repoCmd(),
+		assetCmd(),
+		migrationCmd(),
+	)
+
+	if err := root.Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func configPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".config", "arka", "config.json")
+}
+
+func loadClient() *client.Client {
+	var saved cliConfig
+	if raw, err := os.ReadFile(configPath()); err == nil {
+		_ = json.Unmarshal(raw, &saved)
+	}
+	baseURL := flagURL
+	if baseURL == "" {
+		baseURL = os.Getenv("ARKA_URL")
+	}
+	if baseURL == "" {
+		baseURL = saved.URL
+	}
+	if baseURL == "" {
+		baseURL = "http://localhost:8080"
+	}
+	tok := flagToken
+	if tok == "" {
+		tok = os.Getenv("ARKA_TOKEN")
+	}
+	if tok == "" {
+		tok = saved.Token
+	}
+	return client.New(baseURL, tok)
+}
+
+func saveConfig(cfg cliConfig) error {
+	p := configPath()
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(p, raw, 0o600)
+}
+
+func printJSON(v any) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+func loginCmd() *cobra.Command {
+	var user, pass string
+	cmd := &cobra.Command{
+		Use:   "login",
+		Short: "Authenticate and persist credentials to ~/.config/arka/config.json",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c := loadClient()
+			res, err := c.Login(cmd.Context(), user, pass)
+			if err != nil {
+				return err
+			}
+			if err := saveConfig(cliConfig{URL: c.BaseURL, Token: res.Token}); err != nil {
+				return err
+			}
+			if flagJSON {
+				return printJSON(res)
+			}
+			fmt.Printf("Logged in as %s (%s) on %s\n", res.User.Username, res.User.Role, c.BaseURL)
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&user, "username", "u", "admin", "Username")
+	cmd.Flags().StringVarP(&pass, "password", "p", "", "Password")
+	_ = cmd.MarkFlagRequired("password")
+	return cmd
+}
+
+func healthCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "health",
+		Short: "Check Arka server health",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			res, err := loadClient().Health(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if flagJSON {
+				return printJSON(res)
+			}
+			fmt.Printf("status=%s version=%s\n", res.Status, res.Version)
+			return nil
+		},
+	}
+}
+
+func formatsCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "formats", Short: "Inspect registered package format plugins"}
+	cmd.AddCommand(&cobra.Command{
+		Use:   "list",
+		Short: "List registered formats and capabilities",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			res, err := loadClient().ListFormats(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if flagJSON {
+				return printJSON(res)
+			}
+			tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+			fmt.Fprintln(tw, "FORMAT\tDISPLAY\tHOSTED\tPROXY\tGROUP\tNEXUS_COMPAT")
+			for _, f := range res.Items {
+				fmt.Fprintf(tw, "%s\t%s\t%v\t%v\t%v\t%v\n",
+					f.Name, f.DisplayName, f.Capabilities.Hosted, f.Capabilities.Proxy, f.Capabilities.Group, f.Capabilities.NexusPathCompat)
+			}
+			return tw.Flush()
+		},
+	})
+	return cmd
+}
+
+func repoCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "repo", Short: "Manage repositories"}
+
+	var filterFormat, filterType string
+	listCmd := &cobra.Command{
+		Use:   "list",
+		Short: "List repositories",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			res, err := loadClient().ListRepositories(cmd.Context(), filterFormat, filterType)
+			if err != nil {
+				return err
+			}
+			if flagJSON {
+				return printJSON(res)
+			}
+			tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+			fmt.Fprintln(tw, "ID\tNAME\tFORMAT\tTYPE\tASSETS\tENDPOINT")
+			for _, r := range res.Items {
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\n", r.ID, r.Name, r.Format, r.Type, r.AssetCount, r.EndpointURL)
+			}
+			return tw.Flush()
+		},
+	}
+	listCmd.Flags().StringVar(&filterFormat, "format", "", "Filter by format")
+	listCmd.Flags().StringVar(&filterType, "type", "", "Filter by type (hosted|proxy|group)")
+
+	var name, format, rtype, desc, upstreamURL string
+	var anonRead bool
+	var members []string
+	createCmd := &cobra.Command{
+		Use:   "create",
+		Short: "Create a hosted, proxy, or group repository",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			req := api.CreateRepositoryRequest{
+				Name:          name,
+				Format:        format,
+				Type:          rtype,
+				Description:   desc,
+				AnonymousRead: anonRead,
+				MemberIDs:     members,
+			}
+			if upstreamURL != "" {
+				req.Upstream = &api.UpstreamConfigInput{URL: upstreamURL, PullThroughPersist: true}
+			}
+			res, err := loadClient().CreateRepository(cmd.Context(), req)
+			if err != nil {
+				return err
+			}
+			if flagJSON {
+				return printJSON(res)
+			}
+			fmt.Printf("Created repository %s (%s/%s) -> %s\n", res.Name, res.Format, res.Type, res.EndpointURL)
+			return nil
+		},
+	}
+	createCmd.Flags().StringVar(&name, "name", "", "Repository name")
+	createCmd.Flags().StringVar(&format, "format", "raw", "Package format (e.g. raw, maven)")
+	createCmd.Flags().StringVar(&rtype, "type", "hosted", "Repository type (hosted|proxy|group)")
+	createCmd.Flags().StringVar(&desc, "description", "", "Description")
+	createCmd.Flags().BoolVar(&anonRead, "anonymous-read", false, "Allow unauthenticated downloads")
+	createCmd.Flags().StringVar(&upstreamURL, "upstream-url", "", "Upstream URL for proxy repositories")
+	createCmd.Flags().StringSliceVar(&members, "member", nil, "Member repository UUIDs for group repositories")
+	_ = createCmd.MarkFlagRequired("name")
+
+	deleteCmd := &cobra.Command{
+		Use:   "delete <repo-id>",
+		Short: "Delete a repository by ID",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := loadClient().DeleteRepository(cmd.Context(), args[0]); err != nil {
+				return err
+			}
+			fmt.Printf("Deleted repository %s\n", args[0])
+			return nil
+		},
+	}
+
+	cmd.AddCommand(listCmd, createCmd, deleteCmd)
+	return cmd
+}
+
+func assetCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "asset", Short: "Upload and inspect repository assets"}
+
+	var prefix string
+	listCmd := &cobra.Command{
+		Use:   "list <repo-id>",
+		Short: "List assets in a repository",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			res, err := loadClient().ListAssets(cmd.Context(), args[0], prefix, 100)
+			if err != nil {
+				return err
+			}
+			if flagJSON {
+				return printJSON(res)
+			}
+			tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+			fmt.Fprintln(tw, "PATH\tSIZE\tSHA256")
+			for _, a := range res.Items {
+				fmt.Fprintf(tw, "%s\t%d\t%s\n", a.Path, a.SizeBytes, a.SHA256[:16])
+			}
+			return tw.Flush()
+		},
+	}
+	listCmd.Flags().StringVar(&prefix, "prefix", "", "Path prefix filter")
+
+	uploadCmd := &cobra.Command{
+		Use:   "upload <repo-name> <remote-path> <local-file>",
+		Short: "Upload a local file via the Nexus-compatible /repository/{repo}/{path} endpoint",
+		Args:  cobra.ExactArgs(3),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			f, err := os.Open(args[2])
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			if err := loadClient().UploadAsset(cmd.Context(), args[0], args[1], f, ""); err != nil {
+				return err
+			}
+			fmt.Printf("Uploaded %s -> /repository/%s/%s\n", args[2], args[0], args[1])
+			return nil
+		},
+	}
+
+	cmd.AddCommand(listCmd, uploadCmd)
+	return cmd
+}
+
+func migrationCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "migration", Short: "Migrate artifacts from Sonatype Nexus 3"}
+
+	var name, baseURL, user, pass string
+	addSrc := &cobra.Command{
+		Use:   "add-source",
+		Short: "Register a Nexus 3 migration source",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			res, err := loadClient().CreateMigrationSource(cmd.Context(), api.CreateMigrationSourceRequest{
+				Name:     name,
+				Driver:   "nexus3",
+				BaseURL:  baseURL,
+				Username: user,
+				Password: pass,
+			})
+			if err != nil {
+				return err
+			}
+			if flagJSON {
+				return printJSON(res)
+			}
+			fmt.Printf("Registered Nexus 3 source %s (%s) -> %s\n", res.Name, res.ID, res.BaseURL)
+			return nil
+		},
+	}
+	addSrc.Flags().StringVar(&name, "name", "", "Source name")
+	addSrc.Flags().StringVar(&baseURL, "base-url", "", "Nexus 3 base URL")
+	addSrc.Flags().StringVar(&user, "username", "", "Nexus username")
+	addSrc.Flags().StringVar(&pass, "password", "", "Nexus password")
+	_ = addSrc.MarkFlagRequired("name")
+	_ = addSrc.MarkFlagRequired("base-url")
+
+	discoverCmd := &cobra.Command{
+		Use:   "discover <source-id>",
+		Short: "Discover repositories on a migration source",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			res, err := loadClient().DiscoverMigrationSource(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			if flagJSON {
+				return printJSON(res)
+			}
+			tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+			fmt.Fprintln(tw, "NAME\tFORMAT\tTYPE\tSUPPORTED\tNOTE")
+			for _, r := range res.Items {
+				fmt.Fprintf(tw, "%s\t%s (%s)\t%s\t%v\t%s\n", r.Name, r.Format, r.RawFormat, r.Type, r.Supported, r.Unsupported)
+			}
+			return tw.Flush()
+		},
+	}
+
+	var srcID, srcRepo, targetID string
+	var dryRun bool
+	startCmd := &cobra.Command{
+		Use:   "start",
+		Short: "Start a checksum-verified migration job",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			res, err := loadClient().StartMigrationJob(cmd.Context(), api.StartMigrationJobRequest{
+				SourceID:       srcID,
+				SourceRepoName: srcRepo,
+				TargetRepoID:   targetID,
+				DryRun:         dryRun,
+			})
+			if err != nil {
+				return err
+			}
+			if flagJSON {
+				return printJSON(res)
+			}
+			fmt.Printf("Started migration job %s (status=%s)\n", res.ID, res.Status)
+			return nil
+		},
+	}
+	startCmd.Flags().StringVar(&srcID, "source-id", "", "Migration source UUID")
+	startCmd.Flags().StringVar(&srcRepo, "source-repo", "", "Source repository name in Nexus 3")
+	startCmd.Flags().StringVar(&targetID, "target-repo-id", "", "Target hosted repository UUID in Arka")
+	startCmd.Flags().BoolVar(&dryRun, "dry-run", false, "Discover and count assets without writing bytes")
+	_ = startCmd.MarkFlagRequired("source-id")
+	_ = startCmd.MarkFlagRequired("source-repo")
+	_ = startCmd.MarkFlagRequired("target-repo-id")
+
+	jobsCmd := &cobra.Command{
+		Use:   "jobs",
+		Short: "List recent migration jobs",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			res, err := loadClient().ListMigrationJobs(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if flagJSON {
+				return printJSON(res)
+			}
+			tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+			fmt.Fprintln(tw, "JOB_ID\tSOURCE_REPO\tSTATUS\tDISCOVERED\tIMPORTED\tSKIPPED\tFAILED")
+			for _, j := range res.Items {
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%d\t%d\n",
+					j.ID, j.SourceRepoName, j.Status, j.TotalDiscovered, j.ImportedCount, j.SkippedCount, j.FailedCount)
+			}
+			return tw.Flush()
+		},
+	}
+
+	cmd.AddCommand(addSrc, discoverCmd, startCmd, jobsCmd)
+	return cmd
+}

@@ -1,0 +1,182 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+
+	"github.com/ccsert/arka/internal/domain"
+	"github.com/jackc/pgx/v5"
+)
+
+func (s *Store) CreateMigrationSource(ctx context.Context, src domain.MigrationSource) (domain.MigrationSource, error) {
+	if src.ID.IsZero() {
+		src.ID = domain.NewMigrationSourceID()
+	}
+	var out domain.MigrationSource
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO migration_sources (id, name, driver, base_url, username, password, bearer_token, config)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+		RETURNING id, name, driver, base_url, username, password, bearer_token, config, created_at, updated_at
+	`, src.ID, src.Name, src.Driver, src.BaseURL, src.Username, src.Password, src.BearerToken, ensureJSON(src.Config)).Scan(
+		&out.ID, &out.Name, &out.Driver, &out.BaseURL, &out.Username, &out.Password, &out.BearerToken, &out.Config, &out.CreatedAt, &out.UpdatedAt,
+	)
+	if isUniqueViolation(err) {
+		return domain.MigrationSource{}, domain.Conflict("migration source name already exists")
+	}
+	if err != nil {
+		return domain.MigrationSource{}, domain.Internal("create migration source", err)
+	}
+	return out, nil
+}
+
+func (s *Store) GetMigrationSource(ctx context.Context, id domain.MigrationSourceID) (domain.MigrationSource, error) {
+	var out domain.MigrationSource
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, name, driver, base_url, username, password, bearer_token, config, created_at, updated_at
+		FROM migration_sources WHERE id = $1
+	`, id).Scan(
+		&out.ID, &out.Name, &out.Driver, &out.BaseURL, &out.Username, &out.Password, &out.BearerToken, &out.Config, &out.CreatedAt, &out.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.MigrationSource{}, domain.NotFound("migration source not found")
+	}
+	if err != nil {
+		return domain.MigrationSource{}, domain.Internal("get migration source", err)
+	}
+	return out, nil
+}
+
+func (s *Store) ListMigrationSources(ctx context.Context) ([]domain.MigrationSource, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, name, driver, base_url, username, password, bearer_token, config, created_at, updated_at
+		FROM migration_sources ORDER BY name ASC
+	`)
+	if err != nil {
+		return nil, domain.Internal("list migration sources", err)
+	}
+	defer rows.Close()
+	var items []domain.MigrationSource
+	for rows.Next() {
+		var m domain.MigrationSource
+		if err := rows.Scan(&m.ID, &m.Name, &m.Driver, &m.BaseURL, &m.Username, &m.Password, &m.BearerToken, &m.Config, &m.CreatedAt, &m.UpdatedAt); err != nil {
+			return nil, domain.Internal("scan migration source", err)
+		}
+		items = append(items, m)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) DeleteMigrationSource(ctx context.Context, id domain.MigrationSourceID) error {
+	tag, err := s.pool.Exec(ctx, "DELETE FROM migration_sources WHERE id = $1", id)
+	if err != nil {
+		return domain.Internal("delete migration source", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.NotFound("migration source not found")
+	}
+	return nil
+}
+
+func (s *Store) CreateMigrationJob(ctx context.Context, job domain.MigrationJob) (domain.MigrationJob, error) {
+	if job.ID.IsZero() {
+		job.ID = domain.NewMigrationJobID()
+	}
+	if job.Status == "" {
+		job.Status = domain.MigrationStatusPending
+	}
+	var out domain.MigrationJob
+	var status string
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO migration_jobs (id, source_id, source_repo_name, target_repo_id, status, dry_run)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		RETURNING id, source_id, source_repo_name, target_repo_id, status, dry_run, continuation_token,
+		          total_discovered, imported_count, skipped_count, failed_count, bytes_transferred,
+		          last_error, started_at, completed_at, created_at, updated_at
+	`, job.ID, job.SourceID, job.SourceRepoName, job.TargetRepoID, string(job.Status), job.DryRun).Scan(
+		&out.ID, &out.SourceID, &out.SourceRepoName, &out.TargetRepoID, &status, &out.DryRun, &out.ContinuationToken,
+		&out.TotalDiscovered, &out.ImportedCount, &out.SkippedCount, &out.FailedCount, &out.BytesTransferred,
+		&out.LastError, &out.StartedAt, &out.CompletedAt, &out.CreatedAt, &out.UpdatedAt,
+	)
+	if err != nil {
+		return domain.MigrationJob{}, domain.Internal("create migration job", err)
+	}
+	out.Status = domain.MigrationJobStatus(status)
+	return out, nil
+}
+
+func (s *Store) GetMigrationJob(ctx context.Context, id domain.MigrationJobID) (domain.MigrationJob, error) {
+	var out domain.MigrationJob
+	var status string
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, source_id, source_repo_name, target_repo_id, status, dry_run, continuation_token,
+		       total_discovered, imported_count, skipped_count, failed_count, bytes_transferred,
+		       last_error, started_at, completed_at, created_at, updated_at
+		FROM migration_jobs WHERE id = $1
+	`, id).Scan(
+		&out.ID, &out.SourceID, &out.SourceRepoName, &out.TargetRepoID, &status, &out.DryRun, &out.ContinuationToken,
+		&out.TotalDiscovered, &out.ImportedCount, &out.SkippedCount, &out.FailedCount, &out.BytesTransferred,
+		&out.LastError, &out.StartedAt, &out.CompletedAt, &out.CreatedAt, &out.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.MigrationJob{}, domain.NotFound("migration job not found")
+	}
+	if err != nil {
+		return domain.MigrationJob{}, domain.Internal("get migration job", err)
+	}
+	out.Status = domain.MigrationJobStatus(status)
+	return out, nil
+}
+
+func (s *Store) ListMigrationJobs(ctx context.Context, limit int) ([]domain.MigrationJob, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, source_id, source_repo_name, target_repo_id, status, dry_run, continuation_token,
+		       total_discovered, imported_count, skipped_count, failed_count, bytes_transferred,
+		       last_error, started_at, completed_at, created_at, updated_at
+		FROM migration_jobs ORDER BY created_at DESC LIMIT $1
+	`, limit)
+	if err != nil {
+		return nil, domain.Internal("list migration jobs", err)
+	}
+	defer rows.Close()
+	var items []domain.MigrationJob
+	for rows.Next() {
+		var j domain.MigrationJob
+		var status string
+		if err := rows.Scan(
+			&j.ID, &j.SourceID, &j.SourceRepoName, &j.TargetRepoID, &status, &j.DryRun, &j.ContinuationToken,
+			&j.TotalDiscovered, &j.ImportedCount, &j.SkippedCount, &j.FailedCount, &j.BytesTransferred,
+			&j.LastError, &j.StartedAt, &j.CompletedAt, &j.CreatedAt, &j.UpdatedAt,
+		); err != nil {
+			return nil, domain.Internal("scan migration job", err)
+		}
+		j.Status = domain.MigrationJobStatus(status)
+		items = append(items, j)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) UpdateMigrationJob(ctx context.Context, job domain.MigrationJob) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE migration_jobs
+		SET status = $2,
+		    continuation_token = $3,
+		    total_discovered = $4,
+		    imported_count = $5,
+		    skipped_count = $6,
+		    failed_count = $7,
+		    bytes_transferred = $8,
+		    last_error = $9,
+		    started_at = $10,
+		    completed_at = $11,
+		    updated_at = NOW()
+		WHERE id = $1
+	`, job.ID, string(job.Status), job.ContinuationToken, job.TotalDiscovered, job.ImportedCount,
+		job.SkippedCount, job.FailedCount, job.BytesTransferred, job.LastError, job.StartedAt, job.CompletedAt)
+	if err != nil {
+		return domain.Internal("update migration job", err)
+	}
+	return nil
+}
