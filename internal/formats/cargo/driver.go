@@ -691,39 +691,12 @@ func (d *Driver) serveSparseIndex(w http.ResponseWriter, r *http.Request, req sp
 }
 
 func (d *Driver) tryProxyCrate(w http.ResponseWriter, r *http.Request, repo domain.Repository, storedPath, upstreamPath string, coord *spi.Coordinate, rt spi.Runtime) bool {
-	ctx := r.Context()
-	if _, err := rt.HeadAsset(ctx, repo, storedPath); err == nil {
-		d.serveLocal(w, r, repo, storedPath, rt)
-		return true
-	}
-	up, err := rt.FetchUpstream(ctx, repo, upstreamPath)
-	if err != nil || up.StatusCode != http.StatusOK {
-		if up != nil && up.Body != nil {
-			_ = up.Body.Close()
-		}
-		// Fallback to storedPath layout for static mirrors.
-		up, err = rt.FetchUpstream(ctx, repo, storedPath)
-		if err != nil {
-			return false
-		}
-	}
-	defer up.Body.Close()
-	if up.StatusCode != http.StatusOK {
-		return false
-	}
-	ct := up.ContentType
-	if ct == "" {
-		ct = "application/gzip"
-	}
-	if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{
-		Repository:   repo,
-		RelPath:      storedPath,
-		ContentType:  ct,
-		Body:         up.Body,
-		Coordinate:   coord,
-		UpstreamETag: up.ETag,
-		IsProxyCache: true,
-	}); err != nil {
+	_, found, err := spi.ResolveProxyAsset(r.Context(), rt, repo, storedPath, spi.ProxyCacheOptions{
+		Coordinate:    coord,
+		ContentType:   "application/gzip",
+		UpstreamPaths: []string{upstreamPath, storedPath},
+	})
+	if err != nil || !found {
 		return false
 	}
 	d.serveLocal(w, r, repo, storedPath, rt)
@@ -731,58 +704,27 @@ func (d *Driver) tryProxyCrate(w http.ResponseWriter, r *http.Request, repo doma
 }
 
 func (d *Driver) tryProxyIndex(w http.ResponseWriter, r *http.Request, repo domain.Repository, indexAssetPath, sparsePath string, rt spi.Runtime) bool {
-	ctx := r.Context()
-	if _, err := rt.HeadAsset(ctx, repo, indexAssetPath); err == nil {
-		d.serveLocal(w, r, repo, indexAssetPath, rt)
-		return true
-	}
-	up, err := rt.FetchUpstream(ctx, repo, sparsePath)
-	if err != nil {
+	_, found, err := spi.ResolveProxyAsset(r.Context(), rt, repo, indexAssetPath, sparseIndexProxyOptions(sparsePath))
+	if err != nil || !found {
 		return false
 	}
-	defer up.Body.Close()
-	if up.StatusCode != http.StatusOK {
-		return false
-	}
-	if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{
-		Repository:   repo,
-		RelPath:      indexAssetPath,
-		ContentType:  "text/plain; charset=utf-8",
-		Body:         up.Body,
-		UpstreamETag: up.ETag,
-		IsProxyCache: true,
-	}); err != nil {
-		return false
-	}
-	d.serveLocal(w, r, repo, indexAssetPath, rt)
-	return true
+	return spi.ServeAsset(w, r, rt, repo, indexAssetPath, spi.ServeAssetOptions{
+		ContentTypeOverride: "text/plain; charset=utf-8",
+	}) == nil
 }
 
 func (d *Driver) readOrFetchProxyIndexEntries(ctx context.Context, repo domain.Repository, indexAssetPath, sparsePath string, rt spi.Runtime) []indexEntry {
-	if entries, err := d.readLocalIndexEntries(ctx, repo, indexAssetPath, rt); err == nil && len(entries) > 0 {
-		return entries
-	}
-	up, err := rt.FetchUpstream(ctx, repo, sparsePath)
+	raw, err := spi.ReadProxyAsset(ctx, rt, repo, indexAssetPath, sparseIndexProxyOptions(sparsePath))
 	if err != nil {
 		return nil
 	}
-	defer up.Body.Close()
-	if up.StatusCode != http.StatusOK {
-		return nil
-	}
-	raw, err := io.ReadAll(io.LimitReader(up.Body, 8<<20))
-	if err != nil {
-		return nil
-	}
-	_, _ = rt.PutAsset(ctx, spi.PutAssetRequest{
-		Repository:   repo,
-		RelPath:      indexAssetPath,
-		ContentType:  "text/plain; charset=utf-8",
-		Body:         bytes.NewReader(raw),
-		UpstreamETag: up.ETag,
-		IsProxyCache: true,
-	})
 	return parseIndexEntries(raw)
+}
+
+func sparseIndexProxyOptions(sparsePath string) spi.ProxyCacheOptions {
+	return spi.ProxyCacheOptions{
+		Mutable: true, UpstreamPaths: []string{sparsePath}, ContentType: "text/plain; charset=utf-8", MaxBytes: 8 << 20,
+	}
 }
 
 func (d *Driver) readLocalIndexEntries(ctx context.Context, repo domain.Repository, indexAssetPath string, rt spi.Runtime) ([]indexEntry, error) {
@@ -802,25 +744,11 @@ func (d *Driver) readLocalIndexEntries(ctx context.Context, repo domain.Reposito
 }
 
 func (d *Driver) serveLocal(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, rt spi.Runtime) {
-	if r.Method == http.MethodHead {
-		asset, err := rt.HeadAsset(r.Context(), repo, cleanPath)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		setHeaders(w, asset)
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	asset, rc, err := rt.GetAsset(r.Context(), repo, cleanPath)
-	if err != nil {
+	if err := spi.ServeAsset(w, r, rt, repo, cleanPath, spi.ServeAssetOptions{
+		AllowPresignRedirect: strings.HasSuffix(cleanPath, ".crate") && !strings.HasPrefix(cleanPath, "index/"),
+	}); err != nil {
 		writeError(w, err)
-		return
 	}
-	defer rc.Close()
-	setHeaders(w, asset)
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, rc)
 }
 
 func (d *Driver) ClientSnippets(baseURL string, repo domain.Repository) []spi.ClientSnippet {
@@ -953,21 +881,6 @@ func cargoContentType(p string) string {
 		return "text/plain; charset=utf-8"
 	default:
 		return "application/octet-stream"
-	}
-}
-
-func setHeaders(w http.ResponseWriter, asset domain.Asset) {
-	w.Header().Set("Content-Type", asset.ContentType)
-	w.Header().Set("Content-Length", strconv.FormatInt(asset.SizeBytes, 10))
-	if asset.SHA256 != "" {
-		w.Header().Set("ETag", fmt.Sprintf(`"%s"`, asset.SHA256))
-		w.Header().Set("X-Checksum-Sha256", asset.SHA256)
-	}
-	if asset.SHA1 != "" {
-		w.Header().Set("X-Checksum-Sha1", asset.SHA1)
-	}
-	if asset.MD5 != "" {
-		w.Header().Set("X-Checksum-Md5", asset.MD5)
 	}
 }
 

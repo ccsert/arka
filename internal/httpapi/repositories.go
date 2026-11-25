@@ -378,6 +378,7 @@ func mapRepository(baseURL string, r domain.Repository, assetCount, totalBytes i
 			HasPassword:         r.Upstream.Password != "",
 			HasBearerToken:      r.Upstream.BearerToken != "",
 			CacheTTLSeconds:     r.Upstream.CacheTTLSeconds,
+			MetadataCacheTTLSec: r.Upstream.MetadataCacheTTLSec,
 			NegativeCacheTTLSec: r.Upstream.NegativeCacheTTLSec,
 			PullThroughPersist:  r.Upstream.PullThroughPersist,
 		}
@@ -411,6 +412,7 @@ func mapUpstreamInput(in *api.UpstreamConfigInput) *domain.UpstreamConfig {
 		Password:            in.Password,
 		BearerToken:         in.BearerToken,
 		CacheTTLSeconds:     in.CacheTTLSeconds,
+		MetadataCacheTTLSec: in.MetadataCacheTTLSec,
 		NegativeCacheTTLSec: in.NegativeCacheTTLSec,
 		PullThroughPersist:  in.PullThroughPersist,
 	}

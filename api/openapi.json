@@ -1390,6 +1390,115 @@
         ],
         "type": "object"
       },
+      "ObservabilityStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/ObservabilityStatus.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "blobStoreErrors": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "gcDeletedBlobs": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "gcReclaimedBytes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "httpRequestsTotal": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "metricsEnabled": {
+            "type": "boolean"
+          },
+          "metricsPath": {
+            "type": "string"
+          },
+          "notModifiedCount": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "presignMinBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "presignRedirectEnabled": {
+            "type": "boolean"
+          },
+          "presignRedirects": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "presignTtlSeconds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "proxyCacheHits": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "proxyCacheMisses": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "proxyNegativeHits": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "proxyRevalidated": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rangeRequests": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tracingEnabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "metricsEnabled",
+          "metricsPath",
+          "tracingEnabled",
+          "presignRedirectEnabled",
+          "presignTtlSeconds",
+          "presignMinBytes",
+          "httpRequestsTotal",
+          "proxyCacheHits",
+          "proxyCacheMisses",
+          "proxyRevalidated",
+          "proxyNegativeHits",
+          "presignRedirects",
+          "rangeRequests",
+          "notModifiedCount",
+          "blobStoreErrors",
+          "gcReclaimedBytes",
+          "gcDeletedBlobs"
+        ],
+        "type": "object"
+      },
       "OverviewStats": {
         "additionalProperties": false,
         "properties": {
@@ -2236,11 +2345,19 @@
             "type": "string"
           },
           "cacheTtlSeconds": {
+            "description": "Cache TTL in seconds for immutable release artifacts (default 3600)",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "metadataCacheTtlSeconds": {
+            "description": "Cache TTL in seconds for mutable index/metadata files (default 300)",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
           },
           "negativeCacheTtlSeconds": {
+            "description": "Negative cache TTL in seconds for upstream 404 responses (0 disables)",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
@@ -2279,6 +2396,10 @@
           "hasPassword": {
             "type": "boolean"
           },
+          "metadataCacheTtlSeconds": {
+            "format": "int64",
+            "type": "integer"
+          },
           "negativeCacheTtlSeconds": {
             "format": "int64",
             "type": "integer"
@@ -2298,6 +2419,7 @@
           "hasPassword",
           "hasBearerToken",
           "cacheTtlSeconds",
+          "metadataCacheTtlSeconds",
           "negativeCacheTtlSeconds",
           "pullThroughPersist"
         ],
@@ -2575,7 +2697,7 @@
   "info": {
     "description": "Code-First OpenAPI 3.1 contract for Arka — cloud-native artifact registry with Nexus 3 compatibility.",
     "title": "Arka Management API",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -3374,6 +3496,37 @@
         "summary": "Test connectivity and credentials against a migration source",
         "tags": [
           "Migrations"
+        ]
+      }
+    },
+    "/api/v1/observability/status": {
+      "get": {
+        "operationId": "getObservabilityStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityStatus"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get live runtime telemetry, proxy cache counters, and offload status (admin only)",
+        "tags": [
+          "System"
         ]
       }
     },

@@ -9,10 +9,31 @@ import (
 	"time"
 
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/observability"
 	"github.com/ccsert/arka/internal/spi"
 )
 
-var _ spi.Runtime = (*Kernel)(nil)
+var (
+	_ spi.Runtime               = (*Kernel)(nil)
+	_ spi.AssetServerRuntime    = (*Kernel)(nil)
+	_ spi.SmartProxyRuntime     = (*Kernel)(nil)
+	_ spi.ProtocolSessionIssuer = (*Kernel)(nil)
+)
+
+func (k *Kernel) IssueProtocolSession(ctx context.Context, principal domain.Principal) (string, error) {
+	if !principal.Authenticated || principal.UserID.IsZero() {
+		return "", domain.Unauthorized("authentication required")
+	}
+	user, err := k.store.GetUser(ctx, principal.UserID)
+	if err != nil || user.Disabled {
+		return "", domain.Unauthorized("account unavailable")
+	}
+	token, _, err := k.auth.IssueSessionToken(user)
+	if err != nil {
+		return "", domain.Internal("issue protocol session", err)
+	}
+	return token, nil
+}
 
 func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.Asset, error) {
 	bs, err := k.blobStoreForPool(ctx, req.Repository.PoolID)
@@ -67,7 +88,7 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 	}
 	var cachedAt *time.Time
 	if req.IsProxyCache {
-		now := time.Now().UTC()
+		now := k.proxyCache.now()
 		cachedAt = &now
 	}
 
@@ -141,23 +162,45 @@ func (k *Kernel) ResolveGroupMembers(ctx context.Context, group domain.Repositor
 }
 
 func (k *Kernel) FetchUpstream(ctx context.Context, repo domain.Repository, relPath string) (*spi.UpstreamResponse, error) {
+	return k.FetchUpstreamWithOptions(ctx, repo, relPath, spi.UpstreamFetchOptions{})
+}
+
+func (k *Kernel) FetchUpstreamWithOptions(ctx context.Context, repo domain.Repository, relPath string, opts spi.UpstreamFetchOptions) (*spi.UpstreamResponse, error) {
 	if repo.Upstream == nil || repo.Upstream.URL == "" {
 		return nil, domain.InvalidState("proxy repository has no upstream url configured")
 	}
+	ctx, end := k.tracer.StartSpan(ctx, "proxy.upstream_fetch",
+		observability.SpanAttr{Key: "repo.name", Value: repo.Name},
+		observability.SpanAttr{Key: "repo.format", Value: repo.Format},
+	)
+	var spanErr error
+	defer func() { end(spanErr) }()
+
 	targetURL := strings.TrimRight(repo.Upstream.URL, "/") + "/" + strings.TrimLeft(relPath, "/")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
-		return nil, domain.UpstreamError("build upstream request", err)
+		spanErr = domain.UpstreamError("build upstream request", err)
+		return nil, spanErr
+	}
+	if opts.IfNoneMatch != "" {
+		req.Header.Set("If-None-Match", opts.IfNoneMatch)
+	}
+	if tp := observability.TraceparentFrom(ctx); tp != "" {
+		req.Header.Set("Traceparent", tp)
 	}
 	if repo.Upstream.BearerToken != "" {
 		req.Header.Set("Authorization", "Bearer "+repo.Upstream.BearerToken)
 	} else if repo.Upstream.Username != "" {
 		req.SetBasicAuth(repo.Upstream.Username, repo.Upstream.Password)
 	}
+	start := time.Now()
 	resp, err := k.httpClient.Do(req)
 	if err != nil {
-		return nil, domain.UpstreamError("upstream request failed", err)
+		k.metrics.ObserveProxyUpstream(repo.Format, 599, time.Since(start))
+		spanErr = domain.UpstreamError("upstream request failed", err)
+		return nil, spanErr
 	}
+	k.metrics.ObserveProxyUpstream(repo.Format, resp.StatusCode, time.Since(start))
 	return &spi.UpstreamResponse{
 		StatusCode:  resp.StatusCode,
 		ContentType: resp.Header.Get("Content-Type"),

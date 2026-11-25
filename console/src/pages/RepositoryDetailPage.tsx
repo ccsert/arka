@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowUpRight, Check, Copy, Download, Shield, Trash2, Upload } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Check, Copy, Download, Gauge, Globe, Shield, Trash2, Upload } from 'lucide-react';
 import {
   deleteRepositoryAsset,
   deleteRepositoryGrant,
@@ -50,6 +50,13 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
 
   const [grantUserId, setGrantUserId] = useState('');
   const [grantPermission, setGrantPermission] = useState<'read' | 'write' | 'admin'>('read');
+
+  const [proxyUpstreamUrl, setProxyUpstreamUrl] = useState('');
+  const [proxyCacheTtl, setProxyCacheTtl] = useState(3600);
+  const [proxyMetaTtl, setProxyMetaTtl] = useState(300);
+  const [proxyNegTtl, setProxyNegTtl] = useState(0);
+  const [proxyPersist, setProxyPersist] = useState(true);
+  const [proxySaved, setProxySaved] = useState(false);
 
   const repoQuery = useQuery({
     queryKey: ['repository', id],
@@ -111,14 +118,34 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
     }
   }, [retentionQuery.data]);
 
+  useEffect(() => {
+    const up = repoQuery.data?.upstream;
+    if (up) {
+      setProxyUpstreamUrl(up.url);
+      setProxyCacheTtl(up.cacheTtlSeconds ?? 3600);
+      setProxyMetaTtl(up.metadataCacheTtlSeconds ?? 300);
+      setProxyNegTtl(up.negativeCacheTtlSeconds ?? 0);
+      setProxyPersist(Boolean(up.pullThroughPersist));
+    }
+  }, [repoQuery.data?.upstream]);
+
   const promoteMut = useMutation({
     mutationFn: async () => unwrap(await promoteRepository({ path: { id } })),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['repository', id] }),
   });
 
   const updateSettingsMut = useMutation({
-    mutationFn: async (patch: { anonymousRead?: boolean; online?: boolean }) =>
-      unwrap(await updateRepository({ path: { id }, body: patch })),
+    mutationFn: async (patch: {
+      anonymousRead?: boolean;
+      online?: boolean;
+      upstream?: {
+        url: string;
+        cacheTtlSeconds: number;
+        metadataCacheTtlSeconds: number;
+        negativeCacheTtlSeconds: number;
+        pullThroughPersist: boolean;
+      };
+    }) => unwrap(await updateRepository({ path: { id }, body: patch })),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['repository', id] });
       void qc.invalidateQueries({ queryKey: ['repositories'] });
@@ -556,6 +583,104 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                 />
               </div>
             </div>
+
+            {/* Proxy Cache Policy & Split TTL */}
+            {repo.type === 'proxy' && repo.upstream && (
+              <section className="max-w-3xl space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div>
+                  <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    <Gauge className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+                    {t('repoDetail.proxyCacheTitle')}
+                  </div>
+                  <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                    {t('repoDetail.proxyCacheHint')}
+                  </p>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setProxySaved(false);
+                    updateSettingsMut.mutate(
+                      {
+                        upstream: {
+                          url: proxyUpstreamUrl,
+                          cacheTtlSeconds: proxyCacheTtl,
+                          metadataCacheTtlSeconds: proxyMetaTtl,
+                          negativeCacheTtlSeconds: proxyNegTtl,
+                          pullThroughPersist: proxyPersist,
+                        },
+                      },
+                      {
+                        onSuccess: () => {
+                          setProxySaved(true);
+                          setTimeout(() => setProxySaved(false), 2500);
+                        },
+                      },
+                    );
+                  }}
+                  className="space-y-4"
+                >
+                  <TextInput
+                    label={t('repoDetail.proxyUpstreamUrl')}
+                    type="url"
+                    value={proxyUpstreamUrl}
+                    onChange={setProxyUpstreamUrl}
+                    required
+                    leftIcon={<Globe className="h-3.5 w-3.5" />}
+                  />
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <NumberInput
+                      label={t('repos.fieldCacheTtl')}
+                      value={proxyCacheTtl}
+                      onChange={setProxyCacheTtl}
+                      min={0}
+                      max={2592000}
+                      step={300}
+                      unit="s"
+                    />
+                    <NumberInput
+                      label={t('repos.fieldMetaTtl')}
+                      value={proxyMetaTtl}
+                      onChange={setProxyMetaTtl}
+                      min={0}
+                      max={86400}
+                      step={60}
+                      unit="s"
+                    />
+                    <NumberInput
+                      label={t('repos.fieldNegTtl')}
+                      value={proxyNegTtl}
+                      onChange={setProxyNegTtl}
+                      min={0}
+                      max={3600}
+                      step={15}
+                      unit="s"
+                    />
+                  </div>
+
+                  <AppSwitch
+                    checked={proxyPersist}
+                    onCheckedChange={setProxyPersist}
+                    label={t('repoDetail.pullThroughPersist')}
+                    description={t('repoDetail.pullThroughHint')}
+                  />
+
+                  <div className="flex items-center gap-3">
+                    <Button type="submit" variant="primary" disabled={updateSettingsMut.isPending}>
+                      {updateSettingsMut.isPending ? t('common.saving') : t('common.save')}
+                    </Button>
+                    {proxySaved && (
+                      <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
+                        <Check className="h-3.5 w-3.5" />
+                        {t('repoDetail.proxySaved')}
+                      </span>
+                    )}
+                  </div>
+                </form>
+              </section>
+            )}
 
             {/* Repository RBAC Grants */}
             <section className="max-w-3xl space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>

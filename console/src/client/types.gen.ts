@@ -397,6 +397,30 @@ export type OidcStartLoginResponse = {
     state: string;
 };
 
+export type ObservabilityStatus = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    blobStoreErrors: number;
+    gcDeletedBlobs: number;
+    gcReclaimedBytes: number;
+    httpRequestsTotal: number;
+    metricsEnabled: boolean;
+    metricsPath: string;
+    notModifiedCount: number;
+    presignMinBytes: number;
+    presignRedirectEnabled: boolean;
+    presignRedirects: number;
+    presignTtlSeconds: number;
+    proxyCacheHits: number;
+    proxyCacheMisses: number;
+    proxyNegativeHits: number;
+    proxyRevalidated: number;
+    rangeRequests: number;
+    tracingEnabled: boolean;
+};
+
 export type OverviewStats = {
     /**
      * A URL to the JSON Schema for this object.
@@ -639,7 +663,17 @@ export type UpsertRetentionPolicyRequest = {
 
 export type UpstreamConfigInput = {
     bearerToken?: string;
+    /**
+     * Cache TTL in seconds for immutable release artifacts (default 3600)
+     */
     cacheTtlSeconds?: number;
+    /**
+     * Cache TTL in seconds for mutable index/metadata files (default 300)
+     */
+    metadataCacheTtlSeconds?: number;
+    /**
+     * Negative cache TTL in seconds for upstream 404 responses (0 disables)
+     */
     negativeCacheTtlSeconds?: number;
     password?: string;
     /**
@@ -657,6 +691,7 @@ export type UpstreamConfigView = {
     cacheTtlSeconds: number;
     hasBearerToken: boolean;
     hasPassword: boolean;
+    metadataCacheTtlSeconds: number;
     negativeCacheTtlSeconds: number;
     pullThroughPersist: boolean;
     url: string;
@@ -1257,6 +1292,31 @@ export type TestMigrationSourceResponses = {
 };
 
 export type TestMigrationSourceResponse = TestMigrationSourceResponses[keyof TestMigrationSourceResponses];
+
+export type GetObservabilityStatusData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/observability/status';
+};
+
+export type GetObservabilityStatusErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetObservabilityStatusError = GetObservabilityStatusErrors[keyof GetObservabilityStatusErrors];
+
+export type GetObservabilityStatusResponses = {
+    /**
+     * OK
+     */
+    200: ObservabilityStatus;
+};
+
+export type GetObservabilityStatusResponse = GetObservabilityStatusResponses[keyof GetObservabilityStatusResponses];
 
 export type GetOverviewData = {
     body?: never;

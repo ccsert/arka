@@ -16,6 +16,7 @@ type upstreamRow struct {
 	Password            string `json:"password,omitempty"`
 	BearerToken         string `json:"bearerToken,omitempty"`
 	CacheTTLSeconds     int    `json:"cacheTtlSeconds,omitempty"`
+	MetadataCacheTTLSec int    `json:"metadataCacheTtlSeconds,omitempty"`
 	NegativeCacheTTLSec int    `json:"negativeCacheTtlSeconds,omitempty"`
 	PullThroughPersist  bool   `json:"pullThroughPersist,omitempty"`
 }
@@ -30,6 +31,7 @@ func encodeUpstream(u *domain.UpstreamConfig) ([]byte, error) {
 		Password:            u.Password,
 		BearerToken:         u.BearerToken,
 		CacheTTLSeconds:     u.CacheTTLSeconds,
+		MetadataCacheTTLSec: u.MetadataCacheTTLSec,
 		NegativeCacheTTLSec: u.NegativeCacheTTLSec,
 		PullThroughPersist:  u.PullThroughPersist,
 	})
@@ -49,6 +51,7 @@ func decodeUpstream(raw []byte) (*domain.UpstreamConfig, error) {
 		Password:            r.Password,
 		BearerToken:         r.BearerToken,
 		CacheTTLSeconds:     r.CacheTTLSeconds,
+		MetadataCacheTTLSec: r.MetadataCacheTTLSec,
 		NegativeCacheTTLSec: r.NegativeCacheTTLSec,
 		PullThroughPersist:  r.PullThroughPersist,
 	}, nil

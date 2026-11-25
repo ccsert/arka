@@ -178,11 +178,15 @@ func (s *Service) Login(ctx context.Context, username, password string) (domain.
 	return u, tok, exp, nil
 }
 
-// AuthenticateRequest resolves Bearer tokens (session or arkat_ API token) and Basic Auth (Nexus 3 compatible).
+// AuthenticateRequest resolves Bearer tokens, Basic Auth, and native repository API tokens.
 func (s *Service) AuthenticateRequest(ctx context.Context, r *http.Request) (domain.Principal, error) {
 	authz := strings.TrimSpace(r.Header.Get("Authorization"))
 	if authz == "" {
 		return domain.AnonymousPrincipal(), nil
+	}
+	// Some repository protocols send the API token directly as the header value.
+	if strings.HasPrefix(r.URL.Path, "/repository/") && strings.HasPrefix(authz, "arkat_") {
+		return s.authenticateAPIToken(ctx, authz)
 	}
 	if strings.HasPrefix(authz, "Bearer ") {
 		raw := strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))

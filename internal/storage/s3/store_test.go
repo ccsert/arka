@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -298,6 +299,25 @@ func TestLiveRustFSIntegration(t *testing.T) {
 		t.Fatalf("RustFS Health: %v", err)
 	}
 
+	empty, err := store.Put(ctx, strings.NewReader(""))
+	if err != nil || empty.SizeBytes != 0 || empty.SHA256 != emptySHA256 {
+		t.Fatalf("put empty object: %+v (%v)", empty, err)
+	}
+	defer func() {
+		if err := store.Delete(ctx, empty.SHA256); err != nil {
+			t.Error(err)
+		}
+	}()
+	emptyObject, err := store.Open(ctx, empty.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyBytes, err := io.ReadAll(emptyObject)
+	_ = emptyObject.Close()
+	if err != nil || len(emptyBytes) != 0 {
+		t.Fatalf("open empty object: %q (%v)", emptyBytes, err)
+	}
+
 	// 1. Small object Put / Exists / Open / PresignGet / Delete
 	smallPayload := []byte("Arka live RustFS verification payload")
 	smallDigest, err := store.Put(ctx, bytes.NewReader(smallPayload))
@@ -319,6 +339,16 @@ func TestLiveRustFSIntegration(t *testing.T) {
 	_ = rc.Close()
 	if err != nil || !bytes.Equal(gotSmall, smallPayload) {
 		t.Fatalf("Open small content mismatch: err=%v got=%q", err, string(gotSmall))
+	}
+
+	rangeReader, err := store.OpenRange(ctx, smallDigest.SHA256, 3, 8)
+	if err != nil {
+		t.Fatalf("OpenRange against RustFS: %v", err)
+	}
+	rangeBytes, err := io.ReadAll(rangeReader)
+	_ = rangeReader.Close()
+	if err != nil || !bytes.Equal(rangeBytes, smallPayload[3:9]) {
+		t.Fatalf("RustFS range content = %q, err = %v", rangeBytes, err)
 	}
 
 	// Verify SigV4 Presigned URL works directly against RustFS without auth headers!
@@ -371,5 +401,96 @@ func TestLiveRustFSIntegration(t *testing.T) {
 	stillThere, err := store.Exists(ctx, bigDigest.SHA256)
 	if err != nil || stillThere {
 		t.Fatalf("expected deleted multipart gone, exists=%v err=%v", stillThere, err)
+	}
+}
+
+func TestOpenRange(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	for _, status := range []int{http.StatusPartialContent, http.StatusOK, http.StatusNotFound, http.StatusRequestedRangeNotSatisfiable} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/blobs/blobs/aa/aa/"+digest || r.Header.Get("Range") != "bytes=2-4" ||
+					!strings.Contains(r.Header.Get("Authorization"), "SignedHeaders=") {
+					t.Errorf("unexpected storage request: %s %s headers %v", r.Method, r.URL.Path, r.Header)
+				}
+				if status == http.StatusPartialContent {
+					w.Header().Set("Content-Range", "bytes 2-4/6")
+				}
+				w.WriteHeader(status)
+				switch status {
+				case http.StatusPartialContent:
+					_, _ = io.WriteString(w, "cde")
+				case http.StatusOK:
+					_, _ = io.WriteString(w, "abcdef")
+				}
+			}))
+			defer server.Close()
+			store, err := New(Config{Endpoint: server.URL, Bucket: "blobs", AccessKey: "ak", SecretKey: "sk", PathStyle: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rc, err := store.OpenRange(context.Background(), digest, 2, 4)
+			if status >= 400 {
+				if err == nil || (status == http.StatusNotFound && !os.IsNotExist(err)) {
+					t.Fatalf("OpenRange error = %v for upstream %d", err, status)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rc.Close()
+			got, err := io.ReadAll(rc)
+			if string(got) != "cde" || err != nil {
+				t.Fatalf("range = %q, err = %v", got, err)
+			}
+		})
+	}
+}
+
+func TestPresignGetUsesPublicEndpoint(t *testing.T) {
+	cfg := Config{
+		Endpoint: "http://rustfs.internal:9000", PublicEndpoint: "https://downloads.example.test:8443/storage/",
+		Bucket: "repo", AccessKey: "test-key", SecretKey: "test-secret", PathStyle: true,
+	}
+	store, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := strings.Repeat("a", 64)
+	link, err := store.PresignGet(context.Background(), digest, 2*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	presigned, err := url.Parse(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := presigned.Query()
+	if presigned.Scheme != "https" || presigned.Host != "downloads.example.test:8443" ||
+		presigned.Path != "/storage/repo/blobs/aa/aa/"+digest ||
+		q.Get("X-Amz-Algorithm") != "AWS4-HMAC-SHA256" || q.Get("X-Amz-Expires") != "120" ||
+		q.Get("X-Amz-SignedHeaders") != "host" || !strings.HasPrefix(q.Get("X-Amz-Credential"), "test-key/") {
+		t.Fatalf("unexpected presigned URL: %s", presigned)
+	}
+	ts, err := time.Parse("20060102T150405Z", q.Get("X-Amz-Date"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicTarget := &url.URL{Scheme: "https", Host: "downloads.example.test:8443", Path: "/storage/repo/blobs/aa/aa/" + digest}
+	if want := store.presignV4At(http.MethodGet, publicTarget, 2*time.Minute, ts); link != want {
+		t.Fatal("signature must use the complete public URL")
+	}
+	fixed := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	signed, err := url.Parse(store.presignV4At(http.MethodGet, publicTarget, 2*time.Minute, fixed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Fixed SigV4 vector for the public host, port, and path prefix.
+	if got := signed.Query().Get("X-Amz-Signature"); got != "cbe194b95056180e40cfda76a619c83cd8593101683e7bf1d44db192944d303f" {
+		t.Fatalf("public endpoint signature = %s", got)
+	}
+	if got := store.objectURL(blobKey(digest)).Host; got != "rustfs.internal:9000" {
+		t.Fatalf("internal storage host = %s", got)
 	}
 }

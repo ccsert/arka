@@ -48,7 +48,8 @@ type routeKind int
 const (
 	routeInvalid routeKind = iota
 	routePing
-	routeAuth
+	routeAuthenticate
+	routeCheckCredentials
 	routeSearch
 	routeRecipeRevisions
 	routeRecipeLatest
@@ -104,8 +105,13 @@ func parseConanRoute(relPath string) (parsedConanRoute, error) {
 	}
 
 	// v2/users/authenticate and v2/users/check_credentials
-	if len(segs) == 3 && segs[0] == "v2" && segs[1] == "users" && (segs[2] == "authenticate" || segs[2] == "check_credentials") {
-		return parsedConanRoute{kind: routeAuth, cleanPath: trimmed, upstreamPath: trimmed}, nil
+	if len(segs) == 3 && segs[0] == "v2" && segs[1] == "users" {
+		switch segs[2] {
+		case "authenticate":
+			return parsedConanRoute{kind: routeAuthenticate, cleanPath: trimmed, upstreamPath: trimmed}, nil
+		case "check_credentials":
+			return parsedConanRoute{kind: routeCheckCredentials, cleanPath: trimmed, upstreamPath: trimmed}, nil
+		}
 	}
 
 	// v2/conans/search
@@ -307,28 +313,8 @@ func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 		}
 		w.WriteHeader(http.StatusOK)
 
-	case routeAuth:
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			w.Header().Set("Allow", "GET, HEAD")
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		if !req.Principal.Authenticated {
-			w.Header().Set("WWW-Authenticate", `Basic realm="Arka"`)
-			http.Error(w, "authentication required", http.StatusUnauthorized)
-			return
-		}
-		if err := rt.Authorize(r.Context(), req.Principal, req.Repository, domain.PermRead); err != nil {
-			writeError(w, err)
-			return
-		}
-		body := []byte(req.Principal.Username)
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-		w.WriteHeader(http.StatusOK)
-		if r.Method != http.MethodHead {
-			_, _ = w.Write(body)
-		}
+	case routeAuthenticate, routeCheckCredentials:
+		serveCredentials(w, r, req, rt, parsed.kind)
 
 	case routeSearch:
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -611,15 +597,9 @@ func (d *Driver) collectRevisions(ctx context.Context, req spi.ProtocolRequest, 
 
 	collectProxy := func(repo domain.Repository) {
 		_ = collectLocal(repo)
-		up, err := rt.FetchUpstream(ctx, repo, upstreamRevsPath)
-		if err != nil {
-			return
-		}
-		defer up.Body.Close()
-		if up.StatusCode != http.StatusOK {
-			return
-		}
-		raw, err := io.ReadAll(io.LimitReader(up.Body, 4<<20))
+		raw, err := spi.ReadProxyAsset(ctx, rt, repo, upstreamRevsPath, spi.ProxyCacheOptions{
+			Mutable: true, ContentType: "application/json", MaxBytes: 4 << 20,
+		})
 		if err != nil {
 			return
 		}
@@ -702,15 +682,9 @@ func (d *Driver) serveFilesList(w http.ResponseWriter, r *http.Request, req spi.
 
 	collectProxy := func(repo domain.Repository) {
 		_ = collectLocal(repo)
-		up, err := rt.FetchUpstream(ctx, repo, parsed.upstreamPath)
-		if err != nil {
-			return
-		}
-		defer up.Body.Close()
-		if up.StatusCode != http.StatusOK {
-			return
-		}
-		raw, err := io.ReadAll(io.LimitReader(up.Body, 4<<20))
+		raw, err := spi.ReadProxyAsset(ctx, rt, repo, parsed.upstreamPath, spi.ProxyCacheOptions{
+			Mutable: true, ContentType: "application/json", MaxBytes: 4 << 20,
+		})
 		if err != nil {
 			return
 		}
@@ -835,32 +809,12 @@ func (d *Driver) serveSearch(w http.ResponseWriter, r *http.Request, req spi.Pro
 }
 
 func (d *Driver) tryProxyFile(w http.ResponseWriter, r *http.Request, repo domain.Repository, storedPath, upstreamPath string, coord *spi.Coordinate, rt spi.Runtime) bool {
-	ctx := r.Context()
-	if _, err := rt.HeadAsset(ctx, repo, storedPath); err == nil {
-		d.serveLocal(w, r, repo, storedPath, rt)
-		return true
-	}
-	up, err := rt.FetchUpstream(ctx, repo, upstreamPath)
-	if err != nil {
-		return false
-	}
-	defer up.Body.Close()
-	if up.StatusCode != http.StatusOK {
-		return false
-	}
-	ct := up.ContentType
-	if ct == "" {
-		ct = conanContentType(storedPath)
-	}
-	if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{
-		Repository:   repo,
-		RelPath:      storedPath,
-		ContentType:  ct,
-		Body:         up.Body,
-		Coordinate:   coord,
-		UpstreamETag: up.ETag,
-		IsProxyCache: true,
-	}); err != nil {
+	_, found, err := spi.ResolveProxyAsset(r.Context(), rt, repo, storedPath, spi.ProxyCacheOptions{
+		Coordinate:    coord,
+		ContentType:   conanContentType(storedPath),
+		UpstreamPaths: []string{upstreamPath},
+	})
+	if err != nil || !found {
 		return false
 	}
 	d.serveLocal(w, r, repo, storedPath, rt)
@@ -868,25 +822,9 @@ func (d *Driver) tryProxyFile(w http.ResponseWriter, r *http.Request, repo domai
 }
 
 func (d *Driver) serveLocal(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, rt spi.Runtime) {
-	if r.Method == http.MethodHead {
-		asset, err := rt.HeadAsset(r.Context(), repo, cleanPath)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		setHeaders(w, asset)
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	asset, rc, err := rt.GetAsset(r.Context(), repo, cleanPath)
-	if err != nil {
+	if err := spi.ServeAsset(w, r, rt, repo, cleanPath, spi.ServeAssetOptions{AllowPresignRedirect: true}); err != nil {
 		writeError(w, err)
-		return
 	}
-	defer rc.Close()
-	setHeaders(w, asset)
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, rc)
 }
 
 func (d *Driver) ClientSnippets(baseURL string, repo domain.Repository) []spi.ClientSnippet {
@@ -1009,21 +947,6 @@ func conanContentType(p string) string {
 	}
 }
 
-func setHeaders(w http.ResponseWriter, asset domain.Asset) {
-	w.Header().Set("Content-Type", asset.ContentType)
-	w.Header().Set("Content-Length", strconv.FormatInt(asset.SizeBytes, 10))
-	if asset.SHA256 != "" {
-		w.Header().Set("ETag", fmt.Sprintf(`"%s"`, asset.SHA256))
-		w.Header().Set("X-Checksum-Sha256", asset.SHA256)
-	}
-	if asset.SHA1 != "" {
-		w.Header().Set("X-Checksum-Sha1", asset.SHA1)
-	}
-	if asset.MD5 != "" {
-		w.Header().Set("X-Checksum-Md5", asset.MD5)
-	}
-}
-
 func writeJSON(w http.ResponseWriter, r *http.Request, body []byte) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
@@ -1042,4 +965,19 @@ func writeError(w http.ResponseWriter, err error) {
 		return
 	}
 	http.Error(w, "internal server error", http.StatusInternalServerError)
+}
+
+func setHeaders(w http.ResponseWriter, asset domain.Asset) {
+	w.Header().Set("Content-Type", asset.ContentType)
+	w.Header().Set("Content-Length", strconv.FormatInt(asset.SizeBytes, 10))
+	if asset.SHA256 != "" {
+		w.Header().Set("ETag", fmt.Sprintf(`"%s"`, asset.SHA256))
+		w.Header().Set("X-Checksum-Sha256", asset.SHA256)
+	}
+	if asset.SHA1 != "" {
+		w.Header().Set("X-Checksum-Sha1", asset.SHA1)
+	}
+	if asset.MD5 != "" {
+		w.Header().Set("X-Checksum-Md5", asset.MD5)
+	}
 }

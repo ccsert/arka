@@ -10,8 +10,32 @@ import (
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/observability"
 	"github.com/ccsert/arka/internal/spi"
 )
+
+type protocolStatusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *protocolStatusWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *protocolStatusWriter) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *protocolStatusWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
 
 // distributionV2Driver is an optional capability implemented by OCI/Docker format drivers
 // so the protocol router can mount standard Docker /v2/{repo}/... without importing any format package.
@@ -71,7 +95,20 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		BaseURL:    rt.kernel.BaseURL(),
 	}
 
-	driver.Serve(w, r, req, rt.kernel)
+	start := time.Now()
+	ctx, endSpan := rt.kernel.Tracer().StartSpan(r.Context(), "protocol.serve",
+		observability.SpanAttr{Key: "repo.name", Value: repo.Name},
+		observability.SpanAttr{Key: "repo.format", Value: repo.Format},
+		observability.SpanAttr{Key: "repo.type", Value: string(repo.Type)},
+	)
+	sw := &protocolStatusWriter{ResponseWriter: w}
+	driver.Serve(sw, r.WithContext(ctx), req, rt.kernel)
+	status := sw.status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	endSpan(nil)
+	rt.kernel.Metrics().ObserveHTTPRequest("protocol", repo.Format, string(repo.Type), r.Method, status, time.Since(start))
 }
 
 // ServeV2Token implements the standard Docker / OCI Distribution Bearer Token endpoint (/v2/token).
@@ -184,5 +221,18 @@ func (rt *Router) ServeV2(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	v2.ServeV2(w, r, repo, restPath, auth.PrincipalFrom(r.Context()), rt.kernel.BaseURL(), rt.kernel)
+	start := time.Now()
+	ctx, endSpan := rt.kernel.Tracer().StartSpan(r.Context(), "protocol.serve_v2",
+		observability.SpanAttr{Key: "repo.name", Value: repo.Name},
+		observability.SpanAttr{Key: "repo.format", Value: repo.Format},
+		observability.SpanAttr{Key: "repo.type", Value: string(repo.Type)},
+	)
+	sw := &protocolStatusWriter{ResponseWriter: w}
+	v2.ServeV2(sw, r.WithContext(ctx), repo, restPath, auth.PrincipalFrom(ctx), rt.kernel.BaseURL(), rt.kernel)
+	status := sw.status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	endSpan(nil)
+	rt.kernel.Metrics().ObserveHTTPRequest("protocol", repo.Format, string(repo.Type), r.Method, status, time.Since(start))
 }

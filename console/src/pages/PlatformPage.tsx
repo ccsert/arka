@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Globe, Key, RotateCcw, Trash2 } from 'lucide-react';
+import { Activity, ExternalLink, Globe, Key, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import {
   createWebhook,
   deleteOidcProvider,
   deleteWebhook,
+  getObservabilityStatus,
   listOidcProviders,
   listWebhookDeliveries,
   listWebhooks,
@@ -34,6 +35,11 @@ export function PlatformPage() {
   const [oidcClientId, setOidcClientId] = useState('');
   const [oidcRedirect, setOidcRedirect] = useState('http://localhost:8080/auth/oidc/callback');
   const [oidcDefaultRole, setOidcDefaultRole] = useState<'member' | 'admin'>('member');
+
+  const obsQuery = useQuery({
+    queryKey: ['observability', 'status'],
+    queryFn: async () => unwrap(await getObservabilityStatus()),
+  });
 
   const webhooksQuery = useQuery({
     queryKey: ['webhooks'],
@@ -119,6 +125,20 @@ export function PlatformPage() {
     createOidcMut.mutate();
   };
 
+  const obs = obsQuery.data;
+  const proxyTotal =
+    (obs?.proxyCacheHits ?? 0) +
+    (obs?.proxyCacheMisses ?? 0) +
+    (obs?.proxyRevalidated ?? 0) +
+    (obs?.proxyNegativeHits ?? 0);
+  const proxyHitPct =
+    proxyTotal > 0
+      ? Math.round(
+          (((obs?.proxyCacheHits ?? 0) + (obs?.proxyRevalidated ?? 0) + (obs?.proxyNegativeHits ?? 0)) / proxyTotal) *
+            100,
+        )
+      : 0;
+
   return (
     <div>
       <div className="border-b px-6 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -129,6 +149,91 @@ export function PlatformPage() {
           {t('platform.subtitle')}
         </p>
       </div>
+
+      {/* Observability & Data-Plane Acceleration */}
+      <section className="border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-3"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <div>
+            <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+              <Activity className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+              {t('platform.obsTitle')}
+            </div>
+            <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+              {t('platform.obsHint')}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {obs?.metricsEnabled && obs.metricsPath && (
+              <a
+                href={obs.metricsPath}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+              >
+                {t('platform.obsOpenMetrics')}
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={obsQuery.isFetching}
+              onClick={() => void obsQuery.refetch()}
+            >
+              <RefreshCw className={`h-3 w-3 ${obsQuery.isFetching ? 'animate-spin' : ''}`} />
+              {t('common.refresh')}
+            </Button>
+          </div>
+        </div>
+
+        {/* Capability status bar */}
+        <div
+          className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b px-6 py-2.5 text-xs"
+          style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
+        >
+          <StatusPill label={t('platform.obsMetrics')} enabled={Boolean(obs?.metricsEnabled)} detail={obs?.metricsPath || undefined} />
+          <StatusPill
+            label={t('platform.obsPresign')}
+            enabled={Boolean(obs?.presignRedirectEnabled)}
+            detail={
+              obs?.presignRedirectEnabled
+                ? t('platform.obsPresignSub', {
+                    ttl: obs.presignTtlSeconds,
+                    min: formatBytes(obs.presignMinBytes),
+                  })
+                : undefined
+            }
+          />
+          <StatusPill label={t('platform.obsTracing')} enabled={Boolean(obs?.tracingEnabled)} />
+        </div>
+
+        {/* Hairline telemetry strip */}
+        <div
+          className="grid grid-cols-2 divide-y sm:grid-cols-5 sm:divide-x sm:divide-y-0"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <ObsMetricCell label={t('platform.obsHttpReqs')} value={String(obs?.httpRequestsTotal ?? 0)} />
+          <ObsMetricCell
+            label={t('platform.obsCacheHitRate')}
+            value={proxyTotal > 0 ? `${proxyHitPct}%` : '—'}
+            sub={t('platform.obsCacheSub', {
+              hits: obs?.proxyCacheHits ?? 0,
+              reval: obs?.proxyRevalidated ?? 0,
+              neg: obs?.proxyNegativeHits ?? 0,
+            })}
+          />
+          <ObsMetricCell label={t('platform.obsPresignCount')} value={String(obs?.presignRedirects ?? 0)} />
+          <ObsMetricCell
+            label={t('platform.obsRangeNotMod')}
+            value={`${obs?.rangeRequests ?? 0} / ${obs?.notModifiedCount ?? 0}`}
+          />
+          <ObsMetricCell label={t('platform.obsBlobErrors')} value={String(obs?.blobStoreErrors ?? 0)} />
+        </div>
+      </section>
 
       {/* Blob GC */}
       <section className="border-b px-6 py-5 space-y-3" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -365,6 +470,50 @@ export function PlatformPage() {
           </tbody>
         </table>
       </section>
+    </div>
+  );
+}
+
+function StatusPill({ label, enabled, detail }: { label: string; enabled: boolean; detail?: string }) {
+  const { t } = useI18n();
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span
+        className="h-1.5 w-1.5 rounded-full"
+        style={{ backgroundColor: enabled ? '#10b981' : 'var(--text-muted)' }}
+      />
+      <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+        {label}:
+      </span>
+      <span style={{ color: enabled ? 'var(--text-secondary)' : 'var(--text-muted)' }}>
+        {enabled ? t('common.enabled') : t('common.disabled')}
+      </span>
+      {detail && (
+        <span className="font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+          ({detail})
+        </span>
+      )}
+    </span>
+  );
+}
+
+function ObsMetricCell({ label, value, sub }: { label: string; value: string; sub?: string }) {
+  return (
+    <div className="px-6 py-3.5" style={{ borderColor: 'var(--border-subtle)' }}>
+      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+        {label}
+      </div>
+      <div
+        className="tabular-nums mt-1 text-lg font-semibold tracking-tight"
+        style={{ color: 'var(--text-primary)' }}
+      >
+        {value}
+      </div>
+      {sub && (
+        <div className="mt-0.5 truncate text-[11px]" style={{ color: 'var(--text-muted)' }}>
+          {sub}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,0 +1,44 @@
+name: Package Manager CLI Matrix
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  cli-matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Start PostgreSQL and RustFS
+        run: |
+          docker compose up -d --wait postgres rustfs
+          curl --fail --silent --show-error --retry 20 --retry-all-errors \
+            --retry-delay 1 --max-time 2 http://127.0.0.1:9000/health/ready
+
+      - name: Run PostgreSQL and RustFS acceptance tests
+        env:
+          ARKA_TEST_S3_ENDPOINT: http://127.0.0.1:9000
+        run: |
+          make test-e2e
+          make test-s3
+
+      - name: Run all real clients
+        run: make test-cli-matrix CLI_MATRIX_ARGS='--mode=docker --clients=all'
+
+      - name: Service logs on failure
+        if: failure()
+        run: docker compose logs --tail=100 postgres rustfs
+
+      - name: Stop services
+        if: always()
+        run: docker compose down -v

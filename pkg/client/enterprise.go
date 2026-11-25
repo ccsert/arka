@@ -65,3 +65,9 @@ func (c *Client) UpsertOIDCProvider(ctx context.Context, req api.UpsertOIDCProvi
 	err := c.doJSON(ctx, http.MethodPost, "/api/v1/auth/oidc/providers", req, &out)
 	return out, err
 }
+
+func (c *Client) GetObservabilityStatus(ctx context.Context) (api.ObservabilityStatus, error) {
+	var out api.ObservabilityStatus
+	err := c.doJSON(ctx, http.MethodGet, "/api/v1/observability/status", nil, &out)
+	return out, err
+}

@@ -12,6 +12,7 @@ import {
 import { Button } from '../components/ui/Button';
 import { AccessBadge, FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
 import { TextInput } from '../components/ui/Input';
+import { NumberInput } from '../components/ui/NumberInput';
 import { AppSelect } from '../components/ui/Select';
 import { AppSwitch } from '../components/ui/Switch';
 import { formatBytes, unwrap, unwrapVoid } from '../lib/api';
@@ -232,6 +233,9 @@ function CreateRepositoryDialog({
   const [description, setDescription] = useState('');
   const [anonymousRead, setAnonymousRead] = useState(true);
   const [upstreamUrl, setUpstreamUrl] = useState('');
+  const [cacheTtlSeconds, setCacheTtlSeconds] = useState(3600);
+  const [metadataCacheTtlSeconds, setMetadataCacheTtlSeconds] = useState(300);
+  const [negativeCacheTtlSeconds, setNegativeCacheTtlSeconds] = useState(60);
   const [memberIds, setMemberIds] = useState<string[]>([]);
 
   const createMut = useMutation({
@@ -244,7 +248,16 @@ function CreateRepositoryDialog({
             type,
             description,
             anonymousRead,
-            upstream: type === 'proxy' ? { url: upstreamUrl, pullThroughPersist: true } : undefined,
+            upstream:
+              type === 'proxy'
+                ? {
+                    url: upstreamUrl,
+                    cacheTtlSeconds,
+                    metadataCacheTtlSeconds,
+                    negativeCacheTtlSeconds,
+                    pullThroughPersist: true,
+                  }
+                : undefined,
             memberIds: type === 'group' ? memberIds : undefined,
           },
         }),
@@ -253,6 +266,9 @@ function CreateRepositoryDialog({
       setName('');
       setDescription('');
       setUpstreamUrl('');
+      setCacheTtlSeconds(3600);
+      setMetadataCacheTtlSeconds(300);
+      setNegativeCacheTtlSeconds(60);
       setMemberIds([]);
       onCreated();
     },
@@ -326,15 +342,46 @@ function CreateRepositoryDialog({
           />
 
           {type === 'proxy' && (
-            <TextInput
-              label={t('repos.fieldUpstream')}
-              type="url"
-              value={upstreamUrl}
-              onChange={setUpstreamUrl}
-              required
-              placeholder="https://repo1.maven.org/maven2"
-              leftIcon={<Globe className="h-3.5 w-3.5" />}
-            />
+            <div className="space-y-3">
+              <TextInput
+                label={t('repos.fieldUpstream')}
+                type="url"
+                value={upstreamUrl}
+                onChange={setUpstreamUrl}
+                required
+                placeholder="https://repo1.maven.org/maven2"
+                leftIcon={<Globe className="h-3.5 w-3.5" />}
+              />
+              <div className="grid grid-cols-3 gap-2">
+                <NumberInput
+                  label={t('repos.fieldCacheTtl')}
+                  value={cacheTtlSeconds}
+                  onChange={setCacheTtlSeconds}
+                  min={0}
+                  max={2592000}
+                  step={300}
+                  unit="s"
+                />
+                <NumberInput
+                  label={t('repos.fieldMetaTtl')}
+                  value={metadataCacheTtlSeconds}
+                  onChange={setMetadataCacheTtlSeconds}
+                  min={0}
+                  max={86400}
+                  step={60}
+                  unit="s"
+                />
+                <NumberInput
+                  label={t('repos.fieldNegTtl')}
+                  value={negativeCacheTtlSeconds}
+                  onChange={setNegativeCacheTtlSeconds}
+                  min={0}
+                  max={3600}
+                  step={15}
+                  unit="s"
+                />
+              </div>
+            </div>
           )}
 
           {type === 'group' && (

@@ -11,8 +11,8 @@
 | Version | Theme | Status | Target Outcome |
 | :--- | :--- | :---: | :--- |
 | **v0.1** | Clean-Room Micro-Kernel & Core Parity | **Done** | 9 formats, RustFS/S3 storage, Nexus 3 migration, enterprise foundation, Linear Console, 9 archtest guardrails |
-| **v0.2** | Production Protocol Fidelity & Performance | **Next** | Real CLI golden regression matrix, RustFS 302 presigned offloading, Range/ETag/304, smart proxy TTL, Prometheus & OTel |
-| **v0.3** | Cloud-Native Operations & Horizontal HA | Planned | K8s Helm/Kustomize in `deploy/`, multi-replica advisory-locked jobs, multi-pool CRUD & quotas, async job center |
+| **v0.2** | Production Protocol Fidelity & Performance | **Done** | Real CLI golden regression matrix (9/9), RustFS 302 presigned offloading, Range/ETag/304, smart proxy TTL, Prometheus & OTel |
+| **v0.3** | Cloud-Native Operations & Horizontal HA | **Next** | K8s Helm/Kustomize in `deploy/`, multi-replica advisory-locked jobs, multi-pool CRUD & quotas, async job center |
 | **v0.4** | Enterprise Supply Chain & Format Wave 3 | Planned | Vulnerability scanning hooks, SBOM/Cosign verification, Teams/LDAP RBAC, NuGet/APT/RPM/AI Model formats |
 | **v1.0** | GA Stability & Large-Scale Nexus 3 Cutover | Planned | TB-scale RustFS benchmarks, backup/DR SOP, shadow-traffic/checksum verification kit |
 
@@ -30,40 +30,38 @@
 
 ---
 
-## 🚧 v0.2 — Production Protocol Fidelity & Performance Hardening
+## ✅ v0.2 — Production Protocol Fidelity & Performance Hardening (Completed)
 
 > **Goal**: Close the gap between unit-tested handlers and real-world CI/CD clients under high load.
 
 ### 1. Real Package Manager CLI Golden Matrix (CI)
-- Add a containerized integration workflow (`.github/workflows/cli-matrix.yml` or `make test-cli-matrix`) running real upstream clients against a live `arka` + PostgreSQL + RustFS stack:
-  - `mvn deploy` & `mvn dependency:get` (SNAPSHOT + Release + Group)
-  - `npm publish`, `npm install`, `npm dist-tag`, `npm search`
-  - `twine upload` & `pip install --index-url`
-  - `docker push`/`pull` or `crane push`/`pull` (multi-layer + manifest list)
-  - `go get` via `GOPROXY`
-  - `cargo publish` & `cargo fetch` (Sparse Index)
-  - `helm push` / `helm repo add` & `helm pull`
-  - `conan upload` & `conan install` (v2)
-- **Exit Criteria**: Every client pushes and pulls cleanly with zero protocol workarounds.
+- [x] Added containerized & native integration harness (`scripts/cli-matrix.sh`, `scripts/cli-matrix.Dockerfile`, `.github/workflows/cli-matrix.yml`, `make test-cli-matrix`) verified 9/9 against a live `arka` + PostgreSQL 16 + RustFS 1.0.4 stack:
+  - [x] `curl` (Raw upload/download, `-L` 302 presign redirect, `-r` Range 206, `If-None-Match` 304)
+  - [x] `mvn deploy` & `mvn dependency:get` (SNAPSHOT + Release + Group)
+  - [x] `npm publish`, `npm install`, `npm dist-tag`, `npm search`
+  - [x] `twine upload` & `pip install --index-url`
+  - [x] `crane push`/`pull` (multi-layer OCI image + `/v2/token` + 302 presign pull)
+  - [x] `go` via `GOPROXY`
+  - [x] `cargo publish` & `cargo fetch` (Sparse Index + native `arkat_*` token auth)
+  - [x] `helm package` / upload / `helm repo add` & `helm pull`
+  - [x] `conan create`, `conan upload`, `conan install` (v2 + session token auth + 0-byte S3 PUT fix)
 
 ### 2. RustFS / S3 302 Presigned Download Offloading
-- Wire optional `ARKA_STORAGE_PRESIGN_REDIRECT=true` (plus optional `ARKA_S3_PUBLIC_ENDPOINT` for split internal/external networking) into `spi.Runtime` / data-plane downloads.
-- Support per-format opt-in (especially large blobs: OCI layers, Raw binaries, Helm/Conan tarballs, Maven JARs) while preserving audit counters and RBAC checks before issuing the short-lived `302 Found` redirect.
-- **Exit Criteria**: Large blob downloads stream directly from RustFS with `arkactl` / `curl -L` / `docker pull` verified end-to-end.
+- [x] Wired `ARKA_STORAGE_PRESIGN_REDIRECT`, `ARKA_STORAGE_PRESIGN_TTL`, `ARKA_STORAGE_PRESIGN_MIN_BYTES`, and `ARKA_S3_PUBLIC_ENDPOINT` into `spi.AssetServerRuntime` (`Kernel.ServeAsset`).
+- [x] Enabled per-format opt-in for binary/package blobs while preserving fail-closed RBAC checks, `asset.download.presign` audit events, and Prometheus counters before issuing `302 Found`.
+- [x] Verified end-to-end against live RustFS with `curl -L`, `crane`, and `internal/e2e/v02_performance_e2e_test.go`.
 
 ### 3. HTTP Caching, Range & Smart Proxy TTL
-- Implement HTTP `Range` / `206 Partial Content` (`Accept-Ranges: bytes`) and conditional requests (`If-None-Match` / `304 Not Modified`) for hosted and cached blobs.
-- Add configurable Proxy cache policies:
-  - **Negative caching** (short TTL for upstream `404`, preventing thundering-herd misses).
-  - **Split metadata vs. artifact TTL** (short revalidation TTL for mutable index files like `maven-metadata.xml`, npm packuments, PyPI simple HTML, Helm `index.yaml`; immutable long-term cache for versioned release artifacts).
+- [x] Implemented HTTP `Range` / `206 Partial Content` / `416` (`Accept-Ranges: bytes`, `If-Range`, storage-native `RangeBlobStore.OpenRange`) and conditional `If-None-Match` / `304 Not Modified` across all 9 format drivers.
+- [x] Added configurable Proxy cache policies (`internal/core/proxy_cache.go`, `pkg/api`, Console Settings & Create Dialog):
+  - [x] **Singleflight coalescing** and **stale-if-error** fallback.
+  - [x] **Negative caching** (`negativeCacheTtlSeconds` for upstream `404`/`410`).
+  - [x] **Split metadata vs. artifact TTL** (`metadataCacheTtlSeconds` vs. `cacheTtlSeconds`) with conditional upstream `If-None-Match` `304` revalidation.
 
 ### 4. Observability Baseline
-- Expose Prometheus `/metrics` (optional separate admin port or protected endpoint):
-  - HTTP request rate / latency histograms by format & repository type
-  - Proxy cache hit/miss ratio and upstream latency
-  - BlobStore operation latency & RustFS error rates
-  - Storage usage per pool/repository and GC reclaimed bytes
-- Add optional OpenTelemetry (`OTEL_EXPORTER_OTLP_ENDPOINT`) tracing across Edge → Core → PostgreSQL → RustFS without bloating `go.mod`.
+- [x] Exposed zero-dependency Prometheus `/metrics` (with optional `ARKA_METRICS_LISTEN_ADDR` and `ARKA_METRICS_AUTH_TOKEN`) covering HTTP request/latency histograms by format & repo type, proxy cache outcomes & upstream latency, BlobStore ops/errors, 302 presign / 206 Range / 304 counters, live per-repository & pool storage gauges, and Blob GC reclaimed bytes.
+- [x] Added zero-dependency W3C `traceparent` propagation & optional async OTLP/HTTP JSON tracing (`OTEL_EXPORTER_OTLP_ENDPOINT`) with WaitGroup-tracked graceful shutdown.
+- [x] Added `GET /api/v1/observability/status`, `arkactl observability`, and Console Platform Observability panel.
 
 ---
 

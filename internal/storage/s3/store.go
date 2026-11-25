@@ -26,6 +26,7 @@ const (
 // Config configures an S3-compatible BlobStore (RustFS, AWS S3, MinIO, Ceph RGW).
 type Config struct {
 	Endpoint           string `json:"endpoint"`
+	PublicEndpoint     string `json:"publicEndpoint,omitempty"` // Optional external endpoint used for 302 presigned GET URLs
 	Region             string `json:"region"`
 	Bucket             string `json:"bucket"`
 	AccessKey          string `json:"accessKey"`
@@ -36,11 +37,12 @@ type Config struct {
 	PartSize           int64  `json:"partSize,omitempty"`
 }
 
-// Store implements spi.BlobStore and spi.PresignableBlobStore against any S3-compatible API
-// (primarily RustFS) using zero-dependency AWS SigV4 signing.
+// Store implements spi.BlobStore, spi.PresignableBlobStore, and spi.RangeBlobStore against any
+// S3-compatible API (primarily RustFS) using zero-dependency AWS SigV4 signing.
 type Store struct {
 	cfg                Config
 	baseURL            *url.URL
+	publicBaseURL      *url.URL
 	client             *http.Client
 	multipartThreshold int64
 	partSize           int64
@@ -49,6 +51,7 @@ type Store struct {
 var (
 	_ spi.BlobStore            = (*Store)(nil)
 	_ spi.PresignableBlobStore = (*Store)(nil)
+	_ spi.RangeBlobStore       = (*Store)(nil)
 )
 
 // Factory builds an S3 BlobStore from JSON storage-pool configuration and ensures the target
@@ -82,6 +85,15 @@ func New(cfg Config) (*Store, error) {
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
 		return nil, fmt.Errorf("invalid s3 endpoint %q", cfg.Endpoint)
 	}
+	publicBase := parsed
+	if strings.TrimSpace(cfg.PublicEndpoint) != "" {
+		cfg.PublicEndpoint = strings.TrimRight(strings.TrimSpace(cfg.PublicEndpoint), "/")
+		pub, err := url.Parse(cfg.PublicEndpoint)
+		if err != nil || pub.Scheme == "" || pub.Host == "" {
+			return nil, fmt.Errorf("invalid s3 publicEndpoint %q", cfg.PublicEndpoint)
+		}
+		publicBase = pub
+	}
 
 	threshold := cfg.MultipartThreshold
 	if threshold <= 0 {
@@ -100,6 +112,7 @@ func New(cfg Config) (*Store, error) {
 	return &Store{
 		cfg:                cfg,
 		baseURL:            parsed,
+		publicBaseURL:      publicBase,
 		client:             &http.Client{Transport: transport, Timeout: 10 * time.Minute},
 		multipartThreshold: threshold,
 		partSize:           partSize,
@@ -122,7 +135,11 @@ func (s *Store) bucketURL() *url.URL {
 }
 
 func (s *Store) objectURL(key string) *url.URL {
-	u := *s.baseURL
+	return s.objectURLWithBase(s.baseURL, key)
+}
+
+func (s *Store) objectURLWithBase(base *url.URL, key string) *url.URL {
+	u := *base
 	cleanKey := strings.TrimLeft(key, "/")
 	if s.cfg.PathStyle {
 		u.Path = strings.TrimRight(u.Path, "/") + "/" + s.cfg.Bucket + "/" + cleanKey
@@ -215,7 +232,12 @@ func (s *Store) Put(ctx context.Context, r io.Reader) (spi.BlobDigest, error) {
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		return spi.BlobDigest{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, s.objectURL(key).String(), tmp)
+	var body io.Reader = tmp
+	if n == 0 {
+		// A non-nil body with ContentLength 0 otherwise uses chunked framing.
+		body = http.NoBody
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, s.objectURL(key).String(), body)
 	if err != nil {
 		return spi.BlobDigest{}, err
 	}
@@ -254,6 +276,51 @@ func (s *Store) Open(ctx context.Context, sha256Hex string) (io.ReadCloser, erro
 		return nil, fmt.Errorf("s3 get failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return resp.Body, nil
+}
+
+// OpenRange fetches an inclusive byte slice [start, end] directly via HTTP Range from RustFS / S3.
+func (s *Store) OpenRange(ctx context.Context, sha256Hex string, start, end int64) (io.ReadCloser, error) {
+	if start < 0 || end < start {
+		return nil, fmt.Errorf("invalid byte range %d-%d", start, end)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.objectURL(blobKey(sha256Hex)).String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
+	s.signV4(req, emptySHA256)
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		_ = resp.Body.Close()
+		return nil, os.ErrNotExist
+	}
+	if resp.StatusCode == http.StatusPartialContent {
+		return resp.Body, nil
+	}
+	if resp.StatusCode == http.StatusOK {
+		// Defensive fallback if an S3-compatible proxy ignores Range and returns 200.
+		if start > 0 {
+			if _, err := io.CopyN(io.Discard, resp.Body, start); err != nil {
+				_ = resp.Body.Close()
+				return nil, err
+			}
+		}
+		return &rangeBodyWrapper{
+			Reader: io.LimitReader(resp.Body, end-start+1),
+			Closer: resp.Body,
+		}, nil
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+	_ = resp.Body.Close()
+	return nil, fmt.Errorf("s3 range get failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+}
+
+type rangeBodyWrapper struct {
+	io.Reader
+	io.Closer
 }
 
 func (s *Store) Exists(ctx context.Context, sha256Hex string) (bool, error) {
@@ -311,10 +378,15 @@ func (s *Store) Health(ctx context.Context) error {
 }
 
 // PresignGet generates a SigV4 presigned GET URL valid for ttl so clients can download
-// directly from RustFS / S3 without proxying bytes through Arka.
+// directly from RustFS / S3 without proxying bytes through Arka. When PublicEndpoint is
+// configured, the URL is signed against that external host for split internal/external networks.
 func (s *Store) PresignGet(_ context.Context, sha256Hex string, ttl time.Duration) (string, error) {
 	if len(sha256Hex) < 4 {
 		return "", fmt.Errorf("invalid sha256 digest %q", sha256Hex)
 	}
-	return s.presignV4At(http.MethodGet, s.objectURL(blobKey(sha256Hex)), ttl, time.Now().UTC()), nil
+	base := s.publicBaseURL
+	if base == nil {
+		base = s.baseURL
+	}
+	return s.presignV4At(http.MethodGet, s.objectURLWithBase(base, blobKey(sha256Hex)), ttl, time.Now().UTC()), nil
 }

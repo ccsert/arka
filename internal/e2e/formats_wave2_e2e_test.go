@@ -242,8 +242,24 @@ func TestLivePostgresNineFormatsAndRealClientProtocolsE2E(t *testing.T) {
 	_ = binary.Write(&frame, binary.LittleEndian, uint32(len(crateBytes)))
 	frame.Write(crateBytes)
 
+	tokenReq, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/api/v1/tokens", strings.NewReader(`{"name":"cargo-native-client"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenReq.Header.Set("Authorization", "Bearer "+cli.Token)
+	tokenReq.Header.Set("Content-Type", "application/json")
+	tokenResp, err := http.DefaultClient.Do(tokenReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cargoToken api.CreateAPITokenResponse
+	decodeErr := json.NewDecoder(tokenResp.Body).Decode(&cargoToken)
+	_ = tokenResp.Body.Close()
+	if tokenResp.StatusCode != http.StatusCreated || decodeErr != nil || cargoToken.Plaintext == "" {
+		t.Fatalf("create Cargo API token: status=%d, decode=%v", tokenResp.StatusCode, decodeErr)
+	}
 	cargoReq, _ := http.NewRequestWithContext(ctx, http.MethodPut, srv.URL+"/repository/cargo-hosted/api/v1/crates/new", &frame)
-	cargoReq.Header.Set("Authorization", "Bearer "+cli.Token)
+	cargoReq.Header.Set("Authorization", cargoToken.Plaintext)
 	cargoResp, err := http.DefaultClient.Do(cargoReq)
 	if err != nil || cargoResp.StatusCode != http.StatusOK {
 		t.Fatalf("cargo publish failed: %v (%v)", cargoResp, err)
@@ -293,6 +309,36 @@ func TestLivePostgresNineFormatsAndRealClientProtocolsE2E(t *testing.T) {
 		t.Fatalf("conan v2/ping failed: %v (%v)", pingResp, err)
 	}
 	_ = pingResp.Body.Close()
+
+	conanAuthURL := srv.URL + "/repository/conan-hosted/v2/users/"
+	conanLogin, err := http.NewRequestWithContext(ctx, http.MethodGet, conanAuthURL+"authenticate", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conanLogin.SetBasicAuth("admin", cargoToken.Plaintext)
+	conanLoginResp, err := http.DefaultClient.Do(conanLogin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conanToken, readErr := io.ReadAll(conanLoginResp.Body)
+	_ = conanLoginResp.Body.Close()
+	if conanLoginResp.StatusCode != http.StatusOK || readErr != nil ||
+		!strings.HasPrefix(string(conanToken), "arka1.") || conanLoginResp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("Conan login did not return a session: status=%d, read=%v", conanLoginResp.StatusCode, readErr)
+	}
+	conanCheck, err := http.NewRequestWithContext(ctx, http.MethodGet, conanAuthURL+"check_credentials", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conanCheck.Header.Set("Authorization", "Bearer "+string(conanToken))
+	conanCheckResp, err := http.DefaultClient.Do(conanCheck)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conanCheckResp.Body.Close()
+	if conanCheckResp.StatusCode != http.StatusOK {
+		t.Fatalf("Conan check_credentials: %d", conanCheckResp.StatusCode)
+	}
 
 	conanPath := "v2/conans/zlib/1.3.1/_/_/revisions/rrev1/files/conanfile.py"
 	if err := cli.UploadAsset(ctx, "conan-hosted", conanPath, strings.NewReader("class ZlibConan: pass\n"), "text/x-python"); err != nil {

@@ -68,8 +68,9 @@ type UpstreamConfigInput struct {
 	Username            string `json:"username,omitempty"`
 	Password            string `json:"password,omitempty"`
 	BearerToken         string `json:"bearerToken,omitempty"`
-	CacheTTLSeconds     int    `json:"cacheTtlSeconds,omitempty" minimum:"0"`
-	NegativeCacheTTLSec int    `json:"negativeCacheTtlSeconds,omitempty" minimum:"0"`
+	CacheTTLSeconds     int    `json:"cacheTtlSeconds,omitempty" minimum:"0" doc:"Cache TTL in seconds for immutable release artifacts (default 3600)"`
+	MetadataCacheTTLSec int    `json:"metadataCacheTtlSeconds,omitempty" minimum:"0" doc:"Cache TTL in seconds for mutable index/metadata files (default 300)"`
+	NegativeCacheTTLSec int    `json:"negativeCacheTtlSeconds,omitempty" minimum:"0" doc:"Negative cache TTL in seconds for upstream 404 responses (0 disables)"`
 	PullThroughPersist  bool   `json:"pullThroughPersist,omitempty" doc:"Persist proxied upstream assets locally for zero-downtime migration"`
 }
 
@@ -80,8 +81,29 @@ type UpstreamConfigView struct {
 	HasPassword         bool   `json:"hasPassword"`
 	HasBearerToken      bool   `json:"hasBearerToken"`
 	CacheTTLSeconds     int    `json:"cacheTtlSeconds"`
+	MetadataCacheTTLSec int    `json:"metadataCacheTtlSeconds"`
 	NegativeCacheTTLSec int    `json:"negativeCacheTtlSeconds"`
 	PullThroughPersist  bool   `json:"pullThroughPersist"`
+}
+
+type ObservabilityStatus struct {
+	MetricsEnabled         bool   `json:"metricsEnabled"`
+	MetricsPath            string `json:"metricsPath"`
+	TracingEnabled         bool   `json:"tracingEnabled"`
+	PresignRedirectEnabled bool   `json:"presignRedirectEnabled"`
+	PresignTTLSeconds      int64  `json:"presignTtlSeconds"`
+	PresignMinBytes        int64  `json:"presignMinBytes"`
+	HTTPRequestsTotal      uint64 `json:"httpRequestsTotal"`
+	ProxyCacheHits         uint64 `json:"proxyCacheHits"`
+	ProxyCacheMisses       uint64 `json:"proxyCacheMisses"`
+	ProxyRevalidated       uint64 `json:"proxyRevalidated"`
+	ProxyNegativeHits      uint64 `json:"proxyNegativeHits"`
+	PresignRedirects       uint64 `json:"presignRedirects"`
+	RangeRequests          uint64 `json:"rangeRequests"`
+	NotModifiedCount       uint64 `json:"notModifiedCount"`
+	BlobStoreErrors        uint64 `json:"blobStoreErrors"`
+	GCReclaimedBytes       uint64 `json:"gcReclaimedBytes"`
+	GCDeletedBlobs         uint64 `json:"gcDeletedBlobs"`
 }
 
 type Repository struct {

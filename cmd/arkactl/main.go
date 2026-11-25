@@ -36,6 +36,7 @@ func main() {
 	root.AddCommand(
 		loginCmd(),
 		healthCmd(),
+		observabilityCmd(),
 		formatsCmd(),
 		repoCmd(),
 		assetCmd(),
@@ -138,6 +139,28 @@ func healthCmd() *cobra.Command {
 				return printJSON(res)
 			}
 			fmt.Printf("status=%s version=%s\n", res.Status, res.Version)
+			return nil
+		},
+	}
+}
+
+func observabilityCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "observability",
+		Short: "Show live Prometheus/tracing/presign offload status and proxy cache counters",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			st, err := loadClient().GetObservabilityStatus(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if flagJSON {
+				return printJSON(st)
+			}
+			fmt.Printf("metrics=%v (%s) tracing=%v presign_redirect=%v (ttl=%ds min_bytes=%d)\n",
+				st.MetricsEnabled, st.MetricsPath, st.TracingEnabled, st.PresignRedirectEnabled, st.PresignTTLSeconds, st.PresignMinBytes)
+			fmt.Printf("http_requests=%d proxy_hits=%d proxy_misses=%d proxy_revalidated=%d proxy_neg_hits=%d presign_redirects=%d range_206=%d not_modified_304=%d blob_errors=%d\n",
+				st.HTTPRequestsTotal, st.ProxyCacheHits, st.ProxyCacheMisses, st.ProxyRevalidated, st.ProxyNegativeHits,
+				st.PresignRedirects, st.RangeRequests, st.NotModifiedCount, st.BlobStoreErrors)
 			return nil
 		},
 	}

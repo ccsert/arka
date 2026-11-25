@@ -39,6 +39,12 @@ type PresignableBlobStore interface {
 	PresignGet(ctx context.Context, sha256Hex string, ttl time.Duration) (string, error)
 }
 
+// RangeBlobStore is an optional BlobStore capability for reading an inclusive
+// byte range [start, end] directly from storage without fetching the entire blob.
+type RangeBlobStore interface {
+	OpenRange(ctx context.Context, sha256Hex string, start, end int64) (io.ReadCloser, error)
+}
+
 // BlobStoreFactory constructs a BlobStore from pool JSON configuration.
 type BlobStoreFactory func(ctx context.Context, config json.RawMessage) (BlobStore, error)
 

@@ -89,6 +89,57 @@ type UpstreamResponse struct {
 	Body        io.ReadCloser
 }
 
+// ServeAssetOptions controls HTTP caching, headers, and optional S3/RustFS 302 presigned offloading.
+type ServeAssetOptions struct {
+	AllowPresignRedirect bool
+	ContentTypeOverride  string
+	CacheControl         string
+	ExtraHeaders         http.Header
+	// AssetHeaders derives protocol-specific headers from the same asset being served.
+	AssetHeaders func(http.Header, domain.Asset)
+	// RangeError optionally writes a protocol-specific 416 response body.
+	RangeError func(http.ResponseWriter)
+}
+
+// UpstreamFetchOptions configures conditional upstream proxy requests.
+type UpstreamFetchOptions struct {
+	IfNoneMatch string
+}
+
+// ProxyCacheOptions controls smart proxy caching behavior (mutable metadata vs immutable artifacts).
+type ProxyCacheOptions struct {
+	// Mutable selects the shorter MetadataCacheTTLSec policy (e.g. maven-metadata.xml, npm packuments,
+	// PyPI simple HTML, Helm index.yaml, Cargo sparse index) instead of the longer artifact TTL.
+	Mutable        bool
+	Coordinate     *Coordinate
+	ContentType    string
+	ExpectedSHA256 string
+	// UpstreamPaths overrides the cache key as the upstream URL path, in fallback order.
+	UpstreamPaths []string
+	// MaxBytes bounds metadata and other protocol payloads with a known size limit.
+	MaxBytes int64
+	// InspectCoordinate optionally derives coordinates from a bounded payload.
+	InspectCoordinate func([]byte) *Coordinate
+}
+
+// AssetServerRuntime is an optional spi.Runtime capability implemented by core.Kernel to serve
+// assets with ETag/304, Range/206, optional RustFS/S3 302 presigned redirects, and metrics.
+type AssetServerRuntime interface {
+	ServeAsset(w http.ResponseWriter, r *http.Request, repo domain.Repository, relPath string, opts ServeAssetOptions) error
+}
+
+// SmartProxyRuntime is an optional spi.Runtime capability implemented by core.Kernel providing
+// singleflight deduplication, negative caching, split metadata/artifact TTL, and ETag revalidation.
+type SmartProxyRuntime interface {
+	ResolveProxyAsset(ctx context.Context, repo domain.Repository, relPath string, opts ProxyCacheOptions) (domain.Asset, bool, error)
+	FetchUpstreamWithOptions(ctx context.Context, repo domain.Repository, relPath string, opts UpstreamFetchOptions) (*UpstreamResponse, error)
+}
+
+// ProtocolSessionIssuer lets native clients exchange authenticated credentials for a session.
+type ProtocolSessionIssuer interface {
+	IssueProtocolSession(ctx context.Context, principal domain.Principal) (string, error)
+}
+
 // FormatDriver is the single plugin interface every package ecosystem implements.
 type FormatDriver interface {
 	Descriptor() FormatDescriptor

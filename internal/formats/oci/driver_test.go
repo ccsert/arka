@@ -431,3 +431,94 @@ func TestParsePathAndSnippets(t *testing.T) {
 		}
 	}
 }
+
+type ociDownloadRuntime struct {
+	*mockRuntime
+	optedIn bool
+}
+
+func (rt *ociDownloadRuntime) ServeAsset(w http.ResponseWriter, req *http.Request, repo domain.Repository, path string, opts spi.ServeAssetOptions) error {
+	rt.optedIn = opts.AllowPresignRedirect
+	return spi.ServeAsset(w, req, rt.mockRuntime, repo, path, opts)
+}
+
+func TestOCIBlobAndManifestConditionalRanges(t *testing.T) {
+	rt := &ociDownloadRuntime{mockRuntime: newMockRuntime()}
+	repo := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeHosted}
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte("abcdef")))
+	for _, object := range []struct {
+		assetPath, route, mediaType string
+		presign                     bool
+	}{
+		{"blobs/" + digest, "v2/example/blobs/sha256:" + digest, "application/octet-stream", true},
+		{"manifests/tags/example/latest", "v2/example/manifests/latest", "application/vnd.oci.image.index.v1+json", false},
+	} {
+		if _, err := rt.PutAsset(context.Background(), spi.PutAssetRequest{
+			Repository: repo, RelPath: object.assetPath, ContentType: object.mediaType, Body: strings.NewReader("abcdef"),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, tt := range []struct {
+			header, value string
+			status        int
+			body          string
+		}{
+			{"If-None-Match", `W/"sha256:` + digest + `"`, http.StatusNotModified, ""},
+			{"Range", "bytes=2-4", http.StatusPartialContent, "cde"},
+			{"Range", "bytes=6-", http.StatusRequestedRangeNotSatisfiable, `{"errors":[{"code":"UNKNOWN","message":"requested range not satisfiable"}]}`},
+		} {
+			req := httptest.NewRequest(http.MethodGet, "/"+object.route, nil)
+			req.Header.Set(tt.header, tt.value)
+			rec := httptest.NewRecorder()
+			New().Serve(rec, req, spi.ProtocolRequest{Repository: repo, RelPath: object.route}, rt)
+			contentType := object.mediaType
+			if tt.status == http.StatusRequestedRangeNotSatisfiable {
+				contentType = "application/json"
+				if rec.Header().Get("Content-Range") != "bytes */6" {
+					t.Fatalf("416 headers = %v", rec.Header())
+				}
+			}
+			if rec.Code != tt.status || rec.Body.String() != tt.body || rt.optedIn != object.presign ||
+				rec.Header().Get("Docker-Content-Digest") != "sha256:"+digest ||
+				rec.Header().Get("Content-Type") != contentType ||
+				rec.Header().Get("Docker-Distribution-Api-Version") != "registry/2.0" {
+				t.Fatalf("%s: status = %d, body = %q, headers = %v, presign = %v", object.route, rec.Code, rec.Body.String(), rec.Header(), rt.optedIn)
+			}
+		}
+	}
+}
+
+func TestOCIProxyCachesTagByDigestAndVerifiesDigestRequests(t *testing.T) {
+	rt := newMockRuntime()
+	repo := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeProxy}
+	const manifest = `{"schemaVersion":2}`
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(manifest)))
+	newUpstream := func() (*spi.UpstreamResponse, error) {
+		return &spi.UpstreamResponse{StatusCode: 200, Body: io.NopCloser(strings.NewReader(manifest))}, nil
+	}
+	rt.upstream["v2/example/manifests/latest"] = newUpstream
+	wrong := strings.Repeat("a", 64)
+	rt.upstream["v2/example/manifests/sha256:"+wrong] = newUpstream
+	driver := New()
+	for _, tt := range []struct {
+		ref    string
+		status int
+	}{
+		{"latest", http.StatusOK},
+		{"sha256:" + digest, http.StatusOK},
+		{"sha256:" + wrong, http.StatusNotFound},
+	} {
+		route := "v2/example/manifests/" + tt.ref
+		rec := httptest.NewRecorder()
+		driver.Serve(rec, httptest.NewRequest(http.MethodGet, "/"+route, nil), spi.ProtocolRequest{Repository: repo, RelPath: route}, rt)
+		if rec.Code != tt.status {
+			t.Fatalf("%s: status = %d, body = %q", tt.ref, rec.Code, rec.Body.String())
+		}
+		if tt.status == http.StatusOK && rec.Header().Get("Docker-Content-Digest") != "sha256:"+digest {
+			t.Fatalf("%s: unexpected digest headers = %v", tt.ref, rec.Header())
+		}
+		if tt.status == http.StatusNotFound && !strings.Contains(rec.Body.String(), `"code":"MANIFEST_UNKNOWN"`) {
+			t.Fatalf("%s: OCI error envelope = %s", tt.ref, rec.Body.String())
+		}
+	}
+}

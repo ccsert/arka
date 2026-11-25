@@ -1,10 +1,10 @@
-.PHONY: help build test test-arch test-e2e test-s3 openapi console-gen console-build console-test run run-rustfs db-up db-down verify
+.PHONY: help build test test-arch test-e2e test-s3 test-cli-matrix openapi console-gen console-build console-test run run-rustfs db-up db-down verify
 
 BIN_DIR := bin
 VERSION ?= 0.1.0-dev
 
 help:
-	@echo "Targets: build, test, test-arch, test-e2e, test-s3, openapi, console-gen, console-build, console-test, run, run-rustfs, db-up, db-down, verify"
+	@echo "Targets: build, test, test-arch, test-e2e, test-s3, test-cli-matrix, openapi, console-gen, console-build, console-test, run, run-rustfs, db-up, db-down, verify"
 
 build:
 	@mkdir -p $(BIN_DIR)
@@ -25,6 +25,10 @@ test-s3:
 	ARKA_TEST_S3_ACCESS_KEY=$${ARKA_TEST_S3_ACCESS_KEY:-arka-rustfs} \
 	ARKA_TEST_S3_SECRET_KEY=$${ARKA_TEST_S3_SECRET_KEY:-arka-rustfs-dev-password} \
 	go test -race -v ./internal/storage/s3/...
+
+test-cli-matrix:
+	@if [ -z "$$ARKA_URL" ] && [ -z "$(filter --mode=docker,$(CLI_MATRIX_ARGS))" ]; then $(MAKE) build; fi
+	@./scripts/cli-matrix.sh $(CLI_MATRIX_ARGS)
 
 openapi:
 	@go run ./cmd/arka openapi > api/openapi.json

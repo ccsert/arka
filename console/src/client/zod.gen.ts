@@ -154,6 +154,7 @@ export const zCreateMigrationSourceRequest = z.object({
 export const zUpstreamConfigInput = z.object({
     bearerToken: z.string().optional(),
     cacheTtlSeconds: z.coerce.bigint().gte(BigInt(0)).optional(),
+    metadataCacheTtlSeconds: z.coerce.bigint().gte(BigInt(0)).optional(),
     negativeCacheTtlSeconds: z.coerce.bigint().gte(BigInt(0)).optional(),
     password: z.string().optional(),
     pullThroughPersist: z.boolean().optional(),
@@ -402,6 +403,27 @@ export const zOidcStartLoginResponse = z.object({
     state: z.string()
 });
 
+export const zObservabilityStatus = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    blobStoreErrors: z.coerce.bigint().gte(BigInt(0)),
+    gcDeletedBlobs: z.coerce.bigint().gte(BigInt(0)),
+    gcReclaimedBytes: z.coerce.bigint().gte(BigInt(0)),
+    httpRequestsTotal: z.coerce.bigint().gte(BigInt(0)),
+    metricsEnabled: z.boolean(),
+    metricsPath: z.string(),
+    notModifiedCount: z.coerce.bigint().gte(BigInt(0)),
+    presignMinBytes: z.coerce.bigint(),
+    presignRedirectEnabled: z.boolean(),
+    presignRedirects: z.coerce.bigint().gte(BigInt(0)),
+    presignTtlSeconds: z.coerce.bigint(),
+    proxyCacheHits: z.coerce.bigint().gte(BigInt(0)),
+    proxyCacheMisses: z.coerce.bigint().gte(BigInt(0)),
+    proxyNegativeHits: z.coerce.bigint().gte(BigInt(0)),
+    proxyRevalidated: z.coerce.bigint().gte(BigInt(0)),
+    rangeRequests: z.coerce.bigint().gte(BigInt(0)),
+    tracingEnabled: z.boolean()
+});
+
 export const zOverviewStats = z.object({
     '$schema': z.string().url().readonly().optional(),
     artifacts: z.coerce.bigint(),
@@ -497,6 +519,7 @@ export const zUpstreamConfigView = z.object({
     cacheTtlSeconds: z.coerce.bigint(),
     hasBearerToken: z.boolean(),
     hasPassword: z.boolean(),
+    metadataCacheTtlSeconds: z.coerce.bigint(),
     negativeCacheTtlSeconds: z.coerce.bigint(),
     pullThroughPersist: z.boolean(),
     url: z.string(),
@@ -944,6 +967,17 @@ export const zTestMigrationSourceData = z.object({
  * OK
  */
 export const zTestMigrationSourceResponse = zMigrationTestResponse;
+
+export const zGetObservabilityStatusData = z.object({
+    body: z.never().optional(),
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zGetObservabilityStatusResponse = zObservabilityStatus;
 
 export const zGetOverviewData = z.object({
     body: z.never().optional(),

@@ -167,25 +167,9 @@ func (d *Driver) serveRead(w http.ResponseWriter, r *http.Request, req spi.Proto
 }
 
 func (d *Driver) serveLocal(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, rt spi.Runtime) {
-	if r.Method == http.MethodHead {
-		asset, err := rt.HeadAsset(r.Context(), repo, cleanPath)
-		if err != nil {
-			writeProtocolError(w, err)
-			return
-		}
-		setAssetHeaders(w, asset)
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	asset, rc, err := rt.GetAsset(r.Context(), repo, cleanPath)
-	if err != nil {
+	if err := spi.ServeAsset(w, r, rt, repo, cleanPath, spi.ServeAssetOptions{AllowPresignRedirect: true}); err != nil {
 		writeProtocolError(w, err)
-		return
 	}
-	defer rc.Close()
-	setAssetHeaders(w, asset)
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, rc)
 }
 
 func (d *Driver) serveProxy(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, coord *spi.Coordinate, rt spi.Runtime) {
@@ -195,33 +179,11 @@ func (d *Driver) serveProxy(w http.ResponseWriter, r *http.Request, repo domain.
 }
 
 func (d *Driver) tryProxyServe(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, coord *spi.Coordinate, rt spi.Runtime) bool {
-	ctx := r.Context()
-	if _, err := rt.HeadAsset(ctx, repo, cleanPath); err == nil {
-		d.serveLocal(w, r, repo, cleanPath, rt)
-		return true
-	}
-	up, err := rt.FetchUpstream(ctx, repo, cleanPath)
-	if err != nil {
-		return false
-	}
-	defer up.Body.Close()
-	if up.StatusCode != http.StatusOK {
-		return false
-	}
-	ct := up.ContentType
-	if ct == "" {
-		ct = detectContentType(cleanPath)
-	}
-	_, err = rt.PutAsset(ctx, spi.PutAssetRequest{
-		Repository:   repo,
-		RelPath:      cleanPath,
-		ContentType:  ct,
-		Body:         up.Body,
-		Coordinate:   coord,
-		UpstreamETag: up.ETag,
-		IsProxyCache: true,
+	_, found, err := spi.ResolveProxyAsset(r.Context(), rt, repo, cleanPath, spi.ProxyCacheOptions{
+		Coordinate:  coord,
+		ContentType: detectContentType(cleanPath),
 	})
-	if err != nil {
+	if err != nil || !found {
 		return false
 	}
 	d.serveLocal(w, r, repo, cleanPath, rt)
@@ -275,15 +237,6 @@ func detectContentType(p string) string {
 	return "application/octet-stream"
 }
 
-func setAssetHeaders(w http.ResponseWriter, asset domain.Asset) {
-	w.Header().Set("Content-Type", asset.ContentType)
-	w.Header().Set("Content-Length", strconv.FormatInt(asset.SizeBytes, 10))
-	w.Header().Set("ETag", fmt.Sprintf(`"%s"`, asset.SHA256))
-	w.Header().Set("X-Checksum-Sha256", asset.SHA256)
-	w.Header().Set("X-Checksum-Sha1", asset.SHA1)
-	w.Header().Set("X-Checksum-Md5", asset.MD5)
-}
-
 func writeProtocolError(w http.ResponseWriter, err error) {
 	if de, ok := domain.AsError(err); ok {
 		if de.Status == http.StatusUnauthorized {
@@ -293,4 +246,13 @@ func writeProtocolError(w http.ResponseWriter, err error) {
 		return
 	}
 	http.Error(w, "internal server error", http.StatusInternalServerError)
+}
+
+func setAssetHeaders(w http.ResponseWriter, asset domain.Asset) {
+	w.Header().Set("Content-Type", asset.ContentType)
+	w.Header().Set("Content-Length", strconv.FormatInt(asset.SizeBytes, 10))
+	w.Header().Set("ETag", fmt.Sprintf(`"%s"`, asset.SHA256))
+	w.Header().Set("X-Checksum-Sha256", asset.SHA256)
+	w.Header().Set("X-Checksum-Sha1", asset.SHA1)
+	w.Header().Set("X-Checksum-Md5", asset.MD5)
 }

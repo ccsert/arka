@@ -359,39 +359,12 @@ func (d *Driver) resolveHostedMetadata(ctx context.Context, repo domain.Reposito
 }
 
 func (d *Driver) resolveProxyMetadata(ctx context.Context, repo domain.Repository, metaPath string, rt spi.Runtime) ([]byte, *MavenMetadata, bool) {
-	if _, rc, err := rt.GetAsset(ctx, repo, metaPath); err == nil {
-		raw, readErr := io.ReadAll(rc)
-		_ = rc.Close()
-		if readErr == nil && len(raw) > 0 {
-			parsed, _ := ParseMavenMetadata(raw)
-			return raw, parsed, true
-		}
-	}
-
-	up, err := rt.FetchUpstream(ctx, repo, metaPath)
-	if err != nil {
-		return nil, nil, false
-	}
-	defer up.Body.Close()
-	if up.StatusCode != http.StatusOK {
-		return nil, nil, false
-	}
-	raw, err := io.ReadAll(up.Body)
+	raw, err := spi.ReadProxyAsset(ctx, rt, repo, metaPath, spi.ProxyCacheOptions{
+		Mutable: true, ContentType: "application/xml",
+	})
 	if err != nil || len(raw) == 0 {
 		return nil, nil, false
 	}
-	ct := up.ContentType
-	if ct == "" {
-		ct = "application/xml"
-	}
-	_, _ = rt.PutAsset(ctx, spi.PutAssetRequest{
-		Repository:   repo,
-		RelPath:      metaPath,
-		ContentType:  ct,
-		Body:         bytes.NewReader(raw),
-		UpstreamETag: up.ETag,
-		IsProxyCache: true,
-	})
 	parsed, _ := ParseMavenMetadata(raw)
 	return raw, parsed, true
 }
@@ -460,71 +433,62 @@ func (d *Driver) tryLocalOrSyntheticChecksum(w http.ResponseWriter, r *http.Requ
 	// Synthesize .sha1 / .md5 / .sha256 on the fly from the verified primary asset (Nexus 3 standard behavior).
 	if basePath, algo, ok := splitChecksumSuffix(cleanPath); ok {
 		if primary, err := rt.HeadAsset(ctx, repo, basePath); err == nil {
-			sum := checksumForAlgo(primary, algo)
-			if sum != "" {
-				body := []byte(sum)
-				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-				w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-				w.WriteHeader(http.StatusOK)
-				if r.Method != http.MethodHead {
-					_, _ = w.Write(body)
-				}
-				return true
-			}
+			return serveSyntheticChecksum(w, r, primary, algo)
 		}
 	}
 	return false
 }
 
-func (d *Driver) serveLocal(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, rt spi.Runtime) {
-	if r.Method == http.MethodHead {
-		asset, err := rt.HeadAsset(r.Context(), repo, cleanPath)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		setHeaders(w, asset)
-		w.WriteHeader(http.StatusOK)
-		return
+func serveSyntheticChecksum(w http.ResponseWriter, r *http.Request, asset domain.Asset, algo string) bool {
+	sum := checksumForAlgo(asset, algo)
+	if sum == "" {
+		return false
 	}
-	asset, rc, err := rt.GetAsset(r.Context(), repo, cleanPath)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	defer rc.Close()
-	setHeaders(w, asset)
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(sum)))
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, rc)
+	if r.Method != http.MethodHead {
+		_, _ = io.WriteString(w, sum)
+	}
+	return true
+}
+
+func (d *Driver) serveLocal(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, rt spi.Runtime) {
+	if err := spi.ServeAsset(w, r, rt, repo, cleanPath, spi.ServeAssetOptions{
+		AllowPresignRedirect: !isChecksumFile(cleanPath),
+		AssetHeaders: func(headers http.Header, asset domain.Asset) {
+			if asset.SHA1 != "" {
+				headers.Set("ETag", fmt.Sprintf(`"%s"`, asset.SHA1))
+			}
+		},
+	}); err != nil {
+		writeError(w, err)
+	}
 }
 
 func (d *Driver) tryProxy(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, coord *spi.Coordinate, rt spi.Runtime) bool {
-	if d.tryLocalOrSyntheticChecksum(w, r, repo, cleanPath, rt) {
-		return true
-	}
 	ctx := r.Context()
-	up, err := rt.FetchUpstream(ctx, repo, cleanPath)
-	if err != nil {
-		return false
+	if basePath, algo, ok := splitChecksumSuffix(cleanPath); ok {
+		if _, sidecarErr := rt.HeadAsset(ctx, repo, cleanPath); domain.IsCode(sidecarErr, domain.ErrCodeNotFound) {
+			if _, primaryErr := rt.HeadAsset(ctx, repo, basePath); primaryErr == nil {
+				_, baseCoord, _ := d.ParsePath(basePath)
+				asset, found, err := spi.ResolveProxyAsset(ctx, rt, repo, basePath, spi.ProxyCacheOptions{
+					Mutable:     strings.HasSuffix(path.Base(path.Dir(basePath)), "-SNAPSHOT"),
+					Coordinate:  baseCoord,
+					ContentType: mavenContentType(basePath),
+				})
+				if err == nil && found && serveSyntheticChecksum(w, r, asset, algo) {
+					return true
+				}
+			}
+		}
 	}
-	defer up.Body.Close()
-	if up.StatusCode != http.StatusOK {
-		return false
-	}
-	ct := up.ContentType
-	if ct == "" {
-		ct = mavenContentType(cleanPath)
-	}
-	_, err = rt.PutAsset(ctx, spi.PutAssetRequest{
-		Repository:   repo,
-		RelPath:      cleanPath,
-		ContentType:  ct,
-		Body:         up.Body,
-		Coordinate:   coord,
-		UpstreamETag: up.ETag,
-		IsProxyCache: true,
+	_, found, err := spi.ResolveProxyAsset(r.Context(), rt, repo, cleanPath, spi.ProxyCacheOptions{
+		Coordinate:  coord,
+		ContentType: mavenContentType(cleanPath),
+		Mutable:     strings.HasSuffix(path.Base(path.Dir(cleanPath)), "-SNAPSHOT"),
 	})
-	if err != nil {
+	if err != nil || !found {
 		return false
 	}
 	d.serveLocal(w, r, repo, cleanPath, rt)
@@ -622,15 +586,6 @@ func mavenContentType(p string) string {
 	}
 }
 
-func setHeaders(w http.ResponseWriter, asset domain.Asset) {
-	w.Header().Set("Content-Type", asset.ContentType)
-	w.Header().Set("Content-Length", strconv.FormatInt(asset.SizeBytes, 10))
-	w.Header().Set("ETag", fmt.Sprintf(`"%s"`, asset.SHA1))
-	w.Header().Set("X-Checksum-Sha256", asset.SHA256)
-	w.Header().Set("X-Checksum-Sha1", asset.SHA1)
-	w.Header().Set("X-Checksum-Md5", asset.MD5)
-}
-
 func writeError(w http.ResponseWriter, err error) {
 	if de, ok := domain.AsError(err); ok {
 		if de.Status == http.StatusUnauthorized {
@@ -640,4 +595,13 @@ func writeError(w http.ResponseWriter, err error) {
 		return
 	}
 	http.Error(w, "internal server error", http.StatusInternalServerError)
+}
+
+func setHeaders(w http.ResponseWriter, asset domain.Asset) {
+	w.Header().Set("Content-Type", asset.ContentType)
+	w.Header().Set("Content-Length", strconv.FormatInt(asset.SizeBytes, 10))
+	w.Header().Set("ETag", fmt.Sprintf(`"%s"`, asset.SHA1))
+	w.Header().Set("X-Checksum-Sha256", asset.SHA256)
+	w.Header().Set("X-Checksum-Sha1", asset.SHA1)
+	w.Header().Set("X-Checksum-Md5", asset.MD5)
 }

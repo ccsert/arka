@@ -131,6 +131,42 @@ func (s *Store) Open(ctx context.Context, sha256Hex string) (io.ReadCloser, erro
 	return os.Open(p)
 }
 
+// OpenRange opens an inclusive byte slice [start, end] using OS seek without reading skipped bytes.
+func (s *Store) OpenRange(ctx context.Context, sha256Hex string, start, end int64) (io.ReadCloser, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if start < 0 || end < start {
+		return nil, fmt.Errorf("invalid byte range %d-%d", start, end)
+	}
+	p, err := s.blobPath(sha256Hex)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return &limitedReadCloser{
+		Reader: io.LimitReader(f, end-start+1),
+		Closer: f,
+	}, nil
+}
+
+type limitedReadCloser struct {
+	io.Reader
+	io.Closer
+}
+
+var (
+	_ spi.BlobStore      = (*Store)(nil)
+	_ spi.RangeBlobStore = (*Store)(nil)
+)
+
 func (s *Store) Exists(ctx context.Context, sha256Hex string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err

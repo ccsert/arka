@@ -170,9 +170,20 @@ func TestParsePathValidation(t *testing.T) {
 	}
 }
 
+type sessionRuntime struct {
+	*mockRuntime
+}
+
+func (sessionRuntime) IssueProtocolSession(_ context.Context, p domain.Principal) (string, error) {
+	if !p.Authenticated || p.Username != "alice" {
+		return "", domain.Unauthorized("unexpected principal")
+	}
+	return "arka1.test-session", nil
+}
+
 func TestPingAndAuthEndpoints(t *testing.T) {
 	d := New()
-	rt := newMockRuntime()
+	rt := sessionRuntime{newMockRuntime()}
 	repo := domain.Repository{ID: domain.NewRepoID(), Name: "conan-hosted", Format: "conan", Type: domain.RepoTypeHosted}
 
 	for _, pingPath := range []string{"v1/ping", "v2/ping"} {
@@ -196,16 +207,24 @@ func TestPingAndAuthEndpoints(t *testing.T) {
 		}
 	}
 
-	// Authenticated -> 200 OK with username
 	authed := domain.Principal{Username: "alice", Role: domain.RoleMember, Authenticated: true, AuthMethod: "basic"}
 	rec := httptest.NewRecorder()
-	d.Serve(rec, httptest.NewRequest(http.MethodGet, "/repository/conan-hosted/v2/users/authenticate", nil), spi.ProtocolRequest{
+	req := httptest.NewRequest(http.MethodGet, "/repository/conan-hosted/v2/users/authenticate", nil)
+	req.SetBasicAuth("alice", "valid-password")
+	d.Serve(rec, req, spi.ProtocolRequest{
 		Repository: repo,
 		RelPath:    "v2/users/authenticate",
 		Principal:  authed,
 	}, rt)
-	if rec.Code != http.StatusOK || rec.Body.String() != "alice" {
-		t.Fatalf("expected 200 alice, got %d %q", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK || rec.Body.String() != "arka1.test-session" || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("expected an uncached Conan session, got %d %q", rec.Code, rec.Body.String())
+	}
+
+	req.Header.Set("Authorization", "Bearer arka1.test-session")
+	rec = httptest.NewRecorder()
+	d.Serve(rec, req, spi.ProtocolRequest{Repository: repo, RelPath: "v2/users/authenticate", Principal: authed}, rt)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when exchanging a session, got %d", rec.Code)
 	}
 }
 

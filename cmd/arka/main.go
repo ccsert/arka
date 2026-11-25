@@ -28,6 +28,7 @@ import (
 	"github.com/ccsert/arka/internal/formats/raw"
 	"github.com/ccsert/arka/internal/httpapi"
 	"github.com/ccsert/arka/internal/migration/nexus3"
+	"github.com/ccsert/arka/internal/observability"
 	"github.com/ccsert/arka/internal/retention"
 	"github.com/ccsert/arka/internal/spi"
 	fsstore "github.com/ccsert/arka/internal/storage/fs"
@@ -133,6 +134,7 @@ func runServer() error {
 		autoCreate := cfg.S3AutoCreateBucket
 		poolCfg, _ = json.Marshal(s3store.Config{
 			Endpoint:         cfg.S3Endpoint,
+			PublicEndpoint:   cfg.S3PublicEndpoint,
 			Region:           cfg.S3Region,
 			Bucket:           cfg.S3Bucket,
 			AccessKey:        cfg.S3AccessKey,
@@ -174,7 +176,10 @@ func runServer() error {
 	migrationRegistry := spi.NewMigrationSourceRegistry()
 	migrationRegistry.MustRegister(nexus3.New())
 
-	// 5. Micro-kernel + Enterprise services composition root.
+	// 5. Micro-kernel + Enterprise + Observability composition root.
+	metrics := observability.NewMetrics()
+	tracer := observability.NewTracer(cfg.OTELServiceName, cfg.OTLPEndpoint)
+
 	authSvc := auth.NewService(pgStore, cfg.AuthSigningKey, cfg.TokenTTL)
 	oidcSvc := auth.NewOIDCService(authSvc, pgStore, pgStore, nil)
 	bus := events.NewBus()
@@ -192,6 +197,13 @@ func runServer() error {
 		BaseURL:          cfg.BaseURL,
 		DefaultPoolID:    defaultPool.ID,
 		DefaultBlobStore: defaultBlobStore,
+		Metrics:          metrics,
+		Tracer:           tracer,
+		Presign: core.PresignConfig{
+			Enabled:  cfg.StoragePresignRedirect,
+			TTL:      cfg.StoragePresignTTL,
+			MinBytes: cfg.StoragePresignMinBytes,
+		},
 	})
 
 	retentionSvc := retention.NewService(pgStore, pgStore, pgStore, kernel.ResolveBlobStore, bus)
@@ -201,12 +213,14 @@ func runServer() error {
 	}
 
 	apiServer := httpapi.NewServer(httpapi.ServerOptions{
-		Kernel:         kernel,
-		Enterprise:     pgStore,
-		Webhooks:       webhookDispatcher,
-		Retention:      retentionSvc,
-		OIDC:           oidcSvc,
-		ConsoleDistDir: cfg.ConsoleDistDir,
+		Kernel:           kernel,
+		Enterprise:       pgStore,
+		Webhooks:         webhookDispatcher,
+		Retention:        retentionSvc,
+		OIDC:             oidcSvc,
+		ConsoleDistDir:   cfg.ConsoleDistDir,
+		DisableMetrics:   !cfg.MetricsEnabled || cfg.MetricsListenAddr != "",
+		MetricsAuthToken: cfg.MetricsAuthToken,
 	})
 
 	httpSrv := &http.Server{
@@ -215,12 +229,32 @@ func runServer() error {
 		ReadHeaderTimeout: 15 * time.Second,
 	}
 
+	var metricsSrv *http.Server
+	if cfg.MetricsEnabled && cfg.MetricsListenAddr != "" {
+		mMux := http.NewServeMux()
+		mMux.Handle("/metrics", metrics.Handler())
+		metricsSrv = &http.Server{
+			Addr:              cfg.MetricsListenAddr,
+			Handler:           mMux,
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		go func() {
+			slog.Info("arka metrics server listening", "addr", cfg.MetricsListenAddr)
+			if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				slog.Error("metrics server error", "err", err)
+			}
+		}()
+	}
+
 	errCh := make(chan error, 1)
 	go func() {
 		slog.Info("arka server listening",
 			"addr", cfg.ListenAddr,
 			"baseUrl", cfg.BaseURL,
 			"storageDriver", cfg.StorageDriver,
+			"presignRedirect", cfg.StoragePresignRedirect,
+			"metricsEnabled", cfg.MetricsEnabled,
+			"tracingEnabled", tracer.Enabled(),
 			"formats", len(formatRegistry.Descriptors()),
 		)
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -239,15 +273,23 @@ func runServer() error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
 
-	// Ordered graceful shutdown: HTTP first -> background migration jobs -> webhooks -> DB pool (via defer).
+	// Ordered graceful shutdown: HTTP first -> metrics server -> background migration jobs -> webhooks -> tracer -> DB pool (via defer).
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("http shutdown error", "err", err)
+	}
+	if metricsSrv != nil {
+		if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
+			slog.Error("metrics server shutdown error", "err", err)
+		}
 	}
 	if err := kernel.Shutdown(shutdownCtx); err != nil {
 		slog.Error("kernel background shutdown error", "err", err)
 	}
 	if err := webhookDispatcher.Shutdown(shutdownCtx); err != nil {
 		slog.Error("webhook dispatcher shutdown error", "err", err)
+	}
+	if err := tracer.Shutdown(shutdownCtx); err != nil {
+		slog.Error("tracer shutdown error", "err", err)
 	}
 	return nil
 }

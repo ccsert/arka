@@ -86,6 +86,46 @@ func (s *Server) registerSystemRoutes() {
 		}
 		return &struct{ Body api.AuditEventList }{Body: api.AuditEventList{Items: items, Total: total}}, nil
 	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "getObservabilityStatus",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/observability/status",
+		Summary:     "Get live runtime telemetry, proxy cache counters, and offload status (admin only)",
+		Tags:        []string{"System"},
+	}, func(ctx context.Context, _ *struct{}) (*struct{ Body api.ObservabilityStatus }, error) {
+		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		summary := s.kernel.Metrics().Summary()
+		presignCfg := s.kernel.PresignConfig()
+		tracingEnabled := s.kernel.Tracer() != nil && s.kernel.Tracer().Enabled()
+		metricsPath := ""
+		if s.metricsEnabled {
+			metricsPath = "/metrics"
+		}
+		return &struct{ Body api.ObservabilityStatus }{
+			Body: api.ObservabilityStatus{
+				MetricsEnabled:         s.metricsEnabled,
+				MetricsPath:            metricsPath,
+				TracingEnabled:         tracingEnabled,
+				PresignRedirectEnabled: presignCfg.Enabled,
+				PresignTTLSeconds:      int64(presignCfg.TTL.Seconds()),
+				PresignMinBytes:        presignCfg.MinBytes,
+				HTTPRequestsTotal:      summary.HTTPRequestsTotal,
+				ProxyCacheHits:         summary.ProxyCacheHits,
+				ProxyCacheMisses:       summary.ProxyCacheMisses,
+				ProxyRevalidated:       summary.ProxyRevalidated,
+				ProxyNegativeHits:      summary.ProxyNegativeHits,
+				PresignRedirects:       summary.PresignRedirects,
+				RangeRequests:          summary.RangeRequests,
+				NotModifiedCount:       summary.NotModifiedCount,
+				BlobStoreErrors:        summary.BlobStoreErrors,
+				GCReclaimedBytes:       summary.GCReclaimedBytes,
+				GCDeletedBlobs:         summary.GCDeletedBlobs,
+			},
+		}, nil
+	})
 }
 
 func (s *Server) registerMigrationRoutes() {

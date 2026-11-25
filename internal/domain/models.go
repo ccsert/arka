@@ -63,6 +63,7 @@ type UpstreamConfig struct {
 	Password            string
 	BearerToken         string
 	CacheTTLSeconds     int
+	MetadataCacheTTLSec int
 	NegativeCacheTTLSec int
 	PullThroughPersist  bool // When true, cached upstream objects are also indexed as durable local assets.
 }

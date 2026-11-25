@@ -541,6 +541,7 @@ func TestSearchEndpoint(t *testing.T) {
 	_, _ = d.ImportAsset(context.Background(), rt, hosted, "@acme/ui-kit", "application/json", strings.NewReader(`{
 		"name": "@acme/ui-kit",
 		"description": "Design system React components",
+		"maintainers": [{"username": "acme"}],
 		"dist-tags": {"latest": "2.1.0"},
 		"versions": {"2.1.0": {"name": "@acme/ui-kit", "version": "2.1.0"}}
 	}`), "")
@@ -566,9 +567,10 @@ func TestSearchEndpoint(t *testing.T) {
 	var resp struct {
 		Objects []struct {
 			Package struct {
-				Name        string `json:"name"`
-				Version     string `json:"version"`
-				Description string `json:"description"`
+				Name        string          `json:"name"`
+				Version     string          `json:"version"`
+				Description string          `json:"description"`
+				Maintainers json.RawMessage `json:"maintainers"`
 			} `json:"package"`
 		} `json:"objects"`
 		Total int `json:"total"`
@@ -581,6 +583,10 @@ func TestSearchEndpoint(t *testing.T) {
 	}
 	if resp.Objects[0].Package.Name != "@acme/ui-kit" || resp.Objects[0].Package.Version != "2.1.0" || resp.Objects[0].Package.Description != "Design system React components" {
 		t.Fatalf("unexpected first search object: %+v", resp.Objects[0].Package)
+	}
+
+	if string(resp.Objects[0].Package.Maintainers) != `[{"username":"acme"}]` {
+		t.Fatalf("expected maintainer in npm search output: %s", resp.Objects[0].Package.Maintainers)
 	}
 
 	// Search by version-level description "utility" on hosted repo
@@ -596,6 +602,9 @@ func TestSearchEndpoint(t *testing.T) {
 	}
 	if resp2.Total != 1 || len(resp2.Objects) != 1 || resp2.Objects[0].Package.Name != "lodash" || resp2.Objects[0].Package.Description != "Modular utility library" {
 		t.Fatalf("unexpected search 2 result: %+v", resp2)
+	}
+	if maintainers := resp2.Objects[0].Package.Maintainers; maintainers == nil || len(maintainers) != 0 {
+		t.Fatalf("expected empty maintainers array for npm search, got %#v", maintainers)
 	}
 }
 
@@ -691,5 +700,43 @@ func TestDistTagsCRUD(t *testing.T) {
 	_ = json.Unmarshal(getRec3.Body.Bytes(), &tags)
 	if _, stillHasBeta := tags["beta"]; stillHasBeta || tags["latest"] != "1.0.0" {
 		t.Fatalf("expected beta removed and latest kept, got %v", tags)
+	}
+}
+
+type npmDownloadRuntime struct {
+	*mockRuntime
+	optedIn bool
+}
+
+func (rt *npmDownloadRuntime) ServeAsset(w http.ResponseWriter, req *http.Request, repo domain.Repository, path string, opts spi.ServeAssetOptions) error {
+	rt.optedIn = opts.AllowPresignRedirect
+	return spi.ServeAsset(w, req, rt.mockRuntime, repo, path, opts)
+}
+
+func TestTarballDownloadUsesSHA1ValidatorAndAllowsPresign(t *testing.T) {
+	rt := &npmDownloadRuntime{mockRuntime: newMockRuntime()}
+	repo := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeHosted}
+	const path = "demo/-/demo-1.0.0.tgz"
+	asset, err := rt.PutAsset(context.Background(), spi.PutAssetRequest{Repository: repo, RelPath: path, Body: strings.NewReader("abcdef")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		header, value string
+		status        int
+		body          string
+	}{
+		{"If-None-Match", `W/"` + asset.SHA1 + `"`, http.StatusNotModified, ""},
+		{"Range", "bytes=1-3", http.StatusPartialContent, "bcd"},
+		{"Range", "bytes=6-", http.StatusRequestedRangeNotSatisfiable, `{"error":"requested range not satisfiable"}`},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/"+path, nil)
+		req.Header.Set(tt.header, tt.value)
+		rec := httptest.NewRecorder()
+		New().Serve(rec, req, spi.ProtocolRequest{Repository: repo, RelPath: path}, rt)
+		if rec.Code != tt.status || rec.Body.String() != tt.body || !rt.optedIn ||
+			rec.Header().Get("ETag") != `"`+asset.SHA1+`"` {
+			t.Fatalf("status = %d, body = %q, headers = %v, presign = %v", rec.Code, rec.Body.String(), rec.Header(), rt.optedIn)
+		}
 	}
 }

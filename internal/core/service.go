@@ -12,6 +12,7 @@ import (
 
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/observability"
 	"github.com/ccsert/arka/internal/spi"
 )
 
@@ -28,6 +29,10 @@ type Kernel struct {
 	httpClient       *http.Client
 	baseURL          string
 	defaultPoolID    domain.PoolID
+	metrics          *observability.Metrics
+	tracer           *observability.Tracer
+	presign          PresignConfig
+	proxyCache       *proxyCacheManager
 
 	poolMu    sync.RWMutex
 	poolCache map[domain.PoolID]spi.BlobStore
@@ -48,13 +53,20 @@ type KernelOptions struct {
 	BaseURL          string
 	DefaultPoolID    domain.PoolID
 	DefaultBlobStore spi.BlobStore
+	Metrics          *observability.Metrics
+	Tracer           *observability.Tracer
+	Presign          PresignConfig
 }
 
 func NewKernel(opts KernelOptions) *Kernel {
 	bgCtx, bgCancel := context.WithCancel(context.Background())
+	metrics := opts.Metrics
+	if metrics == nil {
+		metrics = observability.NewMetrics()
+	}
 	poolCache := make(map[domain.PoolID]spi.BlobStore)
 	if !opts.DefaultPoolID.IsZero() && opts.DefaultBlobStore != nil {
-		poolCache[opts.DefaultPoolID] = opts.DefaultBlobStore
+		poolCache[opts.DefaultPoolID] = observability.InstrumentBlobStore(opts.DefaultBlobStore, metrics, opts.Tracer)
 	}
 	k := &Kernel{
 		store:            opts.Store,
@@ -66,25 +78,74 @@ func NewKernel(opts KernelOptions) *Kernel {
 		httpClient:       &http.Client{Timeout: 2 * time.Minute},
 		baseURL:          strings.TrimRight(opts.BaseURL, "/"),
 		defaultPoolID:    opts.DefaultPoolID,
+		metrics:          metrics,
+		tracer:           opts.Tracer,
+		presign:          opts.Presign,
+		proxyCache:       newProxyCacheManager(),
 		poolCache:        poolCache,
 		bgCtx:            bgCtx,
 		bgCancel:         bgCancel,
 	}
 
-	// Wire audit recording cleanly via EventBus — zero audit calls embedded inside Store.
-	k.events.Subscribe(func(ctx context.Context, ev spi.Event) {
-		_ = k.store.InsertAuditEvent(ctx, domain.AuditEvent{
-			ID:           domain.NewAuditEventID(),
-			Actor:        ev.Actor,
-			Action:       ev.Action,
-			ResourceType: ev.ResourceType,
-			ResourceID:   ev.ResourceID,
-			Outcome:      ev.Outcome,
-			Detail:       ev.Detail,
-			RequestID:    ev.RequestID,
-			CreatedAt:    ev.OccurredAt,
+	// Register live PostgreSQL storage gauge scraper for Prometheus /metrics.
+	if k.store != nil {
+		k.metrics.SetStorageScraper(func(ctx context.Context) (observability.StorageSnapshot, error) {
+			ov, err := k.store.OverviewStats(ctx)
+			if err != nil {
+				return observability.StorageSnapshot{}, err
+			}
+			snap := observability.StorageSnapshot{
+				Repositories: ov.Repositories,
+				Artifacts:    ov.Artifacts,
+				Assets:       ov.Assets,
+				UniqueBlobs:  ov.UniqueBlobs,
+				TotalBytes:   ov.TotalBytes,
+			}
+			if repos, err := k.store.ListRepositories(ctx, "", ""); err == nil {
+				snap.RepoStats = make([]observability.RepoStorageMetric, 0, len(repos))
+				for _, r := range repos {
+					cnt, bytes, _ := k.store.RepositoryStats(ctx, r.ID)
+					snap.RepoStats = append(snap.RepoStats, observability.RepoStorageMetric{
+						Name:       r.Name,
+						Format:     r.Format,
+						Type:       string(r.Type),
+						AssetCount: cnt,
+						TotalBytes: bytes,
+					})
+				}
+			}
+			return snap, nil
 		})
-	})
+	}
+
+	// Wire audit recording & GC metrics cleanly via EventBus — zero cross-layer coupling.
+	if k.events != nil {
+		k.events.Subscribe(func(ctx context.Context, ev spi.Event) {
+			if k.store != nil {
+				_ = k.store.InsertAuditEvent(ctx, domain.AuditEvent{
+					ID:           domain.NewAuditEventID(),
+					Actor:        ev.Actor,
+					Action:       ev.Action,
+					ResourceType: ev.ResourceType,
+					ResourceID:   ev.ResourceID,
+					Outcome:      ev.Outcome,
+					Detail:       ev.Detail,
+					RequestID:    ev.RequestID,
+					CreatedAt:    ev.OccurredAt,
+				})
+			}
+			if ev.Action == "blob_gc.run" && len(ev.Detail) > 0 {
+				var gcDetail struct {
+					DryRun         bool  `json:"dryRun"`
+					DeletedBlobs   int64 `json:"deletedBlobs"`
+					ReclaimedBytes int64 `json:"reclaimedBytes"`
+				}
+				if json.Unmarshal(ev.Detail, &gcDetail) == nil && !gcDetail.DryRun {
+					k.metrics.RecordBlobGC(gcDetail.DeletedBlobs, gcDetail.ReclaimedBytes)
+				}
+			}
+		})
+	}
 
 	return k
 }
@@ -105,12 +166,15 @@ func (k *Kernel) Shutdown(ctx context.Context) error {
 	}
 }
 
-func (k *Kernel) Formats() *spi.FormatRegistry                 { return k.formats }
+func (k *Kernel) Formats() *spi.FormatRegistry                   { return k.formats }
 func (k *Kernel) MigrationDrivers() *spi.MigrationSourceRegistry { return k.migrationDrivers }
-func (k *Kernel) Auth() *auth.Service                          { return k.auth }
-func (k *Kernel) Store() spi.Store                             { return k.store }
-func (k *Kernel) Events() spi.EventBus                         { return k.events }
-func (k *Kernel) BaseURL() string                              { return k.baseURL }
+func (k *Kernel) Auth() *auth.Service                            { return k.auth }
+func (k *Kernel) Store() spi.Store                               { return k.store }
+func (k *Kernel) Events() spi.EventBus                           { return k.events }
+func (k *Kernel) BaseURL() string                                { return k.baseURL }
+func (k *Kernel) Metrics() *observability.Metrics                { return k.metrics }
+func (k *Kernel) Tracer() *observability.Tracer                  { return k.tracer }
+func (k *Kernel) PresignConfig() PresignConfig                   { return k.presign }
 
 // ResolveBlobStore exposes pooled BlobStore lookup for retention/GC services.
 func (k *Kernel) ResolveBlobStore(ctx context.Context, poolID domain.PoolID) (spi.BlobStore, error) {
@@ -155,6 +219,7 @@ func (k *Kernel) blobStoreForPool(ctx context.Context, poolID domain.PoolID) (sp
 	if err != nil {
 		return nil, domain.StorageError("initialize blob store for pool", err)
 	}
+	built = observability.InstrumentBlobStore(built, k.metrics, k.tracer)
 	k.poolMu.Lock()
 	k.poolCache[poolID] = built
 	k.poolMu.Unlock()
@@ -355,6 +420,9 @@ func (k *Kernel) ListRepositories(ctx context.Context, actor domain.Principal, f
 }
 
 func (k *Kernel) emit(ctx context.Context, actor domain.Principal, action, resourceType, resourceID, outcome string, detail any) {
+	if k.events == nil {
+		return
+	}
 	var raw json.RawMessage
 	if detail != nil {
 		raw, _ = json.Marshal(detail)

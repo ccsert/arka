@@ -2,16 +2,19 @@ package httpapi
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/observability"
 	"github.com/ccsert/arka/internal/protocol"
 	"github.com/ccsert/arka/internal/retention"
 	"github.com/ccsert/arka/internal/spi"
@@ -22,7 +25,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 // problemDetail implements huma.StatusError so all errors emit a single canonical RFC 9457 envelope.
 type problemDetail struct {
@@ -94,23 +97,27 @@ func toAPIError(ctx context.Context, err error) error {
 
 // Server wraps the standard net/http handler and the Huma OpenAPI 3.1 API registry.
 type Server struct {
-	kernel     *core.Kernel
-	enterprise spi.EnterpriseStore
-	webhooks   *webhooks.Dispatcher
-	retention  *retention.Service
-	oidc       *auth.OIDCService
-	mux        *http.ServeMux
-	humaAPI    huma.API
-	handler    http.Handler
+	kernel           *core.Kernel
+	enterprise       spi.EnterpriseStore
+	webhooks         *webhooks.Dispatcher
+	retention        *retention.Service
+	oidc             *auth.OIDCService
+	metricsEnabled   bool
+	metricsAuthToken string
+	mux              *http.ServeMux
+	humaAPI          huma.API
+	handler          http.Handler
 }
 
 type ServerOptions struct {
-	Kernel         *core.Kernel
-	Enterprise     spi.EnterpriseStore
-	Webhooks       *webhooks.Dispatcher
-	Retention      *retention.Service
-	OIDC           *auth.OIDCService
-	ConsoleDistDir string
+	Kernel           *core.Kernel
+	Enterprise       spi.EnterpriseStore
+	Webhooks         *webhooks.Dispatcher
+	Retention        *retention.Service
+	OIDC             *auth.OIDCService
+	ConsoleDistDir   string
+	DisableMetrics   bool
+	MetricsAuthToken string
 }
 
 func NewServer(opts ServerOptions) *Server {
@@ -136,13 +143,15 @@ func NewServer(opts ServerOptions) *Server {
 	humaAPI := humago.New(mux, humaCfg)
 
 	s := &Server{
-		kernel:     opts.Kernel,
-		enterprise: opts.Enterprise,
-		webhooks:   opts.Webhooks,
-		retention:  opts.Retention,
-		oidc:       opts.OIDC,
-		mux:        mux,
-		humaAPI:    humaAPI,
+		kernel:           opts.Kernel,
+		enterprise:       opts.Enterprise,
+		webhooks:         opts.Webhooks,
+		retention:        opts.Retention,
+		oidc:             opts.OIDC,
+		metricsEnabled:   !opts.DisableMetrics,
+		metricsAuthToken: strings.TrimSpace(opts.MetricsAuthToken),
+		mux:              mux,
+		humaAPI:          humaAPI,
 	}
 
 	s.registerSystemRoutes()
@@ -157,6 +166,10 @@ func NewServer(opts ServerOptions) *Server {
 		mux.Handle("/repository/", protoRouter)
 		mux.HandleFunc("/v2", protoRouter.ServeV2)
 		mux.HandleFunc("/v2/", protoRouter.ServeV2)
+
+		if !opts.DisableMetrics {
+			mux.Handle("/metrics", s.wrapMetricsHandler(opts.Kernel.Metrics().Handler()))
+		}
 	}
 
 	// Optional static Console SPA hosting when built dist directory is provided.
@@ -168,6 +181,23 @@ func NewServer(opts ServerOptions) *Server {
 	return s
 }
 
+func (s *Server) wrapMetricsHandler(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.metricsAuthToken != "" {
+			got := strings.TrimPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer ")
+			if subtle.ConstantTimeCompare([]byte(got), []byte(s.metricsAuthToken)) != 1 {
+				// Also allow authenticated platform admins to scrape /metrics.
+				if auth.RequireAdmin(auth.PrincipalFrom(r.Context())) != nil {
+					w.Header().Set("WWW-Authenticate", `Bearer realm="Arka Metrics"`)
+					http.Error(w, "unauthorized", http.StatusUnauthorized)
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (s *Server) Handler() http.Handler { return s.handler }
 
 // OpenAPIJSON renders the exact Code-First OpenAPI 3.1 specification.
@@ -175,8 +205,32 @@ func (s *Server) OpenAPIJSON() ([]byte, error) {
 	return json.MarshalIndent(s.humaAPI.OpenAPI(), "", "  ")
 }
 
+type statusCaptureWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusCaptureWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusCaptureWriter) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *statusCaptureWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 func (s *Server) withMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
 		reqID := strings.TrimSpace(r.Header.Get("X-Request-Id"))
 		if reqID == "" {
 			reqID = uuid.NewString()
@@ -184,19 +238,50 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 		w.Header().Set("X-Request-Id", reqID)
 		ctx := auth.WithRequestID(r.Context(), reqID)
 
+		var endSpan func(error)
+		if s.kernel != nil && s.kernel.Tracer() != nil {
+			ctx = s.kernel.Tracer().ExtractHTTP(ctx, r)
+			ctx, endSpan = s.kernel.Tracer().StartSpan(ctx, "http.request",
+				observability.SpanAttr{Key: "http.method", Value: r.Method},
+				observability.SpanAttr{Key: "http.path", Value: r.URL.Path},
+			)
+		}
+
+		sw := &statusCaptureWriter{ResponseWriter: w}
+		defer func() {
+			status := sw.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			if endSpan != nil {
+				if status >= 500 {
+					endSpan(errors.New(http.StatusText(status)))
+				} else {
+					endSpan(nil)
+				}
+			}
+			// Protocol plane records its own rich format/repo_type labels inside protocol.Router.
+			if s.kernel != nil && strings.HasPrefix(r.URL.Path, "/api/v1/") {
+				s.kernel.Metrics().ObserveHTTPRequest("management", "api", "system", r.Method, status, time.Since(start))
+			}
+		}()
+
 		// Authenticate once at the boundary for both /api/v1/* and /repository/*.
-		if s.kernel != nil {
+		// Skip Arka token validation on /metrics when dedicated static metrics bearer token is used.
+		isMetricsStaticAuth := r.URL.Path == "/metrics" && s.metricsAuthToken != "" &&
+			subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer ")), []byte(s.metricsAuthToken)) == 1
+		if s.kernel != nil && !isMetricsStaticAuth {
 			principal, err := s.kernel.Auth().AuthenticateRequest(ctx, r)
 			if err != nil {
 				// Invalid explicit Authorization header fails closed immediately.
 				if strings.HasPrefix(r.URL.Path, "/repository/") || r.URL.Path == "/v2" || strings.HasPrefix(r.URL.Path, "/v2/") {
-					w.Header().Set("WWW-Authenticate", `Basic realm="Arka"`)
-					http.Error(w, "unauthorized", http.StatusUnauthorized)
+					sw.Header().Set("WWW-Authenticate", `Basic realm="Arka"`)
+					http.Error(sw, "unauthorized", http.StatusUnauthorized)
 					return
 				}
-				w.Header().Set("Content-Type", "application/problem+json")
-				w.WriteHeader(http.StatusUnauthorized)
-				_ = json.NewEncoder(w).Encode(api.ProblemError{
+				sw.Header().Set("Content-Type", "application/problem+json")
+				sw.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(sw).Encode(api.ProblemError{
 					Type:      "https://arka.dev/problems/unauthorized",
 					Title:     "Unauthorized",
 					Status:    http.StatusUnauthorized,
@@ -209,7 +294,7 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 			ctx = auth.WithPrincipal(ctx, principal)
 		}
 
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(sw, r.WithContext(ctx))
 	})
 }
 

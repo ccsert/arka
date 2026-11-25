@@ -286,15 +286,9 @@ func (d *Driver) serveSimpleRoot(w http.ResponseWriter, r *http.Request, req spi
 
 	collectProxy := func(repo domain.Repository) {
 		_ = collectLocal(repo)
-		up, err := rt.FetchUpstream(ctx, repo, "simple/")
-		if err != nil {
-			return
-		}
-		defer up.Body.Close()
-		if up.StatusCode != http.StatusOK {
-			return
-		}
-		raw, err := io.ReadAll(io.LimitReader(up.Body, 16<<20))
+		raw, err := spi.ReadProxyAsset(ctx, rt, repo, "simple/", spi.ProxyCacheOptions{
+			Mutable: true, ContentType: "text/html", MaxBytes: 16 << 20,
+		})
 		if err != nil {
 			return
 		}
@@ -390,15 +384,9 @@ func (d *Driver) serveSimpleProject(w http.ResponseWriter, r *http.Request, req 
 	collectProxy := func(repo domain.Repository) {
 		// Always check local cached assets first, then supplement from upstream simple index.
 		_ = collectLocal(repo)
-		up, err := rt.FetchUpstream(ctx, repo, fmt.Sprintf("simple/%s/", normProject))
-		if err != nil {
-			return
-		}
-		defer up.Body.Close()
-		if up.StatusCode != http.StatusOK {
-			return
-		}
-		raw, err := io.ReadAll(io.LimitReader(up.Body, 16<<20))
+		raw, err := spi.ReadProxyAsset(ctx, rt, repo, fmt.Sprintf("simple/%s/", normProject), spi.ProxyCacheOptions{
+			Mutable: true, ContentType: "text/html", MaxBytes: 16 << 20,
+		})
 		if err != nil {
 			return
 		}
@@ -489,33 +477,11 @@ func (d *Driver) servePackageFile(w http.ResponseWriter, r *http.Request, req sp
 }
 
 func (d *Driver) tryProxy(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, coord *spi.Coordinate, rt spi.Runtime) bool {
-	ctx := r.Context()
-	if _, err := rt.HeadAsset(ctx, repo, cleanPath); err == nil {
-		d.serveLocal(w, r, repo, cleanPath, rt)
-		return true
-	}
-	up, err := rt.FetchUpstream(ctx, repo, cleanPath)
-	if err != nil {
-		return false
-	}
-	defer up.Body.Close()
-	if up.StatusCode != http.StatusOK {
-		return false
-	}
-	ct := up.ContentType
-	if ct == "" {
-		ct = pypiContentType(cleanPath)
-	}
-	_, err = rt.PutAsset(ctx, spi.PutAssetRequest{
-		Repository:   repo,
-		RelPath:      cleanPath,
-		ContentType:  ct,
-		Body:         up.Body,
-		Coordinate:   coord,
-		UpstreamETag: up.ETag,
-		IsProxyCache: true,
+	_, found, err := spi.ResolveProxyAsset(r.Context(), rt, repo, cleanPath, spi.ProxyCacheOptions{
+		Coordinate:  coord,
+		ContentType: pypiContentType(cleanPath),
 	})
-	if err != nil {
+	if err != nil || !found {
 		return false
 	}
 	d.serveLocal(w, r, repo, cleanPath, rt)
@@ -523,25 +489,9 @@ func (d *Driver) tryProxy(w http.ResponseWriter, r *http.Request, repo domain.Re
 }
 
 func (d *Driver) serveLocal(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, rt spi.Runtime) {
-	if r.Method == http.MethodHead {
-		asset, err := rt.HeadAsset(r.Context(), repo, cleanPath)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		setHeaders(w, asset)
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	asset, rc, err := rt.GetAsset(r.Context(), repo, cleanPath)
-	if err != nil {
+	if err := spi.ServeAsset(w, r, rt, repo, cleanPath, spi.ServeAssetOptions{AllowPresignRedirect: true}); err != nil {
 		writeError(w, err)
-		return
 	}
-	defer rc.Close()
-	setHeaders(w, asset)
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, rc)
 }
 
 func (d *Driver) ClientSnippets(baseURL string, repo domain.Repository) []spi.ClientSnippet {
@@ -672,21 +622,6 @@ func pypiContentType(p string) string {
 		return "application/zip"
 	default:
 		return "application/octet-stream"
-	}
-}
-
-func setHeaders(w http.ResponseWriter, asset domain.Asset) {
-	w.Header().Set("Content-Type", asset.ContentType)
-	w.Header().Set("Content-Length", strconv.FormatInt(asset.SizeBytes, 10))
-	if asset.SHA256 != "" {
-		w.Header().Set("ETag", fmt.Sprintf(`"%s"`, asset.SHA256))
-		w.Header().Set("X-Checksum-Sha256", asset.SHA256)
-	}
-	if asset.SHA1 != "" {
-		w.Header().Set("X-Checksum-Sha1", asset.SHA1)
-	}
-	if asset.MD5 != "" {
-		w.Header().Set("X-Checksum-Md5", asset.MD5)
 	}
 }
 
