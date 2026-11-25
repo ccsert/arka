@@ -216,6 +216,12 @@ func normalizeNexusFormat(raw string) string {
 		return "rubygems"
 	case "apt":
 		return "apt"
+	case "yum", "rpm":
+		return "rpm"
+	case "composer":
+		return "composer"
+	case "huggingface":
+		return "huggingface"
 	case "cargo":
 		return "cargo"
 	case "conan":

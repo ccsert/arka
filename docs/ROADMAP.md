@@ -102,12 +102,14 @@
 - Add **Teams / Groups** with role inheritance and **LDAP / Active Directory** authentication provider alongside OIDC PKCE.
 - Add fine-grained **prefix / coordinate-scoped grants** (e.g., grant CI write access only to `@corp/*` or `com.company.*`).
 
-### 3. Format Plugins Wave 3 (Playbook A — Zero Kernel Changes)
-- Implement additional formats strictly as self-contained `internal/formats/<name>` plugins based on user demand:
-  - **NuGet v3** (.NET)
-  - **APT (Debian/Ubuntu)** & **RPM (YUM/DNF)** (GPG-signed repository metadata)
-  - **Composer** (PHP) & **RubyGems**
-  - **AI Model / HuggingFace Hub Proxy & Hosted** (leveraging RustFS Multipart + 302 Presigned offloading for multi-GB safetensors/GGUF weights).
+### 3. Format Plugins Wave 3 (Playbook A — Zero Kernel Changes) ✅ Completed
+- [x] Implemented all 6 Wave 3 formats strictly as self-contained `internal/formats/<name>` plugins (zero new `go.mod` dependencies, full Hosted/Proxy/Group, RustFS 302 presign offloading, Range/ETag, official `simple-icons` marks, and live PostgreSQL + RustFS E2E verification):
+  - [x] **NuGet v3** (`internal/formats/nuget/`, `X-NuGet-ApiKey` auth, `.nupkg`/`.nuspec` parsing, flatcontainer/registration/search, `ReindexRepository`)
+  - [x] **APT (Debian/Ubuntu)** (`internal/formats/apt/`, pure-Go `.deb` `ar` + gzip/uncompressed `control.tar` parser, `Packages`/`Packages.gz`/`Release` with `404` on unsigned `InRelease`, `ReindexRepository`; GPG clearsigning tracked with supply-chain signing)
+  - [x] **RPM (YUM/DNF)** (`internal/formats/rpm/`, pure-Go RPM v3/v4 binary header parser, `repomd.xml`/`primary`/`filelists`/`other.xml.gz`, `ReindexRepository`; GPG `repomd.xml.asc` signing tracked with supply-chain signing)
+  - [x] **Composer** (`internal/formats/composer/`, Packagist v2 `packages.json` & `p2/{vendor}/{pkg}.json`, same-origin dist caching + cross-origin 302, `ReindexRepository`)
+  - [x] **RubyGems** (`internal/formats/rubygems/`, Compact Index `versions`/`info/{name}` + Ruby Marshal 4.8 `specs.4.8.gz` & Hosted/Group `quick/Marshal.4.8/*.gemspec.rz`, `ReindexRepository`)
+  - [x] **AI Model / HuggingFace Hub** (`internal/formats/huggingface/`, streaming `PUT` upload, `hf download`, `api/models` search proxy + `tree` + `whoami-v2`, Git LFS Batch, commit-pinned immutable caching vs branch revalidation, RustFS 302 presign & Range 206 resume).
 
 ---
 

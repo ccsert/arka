@@ -182,6 +182,14 @@ func (s *Service) Login(ctx context.Context, username, password string) (domain.
 func (s *Service) AuthenticateRequest(ctx context.Context, r *http.Request) (domain.Principal, error) {
 	authz := strings.TrimSpace(r.Header.Get("Authorization"))
 	if authz == "" {
+		if strings.HasPrefix(r.URL.Path, "/repository/") {
+			if apiKey := strings.TrimSpace(r.Header.Get("X-NuGet-ApiKey")); apiKey != "" {
+				if !strings.HasPrefix(apiKey, "arkat_") {
+					return domain.Principal{}, domain.Unauthorized("invalid API key")
+				}
+				return s.authenticateAPIToken(ctx, apiKey)
+			}
+		}
 		return domain.AnonymousPrincipal(), nil
 	}
 	// Some repository protocols send the API token directly as the header value.

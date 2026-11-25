@@ -1,14 +1,17 @@
 import { Box, FolderArchive } from 'lucide-react';
 import {
   siApachemaven,
+  siComposer,
   siConan,
   siDebian,
   siDocker,
   siGo,
   siHelm,
+  siHuggingface,
   siNpm,
   siNuget,
   siPypi,
+  siRedhat,
   siRubygems,
   siRust,
   type SimpleIcon,
@@ -31,9 +34,13 @@ const BRAND_ICONS: Record<string, BrandEntry> = {
   go: { icon: siGo, lightColor: `#${siGo.hex}`, darkColor: '#29c7ea' },
   cargo: { icon: siRust, lightColor: '#b7410e', darkColor: '#dea584' },
   apt: { icon: siDebian, lightColor: `#${siDebian.hex}`, darkColor: '#e0526b' },
+  rpm: { icon: siRedhat, lightColor: `#${siRedhat.hex}`, darkColor: '#f87171' },
+  yum: { icon: siRedhat, lightColor: `#${siRedhat.hex}`, darkColor: '#f87171' },
   helm: { icon: siHelm, lightColor: `#${siHelm.hex}`, darkColor: '#6d82ff' },
   nuget: { icon: siNuget, lightColor: `#${siNuget.hex}`, darkColor: '#3b9eff' },
+  composer: { icon: siComposer, lightColor: `#${siComposer.hex}`, darkColor: '#d49a6a' },
   rubygems: { icon: siRubygems, lightColor: `#${siRubygems.hex}`, darkColor: '#f27059' },
+  huggingface: { icon: siHuggingface, lightColor: '#d97706', darkColor: `#${siHuggingface.hex}` },
   conan: { icon: siConan, lightColor: `#${siConan.hex}`, darkColor: '#7bb3eb' },
 };
 

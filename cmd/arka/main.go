@@ -17,15 +17,21 @@ import (
 	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/events"
+	"github.com/ccsert/arka/internal/formats/apt"
 	"github.com/ccsert/arka/internal/formats/cargo"
+	"github.com/ccsert/arka/internal/formats/composer"
 	"github.com/ccsert/arka/internal/formats/conan"
 	"github.com/ccsert/arka/internal/formats/golang"
 	"github.com/ccsert/arka/internal/formats/helm"
+	"github.com/ccsert/arka/internal/formats/huggingface"
 	"github.com/ccsert/arka/internal/formats/maven"
 	"github.com/ccsert/arka/internal/formats/npm"
+	"github.com/ccsert/arka/internal/formats/nuget"
 	"github.com/ccsert/arka/internal/formats/oci"
 	"github.com/ccsert/arka/internal/formats/pypi"
 	"github.com/ccsert/arka/internal/formats/raw"
+	"github.com/ccsert/arka/internal/formats/rpm"
+	"github.com/ccsert/arka/internal/formats/rubygems"
 	"github.com/ccsert/arka/internal/httpapi"
 	"github.com/ccsert/arka/internal/jobs"
 	"github.com/ccsert/arka/internal/migration/nexus3"
@@ -172,6 +178,12 @@ func runServer() error {
 	formatRegistry.MustRegister(cargo.New())
 	formatRegistry.MustRegister(helm.New())
 	formatRegistry.MustRegister(conan.New())
+	formatRegistry.MustRegister(nuget.New())
+	formatRegistry.MustRegister(apt.New())
+	formatRegistry.MustRegister(rpm.New())
+	formatRegistry.MustRegister(composer.New())
+	formatRegistry.MustRegister(rubygems.New())
+	formatRegistry.MustRegister(huggingface.New())
 
 	// 4. Pluggable MigrationSource registry (Nexus 3 first-class driver).
 	migrationRegistry := spi.NewMigrationSourceRegistry()

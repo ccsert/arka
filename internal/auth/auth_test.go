@@ -1,10 +1,14 @@
 package auth
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
 )
 
 func TestSessionTokenRoundTripAndTamperRejection(t *testing.T) {
@@ -46,5 +50,49 @@ func TestGenerateAPITokenFormatAndHash(t *testing.T) {
 	}
 	if HashAPIToken(plain) != hash {
 		t.Fatal("HashAPIToken must deterministically match generated hash")
+	}
+}
+
+type nugetTokenStore struct {
+	spi.IdentityStore
+	hash string
+	user domain.User
+}
+
+func (s *nugetTokenStore) FindActiveAPITokenByHash(_ context.Context, hash string) (domain.APIToken, domain.User, error) {
+	if hash != s.hash {
+		return domain.APIToken{}, domain.User{}, domain.Unauthorized("invalid token")
+	}
+	return domain.APIToken{ID: domain.NewTokenID(), UserID: s.user.ID}, s.user, nil
+}
+
+func (s *nugetTokenStore) TouchAPIToken(_ context.Context, _ domain.TokenID) error { return nil }
+
+func TestAuthenticateRequestNuGetAPIKey(t *testing.T) {
+	plain, _, hash, err := GenerateAPIToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := domain.User{ID: domain.NewUserID(), Username: "ci-dotnet", Role: domain.RoleMember}
+	svc := NewService(&nugetTokenStore{hash: hash, user: user}, "secret", time.Hour)
+
+	req := httptest.NewRequest(http.MethodPut, "/repository/nuget-hosted/api/v2/package", nil)
+	req.Header.Set("X-NuGet-ApiKey", plain)
+	p, err := svc.AuthenticateRequest(context.Background(), req)
+	if err != nil || !p.Authenticated || p.Username != "ci-dotnet" || p.AuthMethod != "token" {
+		t.Fatalf("expected valid X-NuGet-ApiKey auth, got %+v, err=%v", p, err)
+	}
+
+	badReq := httptest.NewRequest(http.MethodPut, "/repository/nuget-hosted/api/v2/package", nil)
+	badReq.Header.Set("X-NuGet-ApiKey", "not-an-arka-token")
+	if _, err := svc.AuthenticateRequest(context.Background(), badReq); !domain.IsCode(err, domain.ErrCodeUnauthorized) {
+		t.Fatalf("expected fail-closed unauthorized for invalid X-NuGet-ApiKey, got %v", err)
+	}
+
+	apiReq := httptest.NewRequest(http.MethodGet, "/api/v1/repositories", nil)
+	apiReq.Header.Set("X-NuGet-ApiKey", plain)
+	p, err = svc.AuthenticateRequest(context.Background(), apiReq)
+	if err != nil || p.Authenticated {
+		t.Fatalf("X-NuGet-ApiKey must only apply to /repository/* data plane, got %+v, err=%v", p, err)
 	}
 }

@@ -27,9 +27,12 @@ var knownFormatLiterals = map[string]bool{
 	`"cargo"`:    true,
 	`"helm"`:     true,
 	`"conan"`:    true,
-	`"nuget"`:    true,
-	`"apt"`:      true,
-	`"rubygems"`: true,
+	`"nuget"`:       true,
+	`"apt"`:         true,
+	`"rpm"`:         true,
+	`"composer"`:    true,
+	`"rubygems"`:    true,
+	`"huggingface"`: true,
 }
 
 // TestArchitecturalBoundaries enforces Arka's micro-kernel, type discipline, and extensibility invariants.
