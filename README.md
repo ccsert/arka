@@ -13,19 +13,25 @@
 ## Quick Start
 
 ```bash
-# 1. Start PostgreSQL (local dev)
-docker compose up -d postgres
+# 1. Start PostgreSQL + RustFS (S3-compatible object storage)
+make db-up
 
-# 2. Run Arka server (auto-migrates schema & seeds bootstrap admin)
-make run
+# 2. Run Arka server backed by RustFS (auto-migrates schema, creates bucket & seeds bootstrap admin)
+make run-rustfs
+# (Or `make run` for local filesystem storage)
 
-# 3. Export Code-First OpenAPI 3.1 spec
-make openapi
+# 3. Run full verification (Go -race tests, archtest guardrails, OpenAPI export, Console SDK & build)
+make verify
 
-# 4. Build & use arkactl CLI
-make build
+# 4. Use arkactl CLI
 ./bin/arkactl formats list
 ```
+
+## Documentation
+
+- [Engineering Constitution (`AGENTS.md`)](./AGENTS.md) — non-negotiable architectural invariants, extension playbooks, and Definition of Done.
+- [System Architecture (`docs/ARCHITECTURE.md`)](./docs/ARCHITECTURE.md) — tech stack, layered diagrams, SPI contracts, and 9-format matrix.
+- [Roadmap (`docs/ROADMAP.md`)](./docs/ROADMAP.md) — `v0.1` → `v1.0` milestones and production readiness plan.
 
 ## Project Layout
 

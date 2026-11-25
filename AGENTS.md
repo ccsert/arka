@@ -2,6 +2,8 @@
 
 > **Read this file completely before modifying any code in `arka`.**
 > Arka is a clean-room, cloud-native universal artifact registry engineered as a **drop-in replacement for Sonatype Nexus Repository 3**. Every rule below exists to prevent architectural decay, contract drift, shotgun surgery, and UI slop. Most rules are enforced automatically by `go test ./internal/archtest/...` and CI.
+>
+> **Companion docs**: [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) (system design & layer map) · [docs/ROADMAP.md](./docs/ROADMAP.md) (milestones `v0.1` → `v1.0` & acceptance criteria).
 
 ---
 
@@ -93,9 +95,10 @@ Run from `<repo-root>`:
 # 1. Full unit tests (-race), architecture guardrails, OpenAPI export, Console SDK codegen, TS typecheck, Vite build, and Go binaries
 make verify
 
-# 2. Live PostgreSQL integration & E2E tests (required when changing store, migrations, auth, protocols, or migration engine)
+# 2. Live PostgreSQL & RustFS integration tests (required when changing store, migrations, storage, auth, protocols, or migration engine)
 make db-up
 make test-e2e
+make test-s3
 ```
 
 Never weaken or bypass `internal/archtest/architecture_test.go` to make a PR pass. Fix the layering violation instead.

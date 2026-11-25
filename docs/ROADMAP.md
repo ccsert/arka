@@ -1,0 +1,129 @@
+# Arka Roadmap (`v0.1` → `v1.0`)
+
+> This document defines the engineering milestones for **Arka** — a clean-room, cloud-native universal artifact registry engineered as a **drop-in replacement for Sonatype Nexus Repository 3**.
+>
+> All future work MUST comply with the invariants and playbooks in [AGENTS.md](../AGENTS.md) and the system boundaries in [ARCHITECTURE.md](./ARCHITECTURE.md).
+
+---
+
+## Milestone Overview
+
+| Version | Theme | Status | Target Outcome |
+| :--- | :--- | :---: | :--- |
+| **v0.1** | Clean-Room Micro-Kernel & Core Parity | **Done** | 9 formats, RustFS/S3 storage, Nexus 3 migration, enterprise foundation, Linear Console, 9 archtest guardrails |
+| **v0.2** | Production Protocol Fidelity & Performance | **Next** | Real CLI golden regression matrix, RustFS 302 presigned offloading, Range/ETag/304, smart proxy TTL, Prometheus & OTel |
+| **v0.3** | Cloud-Native Operations & Horizontal HA | Planned | K8s Helm/Kustomize in `deploy/`, multi-replica advisory-locked jobs, multi-pool CRUD & quotas, async job center |
+| **v0.4** | Enterprise Supply Chain & Format Wave 3 | Planned | Vulnerability scanning hooks, SBOM/Cosign verification, Teams/LDAP RBAC, NuGet/APT/RPM/AI Model formats |
+| **v1.0** | GA Stability & Large-Scale Nexus 3 Cutover | Planned | TB-scale RustFS benchmarks, backup/DR SOP, shadow-traffic/checksum verification kit |
+
+---
+
+## ✅ v0.1 — Clean-Room Foundation (Completed)
+
+- [x] **Format-Agnostic Micro-Kernel**: Hosted / Proxy / Group repository engine, SHA-256 content-addressed deduplication, singleflight upstream proxy, in-process EventBus.
+- [x] **Code-First Single-Version API (`/api/v1`)**: Huma v2 over `net/http`, OpenAPI 3.1 SSOT, shared `pkg/api` & `pkg/client`, `arkactl` CLI, generated TypeScript SDK + Zod schemas.
+- [x] **9 Format Plugins (`internal/formats/*`)**: `raw`, `maven` (with `maven-metadata.xml` synthesis & Group merge), `npm` (with `/-/ping`, `/-/whoami`, `/-/v1/search`, `dist-tags`), `pypi`, `oci` (with `/v2/token` Bearer handshake), `go`, `cargo`, `helm`, `conan`.
+- [x] **Storage & Persistence**: PostgreSQL-only (`pgx/v5`) with advisory-locked migrations (`0001_init.sql`, `0002_enterprise.sql`); production-ready **RustFS / S3** SigV4 BlobStore (auto-bucket, Path/Virtual-Hosted style, dedup, Multipart Upload, `PresignGet`) + local FS driver.
+- [x] **Nexus 3 Migration Engine**: Discovery, batch provisioning, resumable checksum-verified sync, pull-through Proxy → Hosted zero-downtime cutover.
+- [x] **Enterprise Foundation**: Signed Webhooks, Retention policies + race-safe two-phase Blob GC, OIDC PKCE SSO, RBAC grants, Anonymous Public Portal.
+- [x] **Console & Governance**: Linear Precision Minimalism React 19 UI (Light/Dark/System, `zh-CN`/`en-US`, `⌘K`, Radix/custom inputs, `simple-icons`), 3-stage Distroless `Dockerfile`, GitHub Actions CI, `AGENTS.md`, and 9 automated `internal/archtest` guardrails.
+
+---
+
+## 🚧 v0.2 — Production Protocol Fidelity & Performance Hardening
+
+> **Goal**: Close the gap between unit-tested handlers and real-world CI/CD clients under high load.
+
+### 1. Real Package Manager CLI Golden Matrix (CI)
+- Add a containerized integration workflow (`.github/workflows/cli-matrix.yml` or `make test-cli-matrix`) running real upstream clients against a live `arka` + PostgreSQL + RustFS stack:
+  - `mvn deploy` & `mvn dependency:get` (SNAPSHOT + Release + Group)
+  - `npm publish`, `npm install`, `npm dist-tag`, `npm search`
+  - `twine upload` & `pip install --index-url`
+  - `docker push`/`pull` or `crane push`/`pull` (multi-layer + manifest list)
+  - `go get` via `GOPROXY`
+  - `cargo publish` & `cargo fetch` (Sparse Index)
+  - `helm push` / `helm repo add` & `helm pull`
+  - `conan upload` & `conan install` (v2)
+- **Exit Criteria**: Every client pushes and pulls cleanly with zero protocol workarounds.
+
+### 2. RustFS / S3 302 Presigned Download Offloading
+- Wire optional `ARKA_STORAGE_PRESIGN_REDIRECT=true` (plus optional `ARKA_S3_PUBLIC_ENDPOINT` for split internal/external networking) into `spi.Runtime` / data-plane downloads.
+- Support per-format opt-in (especially large blobs: OCI layers, Raw binaries, Helm/Conan tarballs, Maven JARs) while preserving audit counters and RBAC checks before issuing the short-lived `302 Found` redirect.
+- **Exit Criteria**: Large blob downloads stream directly from RustFS with `arkactl` / `curl -L` / `docker pull` verified end-to-end.
+
+### 3. HTTP Caching, Range & Smart Proxy TTL
+- Implement HTTP `Range` / `206 Partial Content` (`Accept-Ranges: bytes`) and conditional requests (`If-None-Match` / `304 Not Modified`) for hosted and cached blobs.
+- Add configurable Proxy cache policies:
+  - **Negative caching** (short TTL for upstream `404`, preventing thundering-herd misses).
+  - **Split metadata vs. artifact TTL** (short revalidation TTL for mutable index files like `maven-metadata.xml`, npm packuments, PyPI simple HTML, Helm `index.yaml`; immutable long-term cache for versioned release artifacts).
+
+### 4. Observability Baseline
+- Expose Prometheus `/metrics` (optional separate admin port or protected endpoint):
+  - HTTP request rate / latency histograms by format & repository type
+  - Proxy cache hit/miss ratio and upstream latency
+  - BlobStore operation latency & RustFS error rates
+  - Storage usage per pool/repository and GC reclaimed bytes
+- Add optional OpenTelemetry (`OTEL_EXPORTER_OTLP_ENDPOINT`) tracing across Edge → Core → PostgreSQL → RustFS without bloating `go.mod`.
+
+---
+
+## 🏗 v0.3 — Cloud-Native Operations & Horizontal HA
+
+> **Goal**: Make Arka effortless to deploy, scale horizontally, and operate in production Kubernetes clusters.
+
+### 1. Kubernetes & Helm Delivery (`deploy/`)
+- Populate `deploy/helm/arka/` and `deploy/kustomize/`:
+  - Stateless multi-replica `Deployment` + `PodDisruptionBudget` + `HorizontalPodAutoscaler`
+  - `arka migrate` pre-upgrade Hook / InitContainer
+  - External PostgreSQL & RustFS/S3 Secret wiring + optional dev subchart profile
+  - Liveness (`/api/v1/health`) and readiness (DB + BlobStore connectivity) probes, Ingress/Gateway annotations (`proxy-body-size: 0` for large uploads).
+
+### 2. Multi-Replica Distributed Job Coordination
+- Upgrade background workers so N stateless `arka` replicas never duplicate work:
+  - Retention & Blob GC schedulers coordinated via `pg_try_advisory_lock` / lease table.
+  - Webhook delivery and migration job runners claim work via PostgreSQL `SELECT ... FOR UPDATE SKIP LOCKED` with exponential backoff and dead-letter visibility.
+
+### 3. Multi-Storage-Pool Management & Quotas
+- Add `/api/v1/storage-pools` CRUD (`POST` / `PATCH` / `DELETE` / `POST .../test`) + Console Storage Pools page so operators can bind repositories to dedicated RustFS buckets or cold S3 tiers (encrypting/redacting S3 secrets cleanly via `pkg/api`).
+- Add per-repository soft warning and hard capacity quotas (`quotaBytes`) enforced atomically on upload.
+
+### 4. Async Job & Maintenance Center
+- Unified Console Jobs view & `/api/v1/jobs` visibility for long-running operations: Nexus migrations, Blob GC sweeps, Retention dry-runs/executions, and format metadata re-indexing (e.g. rebuild Maven metadata / Helm `index.yaml`).
+
+---
+
+## 🛡 v0.4 — Enterprise Supply Chain & Format Wave 3
+
+> **Goal**: Enterprise security governance and broader ecosystem coverage without complicating the micro-kernel.
+
+### 1. Software Supply Chain Security (Playbook E)
+- **Event-driven Vulnerability Scanning**: Subscribe to `spi.EventBus` (`asset.published`) to trigger async Trivy / Grype scans, store vulnerability summaries in PostgreSQL, surface badges in Console, and support optional **download quarantine policies** (block `CRITICAL` CVEs on Proxy/Hosted repos with break-glass allowlists).
+- **SBOM & Provenance**: Attach SPDX / CycloneDX SBOM metadata and verify Sigstore / Cosign OCI signatures.
+
+### 2. Enterprise Identity & Organization RBAC
+- Add **Teams / Groups** with role inheritance and **LDAP / Active Directory** authentication provider alongside OIDC PKCE.
+- Add fine-grained **prefix / coordinate-scoped grants** (e.g., grant CI write access only to `@corp/*` or `com.company.*`).
+
+### 3. Format Plugins Wave 3 (Playbook A — Zero Kernel Changes)
+- Implement additional formats strictly as self-contained `internal/formats/<name>` plugins based on user demand:
+  - **NuGet v3** (.NET)
+  - **APT (Debian/Ubuntu)** & **RPM (YUM/DNF)** (GPG-signed repository metadata)
+  - **Composer** (PHP) & **RubyGems**
+  - **AI Model / HuggingFace Hub Proxy & Hosted** (leveraging RustFS Multipart + 302 Presigned offloading for multi-GB safetensors/GGUF weights).
+
+---
+
+## 🎯 v1.0 — GA Stability & Large-Scale Nexus 3 Cutover
+
+- **Scale & Performance Verification**: Published benchmark suite & tuning guide for 1,000+ repositories and multi-TB RustFS deployments.
+- **Zero-Downtime Cutover Toolkit**: `arkactl migrate verify` checksum parity audit against live Nexus 3, shadow-read validation, and automated rollback playbook.
+- **Operations Handbook**: PostgreSQL + RustFS backup/restore drills, secret rotation SOP, and guaranteed backward-compatible `/api/v1` stability promise.
+
+---
+
+## Working on a Roadmap Item (Agent Checklist)
+
+1. Pick one cohesive vertical slice from the current milestone (do not mix unrelated milestones in a single PR).
+2. Follow the matching Playbook (`A`–`E`) in [AGENTS.md](../AGENTS.md).
+3. Update checkboxes in this file once the slice is verified and merged.
+4. Run `make verify` (plus `make test-e2e` / `make test-s3` when touching persistence, protocols, or storage) before committing.
