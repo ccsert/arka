@@ -108,14 +108,14 @@ func (k *Kernel) StartMigrationJob(ctx context.Context, actor domain.Principal, 
 		return domain.MigrationJob{}, domain.UnsupportedFormat(target.Format)
 	}
 
-	job, err := k.store.CreateMigrationJob(ctx, domain.MigrationJob{
+	job, err := k.queueMigrationJob(ctx, actor, domain.MigrationJob{
 		ID:             domain.NewMigrationJobID(),
 		SourceID:       src.ID,
 		SourceRepoName: strings.TrimSpace(in.SourceRepoName),
 		TargetRepoID:   target.ID,
 		Status:         domain.MigrationStatusPending,
 		DryRun:         in.DryRun,
-	})
+	}, false)
 	if err != nil {
 		return domain.MigrationJob{}, err
 	}
@@ -130,21 +130,21 @@ func (k *Kernel) StartMigrationJob(ctx context.Context, actor domain.Principal, 
 		DryRun:     job.DryRun,
 	})
 
-	// Tracked goroutine — cleanly canceled & awaited on Kernel.Shutdown.
-	k.bgWG.Add(1)
-	go func() {
-		defer k.bgWG.Done()
-		k.runMigrationJob(k.bgCtx, actor, src, target, job)
-	}()
+	k.launchLocalMigration(actor, src, target, job)
 
 	return job, nil
 }
 
 func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, src domain.MigrationSource, target domain.Repository, job domain.MigrationJob) {
 	now := time.Now().UTC()
+	if job.StartedAt == nil {
+		job.StartedAt = &now
+	}
+	job.CompletedAt = nil
 	job.Status = domain.MigrationStatusRunning
-	job.StartedAt = &now
-	_ = k.store.UpdateMigrationJob(ctx, job)
+	if err := k.store.UpdateMigrationJob(ctx, job); err != nil {
+		return
+	}
 
 	drv, ok := k.migrationDrivers.Get(src.Driver)
 	if !ok {
@@ -159,11 +159,16 @@ func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, sr
 
 	token := job.ContinuationToken
 	for {
+
 		if ctx.Err() != nil {
-			job.Status = domain.MigrationStatusCanceled
-			doneAt := time.Now().UTC()
-			job.CompletedAt = &doneAt
-			_ = k.store.UpdateMigrationJob(context.Background(), job)
+			if k.jobEnqueuer == nil {
+				job.Status = domain.MigrationStatusCanceled
+				doneAt := time.Now().UTC()
+				job.CompletedAt = &doneAt
+				saveCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_ = k.store.UpdateMigrationJob(saveCtx, job)
+			}
 			return
 		}
 
@@ -174,6 +179,9 @@ func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, sr
 		}
 
 		for _, remote := range page.Items {
+			if ctx.Err() != nil {
+				break
+			}
 			job.TotalDiscovered++
 			cleanPath, _, pathErr := fmtDrv.ParsePath(remote.Path)
 			if pathErr != nil {
@@ -215,8 +223,13 @@ func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, sr
 			job.BytesTransferred += asset.SizeBytes
 		}
 
+		if ctx.Err() != nil {
+			continue
+		}
 		job.ContinuationToken = page.ContinuationToken
-		_ = k.store.UpdateMigrationJob(ctx, job)
+		if err := k.store.UpdateMigrationJob(ctx, job); err != nil {
+			return
+		}
 
 		if page.ContinuationToken == "" {
 			break
@@ -245,5 +258,5 @@ func (k *Kernel) failMigrationJob(ctx context.Context, job *domain.MigrationJob,
 	job.Status = domain.MigrationStatusFailed
 	job.LastError = reason
 	job.CompletedAt = &now
-	_ = k.store.UpdateMigrationJob(context.Background(), *job)
+	_ = k.store.UpdateMigrationJob(ctx, *job)
 }

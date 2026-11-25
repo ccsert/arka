@@ -1,0 +1,75 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
+)
+
+func (k *Kernel) queueMigrationJob(ctx context.Context, actor domain.Principal, job domain.MigrationJob, resume bool) (domain.MigrationJob, error) {
+	task := domain.AsyncJob{Kind: domain.JobKindMigrationSync, CreatedBy: actor.Username, RepoID: &job.TargetRepoID}
+	task.Payload, _ = json.Marshal(spi.MigrationJobPayload{MigrationJobID: job.ID})
+	if queue, ok := k.jobEnqueuer.(spi.MigrationJobQueue); ok {
+		return queue.QueueMigrationJob(ctx, job, task, resume)
+	}
+	var err error
+	if resume {
+		err = k.store.UpdateMigrationJob(ctx, job)
+	} else {
+		job, err = k.store.CreateMigrationJob(ctx, job)
+	}
+	if err == nil && k.jobEnqueuer != nil {
+		_, err = k.jobEnqueuer.EnqueueAsyncJob(ctx, task)
+	}
+	return job, err
+}
+
+func (k *Kernel) launchLocalMigration(actor domain.Principal, src domain.MigrationSource, target domain.Repository, job domain.MigrationJob) {
+	if k.jobEnqueuer != nil {
+		return
+	}
+	k.bgMu.Lock()
+	defer k.bgMu.Unlock()
+	if k.bgCtx.Err() != nil {
+		return
+	}
+	k.bgWG.Go(func() { k.runMigrationJob(k.bgCtx, actor, src, target, job) })
+}
+
+func (k *Kernel) ExecuteMigrationJobByID(ctx context.Context, id domain.MigrationJobID, actorUsername string) error {
+	job, err := k.store.GetMigrationJob(ctx, id)
+	if err != nil {
+		return err
+	}
+	if job.Status == domain.MigrationStatusCompleted {
+		return nil
+	}
+	src, err := k.store.GetMigrationSource(ctx, job.SourceID)
+	if err != nil {
+		return err
+	}
+	target, err := k.store.GetRepository(ctx, job.TargetRepoID)
+	if err != nil {
+		return err
+	}
+	if target.Type != domain.RepoTypeHosted {
+		return domain.InvalidState("migration target is no longer hosted")
+	}
+	if job.Status == domain.MigrationStatusFailed {
+		// A failed pass may have checkpointed past individual download failures.
+		job.ContinuationToken = ""
+		job.FailedCount = 0
+		job.LastError = ""
+	}
+	k.runMigrationJob(ctx, domain.Principal{Username: actorUsername}, src, target, job)
+	job, err = k.store.GetMigrationJob(ctx, id)
+	if err != nil {
+		return err
+	}
+	if job.Status != domain.MigrationStatusCompleted {
+		return domain.InvalidState("migration did not complete: " + job.LastError)
+	}
+	return nil
+}

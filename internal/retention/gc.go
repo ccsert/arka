@@ -23,6 +23,7 @@ type Service struct {
 	resolveBS BlobStoreResolver
 	events    spi.EventBus
 	now       func() time.Time
+	locker    spi.LeaseStore
 }
 
 func NewService(
@@ -40,6 +41,25 @@ func NewService(
 		events:    events,
 		now:       func() time.Time { return time.Now().UTC() },
 	}
+}
+
+// SetLocker configures cluster-wide exclusion before the service is started.
+func (s *Service) SetLocker(locker spi.LeaseStore) { s.locker = locker }
+
+func withMaintenanceLock[T any](ctx context.Context, locker spi.LeaseStore, key string, run func(context.Context) (T, error)) (T, error) {
+	if locker == nil {
+		return run(ctx)
+	}
+	var result T
+	ok, err := locker.TryWithAdvisoryLock(ctx, key, func(ctx context.Context) error {
+		var runErr error
+		result, runErr = run(ctx)
+		return runErr
+	})
+	if !ok && err == nil {
+		err = domain.Conflict("maintenance task already running on another replica")
+	}
+	return result, err
 }
 
 type retentionAuditDetail struct {
@@ -65,6 +85,12 @@ func (s *Service) RunRepositoryRetention(ctx context.Context, actor domain.Princ
 		return domain.RetentionRunResult{}, err
 	}
 
+	return withMaintenanceLock(ctx, s.locker, "retention:"+repoID.String(), func(ctx context.Context) (domain.RetentionRunResult, error) {
+		return s.runRepositoryRetention(ctx, actor, repoID, dryRun)
+	})
+}
+
+func (s *Service) runRepositoryRetention(ctx context.Context, actor domain.Principal, repoID domain.RepoID, dryRun bool) (domain.RetentionRunResult, error) {
 	repo, err := s.repos.GetRepository(ctx, repoID)
 	if err != nil {
 		return domain.RetentionRunResult{}, err
@@ -162,6 +188,12 @@ func (s *Service) RunBlobGC(ctx context.Context, actor domain.Principal, dryRun 
 	if err := auth.RequireAdmin(actor); err != nil {
 		return domain.BlobGCResult{}, err
 	}
+	return withMaintenanceLock(ctx, s.locker, "blob_gc:global", func(ctx context.Context) (domain.BlobGCResult, error) {
+		return s.runBlobGC(ctx, actor, dryRun, limit)
+	})
+}
+
+func (s *Service) runBlobGC(ctx context.Context, actor domain.Principal, dryRun bool, limit int) (domain.BlobGCResult, error) {
 	if limit <= 0 {
 		limit = 500
 	}

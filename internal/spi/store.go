@@ -10,9 +10,13 @@ import (
 
 type StoragePoolStore interface {
 	EnsureDefaultPool(ctx context.Context, pool domain.StoragePool) (domain.StoragePool, error)
+	CreatePool(ctx context.Context, pool domain.StoragePool) (domain.StoragePool, error)
+	UpdatePool(ctx context.Context, pool domain.StoragePool) (domain.StoragePool, error)
+	DeletePool(ctx context.Context, id domain.PoolID) error
 	GetPool(ctx context.Context, id domain.PoolID) (domain.StoragePool, error)
 	GetPoolByName(ctx context.Context, name string) (domain.StoragePool, error)
 	ListPools(ctx context.Context) ([]domain.StoragePool, error)
+	StoragePoolUsageStats(ctx context.Context, poolID domain.PoolID) (domain.StoragePoolUsage, error)
 }
 
 type RepositoryStore interface {

@@ -78,6 +78,10 @@ func (s *Store) DeleteMigrationSource(ctx context.Context, id domain.MigrationSo
 }
 
 func (s *Store) CreateMigrationJob(ctx context.Context, job domain.MigrationJob) (domain.MigrationJob, error) {
+	return createMigrationJob(ctx, s.pool, job)
+}
+
+func createMigrationJob(ctx context.Context, db rowQuerier, job domain.MigrationJob) (domain.MigrationJob, error) {
 	if job.ID.IsZero() {
 		job.ID = domain.NewMigrationJobID()
 	}
@@ -86,7 +90,7 @@ func (s *Store) CreateMigrationJob(ctx context.Context, job domain.MigrationJob)
 	}
 	var out domain.MigrationJob
 	var status string
-	err := s.pool.QueryRow(ctx, `
+	err := db.QueryRow(ctx, `
 		INSERT INTO migration_jobs (id, source_id, source_repo_name, target_repo_id, status, dry_run)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id, source_id, source_repo_name, target_repo_id, status, dry_run, continuation_token,
@@ -179,4 +183,48 @@ func (s *Store) UpdateMigrationJob(ctx context.Context, job domain.MigrationJob)
 		return domain.Internal("update migration job", err)
 	}
 	return nil
+}
+
+func (s *Store) QueueMigrationJob(ctx context.Context, migration domain.MigrationJob, job domain.AsyncJob, resume bool) (domain.MigrationJob, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return domain.MigrationJob{}, domain.Internal("begin migration job enqueue", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if resume {
+		var status string
+		if err := tx.QueryRow(ctx, `SELECT status FROM migration_jobs WHERE id = $1 FOR UPDATE`, migration.ID).Scan(&status); err != nil {
+			return domain.MigrationJob{}, domain.Internal("lock migration job for resume", err)
+		}
+		if status != string(domain.MigrationStatusFailed) && status != string(domain.MigrationStatusCanceled) {
+			return domain.MigrationJob{}, domain.InvalidState("migration job cannot be resumed")
+		}
+		var active bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM async_jobs WHERE kind = 'migration_sync' AND status IN ('queued', 'running')
+				AND payload->>'migrationJobId' = $1)`, migration.ID.String()).Scan(&active)
+		if err != nil {
+			return domain.MigrationJob{}, domain.Internal("check active migration jobs", err)
+		}
+		if active {
+			return domain.MigrationJob{}, domain.Conflict("migration job is already queued or running")
+		}
+		err = tx.QueryRow(ctx, `UPDATE migration_jobs SET status = 'pending', last_error = '', completed_at = NULL,
+			updated_at = NOW() WHERE id = $1 RETURNING updated_at`, migration.ID).Scan(&migration.UpdatedAt)
+		if err != nil {
+			return domain.MigrationJob{}, domain.Internal("reset migration job", err)
+		}
+	} else {
+		migration, err = createMigrationJob(ctx, tx, migration)
+		if err != nil {
+			return domain.MigrationJob{}, err
+		}
+	}
+	if _, err := enqueueAsyncJob(ctx, tx, job); err != nil {
+		return domain.MigrationJob{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.MigrationJob{}, domain.Internal("commit migration job enqueue", err)
+	}
+	return migration, nil
 }

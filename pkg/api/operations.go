@@ -1,0 +1,109 @@
+package api
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// --- Readiness & HA Probes ---
+
+type ReadinessCheck struct {
+	Name      string `json:"name"`
+	Status    string `json:"status" enum:"ok,error"`
+	LatencyMs int64  `json:"latencyMs"`
+	Message   string `json:"message,omitempty"`
+}
+
+type ReadinessResponse struct {
+	Status    string           `json:"status" enum:"ready,not_ready"`
+	Version   string           `json:"version"`
+	ReplicaID string           `json:"replicaId"`
+	Checks    []ReadinessCheck `json:"checks"`
+}
+
+// --- Multi-Storage-Pool CRUD & Connectivity Test ---
+
+// StoragePoolConfigView exposes non-secret pool configuration safely.
+type StoragePoolConfigView struct {
+	RootDir          string `json:"rootDir,omitempty"`
+	Endpoint         string `json:"endpoint,omitempty"`
+	PublicEndpoint   string `json:"publicEndpoint,omitempty"`
+	Region           string `json:"region,omitempty"`
+	Bucket           string `json:"bucket,omitempty"`
+	PathStyle        bool   `json:"pathStyle,omitempty"`
+	AutoCreateBucket bool   `json:"autoCreateBucket,omitempty"`
+	HasAccessKey     bool   `json:"hasAccessKey,omitempty"`
+	HasSecretKey     bool   `json:"hasSecretKey,omitempty"`
+}
+
+type CreateStoragePoolRequest struct {
+	Name             string `json:"name" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"`
+	Driver           string `json:"driver" required:"true" enum:"fs,s3"`
+	IsDefault        bool   `json:"isDefault,omitempty"`
+	RootDir          string `json:"rootDir,omitempty" doc:"Filesystem root directory (when driver=fs)"`
+	Endpoint         string `json:"endpoint,omitempty" doc:"S3/RustFS internal endpoint URL (when driver=s3)"`
+	PublicEndpoint   string `json:"publicEndpoint,omitempty" doc:"Optional external endpoint URL used for 302 presigned GET URLs"`
+	Region           string `json:"region,omitempty" doc:"S3 region (default us-east-1)"`
+	Bucket           string `json:"bucket,omitempty" doc:"S3/RustFS bucket name (when driver=s3)"`
+	AccessKey        string `json:"accessKey,omitempty" doc:"S3/RustFS access key ID"`
+	SecretKey        string `json:"secretKey,omitempty" doc:"S3/RustFS secret access key"`
+	PathStyle        *bool  `json:"pathStyle,omitempty" doc:"Use path-style S3 addressing (default true for RustFS/MinIO)"`
+	AutoCreateBucket *bool  `json:"autoCreateBucket,omitempty" doc:"Automatically create bucket if missing (default true)"`
+}
+
+type UpdateStoragePoolRequest struct {
+	Name             *string `json:"name,omitempty" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"`
+	IsDefault        *bool   `json:"isDefault,omitempty"`
+	RootDir          *string `json:"rootDir,omitempty"`
+	Endpoint         *string `json:"endpoint,omitempty"`
+	PublicEndpoint   *string `json:"publicEndpoint,omitempty"`
+	Region           *string `json:"region,omitempty"`
+	Bucket           *string `json:"bucket,omitempty"`
+	AccessKey        *string `json:"accessKey,omitempty"`
+	SecretKey        *string `json:"secretKey,omitempty"`
+	PathStyle        *bool   `json:"pathStyle,omitempty"`
+	AutoCreateBucket *bool   `json:"autoCreateBucket,omitempty"`
+}
+
+type StoragePoolTestResponse struct {
+	OK        bool   `json:"ok"`
+	Driver    string `json:"driver"`
+	LatencyMs int64  `json:"latencyMs"`
+	Message   string `json:"message"`
+}
+
+// --- Durable Async Job & Maintenance Center ---
+
+type AsyncJob struct {
+	ID          string          `json:"id"`
+	Kind        string          `json:"kind" enum:"blob_gc,retention_run,metadata_reindex,webhook_delivery,migration_sync"`
+	Status      string          `json:"status" enum:"queued,running,succeeded,failed,dead_letter,canceled"`
+	Payload     json.RawMessage `json:"payload,omitempty"`
+	Result      json.RawMessage `json:"result,omitempty"`
+	Attempts    int             `json:"attempts"`
+	MaxAttempts int             `json:"maxAttempts"`
+	RunAfter    time.Time       `json:"runAfter"`
+	LockedBy    string          `json:"lockedBy,omitempty"`
+	LockedAt    *time.Time      `json:"lockedAt,omitempty"`
+	LeaseUntil  *time.Time      `json:"leaseUntil,omitempty"`
+	LastError   string          `json:"lastError,omitempty"`
+	CreatedBy   string          `json:"createdBy"`
+	RepoID      string          `json:"repoId,omitempty"`
+	StartedAt   *time.Time      `json:"startedAt,omitempty"`
+	CompletedAt *time.Time      `json:"completedAt,omitempty"`
+	CreatedAt   time.Time       `json:"createdAt"`
+	UpdatedAt   time.Time       `json:"updatedAt"`
+}
+
+type AsyncJobList struct {
+	Items []AsyncJob `json:"items"`
+	Total int64      `json:"total"`
+}
+
+type EnqueueJobRequest struct {
+	Kind        string `json:"kind" required:"true" enum:"blob_gc,retention_run,metadata_reindex"`
+	RepoID      string `json:"repoId,omitempty" doc:"Target repository UUID (required for retention_run and metadata_reindex)"`
+	DryRun      bool   `json:"dryRun,omitempty" doc:"Simulate execution without deleting assets or blobs"`
+	Limit       int    `json:"limit,omitempty" minimum:"0" maximum:"5000" doc:"Optional batch size for blob_gc"`
+	MaxAttempts int    `json:"maxAttempts,omitempty" minimum:"1" maximum:"10"`
+}

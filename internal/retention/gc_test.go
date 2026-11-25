@@ -72,12 +72,12 @@ func (f *fakeArtifactStore) DeleteAssetByPath(_ context.Context, repoID domain.R
 
 type fakeRetentionStore struct {
 	spi.RetentionStore
-	mu             sync.Mutex
-	policies       map[domain.RepoID]domain.RetentionPolicy
-	orphans        []domain.Blob
-	referencedIDs  map[domain.BlobID]bool // simulates concurrent upload re-referencing blob before delete
-	opLog          []string
-	touchedAt      map[domain.RepoID]time.Time
+	mu            sync.Mutex
+	policies      map[domain.RepoID]domain.RetentionPolicy
+	orphans       []domain.Blob
+	referencedIDs map[domain.BlobID]bool // simulates concurrent upload re-referencing blob before delete
+	opLog         []string
+	touchedAt     map[domain.RepoID]time.Time
 }
 
 func (f *fakeRetentionStore) GetRetentionPolicyByRepo(_ context.Context, repoID domain.RepoID) (domain.RetentionPolicy, error) {
@@ -129,11 +129,13 @@ type fakeBlobStore struct {
 	blobIDByHash map[string]domain.BlobID
 }
 
-func (b *fakeBlobStore) Driver() string                                              { return "mem" }
-func (b *fakeBlobStore) Put(_ context.Context, _ io.Reader) (spi.BlobDigest, error)  { return spi.BlobDigest{}, nil }
-func (b *fakeBlobStore) Open(_ context.Context, _ string) (io.ReadCloser, error)     { return nil, nil }
-func (b *fakeBlobStore) Exists(_ context.Context, _ string) (bool, error)            { return true, nil }
-func (b *fakeBlobStore) Health(_ context.Context) error                              { return nil }
+func (b *fakeBlobStore) Driver() string { return "mem" }
+func (b *fakeBlobStore) Put(_ context.Context, _ io.Reader) (spi.BlobDigest, error) {
+	return spi.BlobDigest{}, nil
+}
+func (b *fakeBlobStore) Open(_ context.Context, _ string) (io.ReadCloser, error) { return nil, nil }
+func (b *fakeBlobStore) Exists(_ context.Context, _ string) (bool, error)        { return true, nil }
+func (b *fakeBlobStore) Health(_ context.Context) error                          { return nil }
 func (b *fakeBlobStore) Delete(_ context.Context, sha256Hex string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()

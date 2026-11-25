@@ -1,0 +1,39 @@
+# Local Kind/k3s only. Dependencies use emptyDir and these public credentials.
+replicaCount: 1
+baseURL: http://localhost:8080
+
+existingSecret: ""
+secret:
+  authSigningKey: arka-dev-signing-key-change-me-in-production
+  bootstrapAdminPassword: arka-admin-dev
+  s3AccessKey: arka-rustfs
+  s3SecretKey: arka-rustfs-dev-password
+
+storage:
+  s3:
+    autoCreateBucket: true
+
+migration:
+  mode: initContainer
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+topologySpreadConstraints: []
+podDisruptionBudget:
+  enabled: false
+metrics:
+  enabled: false
+jobs:
+  concurrency: 1
+
+devDependencies:
+  enabled: true
+  postgres:
+    password: arka-dev-password
+  rustfs:
+    rpcSecret: arka-rustfs-dev-rpc-secret-32chars-min

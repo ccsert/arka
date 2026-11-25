@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -42,11 +43,12 @@ type Dispatcher struct {
 	store      spi.WebhookStore
 	httpClient *http.Client
 
-	mu     sync.RWMutex
-	closed bool
-	wg     sync.WaitGroup
-	bgCtx  context.Context
-	cancel context.CancelFunc
+	mu       sync.RWMutex
+	closed   bool
+	enqueuer spi.AsyncJobEnqueuer
+	wg       sync.WaitGroup
+	bgCtx    context.Context
+	cancel   context.CancelFunc
 }
 
 func NewDispatcher(store spi.WebhookStore, httpClient *http.Client) *Dispatcher {
@@ -67,8 +69,8 @@ func (d *Dispatcher) Attach(bus spi.EventBus) {
 	if bus == nil {
 		return
 	}
-	bus.Subscribe(func(_ context.Context, ev spi.Event) {
-		d.dispatchEvent(ev)
+	bus.Subscribe(func(ctx context.Context, ev spi.Event) {
+		d.dispatchEvent(ctx, ev)
 	})
 }
 
@@ -122,44 +124,83 @@ func (d *Dispatcher) ReplayDelivery(ctx context.Context, deliveryID domain.Webho
 	return d.deliver(ctx, wh, orig.EventAction, orig.Payload)
 }
 
-func (d *Dispatcher) dispatchEvent(ev spi.Event) {
+func (d *Dispatcher) SetEnqueuer(enqueuer spi.AsyncJobEnqueuer) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.enqueuer = enqueuer
+}
+
+func (d *Dispatcher) dispatchEvent(ctx context.Context, ev spi.Event) {
 	d.mu.RLock()
 	if d.closed {
 		d.mu.RUnlock()
 		return
 	}
+	enqueuer := d.enqueuer
 	d.wg.Add(1)
 	d.mu.RUnlock()
 
+	if enqueuer != nil {
+		defer d.wg.Done()
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		d.dispatchMatching(ctx, ev, func(wh domain.Webhook, payload []byte) {
+			raw, err := json.Marshal(spi.WebhookJobPayload{WebhookID: wh.ID, EventAction: ev.Action, Payload: payload})
+			if err == nil {
+				_, err = enqueuer.EnqueueAsyncJob(ctx, domain.AsyncJob{Kind: domain.JobKindWebhookDelivery, Payload: raw, CreatedBy: ev.Actor})
+			}
+			if err != nil {
+				slog.Error("enqueue webhook delivery", "webhookId", wh.ID, "action", ev.Action)
+			}
+		})
+		return
+	}
+
 	go func() {
 		defer d.wg.Done()
-
 		ctx, cancel := context.WithTimeout(d.bgCtx, 30*time.Second)
 		defer cancel()
-
-		hooks, err := d.store.ListWebhooks(ctx)
-		if err != nil || len(hooks) == 0 {
-			return
-		}
-		payload, err := marshalEventPayload(ev)
-		if err != nil {
-			return
-		}
-
-		for _, wh := range hooks {
-			if !wh.Enabled || !matchesEvent(wh.Events, ev.Action) {
-				continue
-			}
-			// Parent goroutine holds >= 1 WaitGroup count, so Add(1) is race-free with Wait().
-			d.wg.Add(1)
-			go func(hook domain.Webhook) {
-				defer d.wg.Done()
-				delCtx, delCancel := context.WithTimeout(d.bgCtx, 15*time.Second)
-				defer delCancel()
-				_, _ = d.deliver(delCtx, hook, ev.Action, payload)
-			}(wh)
-		}
+		d.dispatchMatching(ctx, ev, func(wh domain.Webhook, payload []byte) {
+			d.wg.Go(func() {
+				delCtx, cancel := context.WithTimeout(d.bgCtx, 15*time.Second)
+				defer cancel()
+				_, _ = d.deliver(delCtx, wh, ev.Action, payload)
+			})
+		})
 	}()
+}
+
+func (d *Dispatcher) dispatchMatching(ctx context.Context, ev spi.Event, send func(domain.Webhook, []byte)) {
+	hooks, err := d.store.ListWebhooks(ctx)
+	if err != nil {
+		slog.Error("list webhooks for event", "action", ev.Action)
+		return
+	}
+	payload, err := marshalEventPayload(ev)
+	if err != nil {
+		slog.Error("encode webhook event", "action", ev.Action)
+		return
+	}
+	for _, wh := range hooks {
+		if wh.Enabled && matchesEvent(wh.Events, ev.Action) {
+			send(wh, payload)
+		}
+	}
+}
+
+func (d *Dispatcher) DeliverQueued(ctx context.Context, id domain.WebhookID, action string, payload json.RawMessage) (domain.WebhookDelivery, error) {
+	wh, err := d.store.GetWebhook(ctx, id)
+	if err != nil {
+		return domain.WebhookDelivery{}, err
+	}
+	if !wh.Enabled {
+		return domain.WebhookDelivery{}, domain.InvalidState("webhook is disabled")
+	}
+	delivery, err := d.deliver(ctx, wh, action, payload)
+	if err == nil && !delivery.Success {
+		return delivery, fmt.Errorf("webhook delivery failed (HTTP status %d)", delivery.StatusCode)
+	}
+	return delivery, err
 }
 
 func (d *Dispatcher) deliver(ctx context.Context, wh domain.Webhook, eventAction string, payload []byte) (domain.WebhookDelivery, error) {

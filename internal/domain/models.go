@@ -70,19 +70,21 @@ type UpstreamConfig struct {
 
 // Repository is the core format-agnostic repository entity.
 type Repository struct {
-	ID            RepoID
-	Name          string
-	Format        string
-	Type          RepoType
-	PoolID        PoolID
-	Description   string
-	AnonymousRead bool
-	Online        bool
-	Upstream      *UpstreamConfig
-	FormatConfig  json.RawMessage
-	MemberIDs     []RepoID
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	ID               RepoID
+	Name             string
+	Format           string
+	Type             RepoType
+	PoolID           PoolID
+	Description      string
+	AnonymousRead    bool
+	Online           bool
+	QuotaBytes       int64 // 0 means unlimited.
+	QuotaWarnPercent int   // 0..100 soft warning threshold (default 80).
+	Upstream         *UpstreamConfig
+	FormatConfig     json.RawMessage
+	MemberIDs        []RepoID
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 // Blob is a deduplicated, content-addressed binary object stored in a StoragePool.

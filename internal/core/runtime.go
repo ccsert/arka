@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/observability"
 	"github.com/ccsert/arka/internal/spi"
@@ -92,7 +93,7 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 		cachedAt = &now
 	}
 
-	asset, err := k.store.UpsertAsset(ctx, domain.Asset{
+	asset := domain.Asset{
 		ID:           domain.NewAssetID(),
 		RepoID:       req.Repository.ID,
 		ArtifactID:   artifactID,
@@ -105,11 +106,24 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 		MD5:          blob.MD5,
 		UpstreamETag: req.UpstreamETag,
 		CachedAt:     cachedAt,
-	})
-	if err != nil {
-		return domain.Asset{}, err
 	}
-	return asset, nil
+	if store, ok := k.store.(spi.QuotaAwareArtifactStore); ok {
+		saved, projected, err := store.UpsertAssetWithQuota(ctx, asset, req.Repository.QuotaBytes)
+		detail := quotaAuditDetail{ProjectedBytes: projected, QuotaBytes: req.Repository.QuotaBytes}
+		actor := auth.PrincipalFrom(ctx)
+		if domain.IsCode(err, domain.ErrCodeQuotaExceeded) {
+			k.emit(ctx, actor, "repository.quota.exceeded", "repository", asset.RepoID.String(), "rejected", detail)
+		}
+		if err == nil && detail.QuotaBytes > 0 &&
+			100*float64(projected)/float64(detail.QuotaBytes) >= float64(quotaWarnPercent(req.Repository.QuotaWarnPercent)) {
+			k.emit(ctx, actor, "repository.quota.warning", "repository", asset.RepoID.String(), "warning", detail)
+		}
+		return saved, err
+	}
+	if req.Repository.QuotaBytes > 0 {
+		return domain.Asset{}, domain.Internal("atomic quota enforcement is unavailable", nil)
+	}
+	return k.store.UpsertAsset(ctx, asset)
 }
 
 func (k *Kernel) GetAsset(ctx context.Context, repo domain.Repository, relPath string) (domain.Asset, io.ReadCloser, error) {

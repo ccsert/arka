@@ -1,0 +1,150 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: arka
+  labels:
+    app.kubernetes.io/name: arka
+    app.kubernetes.io/component: server
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: arka
+      app.kubernetes.io/component: server
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: arka
+        app.kubernetes.io/component: server
+    spec:
+      serviceAccountName: arka
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: arka
+              app.kubernetes.io/component: server
+      initContainers:
+        - name: migrate
+          image: ghcr.io/ccsert/arka:0.3.0
+          args: ["migrate"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          env:
+            - name: ARKA_STORAGE_DRIVER
+              value: fs
+            - name: ARKA_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: arka-runtime
+                  key: ARKA_DATABASE_URL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: arka
+          image: ghcr.io/ccsert/arka:0.3.0
+          args: ["serve"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: arka
+          env:
+            - name: ARKA_REPLICA_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: ARKA_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: arka-runtime
+                  key: ARKA_DATABASE_URL
+            - name: ARKA_AUTH_SIGNING_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: arka-runtime
+                  key: ARKA_AUTH_SIGNING_KEY
+            - name: ARKA_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: arka-runtime
+                  key: ARKA_BOOTSTRAP_ADMIN_PASSWORD
+            - name: ARKA_S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: arka-runtime
+                  key: ARKA_S3_ACCESS_KEY
+            - name: ARKA_S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: arka-runtime
+                  key: ARKA_S3_SECRET_KEY
+            - name: ARKA_METRICS_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: arka-runtime
+                  key: ARKA_METRICS_AUTH_TOKEN
+                  optional: true
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
+          startupProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /api/v1/ready
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

@@ -27,6 +27,7 @@ import (
 	"github.com/ccsert/arka/internal/formats/pypi"
 	"github.com/ccsert/arka/internal/formats/raw"
 	"github.com/ccsert/arka/internal/httpapi"
+	"github.com/ccsert/arka/internal/jobs"
 	"github.com/ccsert/arka/internal/migration/nexus3"
 	"github.com/ccsert/arka/internal/observability"
 	"github.com/ccsert/arka/internal/retention"
@@ -185,6 +186,7 @@ func runServer() error {
 	bus := events.NewBus()
 
 	webhookDispatcher := webhooks.NewDispatcher(pgStore, nil)
+	webhookDispatcher.SetEnqueuer(pgStore)
 	webhookDispatcher.Attach(bus)
 
 	kernel := core.NewKernel(core.KernelOptions{
@@ -197,6 +199,7 @@ func runServer() error {
 		BaseURL:          cfg.BaseURL,
 		DefaultPoolID:    defaultPool.ID,
 		DefaultBlobStore: defaultBlobStore,
+		JobEnqueuer:      pgStore,
 		Metrics:          metrics,
 		Tracer:           tracer,
 		Presign: core.PresignConfig{
@@ -207,6 +210,7 @@ func runServer() error {
 	})
 
 	retentionSvc := retention.NewService(pgStore, pgStore, pgStore, kernel.ResolveBlobStore, bus)
+	retentionSvc.SetLocker(pgStore)
 
 	if err := kernel.BootstrapAdmin(ctx, cfg.BootstrapAdmin, cfg.BootstrapPass); err != nil {
 		return fmt.Errorf("bootstrap admin user: %w", err)
@@ -215,6 +219,8 @@ func runServer() error {
 	apiServer := httpapi.NewServer(httpapi.ServerOptions{
 		Kernel:           kernel,
 		Enterprise:       pgStore,
+		Operations:       pgStore,
+		ReplicaID:        cfg.ReplicaID,
 		Webhooks:         webhookDispatcher,
 		Retention:        retentionSvc,
 		OIDC:             oidcSvc,
@@ -222,6 +228,15 @@ func runServer() error {
 		DisableMetrics:   !cfg.MetricsEnabled || cfg.MetricsListenAddr != "",
 		MetricsAuthToken: cfg.MetricsAuthToken,
 	})
+
+	worker := jobs.NewWorker(jobs.Options{
+		Store: pgStore, Maintenance: retentionSvc, Repositories: kernel, Webhooks: webhookDispatcher, Policies: pgStore,
+		ReplicaID: cfg.ReplicaID, Concurrency: cfg.JobConcurrency, PollInterval: cfg.JobPollInterval, LeaseTTL: cfg.JobLeaseTTL,
+		RetentionInterval: cfg.RetentionScheduleInterval, GCInterval: cfg.GCScheduleInterval,
+	})
+	if cfg.JobWorkerEnabled {
+		worker.Start()
+	}
 
 	httpSrv := &http.Server{
 		Addr:              cfg.ListenAddr,
@@ -263,9 +278,9 @@ func runServer() error {
 		close(errCh)
 	}()
 
+	var serveErr error
 	select {
-	case err := <-errCh:
-		return err
+	case serveErr = <-errCh:
 	case <-ctx.Done():
 		slog.Info("shutting down arka server cleanly")
 	}
@@ -273,7 +288,7 @@ func runServer() error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
 
-	// Ordered graceful shutdown: HTTP first -> metrics server -> background migration jobs -> webhooks -> tracer -> DB pool (via defer).
+	// Stop HTTP before draining workers and other services that use PostgreSQL.
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("http shutdown error", "err", err)
 	}
@@ -281,6 +296,10 @@ func runServer() error {
 		if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
 			slog.Error("metrics server shutdown error", "err", err)
 		}
+	}
+	if err := worker.Shutdown(shutdownCtx); err != nil {
+		slog.Error("job worker shutdown error", "err", err)
+		_ = worker.Shutdown(context.Background())
 	}
 	if err := kernel.Shutdown(shutdownCtx); err != nil {
 		slog.Error("kernel background shutdown error", "err", err)
@@ -291,5 +310,5 @@ func runServer() error {
 	if err := tracer.Shutdown(shutdownCtx); err != nil {
 		slog.Error("tracer shutdown error", "err", err)
 	}
-	return nil
+	return serveErr
 }

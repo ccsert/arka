@@ -25,16 +25,17 @@ import (
 	"github.com/google/uuid"
 )
 
-const Version = "0.2.0"
+const Version = "0.3.0"
 
 // problemDetail implements huma.StatusError so all errors emit a single canonical RFC 9457 envelope.
 type problemDetail struct {
-	Type      string `json:"type"`
-	Title     string `json:"title"`
-	Status    int    `json:"status"`
-	Code      string `json:"code"`
-	Detail    string `json:"detail"`
-	RequestID string `json:"requestId"`
+	Type      string                 `json:"type"`
+	Title     string                 `json:"title"`
+	Status    int                    `json:"status"`
+	Code      string                 `json:"code"`
+	Detail    string                 `json:"detail"`
+	RequestID string                 `json:"requestId"`
+	Readiness *api.ReadinessResponse `json:"readiness,omitempty"`
 }
 
 func (p *problemDetail) Error() string  { return p.Detail }
@@ -99,6 +100,8 @@ func toAPIError(ctx context.Context, err error) error {
 type Server struct {
 	kernel           *core.Kernel
 	enterprise       spi.EnterpriseStore
+	operations       spi.OperationsStore
+	replicaID        string
 	webhooks         *webhooks.Dispatcher
 	retention        *retention.Service
 	oidc             *auth.OIDCService
@@ -112,6 +115,8 @@ type Server struct {
 type ServerOptions struct {
 	Kernel           *core.Kernel
 	Enterprise       spi.EnterpriseStore
+	Operations       spi.OperationsStore
+	ReplicaID        string
 	Webhooks         *webhooks.Dispatcher
 	Retention        *retention.Service
 	OIDC             *auth.OIDCService
@@ -145,6 +150,8 @@ func NewServer(opts ServerOptions) *Server {
 	s := &Server{
 		kernel:           opts.Kernel,
 		enterprise:       opts.Enterprise,
+		operations:       opts.Operations,
+		replicaID:        opts.ReplicaID,
 		webhooks:         opts.Webhooks,
 		retention:        opts.Retention,
 		oidc:             opts.OIDC,
@@ -157,6 +164,8 @@ func NewServer(opts ServerOptions) *Server {
 	s.registerSystemRoutes()
 	s.registerIdentityRoutes()
 	s.registerRepositoryRoutes()
+	s.registerStoragePoolRoutes()
+	s.registerOperationsRoutes()
 	s.registerMigrationRoutes()
 	s.registerEnterpriseRoutes()
 

@@ -1,10 +1,10 @@
-.PHONY: help build test test-arch test-e2e test-s3 test-cli-matrix openapi console-gen console-build console-test run run-rustfs db-up db-down verify
+.PHONY: help build test test-arch test-e2e test-s3 test-cli-matrix verify-deploy openapi console-gen console-build console-test run run-rustfs db-up db-down verify
 
 BIN_DIR := bin
-VERSION ?= 0.1.0-dev
+VERSION ?= 0.3.0-dev
 
 help:
-	@echo "Targets: build, test, test-arch, test-e2e, test-s3, test-cli-matrix, openapi, console-gen, console-build, console-test, run, run-rustfs, db-up, db-down, verify"
+	@echo "Targets: build, test, test-arch, test-e2e, test-s3, test-cli-matrix, verify-deploy, openapi, console-gen, console-build, console-test, run, run-rustfs, db-up, db-down, verify"
 
 build:
 	@mkdir -p $(BIN_DIR)
@@ -62,4 +62,7 @@ db-up:
 db-down:
 	@docker compose down
 
-verify: test openapi console-gen console-build build
+verify-deploy:
+	@./scripts/verify-deploy.sh
+
+verify: test openapi console-gen console-build verify-deploy build

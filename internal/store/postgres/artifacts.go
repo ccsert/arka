@@ -50,11 +50,19 @@ func (s *Store) UpsertArtifact(ctx context.Context, art domain.Artifact) (domain
 }
 
 func (s *Store) UpsertAsset(ctx context.Context, asset domain.Asset) (domain.Asset, error) {
+	return upsertAsset(ctx, s.pool, asset)
+}
+
+type rowQuerier interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func upsertAsset(ctx context.Context, db rowQuerier, asset domain.Asset) (domain.Asset, error) {
 	if asset.ID.IsZero() {
 		asset.ID = domain.NewAssetID()
 	}
 	var out domain.Asset
-	err := s.pool.QueryRow(ctx, `
+	err := db.QueryRow(ctx, `
 		INSERT INTO assets (id, repo_id, artifact_id, blob_id, path, content_type, size_bytes, sha256, sha1, md5, upstream_etag, cached_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		ON CONFLICT (repo_id, path) DO UPDATE SET
@@ -79,6 +87,49 @@ func (s *Store) UpsertAsset(ctx context.Context, asset domain.Asset) (domain.Ass
 		return domain.Asset{}, domain.Internal("upsert asset", err)
 	}
 	return out, nil
+}
+
+var _ spi.QuotaAwareArtifactStore = (*Store)(nil)
+
+func (s *Store) UpsertAssetWithQuota(ctx context.Context, asset domain.Asset, quotaBytes int64) (domain.Asset, int64, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return domain.Asset{}, 0, domain.Internal("begin quota write", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// The locked row is authoritative if quota changed after the caller read the repository.
+	var configuredQuota int64
+	err = tx.QueryRow(ctx, "SELECT quota_bytes FROM repositories WHERE id = $1 FOR UPDATE", asset.RepoID).Scan(&configuredQuota)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Asset{}, 0, domain.NotFound("repository not found")
+	}
+	if err != nil {
+		return domain.Asset{}, 0, domain.Internal("lock repository quota", err)
+	}
+	if quotaBytes != configuredQuota {
+		quotaBytes = configuredQuota
+	}
+	var projected int64
+	err = tx.QueryRow(ctx, `
+		SELECT COALESCE(SUM(size_bytes), 0) + $3::bigint
+		FROM assets WHERE repo_id = $1 AND path <> $2
+	`, asset.RepoID, asset.Path, asset.SizeBytes).Scan(&projected)
+	if err != nil {
+		return domain.Asset{}, 0, domain.Internal("calculate repository quota", err)
+	}
+	if quotaBytes > 0 && projected > quotaBytes {
+		return domain.Asset{}, projected, domain.QuotaExceeded("repository storage quota exceeded")
+	}
+	saved, err := upsertAsset(ctx, tx, asset)
+	if err == nil {
+		if commitErr := tx.Commit(ctx); commitErr != nil {
+			err = domain.Internal("commit asset quota write", commitErr)
+		}
+	}
+	if err != nil {
+		return domain.Asset{}, 0, err
+	}
+	return saved, projected, nil
 }
 
 func (s *Store) GetAssetByPath(ctx context.Context, repoID domain.RepoID, path string) (domain.Asset, error) {

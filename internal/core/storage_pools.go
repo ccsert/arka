@@ -1,0 +1,306 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/ccsert/arka/internal/auth"
+	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/observability"
+	"github.com/ccsert/arka/internal/spi"
+)
+
+type StoragePoolConfigSummary struct {
+	RootDir, Endpoint, PublicEndpoint, Region, Bucket       string
+	PathStyle, AutoCreateBucket, HasAccessKey, HasSecretKey bool
+}
+
+type StoragePoolConfigPatch struct {
+	RootDir, Endpoint, PublicEndpoint, Region, Bucket, AccessKey, SecretKey *string
+	PathStyle, AutoCreateBucket                                             *bool
+}
+
+type StoragePoolInput struct {
+	Name, Driver string
+	IsDefault    bool
+	Config       StoragePoolConfigPatch
+}
+
+type UpdateStoragePoolInput struct {
+	Name      *string
+	IsDefault *bool
+	Config    StoragePoolConfigPatch
+}
+
+type StoragePoolView struct {
+	ID                   domain.PoolID
+	Name, Driver         string
+	IsDefault            bool
+	Config               StoragePoolConfigSummary
+	Usage                domain.StoragePoolUsage
+	CreatedAt, UpdatedAt time.Time
+}
+
+type poolConfig struct {
+	RootDir            string `json:"rootDir,omitempty"`
+	Endpoint           string `json:"endpoint,omitempty"`
+	PublicEndpoint     string `json:"publicEndpoint,omitempty"`
+	Region             string `json:"region,omitempty"`
+	Bucket             string `json:"bucket,omitempty"`
+	AccessKey          string `json:"accessKey,omitempty"`
+	SecretKey          string `json:"secretKey,omitempty"`
+	PathStyle          *bool  `json:"pathStyle,omitempty"`
+	AutoCreateBucket   *bool  `json:"autoCreateBucket,omitempty"`
+	MultipartThreshold int64  `json:"multipartThreshold,omitempty"`
+	PartSize           int64  `json:"partSize,omitempty"`
+}
+
+func patchedValue[T any](old T, patch *T) T {
+	if patch != nil {
+		return *patch
+	}
+	return old
+}
+
+func mergePoolConfig(driver string, existing json.RawMessage, patch StoragePoolConfigPatch) (json.RawMessage, error) {
+	var c poolConfig
+	if len(existing) != 0 {
+		if err := json.Unmarshal(existing, &c); err != nil {
+			return nil, domain.Internal("decode storage pool config", err)
+		}
+	}
+	switch driver {
+	case "fs":
+		c = poolConfig{RootDir: patchedValue(c.RootDir, patch.RootDir)}
+	case "s3":
+		c.Endpoint = patchedValue(c.Endpoint, patch.Endpoint)
+		c.PublicEndpoint = patchedValue(c.PublicEndpoint, patch.PublicEndpoint)
+		c.Region = patchedValue(c.Region, patch.Region)
+		c.Bucket = patchedValue(c.Bucket, patch.Bucket)
+		c.AccessKey = patchedValue(c.AccessKey, patch.AccessKey)
+		c.SecretKey = patchedValue(c.SecretKey, patch.SecretKey)
+		if patch.PathStyle != nil {
+			c.PathStyle = patch.PathStyle
+		} else if len(existing) == 0 {
+			pathStyle := true
+			c.PathStyle = &pathStyle
+		}
+		if patch.AutoCreateBucket != nil {
+			c.AutoCreateBucket = patch.AutoCreateBucket
+		}
+		if c.Region == "" {
+			c.Region = "us-east-1"
+		}
+	default:
+		return nil, domain.InvalidInput("storage pool driver must be fs or s3")
+	}
+	return json.Marshal(c)
+}
+
+func (k *Kernel) poolView(ctx context.Context, pool domain.StoragePool) (StoragePoolView, error) {
+	var c poolConfig
+	if err := json.Unmarshal(pool.Config, &c); err != nil {
+		return StoragePoolView{}, domain.Internal("decode storage pool config", err)
+	}
+	usage, err := k.store.StoragePoolUsageStats(ctx, pool.ID)
+	if err != nil {
+		return StoragePoolView{}, err
+	}
+	config := StoragePoolConfigSummary{RootDir: c.RootDir, Endpoint: c.Endpoint, PublicEndpoint: c.PublicEndpoint,
+		Region: c.Region, Bucket: c.Bucket, PathStyle: patchedValue(false, c.PathStyle),
+		AutoCreateBucket: pool.Driver == "s3" && patchedValue(true, c.AutoCreateBucket),
+		HasAccessKey:     c.AccessKey != "", HasSecretKey: c.SecretKey != ""}
+	return StoragePoolView{ID: pool.ID, Name: pool.Name, Driver: pool.Driver, IsDefault: pool.IsDefault,
+		Config: config, Usage: usage, CreatedAt: pool.CreatedAt, UpdatedAt: pool.UpdatedAt}, nil
+}
+
+func (k *Kernel) CreateStoragePool(ctx context.Context, actor domain.Principal, in StoragePoolInput) (StoragePoolView, error) {
+	if err := auth.RequireAdmin(actor); err != nil {
+		return StoragePoolView{}, err
+	}
+	return k.saveStoragePool(ctx, domain.StoragePool{Name: in.Name, Driver: in.Driver, IsDefault: in.IsDefault}, in.Config)
+}
+
+func (k *Kernel) UpdateStoragePool(ctx context.Context, actor domain.Principal, id domain.PoolID, in UpdateStoragePoolInput) (StoragePoolView, error) {
+	if err := auth.RequireAdmin(actor); err != nil {
+		return StoragePoolView{}, err
+	}
+	p, err := k.store.GetPool(ctx, id)
+	if err != nil {
+		return StoragePoolView{}, err
+	}
+	p.Name = patchedValue(p.Name, in.Name)
+	p.IsDefault = patchedValue(p.IsDefault, in.IsDefault)
+	return k.saveStoragePool(ctx, p, in.Config)
+}
+
+func (k *Kernel) saveStoragePool(ctx context.Context, p domain.StoragePool, patch StoragePoolConfigPatch) (StoragePoolView, error) {
+	if !validRepoNameRe.MatchString(p.Name) {
+		return StoragePoolView{}, domain.InvalidInput("invalid storage pool name")
+	}
+	raw, err := mergePoolConfig(p.Driver, p.Config, patch)
+	if err != nil {
+		return StoragePoolView{}, err
+	}
+	p.Config = raw
+	bs, err := k.buildBlobStore(ctx, p)
+	if err != nil {
+		return StoragePoolView{}, err
+	}
+
+	k.poolOps.Lock()
+	defer k.poolOps.Unlock()
+	if p.ID.IsZero() {
+		p, err = k.store.CreatePool(ctx, p)
+	} else {
+		p, err = k.store.UpdatePool(ctx, p)
+	}
+	if err != nil {
+		return StoragePoolView{}, err
+	}
+	k.poolMu.Lock()
+	k.poolCache[p.ID] = cachedBlobStore{bs, p.UpdatedAt, time.Now()}
+	if p.IsDefault {
+		k.defaultPoolID = p.ID
+	}
+	k.poolMu.Unlock()
+	return k.poolView(ctx, p)
+}
+
+func (k *Kernel) DeleteStoragePool(ctx context.Context, actor domain.Principal, id domain.PoolID) error {
+	if err := auth.RequireAdmin(actor); err != nil {
+		return err
+	}
+	k.poolOps.Lock()
+	defer k.poolOps.Unlock()
+	if err := k.store.DeletePool(ctx, id); err != nil {
+		return err
+	}
+	k.poolMu.Lock()
+	delete(k.poolCache, id)
+	k.poolMu.Unlock()
+	return nil
+}
+
+func (k *Kernel) GetStoragePoolWithUsage(ctx context.Context, actor domain.Principal, id domain.PoolID) (StoragePoolView, error) {
+	if err := auth.RequireAdmin(actor); err != nil {
+		return StoragePoolView{}, err
+	}
+	p, err := k.store.GetPool(ctx, id)
+	if err != nil {
+		return StoragePoolView{}, err
+	}
+	return k.poolView(ctx, p)
+}
+
+func (k *Kernel) ListStoragePoolsWithUsage(ctx context.Context, actor domain.Principal) ([]StoragePoolView, error) {
+	if err := auth.RequireAdmin(actor); err != nil {
+		return nil, err
+	}
+	pools, err := k.store.ListPools(ctx)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]StoragePoolView, 0, len(pools))
+	for _, p := range pools {
+		item, err := k.poolView(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+func (k *Kernel) TestStoragePool(ctx context.Context, actor domain.Principal, id domain.PoolID) (domain.StoragePoolTestResult, error) {
+	if err := auth.RequireAdmin(actor); err != nil {
+		return domain.StoragePoolTestResult{}, err
+	}
+	pool, err := k.store.GetPool(ctx, id)
+	if err != nil {
+		return domain.StoragePoolTestResult{}, err
+	}
+	check := readinessCheck(ctx, "blob_store", func(ctx context.Context) error {
+		store, err := k.buildBlobStore(ctx, pool)
+		if err != nil {
+			return err
+		}
+		return store.Health(ctx)
+	})
+	return domain.StoragePoolTestResult{OK: check.Status == "ok", Driver: pool.Driver,
+		LatencyMs: check.LatencyMs, Message: check.Message}, nil
+}
+
+type cachedBlobStore struct {
+	store                spi.BlobStore
+	updatedAt, checkedAt time.Time
+}
+
+type defaultPoolReader interface {
+	GetDefaultPool(context.Context) (domain.StoragePool, error)
+}
+
+func (k *Kernel) resolveDefaultPoolID(ctx context.Context) (domain.PoolID, error) {
+	if reader, ok := k.store.(defaultPoolReader); ok {
+		pool, err := reader.GetDefaultPool(ctx)
+		if err != nil {
+			return domain.PoolID{}, err
+		}
+		k.poolMu.Lock()
+		k.defaultPoolID = pool.ID
+		k.poolMu.Unlock()
+		return pool.ID, nil
+	}
+	k.poolMu.RLock()
+	defer k.poolMu.RUnlock()
+	return k.defaultPoolID, nil
+}
+
+func (k *Kernel) buildBlobStore(ctx context.Context, pool domain.StoragePool) (spi.BlobStore, error) {
+	if k.blobStores == nil {
+		return nil, domain.StorageError("blob store registry unavailable", nil)
+	}
+	built, err := k.blobStores.Build(ctx, pool.Driver, pool.Config)
+	if err != nil {
+		// Driver errors may include endpoints or credentials from third-party responses.
+		return nil, domain.StorageError("initialize blob store for pool", err)
+	}
+	return observability.InstrumentBlobStore(built, k.metrics, k.tracer), nil
+}
+
+func (k *Kernel) blobStoreForPool(ctx context.Context, id domain.PoolID) (spi.BlobStore, error) {
+	const refreshInterval = 2 * time.Second
+	_, refresh := k.store.(defaultPoolReader)
+	cached := func() cachedBlobStore {
+		k.poolMu.RLock()
+		defer k.poolMu.RUnlock()
+		return k.poolCache[id]
+	}
+	entry := cached()
+	if entry.store != nil && (!refresh || time.Since(entry.checkedAt) < refreshInterval) {
+		return entry.store, nil
+	}
+	k.poolOps.Lock()
+	defer k.poolOps.Unlock()
+	entry = cached()
+	if entry.store != nil && time.Since(entry.checkedAt) < refreshInterval {
+		return entry.store, nil
+	}
+	p, err := k.store.GetPool(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if entry.store == nil || !p.UpdatedAt.Equal(entry.updatedAt) {
+		entry.store, err = k.buildBlobStore(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		entry.updatedAt = p.UpdatedAt
+	}
+	entry.checkedAt = time.Now()
+	k.poolMu.Lock()
+	k.poolCache[id] = entry
+	k.poolMu.Unlock()
+	return entry.store, nil
+}

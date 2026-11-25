@@ -319,7 +319,8 @@ func (k *Kernel) ResumeMigrationJob(ctx context.Context, actor domain.Principal,
 	job.LastError = ""
 	job.CompletedAt = nil
 
-	if err := k.store.UpdateMigrationJob(ctx, job); err != nil {
+	job, err = k.queueMigrationJob(ctx, actor, job, true)
+	if err != nil {
 		return domain.MigrationJob{}, err
 	}
 
@@ -331,11 +332,7 @@ func (k *Kernel) ResumeMigrationJob(ctx context.Context, actor domain.Principal,
 		DryRun:            job.DryRun,
 	})
 
-	k.bgWG.Add(1)
-	go func() {
-		defer k.bgWG.Done()
-		k.runMigrationJob(k.bgCtx, actor, src, target, job)
-	}()
+	k.launchLocalMigration(actor, src, target, job)
 
 	return job, nil
 }

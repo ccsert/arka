@@ -36,6 +36,9 @@ func main() {
 	root.AddCommand(
 		loginCmd(),
 		healthCmd(),
+		readyCmd(),
+		poolsCmd(),
+		jobsCmd(),
 		observabilityCmd(),
 		formatsCmd(),
 		repoCmd(),

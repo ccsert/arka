@@ -38,33 +38,6 @@ func (s *Server) registerRepositoryRoutes() {
 	})
 
 	huma.Register(s.humaAPI, huma.Operation{
-		OperationID: "listStoragePools",
-		Method:      http.MethodGet,
-		Path:        "/api/v1/storage-pools",
-		Summary:     "List configured blob storage pools",
-		Tags:        []string{"Storage"},
-	}, func(ctx context.Context, _ *struct{}) (*struct{ Body api.StoragePoolList }, error) {
-		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
-			return nil, toAPIError(ctx, err)
-		}
-		pools, err := s.kernel.Store().ListPools(ctx)
-		if err != nil {
-			return nil, toAPIError(ctx, err)
-		}
-		items := make([]api.StoragePool, 0, len(pools))
-		for _, p := range pools {
-			items = append(items, api.StoragePool{
-				ID:        p.ID.String(),
-				Name:      p.Name,
-				Driver:    p.Driver,
-				IsDefault: p.IsDefault,
-				CreatedAt: p.CreatedAt,
-			})
-		}
-		return &struct{ Body api.StoragePoolList }{Body: api.StoragePoolList{Items: items, Total: len(items)}}, nil
-	})
-
-	huma.Register(s.humaAPI, huma.Operation{
 		OperationID: "listRepositories",
 		Method:      http.MethodGet,
 		Path:        "/api/v1/repositories",
@@ -80,7 +53,10 @@ func (s *Server) registerRepositoryRoutes() {
 		}
 		items := make([]api.Repository, 0, len(repos))
 		for _, r := range repos {
-			cnt, bytes, _ := s.kernel.Store().RepositoryStats(ctx, r.ID)
+			cnt, bytes, err := s.kernel.Store().RepositoryStats(ctx, r.ID)
+			if err != nil {
+				return nil, toAPIError(ctx, err)
+			}
 			items = append(items, mapRepository(s.kernel.BaseURL(), r, cnt, bytes))
 		}
 		return &struct{ Body api.RepositoryList }{Body: api.RepositoryList{Items: items, Total: len(items)}}, nil
@@ -107,14 +83,16 @@ func (s *Server) registerRepositoryRoutes() {
 			return nil, toAPIError(ctx, err)
 		}
 		repo, err := s.kernel.CreateRepository(ctx, auth.PrincipalFrom(ctx), core.CreateRepositoryInput{
-			Name:          input.Body.Name,
-			Format:        input.Body.Format,
-			Type:          domain.RepoType(input.Body.Type),
-			PoolID:        poolID,
-			Description:   input.Body.Description,
-			AnonymousRead: input.Body.AnonymousRead,
-			Upstream:      mapUpstreamInput(input.Body.Upstream),
-			MemberIDs:     memberIDs,
+			Name:             input.Body.Name,
+			Format:           input.Body.Format,
+			Type:             domain.RepoType(input.Body.Type),
+			PoolID:           poolID,
+			Description:      input.Body.Description,
+			AnonymousRead:    input.Body.AnonymousRead,
+			Upstream:         mapUpstreamInput(input.Body.Upstream),
+			MemberIDs:        memberIDs,
+			QuotaBytes:       input.Body.QuotaBytes,
+			QuotaWarnPercent: input.Body.QuotaWarnPercent,
 		})
 		if err != nil {
 			return nil, toAPIError(ctx, err)
@@ -142,7 +120,10 @@ func (s *Server) registerRepositoryRoutes() {
 		if err := s.kernel.Auth().AuthorizeRepository(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead); err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		cnt, bytes, _ := s.kernel.Store().RepositoryStats(ctx, repo.ID)
+		cnt, bytes, err := s.kernel.Store().RepositoryStats(ctx, repo.ID)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
 		return &struct{ Body api.Repository }{Body: mapRepository(s.kernel.BaseURL(), repo, cnt, bytes)}, nil
 	})
 
@@ -168,17 +149,22 @@ func (s *Server) registerRepositoryRoutes() {
 			}
 		}
 		repo, err := s.kernel.UpdateRepository(ctx, auth.PrincipalFrom(ctx), core.UpdateRepositoryInput{
-			ID:            id,
-			Description:   input.Body.Description,
-			AnonymousRead: input.Body.AnonymousRead,
-			Online:        input.Body.Online,
-			Upstream:      mapUpstreamInput(input.Body.Upstream),
-			MemberIDs:     members,
+			ID:               id,
+			Description:      input.Body.Description,
+			AnonymousRead:    input.Body.AnonymousRead,
+			Online:           input.Body.Online,
+			Upstream:         mapUpstreamInput(input.Body.Upstream),
+			MemberIDs:        members,
+			QuotaBytes:       input.Body.QuotaBytes,
+			QuotaWarnPercent: input.Body.QuotaWarnPercent,
 		})
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		cnt, bytes, _ := s.kernel.Store().RepositoryStats(ctx, repo.ID)
+		cnt, bytes, err := s.kernel.Store().RepositoryStats(ctx, repo.ID)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
 		return &struct{ Body api.Repository }{Body: mapRepository(s.kernel.BaseURL(), repo, cnt, bytes)}, nil
 	})
 
@@ -383,22 +369,43 @@ func mapRepository(baseURL string, r domain.Repository, assetCount, totalBytes i
 			PullThroughPersist:  r.Upstream.PullThroughPersist,
 		}
 	}
+	warn := r.QuotaWarnPercent
+	if warn == 0 {
+		warn = 80
+	}
+	status, usage := "unlimited", 0.0
+	if r.QuotaBytes > 0 {
+		usage = 100 * float64(totalBytes) / float64(r.QuotaBytes)
+		switch {
+		case totalBytes > r.QuotaBytes:
+			status = "exceeded"
+		case usage >= float64(warn):
+			status = "warning"
+		default:
+			status = "ok"
+		}
+	}
+
 	return api.Repository{
-		ID:            r.ID.String(),
-		Name:          r.Name,
-		Format:        r.Format,
-		Type:          string(r.Type),
-		PoolID:        r.PoolID.String(),
-		Description:   r.Description,
-		AnonymousRead: r.AnonymousRead,
-		Online:        r.Online,
-		EndpointURL:   baseURL + "/repository/" + r.Name + "/",
-		Upstream:      upstream,
-		MemberIDs:     memberIDs,
-		AssetCount:    assetCount,
-		TotalBytes:    totalBytes,
-		CreatedAt:     r.CreatedAt,
-		UpdatedAt:     r.UpdatedAt,
+		ID:                r.ID.String(),
+		Name:              r.Name,
+		Format:            r.Format,
+		Type:              string(r.Type),
+		PoolID:            r.PoolID.String(),
+		Description:       r.Description,
+		AnonymousRead:     r.AnonymousRead,
+		Online:            r.Online,
+		EndpointURL:       baseURL + "/repository/" + r.Name + "/",
+		Upstream:          upstream,
+		MemberIDs:         memberIDs,
+		AssetCount:        assetCount,
+		TotalBytes:        totalBytes,
+		QuotaBytes:        r.QuotaBytes,
+		QuotaWarnPercent:  warn,
+		QuotaStatus:       status,
+		QuotaUsagePercent: usage,
+		CreatedAt:         r.CreatedAt,
+		UpdatedAt:         r.UpdatedAt,
 	}
 }
 

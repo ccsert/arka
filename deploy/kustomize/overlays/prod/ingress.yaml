@@ -1,0 +1,9 @@
+- op: replace
+  path: /spec/rules/0/host
+  value: arka.example.invalid
+- op: add
+  path: /spec/tls
+  value:
+    - hosts:
+        - arka.example.invalid
+      secretName: arka-tls

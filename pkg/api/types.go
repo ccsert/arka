@@ -10,12 +10,13 @@ import (
 // and arkactl imports this package directly.
 
 type ProblemError struct {
-	Type      string `json:"type"`
-	Title     string `json:"title"`
-	Status    int    `json:"status"`
-	Code      string `json:"code"`
-	Detail    string `json:"detail"`
-	RequestID string `json:"requestId"`
+	Type      string             `json:"type"`
+	Title     string             `json:"title"`
+	Status    int                `json:"status"`
+	Code      string             `json:"code"`
+	Detail    string             `json:"detail"`
+	RequestID string             `json:"requestId"`
+	Readiness *ReadinessResponse `json:"readiness,omitempty"`
 }
 
 type HealthResponse struct {
@@ -51,11 +52,16 @@ type FormatList struct {
 }
 
 type StoragePool struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Driver    string    `json:"driver"`
-	IsDefault bool      `json:"isDefault"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID              string                `json:"id"`
+	Name            string                `json:"name"`
+	Driver          string                `json:"driver"`
+	IsDefault       bool                  `json:"isDefault"`
+	Config          StoragePoolConfigView `json:"config"`
+	RepositoryCount int64                 `json:"repositoryCount"`
+	BlobCount       int64                 `json:"blobCount"`
+	TotalBytes      int64                 `json:"totalBytes"`
+	CreatedAt       time.Time             `json:"createdAt"`
+	UpdatedAt       time.Time             `json:"updatedAt"`
 }
 
 type StoragePoolList struct {
@@ -107,21 +113,25 @@ type ObservabilityStatus struct {
 }
 
 type Repository struct {
-	ID            string              `json:"id"`
-	Name          string              `json:"name"`
-	Format        string              `json:"format"`
-	Type          string              `json:"type" enum:"hosted,proxy,group"`
-	PoolID        string              `json:"poolId"`
-	Description   string              `json:"description"`
-	AnonymousRead bool                `json:"anonymousRead"`
-	Online        bool                `json:"online"`
-	EndpointURL   string              `json:"endpointUrl" doc:"Nexus-compatible repository base URL (/repository/{name}/)"`
-	Upstream      *UpstreamConfigView `json:"upstream,omitempty"`
-	MemberIDs     []string            `json:"memberIds"`
-	AssetCount    int64               `json:"assetCount"`
-	TotalBytes    int64               `json:"totalBytes"`
-	CreatedAt     time.Time           `json:"createdAt"`
-	UpdatedAt     time.Time           `json:"updatedAt"`
+	ID                string              `json:"id"`
+	Name              string              `json:"name"`
+	Format            string              `json:"format"`
+	Type              string              `json:"type" enum:"hosted,proxy,group"`
+	PoolID            string              `json:"poolId"`
+	Description       string              `json:"description"`
+	AnonymousRead     bool                `json:"anonymousRead"`
+	Online            bool                `json:"online"`
+	QuotaBytes        int64               `json:"quotaBytes" doc:"Hard capacity quota in bytes (0 = unlimited)"`
+	QuotaWarnPercent  int                 `json:"quotaWarnPercent" doc:"Soft warning threshold percentage (0-100)"`
+	QuotaStatus       string              `json:"quotaStatus" enum:"unlimited,ok,warning,exceeded"`
+	QuotaUsagePercent float64             `json:"quotaUsagePercent"`
+	EndpointURL       string              `json:"endpointUrl" doc:"Nexus-compatible repository base URL (/repository/{name}/)"`
+	Upstream          *UpstreamConfigView `json:"upstream,omitempty"`
+	MemberIDs         []string            `json:"memberIds"`
+	AssetCount        int64               `json:"assetCount"`
+	TotalBytes        int64               `json:"totalBytes"`
+	CreatedAt         time.Time           `json:"createdAt"`
+	UpdatedAt         time.Time           `json:"updatedAt"`
 }
 
 type RepositoryList struct {
@@ -130,22 +140,26 @@ type RepositoryList struct {
 }
 
 type CreateRepositoryRequest struct {
-	Name          string               `json:"name" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"`
-	Format        string               `json:"format" required:"true" minLength:"1"`
-	Type          string               `json:"type" required:"true" enum:"hosted,proxy,group"`
-	PoolID        string               `json:"poolId,omitempty"`
-	Description   string               `json:"description,omitempty" maxLength:"512"`
-	AnonymousRead bool                 `json:"anonymousRead,omitempty"`
-	Upstream      *UpstreamConfigInput `json:"upstream,omitempty"`
-	MemberIDs     []string             `json:"memberIds,omitempty"`
+	Name             string               `json:"name" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"`
+	Format           string               `json:"format" required:"true" minLength:"1"`
+	Type             string               `json:"type" required:"true" enum:"hosted,proxy,group"`
+	PoolID           string               `json:"poolId,omitempty"`
+	Description      string               `json:"description,omitempty" maxLength:"512"`
+	AnonymousRead    bool                 `json:"anonymousRead,omitempty"`
+	QuotaBytes       int64                `json:"quotaBytes,omitempty" minimum:"0" doc:"Hard capacity quota in bytes (0 = unlimited)"`
+	QuotaWarnPercent int                  `json:"quotaWarnPercent,omitempty" minimum:"0" maximum:"100" doc:"Soft warning percentage (default 80)"`
+	Upstream         *UpstreamConfigInput `json:"upstream,omitempty"`
+	MemberIDs        []string             `json:"memberIds,omitempty"`
 }
 
 type UpdateRepositoryRequest struct {
-	Description   *string              `json:"description,omitempty" maxLength:"512"`
-	AnonymousRead *bool                `json:"anonymousRead,omitempty"`
-	Online        *bool                `json:"online,omitempty"`
-	Upstream      *UpstreamConfigInput `json:"upstream,omitempty"`
-	MemberIDs     []string             `json:"memberIds,omitempty"`
+	Description      *string              `json:"description,omitempty" maxLength:"512"`
+	AnonymousRead    *bool                `json:"anonymousRead,omitempty"`
+	Online           *bool                `json:"online,omitempty"`
+	QuotaBytes       *int64               `json:"quotaBytes,omitempty" minimum:"0"`
+	QuotaWarnPercent *int                 `json:"quotaWarnPercent,omitempty" minimum:"0" maximum:"100"`
+	Upstream         *UpstreamConfigInput `json:"upstream,omitempty"`
+	MemberIDs        []string             `json:"memberIds,omitempty"`
 }
 
 type ClientSnippet struct {
@@ -334,22 +348,22 @@ type RemoteRepositoryList struct {
 }
 
 type MigrationJob struct {
-	ID                string     `json:"id"`
-	SourceID          string     `json:"sourceId"`
-	SourceRepoName    string     `json:"sourceRepoName"`
-	TargetRepoID      string     `json:"targetRepoId"`
-	Status            string     `json:"status" enum:"pending,running,completed,failed,canceled"`
-	DryRun            bool       `json:"dryRun"`
-	TotalDiscovered   int64      `json:"totalDiscovered"`
-	ImportedCount     int64      `json:"importedCount"`
-	SkippedCount      int64      `json:"skippedCount"`
-	FailedCount       int64      `json:"failedCount"`
-	BytesTransferred  int64      `json:"bytesTransferred"`
-	LastError         string     `json:"lastError,omitempty"`
-	StartedAt         *time.Time `json:"startedAt,omitempty"`
-	CompletedAt       *time.Time `json:"completedAt,omitempty"`
-	CreatedAt         time.Time  `json:"createdAt"`
-	UpdatedAt         time.Time  `json:"updatedAt"`
+	ID               string     `json:"id"`
+	SourceID         string     `json:"sourceId"`
+	SourceRepoName   string     `json:"sourceRepoName"`
+	TargetRepoID     string     `json:"targetRepoId"`
+	Status           string     `json:"status" enum:"pending,running,completed,failed,canceled"`
+	DryRun           bool       `json:"dryRun"`
+	TotalDiscovered  int64      `json:"totalDiscovered"`
+	ImportedCount    int64      `json:"importedCount"`
+	SkippedCount     int64      `json:"skippedCount"`
+	FailedCount      int64      `json:"failedCount"`
+	BytesTransferred int64      `json:"bytesTransferred"`
+	LastError        string     `json:"lastError,omitempty"`
+	StartedAt        *time.Time `json:"startedAt,omitempty"`
+	CompletedAt      *time.Time `json:"completedAt,omitempty"`
+	CreatedAt        time.Time  `json:"createdAt"`
+	UpdatedAt        time.Time  `json:"updatedAt"`
 }
 
 type MigrationJobList struct {

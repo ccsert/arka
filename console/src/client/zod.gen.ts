@@ -72,6 +72,50 @@ export const zAssetList = z.object({
     total: z.coerce.bigint()
 });
 
+export const zAsyncJob = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    attempts: z.coerce.bigint(),
+    completedAt: z.string().datetime().optional(),
+    createdAt: z.string().datetime(),
+    createdBy: z.string(),
+    id: z.string(),
+    kind: z.enum([
+        'blob_gc',
+        'retention_run',
+        'metadata_reindex',
+        'webhook_delivery',
+        'migration_sync'
+    ]),
+    lastError: z.string().optional(),
+    leaseUntil: z.string().datetime().optional(),
+    lockedAt: z.string().datetime().optional(),
+    lockedBy: z.string().optional(),
+    maxAttempts: z.coerce.bigint(),
+    payload: z.unknown().optional(),
+    repoId: z.string().optional(),
+    result: z.unknown().optional(),
+    runAfter: z.string().datetime(),
+    startedAt: z.string().datetime().optional(),
+    status: z.enum([
+        'queued',
+        'running',
+        'succeeded',
+        'failed',
+        'dead_letter',
+        'canceled'
+    ]),
+    updatedAt: z.string().datetime()
+});
+
+export const zAsyncJobList = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    items: z.union([
+        z.array(zAsyncJob),
+        z.null()
+    ]),
+    total: z.coerce.bigint()
+});
+
 export const zAuditEvent = z.object({
     action: z.string(),
     actor: z.string(),
@@ -173,12 +217,33 @@ export const zCreateRepositoryRequest = z.object({
     ]).optional(),
     name: z.string().min(1).max(64).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/),
     poolId: z.string().optional(),
+    quotaBytes: z.coerce.bigint().gte(BigInt(0)).optional(),
+    quotaWarnPercent: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(100)).optional(),
     type: z.enum([
         'hosted',
         'proxy',
         'group'
     ]),
     upstream: zUpstreamConfigInput.optional()
+});
+
+export const zCreateStoragePoolRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    accessKey: z.string().optional(),
+    autoCreateBucket: z.boolean().optional(),
+    bucket: z.string().optional(),
+    driver: z.enum([
+        'fs',
+        's3'
+    ]),
+    endpoint: z.string().optional(),
+    isDefault: z.boolean().optional(),
+    name: z.string().min(1).max(64).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/),
+    pathStyle: z.boolean().optional(),
+    publicEndpoint: z.string().optional(),
+    region: z.string().optional(),
+    rootDir: z.string().optional(),
+    secretKey: z.string().optional()
 });
 
 export const zCreateUserRequest = z.object({
@@ -212,6 +277,19 @@ export const zCurrentPrincipal = z.object({
     role: z.string(),
     userId: z.string().optional(),
     username: z.string()
+});
+
+export const zEnqueueJobRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    dryRun: z.boolean().optional(),
+    kind: z.enum([
+        'blob_gc',
+        'retention_run',
+        'metadata_reindex'
+    ]),
+    limit: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(5000)).optional(),
+    maxAttempts: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(10)).optional(),
+    repoId: z.string().optional()
 });
 
 export const zFormatCapabilities = z.object({
@@ -433,10 +511,35 @@ export const zOverviewStats = z.object({
     uniqueBlobs: z.coerce.bigint()
 });
 
+export const zReadinessCheck = z.object({
+    latencyMs: z.coerce.bigint(),
+    message: z.string().optional(),
+    name: z.string(),
+    status: z.enum([
+        'ok',
+        'error'
+    ])
+});
+
+export const zReadinessResponse = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    checks: z.union([
+        z.array(zReadinessCheck),
+        z.null()
+    ]),
+    replicaId: z.string(),
+    status: z.enum([
+        'ready',
+        'not_ready'
+    ]),
+    version: z.string()
+});
+
 export const zProblemDetail = z.object({
     '$schema': z.string().url().readonly().optional(),
     code: z.string(),
     detail: z.string(),
+    readiness: zReadinessResponse.optional(),
     requestId: z.string(),
     status: z.coerce.bigint(),
     title: z.string(),
@@ -542,6 +645,15 @@ export const zRepository = z.object({
     name: z.string(),
     online: z.boolean(),
     poolId: z.string(),
+    quotaBytes: z.coerce.bigint(),
+    quotaStatus: z.enum([
+        'unlimited',
+        'ok',
+        'warning',
+        'exceeded'
+    ]),
+    quotaUsagePercent: z.number(),
+    quotaWarnPercent: z.coerce.bigint(),
     totalBytes: z.coerce.bigint(),
     type: z.enum([
         'hosted',
@@ -600,12 +712,30 @@ export const zStartMigrationJobRequest = z.object({
     targetRepoId: z.string()
 });
 
+export const zStoragePoolConfigView = z.object({
+    autoCreateBucket: z.boolean().optional(),
+    bucket: z.string().optional(),
+    endpoint: z.string().optional(),
+    hasAccessKey: z.boolean().optional(),
+    hasSecretKey: z.boolean().optional(),
+    pathStyle: z.boolean().optional(),
+    publicEndpoint: z.string().optional(),
+    region: z.string().optional(),
+    rootDir: z.string().optional()
+});
+
 export const zStoragePool = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    blobCount: z.coerce.bigint(),
+    config: zStoragePoolConfigView,
     createdAt: z.string().datetime(),
     driver: z.string(),
     id: z.string(),
     isDefault: z.boolean(),
-    name: z.string()
+    name: z.string(),
+    repositoryCount: z.coerce.bigint(),
+    totalBytes: z.coerce.bigint(),
+    updatedAt: z.string().datetime()
 });
 
 export const zStoragePoolList = z.object({
@@ -617,6 +747,14 @@ export const zStoragePoolList = z.object({
     total: z.coerce.bigint()
 });
 
+export const zStoragePoolTestResponse = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    driver: z.string(),
+    latencyMs: z.coerce.bigint(),
+    message: z.string(),
+    ok: z.boolean()
+});
+
 export const zUpdateRepositoryRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
     anonymousRead: z.boolean().optional(),
@@ -626,7 +764,24 @@ export const zUpdateRepositoryRequest = z.object({
         z.null()
     ]).optional(),
     online: z.boolean().optional(),
+    quotaBytes: z.coerce.bigint().gte(BigInt(0)).optional(),
+    quotaWarnPercent: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(100)).optional(),
     upstream: zUpstreamConfigInput.optional()
+});
+
+export const zUpdateStoragePoolRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    accessKey: z.string().optional(),
+    autoCreateBucket: z.boolean().optional(),
+    bucket: z.string().optional(),
+    endpoint: z.string().optional(),
+    isDefault: z.boolean().optional(),
+    name: z.string().min(1).max(64).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/).optional(),
+    pathStyle: z.boolean().optional(),
+    publicEndpoint: z.string().optional(),
+    region: z.string().optional(),
+    rootDir: z.string().optional(),
+    secretKey: z.string().optional()
 });
 
 export const zUpsertGrantRequest = z.object({
@@ -844,6 +999,88 @@ export const zGetHealthData = z.object({
  */
 export const zGetHealthResponse = zHealthResponse;
 
+export const zListJobsData = z.object({
+    body: z.never().optional(),
+    path: z.never().optional(),
+    query: z.object({
+        kind: z.enum([
+            '',
+            'blob_gc',
+            'retention_run',
+            'metadata_reindex',
+            'webhook_delivery',
+            'migration_sync'
+        ]).optional(),
+        status: z.enum([
+            '',
+            'queued',
+            'running',
+            'succeeded',
+            'failed',
+            'dead_letter',
+            'canceled'
+        ]).optional(),
+        repoId: z.string().uuid().optional(),
+        limit: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(200)).optional().default(BigInt(50)),
+        offset: z.coerce.bigint().gte(BigInt(0)).optional().default(BigInt(0))
+    }).optional()
+});
+
+/**
+ * OK
+ */
+export const zListJobsResponse = zAsyncJobList;
+
+export const zEnqueueJobData = z.object({
+    body: zEnqueueJobRequest,
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * Accepted
+ */
+export const zEnqueueJobResponse = zAsyncJob;
+
+export const zGetJobData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zGetJobResponse = zAsyncJob;
+
+export const zCancelJobData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zCancelJobResponse = zAsyncJob;
+
+export const zRetryJobData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zRetryJobResponse = zAsyncJob;
+
 export const zListMigrationJobsData = z.object({
     body: z.never().optional(),
     path: z.never().optional(),
@@ -989,6 +1226,17 @@ export const zGetOverviewData = z.object({
  * OK
  */
 export const zGetOverviewResponse = zOverviewStats;
+
+export const zGetReadinessData = z.object({
+    body: z.never().optional(),
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zGetReadinessResponse = zReadinessResponse;
 
 export const zListRepositoriesData = z.object({
     body: z.never().optional(),
@@ -1223,6 +1471,69 @@ export const zListStoragePoolsData = z.object({
  * OK
  */
 export const zListStoragePoolsResponse = zStoragePoolList;
+
+export const zCreateStoragePoolData = z.object({
+    body: zCreateStoragePoolRequest,
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * Created
+ */
+export const zCreateStoragePoolResponse = zStoragePool;
+
+export const zDeleteStoragePoolData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * No Content
+ */
+export const zDeleteStoragePoolResponse = z.void();
+
+export const zGetStoragePoolData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zGetStoragePoolResponse = zStoragePool;
+
+export const zUpdateStoragePoolData = z.object({
+    body: zUpdateStoragePoolRequest,
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zUpdateStoragePoolResponse = zStoragePool;
+
+export const zTestStoragePoolData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zTestStoragePoolResponse = zStoragePoolTestResponse;
 
 export const zRunBlobGcData = z.object({
     body: zBlobGcRequest,

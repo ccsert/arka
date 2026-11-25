@@ -3,6 +3,7 @@ import { Layout } from './components/Layout';
 import { useAuth } from './lib/auth';
 import { AccessPage } from './pages/AccessPage';
 import { AuditsPage } from './pages/AuditsPage';
+import { JobsPage } from './pages/JobsPage';
 import { LoginPage } from './pages/LoginPage';
 import { MigrationsPage } from './pages/MigrationsPage';
 import { OidcCallbackPage } from './pages/OidcCallbackPage';
@@ -11,6 +12,7 @@ import { PlatformPage } from './pages/PlatformPage';
 import { PublicPortalPage } from './pages/PublicPortalPage';
 import { RepositoriesPage } from './pages/RepositoriesPage';
 import { RepositoryDetailPage } from './pages/RepositoryDetailPage';
+import { StoragePoolsPage } from './pages/StoragePoolsPage';
 
 export function App() {
   const { principal, loading } = useAuth();
@@ -47,6 +49,8 @@ export function App() {
               <Route index element={<OverviewPage />} />
               <Route path="/repositories" element={<RepositoriesPage />} />
               <Route path="/repositories/:id" element={<RepositoryDetailPage />} />
+              <Route path="/storage-pools" element={<StoragePoolsPage />} />
+              <Route path="/jobs" element={<JobsPage />} />
               <Route path="/migrations" element={<MigrationsPage />} />
               <Route path="/platform" element={<PlatformPage />} />
               <Route path="/access" element={<AccessPage />} />

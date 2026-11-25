@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, ExternalLink, Globe, Key, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
+import { Activity, ExternalLink, Globe, HardDrive, Key, ListChecks, RefreshCw, RotateCcw, Server, Trash2 } from 'lucide-react';
 import {
   createWebhook,
   deleteOidcProvider,
   deleteWebhook,
   getObservabilityStatus,
+  getReadiness,
   listOidcProviders,
   listWebhookDeliveries,
   listWebhooks,
@@ -35,6 +37,11 @@ export function PlatformPage() {
   const [oidcClientId, setOidcClientId] = useState('');
   const [oidcRedirect, setOidcRedirect] = useState('http://localhost:8080/auth/oidc/callback');
   const [oidcDefaultRole, setOidcDefaultRole] = useState<'member' | 'admin'>('member');
+
+  const readinessQuery = useQuery({
+    queryKey: ['system', 'readiness'],
+    queryFn: async () => unwrap(await getReadiness()),
+  });
 
   const obsQuery = useQuery({
     queryKey: ['observability', 'status'],
@@ -141,14 +148,91 @@ export function PlatformPage() {
 
   return (
     <div>
-      <div className="border-b px-6 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
-        <h1 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-          {t('platform.title')}
-        </h1>
-        <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-          {t('platform.subtitle')}
-        </p>
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-4"
+        style={{ borderColor: 'var(--border-subtle)' }}
+      >
+        <div>
+          <h1 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            {t('platform.title')}
+          </h1>
+          <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+            {t('platform.subtitle')}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Link
+            to="/storage-pools"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+          >
+            <HardDrive className="h-3.5 w-3.5" />
+            {t('platform.openPools')}
+          </Link>
+          <Link
+            to="/jobs"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+          >
+            <ListChecks className="h-3.5 w-3.5" />
+            {t('platform.openJobs')}
+          </Link>
+        </div>
       </div>
+
+      {/* Cluster Readiness Probe (/api/v1/ready) */}
+      <section
+        className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-2.5 text-xs"
+        style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
+      >
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+          <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--text-primary)' }}>
+            <Server className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+            {t('platform.readinessTitle')}
+          </span>
+          {readinessQuery.data && (
+            <>
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{
+                    backgroundColor: readinessQuery.data.status === 'ready' ? '#10b981' : '#f43f5e',
+                  }}
+                />
+                <span style={{ color: 'var(--text-primary)' }}>
+                  {readinessQuery.data.status === 'ready'
+                    ? t('platform.readinessReady')
+                    : t('platform.readinessNotReady')}
+                </span>
+              </span>
+              <span style={{ color: 'var(--text-muted)' }}>
+                {t('platform.readinessReplica')}:{' '}
+                <span className="font-mono" style={{ color: 'var(--text-secondary)' }}>
+                  {readinessQuery.data.replicaId}
+                </span>
+              </span>
+              {(readinessQuery.data.checks ?? []).map((chk) => (
+                <span key={chk.name} className="inline-flex items-center gap-1.5 font-mono text-[11px]">
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: chk.status === 'ok' ? '#10b981' : '#f43f5e' }}
+                  />
+                  <span style={{ color: 'var(--text-secondary)' }}>{chk.name}</span>
+                  <span style={{ color: 'var(--text-muted)' }}>{chk.latencyMs}ms</span>
+                </span>
+              ))}
+            </>
+          )}
+        </div>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={readinessQuery.isFetching}
+          onClick={() => void readinessQuery.refetch()}
+        >
+          <RefreshCw className={`h-3 w-3 ${readinessQuery.isFetching ? 'animate-spin' : ''}`} />
+        </Button>
+      </section>
 
       {/* Observability & Data-Plane Acceleration */}
       <section className="border-b" style={{ borderColor: 'var(--border-subtle)' }}>

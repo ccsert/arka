@@ -1,0 +1,24 @@
+Arka {{ .Chart.AppVersion }} ({{ .Release.Namespace }}/{{ include "arka.fullname" . }})
+
+Wait for Arka:
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "arka.fullname" . }}
+
+{{- if .Values.ingress.enabled }}
+
+Open {{ include "arka.baseURL" . }} once DNS and the ingress are ready.
+{{- else }}
+
+Forward the Arka HTTP service:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "arka.fullname" . }} 8080:80
+  curl -fsS http://localhost:8080/api/v1/ready
+{{- end }}
+{{- if .Values.devDependencies.enabled }}
+
+The bundled PostgreSQL and RustFS use ephemeral storage and local development
+credentials. Recreating a dependency Pod discards its data.
+{{- end }}
+{{- if .Values.existingSecret }}
+
+Arka reads credentials from Secret {{ include "arka.secretName" . }}.
+Restart the Deployment after updating values in that external Secret.
+{{- end }}

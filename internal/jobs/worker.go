@@ -1,0 +1,270 @@
+package jobs
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/ccsert/arka/internal/auth"
+	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
+	"github.com/google/uuid"
+)
+
+type Maintenance interface {
+	RunRepositoryRetention(context.Context, domain.Principal, domain.RepoID, bool) (domain.RetentionRunResult, error)
+	RunBlobGC(context.Context, domain.Principal, bool, int) (domain.BlobGCResult, error)
+}
+
+type RepositoryOperations interface {
+	ReindexRepository(context.Context, domain.Principal, domain.RepoID) (spi.ReindexResult, error)
+	ExecuteMigrationJobByID(context.Context, domain.MigrationJobID, string) error
+}
+
+type Webhooks interface {
+	DeliverQueued(context.Context, domain.WebhookID, string, json.RawMessage) (domain.WebhookDelivery, error)
+}
+
+type RetentionPolicies interface {
+	ListRetentionPolicies(context.Context) ([]domain.RetentionPolicy, error)
+}
+
+type Options struct {
+	Store                         spi.OperationsStore
+	Maintenance                   Maintenance
+	Repositories                  RepositoryOperations
+	Webhooks                      Webhooks
+	Policies                      RetentionPolicies
+	ReplicaID                     string
+	Concurrency                   int
+	PollInterval, LeaseTTL        time.Duration
+	RetentionInterval, GCInterval time.Duration
+}
+
+type Worker struct {
+	opts    Options
+	id      string
+	ctx     context.Context
+	cancel  context.CancelFunc
+	mu      sync.Mutex
+	wg      sync.WaitGroup
+	done    chan struct{}
+	started bool
+}
+
+func NewWorker(opts Options) *Worker {
+	if opts.PollInterval <= 0 {
+		opts.PollInterval = time.Second
+	}
+	if opts.LeaseTTL <= 0 {
+		opts.LeaseTTL = 30 * time.Second
+	}
+	opts.Concurrency = max(1, opts.Concurrency)
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Worker{opts: opts, id: opts.ReplicaID + ":" + uuid.NewString(), ctx: ctx, cancel: cancel, done: make(chan struct{})}
+}
+
+func (w *Worker) Start() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.started || w.ctx.Err() != nil {
+		return
+	}
+	w.started = true
+	for i := range w.opts.Concurrency {
+		id := fmt.Sprintf("%s:%d", w.id, i)
+		w.wg.Go(func() { w.work(id) })
+	}
+	if w.opts.RetentionInterval > 0 {
+		w.wg.Go(func() { w.schedule("schedule:retention", w.opts.RetentionInterval, w.enqueueRetention) })
+	}
+	if w.opts.GCInterval > 0 {
+		w.wg.Go(func() { w.schedule("schedule:blob_gc", w.opts.GCInterval, w.enqueueGC) })
+	}
+	go w.wait()
+}
+
+func (w *Worker) wait() {
+	w.wg.Wait()
+	close(w.done)
+}
+
+func (w *Worker) Shutdown(ctx context.Context) error {
+	w.mu.Lock()
+	w.cancel()
+	started := w.started
+	w.mu.Unlock()
+	if !started {
+		return nil
+	}
+	select {
+	case <-w.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (w *Worker) work(id string) {
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for w.ctx.Err() == nil {
+		select {
+		case <-w.ctx.Done():
+			return
+		case <-timer.C:
+		}
+		job, ok, err := w.opts.Store.ClaimNextAsyncJob(w.ctx, id, w.opts.LeaseTTL)
+		if err != nil && w.ctx.Err() == nil {
+			slog.Error("claim async job", "error", err)
+		}
+		if ok {
+			w.run(job)
+			timer.Reset(0)
+		} else {
+			timer.Reset(w.opts.PollInterval)
+		}
+	}
+}
+
+func (w *Worker) run(job domain.AsyncJob) {
+	ctx := spi.JobLeaseContext(w.ctx, job)
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	heartbeatCtx, stopHeartbeat := context.WithCancel(ctx)
+	var heartbeat sync.WaitGroup
+	heartbeat.Go(func() { w.heartbeat(heartbeatCtx, job, cancel) })
+	defer func() {
+		stopHeartbeat()
+		heartbeat.Wait()
+	}()
+
+	var result json.RawMessage
+	var err error
+	if job.Attempts > job.MaxAttempts {
+		err = domain.InvalidState("job lease expired after the final attempt")
+	} else {
+		result, err = w.execute(runCtx, job)
+	}
+	if runCtx.Err() != nil {
+		return
+	}
+	if err != nil {
+		err = w.opts.Store.FailAsyncJob(ctx, job.ID, err.Error(), time.Now().Add(retryDelay(job.Attempts)), job.Attempts >= job.MaxAttempts)
+	} else {
+		err = w.opts.Store.CompleteAsyncJob(ctx, job.ID, result)
+	}
+	if err != nil && !domain.IsCode(err, domain.ErrCodeConflict) && ctx.Err() == nil {
+		slog.Error("persist async job outcome", "jobId", job.ID, "error", err)
+	}
+}
+
+func (w *Worker) heartbeat(ctx context.Context, job domain.AsyncJob, cancelRun context.CancelFunc) {
+	interval := max(w.opts.LeaseTTL/3, time.Microsecond)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			checkCtx, cancel := context.WithTimeout(ctx, interval)
+			err := w.opts.Store.ExtendAsyncJobLease(checkCtx, job.ID, job.LockedBy, w.opts.LeaseTTL)
+			cancel()
+			if err != nil {
+				cancelRun()
+				return
+			}
+		}
+	}
+}
+
+func retryDelay(attempt int) time.Duration {
+	return min(5*time.Second<<min(max(attempt-1, 0), 7), 10*time.Minute)
+}
+
+func encodeResult[T any](result T, err error) (json.RawMessage, error) {
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(result)
+}
+
+func (w *Worker) execute(ctx context.Context, job domain.AsyncJob) (json.RawMessage, error) {
+	actor := domain.Principal{Username: job.CreatedBy, Role: domain.RoleAdmin, Authenticated: true}
+	ctx = auth.WithPrincipal(ctx, actor)
+	switch job.Kind {
+	case domain.JobKindBlobGC, domain.JobKindRetentionRun, domain.JobKindMetadataReindex:
+		return w.executeMaintenance(ctx, job, actor)
+	case domain.JobKindWebhookDelivery:
+		var input spi.WebhookJobPayload
+		if err := json.Unmarshal(job.Payload, &input); err != nil {
+			return nil, err
+		}
+		delivery, err := w.opts.Webhooks.DeliverQueued(ctx, input.WebhookID, input.EventAction, input.Payload)
+		return encodeResult(struct {
+			DeliveryID string `json:"deliveryId"`
+			StatusCode int    `json:"statusCode"`
+		}{delivery.ID.String(), delivery.StatusCode}, err)
+	case domain.JobKindMigrationSync:
+		var input spi.MigrationJobPayload
+		if err := json.Unmarshal(job.Payload, &input); err != nil {
+			return nil, err
+		}
+		if input.MigrationJobID.IsZero() {
+			return nil, domain.InvalidInput("migration job ID required")
+		}
+		ok, err := w.opts.Store.TryWithAdvisoryLock(ctx, "migration_sync:"+input.MigrationJobID.String(), func(ctx context.Context) error {
+			return w.opts.Repositories.ExecuteMigrationJobByID(ctx, input.MigrationJobID, job.CreatedBy)
+		})
+		if !ok && err == nil {
+			err = domain.Conflict("migration is already running")
+		}
+		return encodeResult(input, err)
+	default:
+		return nil, domain.InvalidInput("unsupported async job kind")
+	}
+}
+
+func (w *Worker) executeMaintenance(ctx context.Context, job domain.AsyncJob, actor domain.Principal) (json.RawMessage, error) {
+	var input spi.MaintenanceJobPayload
+	if err := json.Unmarshal(job.Payload, &input); err != nil {
+		return nil, err
+	}
+	if job.Kind == domain.JobKindBlobGC {
+		got, err := w.opts.Maintenance.RunBlobGC(ctx, actor, input.DryRun, input.Limit)
+		return encodeResult(struct {
+			DryRun         bool  `json:"dryRun"`
+			OrphanedBlobs  int64 `json:"orphanedBlobs"`
+			DeletedBlobs   int64 `json:"deletedBlobs"`
+			ReclaimedBytes int64 `json:"reclaimedBytes"`
+		}{got.DryRun, got.OrphanedBlobs, got.DeletedBlobs, got.ReclaimedBytes}, err)
+	}
+	if job.RepoID == nil {
+		return nil, domain.InvalidInput("repository ID required")
+	}
+	if job.Kind == domain.JobKindRetentionRun {
+		got, err := w.opts.Maintenance.RunRepositoryRetention(ctx, actor, *job.RepoID, input.DryRun)
+		return encodeResult(struct {
+			RepoID         string   `json:"repoId"`
+			DryRun         bool     `json:"dryRun"`
+			EvaluatedCount int64    `json:"evaluatedCount"`
+			DeletedAssets  int64    `json:"deletedAssets"`
+			ReclaimedBytes int64    `json:"reclaimedBytes"`
+			DeletedPaths   []string `json:"deletedPaths"`
+		}{got.RepoID.String(), got.DryRun, got.EvaluatedCount, got.DeletedAssets, got.ReclaimedBytes, got.DeletedPaths}, err)
+	}
+	var result spi.ReindexResult
+	ok, err := w.opts.Store.TryWithAdvisoryLock(ctx, "metadata_reindex:"+job.RepoID.String(), func(ctx context.Context) error {
+		var err error
+		result, err = w.opts.Repositories.ReindexRepository(ctx, actor, *job.RepoID)
+		return err
+	})
+	if !ok && err == nil {
+		err = domain.Conflict("repository metadata reindex is already running")
+	}
+	return encodeResult(result, err)
+}

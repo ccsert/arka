@@ -1,0 +1,144 @@
+replicaCount: 2
+
+image:
+  repository: ghcr.io/ccsert/arka
+  # Empty uses Chart.appVersion. A digest takes precedence over the tag.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# Empty uses the ingress origin (when enabled) or the namespaced HTTP Service.
+baseURL: ""
+
+# Create this Secret in the release namespace before install. To let Helm
+# manage it, set existingSecret to "" and supply secret values privately.
+existingSecret: arka-runtime
+secret:
+  databaseURL: ""
+  authSigningKey: ""
+  bootstrapAdminPassword: ""
+  s3AccessKey: ""
+  s3SecretKey: ""
+  metricsAuthToken: ""
+
+auth:
+  bootstrapAdminUser: admin
+
+storage:
+  # All HA replicas share the same external bucket. Pre-create it in production.
+  driver: s3
+  s3:
+    endpoint: https://s3.example.invalid
+    publicEndpoint: ""
+    region: us-east-1
+    bucket: arka-blobs
+    pathStyle: true
+    autoCreateBucket: false
+  # Filesystem mode requires one replica, no HPA, and an existing writable PVC.
+  fs:
+    existingClaim: ""
+    root: /data/blobs
+
+presign:
+  enabled: false
+  ttl: 5m
+  minBytes: 0
+
+migration:
+  # hook runs once before Helm applies any normal resources.
+  # initContainer runs in each Pod; PostgreSQL serializes migrations.
+  mode: hook
+  backoffLimit: 6
+  activeDeadlineSeconds: 300
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: "2"
+    memory: 1Gi
+
+# The selector is set to this Helm release's Arka Pods.
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+
+ingress:
+  enabled: false
+  className: nginx
+  host: arka.example.invalid
+  # For Traefik or a Gateway see deploy/README.md.
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "0"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
+  # Name of an existing TLS Secret (or one provisioned by cert-manager).
+  tlsSecretName: ""
+
+metrics:
+  enabled: true
+  dedicatedPort: true
+  serviceMonitor:
+    enabled: false
+    labels: {}
+    interval: 30s
+    # For a token-protected /metrics on the main HTTP listener.
+    useAuthToken: false
+
+observability:
+  # OTLP/HTTP collector base URL; Arka appends /v1/traces.
+  otlpEndpoint: ""
+  serviceName: arka
+
+jobs:
+  workerEnabled: true
+  concurrency: 2
+  pollInterval: 1s
+  leaseTTL: 2m
+  retentionScheduleInterval: 1h
+  gcScheduleInterval: 6h
+
+# Ephemeral single-node development dependencies. Use values-dev.yaml.
+devDependencies:
+  enabled: false
+  postgres:
+    image: postgres:16-alpine
+    password: ""
+  rustfs:
+    image: rustfs/rustfs:1.0.4
+    rpcSecret: ""

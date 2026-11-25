@@ -97,14 +97,10 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 }
 
 func (d *Driver) collectHostedEntries(ctx context.Context, repo domain.Repository, rt spi.Runtime) (map[string][]indexEntry, error) {
-	assets, err := rt.ListAssets(ctx, repo.ID, "charts/", 10000)
-	if err != nil {
-		return nil, err
-	}
 	entries := make(map[string][]indexEntry)
-	for _, a := range assets {
-		if !strings.HasSuffix(a.Path, ".tgz") {
-			continue
+	err := spi.WalkRepositoryAssets(ctx, rt, repo.ID, "charts/", func(a domain.Asset) error {
+		if !strings.HasPrefix(a.Path, "charts/") || !strings.HasSuffix(a.Path, ".tgz") {
+			return nil
 		}
 		var meta ChartMeta
 		if _, rc, err := rt.GetAsset(ctx, repo, a.Path); err == nil {
@@ -126,7 +122,7 @@ func (d *Driver) collectHostedEntries(ctx context.Context, repo domain.Repositor
 			}
 		}
 		if meta.Name == "" || meta.Version == "" {
-			continue
+			return nil
 		}
 		if meta.APIVersion == "" {
 			meta.APIVersion = "v2"
@@ -145,8 +141,9 @@ func (d *Driver) collectHostedEntries(ctx context.Context, repo domain.Repositor
 			URLs:        []string{a.Path},
 			Version:     meta.Version,
 		})
-	}
-	return entries, nil
+		return nil
+	})
+	return entries, err
 }
 
 func (d *Driver) getOrFetchProxyIndex(ctx context.Context, repo domain.Repository, rt spi.Runtime) ([]byte, bool) {
@@ -199,7 +196,7 @@ func parseIndexYAML(raw []byte) map[string][]indexEntry {
 			break
 		}
 
-		if inURLs && indent > urlsIndent && strings.HasPrefix(trimmed, "- ") {
+		if inURLs && indent >= urlsIndent && strings.HasPrefix(trimmed, "- ") {
 			u := unquoteYAMLScalar(strings.TrimSpace(strings.TrimPrefix(trimmed, "- ")))
 			if u != "" && currentEntry != nil {
 				currentEntry.URLs = append(currentEntry.URLs, normalizeIndexChartURL(u))

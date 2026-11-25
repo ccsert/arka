@@ -29,6 +29,13 @@ func New(baseURL, token string) *Client {
 	}
 }
 
+// APIError retains the server's structured problem response.
+type APIError struct{ api.ProblemError }
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("HTTP %d (%s): %s [requestId=%s]", e.Status, e.Code, e.Detail, e.RequestID)
+}
+
 func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
@@ -59,7 +66,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 	if resp.StatusCode >= 300 {
 		var prob api.ProblemError
 		if decErr := json.NewDecoder(resp.Body).Decode(&prob); decErr == nil && prob.Detail != "" {
-			return fmt.Errorf("HTTP %d (%s): %s [requestId=%s]", prob.Status, prob.Code, prob.Detail, prob.RequestID)
+			return &APIError{prob}
 		}
 		return fmt.Errorf("HTTP %d from %s %s", resp.StatusCode, method, path)
 	}

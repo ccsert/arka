@@ -8,6 +8,7 @@ import {
   deleteRepository,
   listFormats,
   listRepositories,
+  listStoragePools,
 } from '../client/sdk.gen';
 import { Button } from '../components/ui/Button';
 import { AccessBadge, FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
@@ -16,18 +17,30 @@ import { NumberInput } from '../components/ui/NumberInput';
 import { AppSelect } from '../components/ui/Select';
 import { AppSwitch } from '../components/ui/Switch';
 import { formatBytes, unwrap, unwrapVoid } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
+
+const MIB = 1024 * 1024;
 
 export function RepositoriesPage() {
   const { t } = useI18n();
+  const { principal } = useAuth();
   const qc = useQueryClient();
   const [formatFilter, setFormatFilter] = useState('');
   const [search, setSearch] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
 
+  const isAdmin = principal?.authenticated && principal.role === 'admin';
+
   const formats = useQuery({
     queryKey: ['formats'],
     queryFn: async () => unwrap(await listFormats()),
+  });
+
+  const poolsQuery = useQuery({
+    queryKey: ['storage-pools'],
+    enabled: Boolean(isAdmin),
+    queryFn: async () => unwrap(await listStoragePools()),
   });
 
   const repos = useQuery({
@@ -77,6 +90,12 @@ export function RepositoriesPage() {
           </Dialog.Trigger>
           <CreateRepositoryDialog
             formats={formatList.map((f) => ({ name: f.name, displayName: f.displayName }))}
+            pools={(poolsQuery.data?.items ?? []).map((p) => ({
+              id: p.id,
+              name: p.name,
+              driver: p.driver,
+              isDefault: p.isDefault,
+            }))}
             existingRepos={allRepos}
             onCreated={() => {
               setDialogOpen(false);
@@ -191,7 +210,41 @@ export function RepositoriesPage() {
                     {repo.assetCount}
                   </td>
                   <td className="tabular-nums px-4 py-2.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-                    {formatBytes(repo.totalBytes)}
+                    <div>{formatBytes(repo.totalBytes)}</div>
+                    {repo.quotaBytes > 0 && (
+                      <div className="mt-1 space-y-0.5">
+                        <div
+                          className="h-1 w-24 overflow-hidden rounded-full"
+                          style={{ backgroundColor: 'var(--bg-active)' }}
+                        >
+                          <div
+                            className="h-full rounded-full"
+                            style={{
+                              width: `${Math.min(100, Math.max(0, repo.quotaUsagePercent))}%`,
+                              backgroundColor:
+                                repo.quotaStatus === 'exceeded'
+                                  ? '#f43f5e'
+                                  : repo.quotaStatus === 'warning'
+                                    ? '#f59e0b'
+                                    : 'var(--accent)',
+                            }}
+                          />
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[10px]">
+                          <span>/ {formatBytes(repo.quotaBytes)}</span>
+                          {repo.quotaStatus === 'warning' && (
+                            <span className="font-medium text-amber-600 dark:text-amber-400">
+                              {t('repos.quotaWarn')}
+                            </span>
+                          )}
+                          {repo.quotaStatus === 'exceeded' && (
+                            <span className="font-medium text-rose-600 dark:text-rose-400">
+                              {t('repos.quotaExceeded')}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-2.5 font-mono text-xs" style={{ color: 'var(--text-muted)' }}>
                     /repository/{repo.name}/
@@ -219,10 +272,12 @@ export function RepositoriesPage() {
 
 function CreateRepositoryDialog({
   formats,
+  pools,
   existingRepos,
   onCreated,
 }: {
   formats: { name: string; displayName: string }[];
+  pools: { id: string; name: string; driver: string; isDefault: boolean }[];
   existingRepos: { id: string; name: string; format: string; type: string }[];
   onCreated: () => void;
 }) {
@@ -230,6 +285,9 @@ function CreateRepositoryDialog({
   const [name, setName] = useState('');
   const [format, setFormat] = useState(formats[0]?.name ?? 'maven');
   const [type, setType] = useState<'hosted' | 'proxy' | 'group'>('hosted');
+  const [poolId, setPoolId] = useState('__default__');
+  const [quotaMiB, setQuotaMiB] = useState(0);
+  const [quotaWarnPercent, setQuotaWarnPercent] = useState(80);
   const [description, setDescription] = useState('');
   const [anonymousRead, setAnonymousRead] = useState(true);
   const [upstreamUrl, setUpstreamUrl] = useState('');
@@ -246,6 +304,9 @@ function CreateRepositoryDialog({
             name,
             format,
             type,
+            poolId: poolId === '__default__' ? undefined : poolId,
+            quotaBytes: quotaMiB > 0 ? quotaMiB * MIB : 0,
+            quotaWarnPercent,
             description,
             anonymousRead,
             upstream:
@@ -265,6 +326,9 @@ function CreateRepositoryDialog({
     onSuccess: () => {
       setName('');
       setDescription('');
+      setPoolId('__default__');
+      setQuotaMiB(0);
+      setQuotaWarnPercent(80);
       setUpstreamUrl('');
       setCacheTtlSeconds(3600);
       setMetadataCacheTtlSeconds(300);
@@ -340,6 +404,45 @@ function CreateRepositoryDialog({
             onChange={setDescription}
             placeholder="..."
           />
+
+          {pools.length > 0 && type !== 'group' && (
+            <AppSelect
+              label={t('repos.fieldPool')}
+              value={poolId}
+              onValueChange={setPoolId}
+              options={[
+                { value: '__default__', label: t('repos.fieldPoolDefault') },
+                ...pools.map((p) => ({
+                  value: p.id,
+                  label: p.isDefault ? `${p.name} (${t('pools.defaultBadge')})` : p.name,
+                  description: p.driver.toUpperCase(),
+                })),
+              ]}
+            />
+          )}
+
+          {type !== 'group' && (
+            <div className="grid grid-cols-2 gap-3">
+              <NumberInput
+                label={t('repos.fieldQuotaMiB')}
+                value={quotaMiB}
+                onChange={setQuotaMiB}
+                min={0}
+                max={10485760}
+                step={256}
+                unit="MiB"
+              />
+              <NumberInput
+                label={t('repos.fieldQuotaWarn')}
+                value={quotaWarnPercent}
+                onChange={setQuotaWarnPercent}
+                min={0}
+                max={100}
+                step={5}
+                unit="%"
+              />
+            </div>
+          )}
 
           {type === 'proxy' && (
             <div className="space-y-3">

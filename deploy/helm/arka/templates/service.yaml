@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "arka.fullname" . }}
+  labels:
+    {{- include "arka.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "arka.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+    {{- if and .Values.metrics.enabled .Values.metrics.dedicatedPort }}
+    - name: metrics
+      port: 9090
+      targetPort: metrics
+    {{- end }}

@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: arka
+data:
+  ARKA_BASE_URL: "https://arka.example.invalid"
+  ARKA_S3_ENDPOINT: "https://s3.example.invalid"
+  ARKA_S3_PUBLIC_ENDPOINT: "https://blobs.example.invalid"
+  ARKA_STORAGE_PRESIGN_REDIRECT: "true"
+  ARKA_STORAGE_PRESIGN_MIN_BYTES: "1048576"
+  ARKA_METRICS_ENABLED: "true"
+  ARKA_METRICS_LISTEN_ADDR: ":9090"

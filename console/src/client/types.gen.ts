@@ -67,6 +67,40 @@ export type AssetList = {
     total: number;
 };
 
+export type AsyncJob = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    attempts: number;
+    completedAt?: string;
+    createdAt: string;
+    createdBy: string;
+    id: string;
+    kind: 'blob_gc' | 'retention_run' | 'metadata_reindex' | 'webhook_delivery' | 'migration_sync';
+    lastError?: string;
+    leaseUntil?: string;
+    lockedAt?: string;
+    lockedBy?: string;
+    maxAttempts: number;
+    payload?: unknown;
+    repoId?: string;
+    result?: unknown;
+    runAfter: string;
+    startedAt?: string;
+    status: 'queued' | 'running' | 'succeeded' | 'failed' | 'dead_letter' | 'canceled';
+    updatedAt: string;
+};
+
+export type AsyncJobList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<AsyncJob> | null;
+    total: number;
+};
+
 export type AuditEvent = {
     action: string;
     actor: string;
@@ -170,8 +204,62 @@ export type CreateRepositoryRequest = {
     memberIds?: Array<string> | null;
     name: string;
     poolId?: string;
+    /**
+     * Hard capacity quota in bytes (0 = unlimited)
+     */
+    quotaBytes?: number;
+    /**
+     * Soft warning percentage (default 80)
+     */
+    quotaWarnPercent?: number;
     type: 'hosted' | 'proxy' | 'group';
     upstream?: UpstreamConfigInput;
+};
+
+export type CreateStoragePoolRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * S3/RustFS access key ID
+     */
+    accessKey?: string;
+    /**
+     * Automatically create bucket if missing (default true)
+     */
+    autoCreateBucket?: boolean;
+    /**
+     * S3/RustFS bucket name (when driver=s3)
+     */
+    bucket?: string;
+    driver: 'fs' | 's3';
+    /**
+     * S3/RustFS internal endpoint URL (when driver=s3)
+     */
+    endpoint?: string;
+    isDefault?: boolean;
+    name: string;
+    /**
+     * Use path-style S3 addressing (default true for RustFS/MinIO)
+     */
+    pathStyle?: boolean;
+    /**
+     * Optional external endpoint URL used for 302 presigned GET URLs
+     */
+    publicEndpoint?: string;
+    /**
+     * S3 region (default us-east-1)
+     */
+    region?: string;
+    /**
+     * Filesystem root directory (when driver=fs)
+     */
+    rootDir?: string;
+    /**
+     * S3/RustFS secret access key
+     */
+    secretKey?: string;
 };
 
 export type CreateUserRequest = {
@@ -211,6 +299,27 @@ export type CurrentPrincipal = {
     role: string;
     userId?: string;
     username: string;
+};
+
+export type EnqueueJobRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Simulate execution without deleting assets or blobs
+     */
+    dryRun?: boolean;
+    kind: 'blob_gc' | 'retention_run' | 'metadata_reindex';
+    /**
+     * Optional batch size for blob_gc
+     */
+    limit?: number;
+    maxAttempts?: number;
+    /**
+     * Target repository UUID (required for retention_run and metadata_reindex)
+     */
+    repoId?: string;
 };
 
 export type FormatCapabilities = {
@@ -440,6 +549,7 @@ export type ProblemDetail = {
     readonly $schema?: string;
     code: string;
     detail: string;
+    readiness?: ReadinessResponse;
     requestId: string;
     status: number;
     title: string;
@@ -494,6 +604,24 @@ export type ProvisionedRepository = {
     upstreamUrl?: string;
 };
 
+export type ReadinessCheck = {
+    latencyMs: number;
+    message?: string;
+    name: string;
+    status: 'ok' | 'error';
+};
+
+export type ReadinessResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    checks: Array<ReadinessCheck> | null;
+    replicaId: string;
+    status: 'ready' | 'not_ready';
+    version: string;
+};
+
 export type RemoteRepository = {
     format: string;
     name: string;
@@ -533,6 +661,16 @@ export type Repository = {
     name: string;
     online: boolean;
     poolId: string;
+    /**
+     * Hard capacity quota in bytes (0 = unlimited)
+     */
+    quotaBytes: number;
+    quotaStatus: 'unlimited' | 'ok' | 'warning' | 'exceeded';
+    quotaUsagePercent: number;
+    /**
+     * Soft warning threshold percentage (0-100)
+     */
+    quotaWarnPercent: number;
     totalBytes: number;
     type: 'hosted' | 'proxy' | 'group';
     updatedAt: string;
@@ -597,11 +735,32 @@ export type StartMigrationJobRequest = {
 };
 
 export type StoragePool = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    blobCount: number;
+    config: StoragePoolConfigView;
     createdAt: string;
     driver: string;
     id: string;
     isDefault: boolean;
     name: string;
+    repositoryCount: number;
+    totalBytes: number;
+    updatedAt: string;
+};
+
+export type StoragePoolConfigView = {
+    autoCreateBucket?: boolean;
+    bucket?: string;
+    endpoint?: string;
+    hasAccessKey?: boolean;
+    hasSecretKey?: boolean;
+    pathStyle?: boolean;
+    publicEndpoint?: string;
+    region?: string;
+    rootDir?: string;
 };
 
 export type StoragePoolList = {
@@ -613,6 +772,17 @@ export type StoragePoolList = {
     total: number;
 };
 
+export type StoragePoolTestResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    driver: string;
+    latencyMs: number;
+    message: string;
+    ok: boolean;
+};
+
 export type UpdateRepositoryRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -622,7 +792,27 @@ export type UpdateRepositoryRequest = {
     description?: string;
     memberIds?: Array<string> | null;
     online?: boolean;
+    quotaBytes?: number;
+    quotaWarnPercent?: number;
     upstream?: UpstreamConfigInput;
+};
+
+export type UpdateStoragePoolRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    accessKey?: string;
+    autoCreateBucket?: boolean;
+    bucket?: string;
+    endpoint?: string;
+    isDefault?: boolean;
+    name?: string;
+    pathStyle?: boolean;
+    publicEndpoint?: string;
+    region?: string;
+    rootDir?: string;
+    secretKey?: string;
 };
 
 export type UpsertGrantRequest = {
@@ -1029,6 +1219,143 @@ export type GetHealthResponses = {
 
 export type GetHealthResponse = GetHealthResponses[keyof GetHealthResponses];
 
+export type ListJobsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        kind?: '' | 'blob_gc' | 'retention_run' | 'metadata_reindex' | 'webhook_delivery' | 'migration_sync';
+        status?: '' | 'queued' | 'running' | 'succeeded' | 'failed' | 'dead_letter' | 'canceled';
+        repoId?: string;
+        limit?: number;
+        offset?: number;
+    };
+    url: '/api/v1/jobs';
+};
+
+export type ListJobsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListJobsError = ListJobsErrors[keyof ListJobsErrors];
+
+export type ListJobsResponses = {
+    /**
+     * OK
+     */
+    200: AsyncJobList;
+};
+
+export type ListJobsResponse = ListJobsResponses[keyof ListJobsResponses];
+
+export type EnqueueJobData = {
+    body: EnqueueJobRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/jobs';
+};
+
+export type EnqueueJobErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type EnqueueJobError = EnqueueJobErrors[keyof EnqueueJobErrors];
+
+export type EnqueueJobResponses = {
+    /**
+     * Accepted
+     */
+    202: AsyncJob;
+};
+
+export type EnqueueJobResponse = EnqueueJobResponses[keyof EnqueueJobResponses];
+
+export type GetJobData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/jobs/{id}';
+};
+
+export type GetJobErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetJobError = GetJobErrors[keyof GetJobErrors];
+
+export type GetJobResponses = {
+    /**
+     * OK
+     */
+    200: AsyncJob;
+};
+
+export type GetJobResponse = GetJobResponses[keyof GetJobResponses];
+
+export type CancelJobData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/jobs/{id}/cancel';
+};
+
+export type CancelJobErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type CancelJobError = CancelJobErrors[keyof CancelJobErrors];
+
+export type CancelJobResponses = {
+    /**
+     * OK
+     */
+    200: AsyncJob;
+};
+
+export type CancelJobResponse = CancelJobResponses[keyof CancelJobResponses];
+
+export type RetryJobData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/jobs/{id}/retry';
+};
+
+export type RetryJobErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type RetryJobError = RetryJobErrors[keyof RetryJobErrors];
+
+export type RetryJobResponses = {
+    /**
+     * OK
+     */
+    200: AsyncJob;
+};
+
+export type RetryJobResponse = RetryJobResponses[keyof RetryJobResponses];
+
 export type ListMigrationJobsData = {
     body?: never;
     path?: never;
@@ -1342,6 +1669,35 @@ export type GetOverviewResponses = {
 };
 
 export type GetOverviewResponse = GetOverviewResponses[keyof GetOverviewResponses];
+
+export type GetReadinessData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/ready';
+};
+
+export type GetReadinessErrors = {
+    /**
+     * Internal Server Error
+     */
+    500: ProblemDetail;
+    /**
+     * Service Unavailable
+     */
+    503: ProblemDetail;
+};
+
+export type GetReadinessError = GetReadinessErrors[keyof GetReadinessErrors];
+
+export type GetReadinessResponses = {
+    /**
+     * OK
+     */
+    200: ReadinessResponse;
+};
+
+export type GetReadinessResponse = GetReadinessResponses[keyof GetReadinessResponses];
 
 export type ListRepositoriesData = {
     body?: never;
@@ -1815,6 +2171,139 @@ export type ListStoragePoolsResponses = {
 };
 
 export type ListStoragePoolsResponse = ListStoragePoolsResponses[keyof ListStoragePoolsResponses];
+
+export type CreateStoragePoolData = {
+    body: CreateStoragePoolRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/storage-pools';
+};
+
+export type CreateStoragePoolErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type CreateStoragePoolError = CreateStoragePoolErrors[keyof CreateStoragePoolErrors];
+
+export type CreateStoragePoolResponses = {
+    /**
+     * Created
+     */
+    201: StoragePool;
+};
+
+export type CreateStoragePoolResponse = CreateStoragePoolResponses[keyof CreateStoragePoolResponses];
+
+export type DeleteStoragePoolData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/storage-pools/{id}';
+};
+
+export type DeleteStoragePoolErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type DeleteStoragePoolError = DeleteStoragePoolErrors[keyof DeleteStoragePoolErrors];
+
+export type DeleteStoragePoolResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteStoragePoolResponse = DeleteStoragePoolResponses[keyof DeleteStoragePoolResponses];
+
+export type GetStoragePoolData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/storage-pools/{id}';
+};
+
+export type GetStoragePoolErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetStoragePoolError = GetStoragePoolErrors[keyof GetStoragePoolErrors];
+
+export type GetStoragePoolResponses = {
+    /**
+     * OK
+     */
+    200: StoragePool;
+};
+
+export type GetStoragePoolResponse = GetStoragePoolResponses[keyof GetStoragePoolResponses];
+
+export type UpdateStoragePoolData = {
+    body: UpdateStoragePoolRequest;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/storage-pools/{id}';
+};
+
+export type UpdateStoragePoolErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type UpdateStoragePoolError = UpdateStoragePoolErrors[keyof UpdateStoragePoolErrors];
+
+export type UpdateStoragePoolResponses = {
+    /**
+     * OK
+     */
+    200: StoragePool;
+};
+
+export type UpdateStoragePoolResponse = UpdateStoragePoolResponses[keyof UpdateStoragePoolResponses];
+
+export type TestStoragePoolData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/storage-pools/{id}/test';
+};
+
+export type TestStoragePoolErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type TestStoragePoolError = TestStoragePoolErrors[keyof TestStoragePoolErrors];
+
+export type TestStoragePoolResponses = {
+    /**
+     * OK
+     */
+    200: StoragePoolTestResponse;
+};
+
+export type TestStoragePoolResponse = TestStoragePoolResponses[keyof TestStoragePoolResponses];
 
 export type RunBlobGcData = {
     body: BlobGcRequest;

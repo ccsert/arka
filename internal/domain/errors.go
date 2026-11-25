@@ -19,6 +19,7 @@ const (
 	ErrCodeChecksumMismatch  ErrorCode = "checksum_mismatch"
 	ErrCodeUpstreamError     ErrorCode = "upstream_error"
 	ErrCodeStorageError      ErrorCode = "storage_error"
+	ErrCodeQuotaExceeded     ErrorCode = "quota_exceeded"
 	ErrCodeInvalidState      ErrorCode = "invalid_state"
 	ErrCodeInternal          ErrorCode = "internal_error"
 )
@@ -78,6 +79,10 @@ func UpstreamError(msg string, cause error) *Error {
 
 func StorageError(msg string, cause error) *Error {
 	return &Error{Code: ErrCodeStorageError, Status: http.StatusServiceUnavailable, Message: msg, Cause: cause}
+}
+
+func QuotaExceeded(msg string) *Error {
+	return &Error{Code: ErrCodeQuotaExceeded, Status: http.StatusInsufficientStorage, Message: msg}
 }
 
 func InvalidState(msg string) *Error {

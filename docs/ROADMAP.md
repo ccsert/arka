@@ -12,8 +12,8 @@
 | :--- | :--- | :---: | :--- |
 | **v0.1** | Clean-Room Micro-Kernel & Core Parity | **Done** | 9 formats, RustFS/S3 storage, Nexus 3 migration, enterprise foundation, Linear Console, 9 archtest guardrails |
 | **v0.2** | Production Protocol Fidelity & Performance | **Done** | Real CLI golden regression matrix (9/9), RustFS 302 presigned offloading, Range/ETag/304, smart proxy TTL, Prometheus & OTel |
-| **v0.3** | Cloud-Native Operations & Horizontal HA | **Next** | K8s Helm/Kustomize in `deploy/`, multi-replica advisory-locked jobs, multi-pool CRUD & quotas, async job center |
-| **v0.4** | Enterprise Supply Chain & Format Wave 3 | Planned | Vulnerability scanning hooks, SBOM/Cosign verification, Teams/LDAP RBAC, NuGet/APT/RPM/AI Model formats |
+| **v0.3** | Cloud-Native Operations & Horizontal HA | **Done** | K8s Helm/Kustomize in `deploy/`, multi-replica advisory-locked jobs, multi-pool CRUD & quotas, async job center |
+| **v0.4** | Enterprise Supply Chain & Format Wave 3 | **Next** | Vulnerability scanning hooks, SBOM/Cosign verification, Teams/LDAP RBAC, NuGet/APT/RPM/AI Model formats |
 | **v1.0** | GA Stability & Large-Scale Nexus 3 Cutover | Planned | TB-scale RustFS benchmarks, backup/DR SOP, shadow-traffic/checksum verification kit |
 
 ---
@@ -65,28 +65,28 @@
 
 ---
 
-## 🏗 v0.3 — Cloud-Native Operations & Horizontal HA
+## ✅ v0.3 — Cloud-Native Operations & Horizontal HA (Completed)
 
 > **Goal**: Make Arka effortless to deploy, scale horizontally, and operate in production Kubernetes clusters.
 
 ### 1. Kubernetes & Helm Delivery (`deploy/`)
-- Populate `deploy/helm/arka/` and `deploy/kustomize/`:
-  - Stateless multi-replica `Deployment` + `PodDisruptionBudget` + `HorizontalPodAutoscaler`
-  - `arka migrate` pre-upgrade Hook / InitContainer
-  - External PostgreSQL & RustFS/S3 Secret wiring + optional dev subchart profile
-  - Liveness (`/api/v1/health`) and readiness (DB + BlobStore connectivity) probes, Ingress/Gateway annotations (`proxy-body-size: 0` for large uploads).
+- [x] Populated `deploy/helm/arka/`, `deploy/kustomize/`, `deploy/README.md`, and `scripts/verify-deploy.sh` (`make verify-deploy`):
+  - [x] Stateless multi-replica `Deployment` + `PodDisruptionBudget` + `HorizontalPodAutoscaler` (`autoscaling/v2`) + Downward API `ARKA_REPLICA_ID`
+  - [x] `arka migrate` pre-upgrade Helm Hook (`migration.mode: hook`) and InitContainer (`migration.mode: initContainer`)
+  - [x] External PostgreSQL & RustFS/S3 Secret wiring (`existingSecret` or chart-managed) + `values-dev.yaml` bundled dev dependencies profile
+  - [x] Liveness (`/api/v1/health`) and live dependency Readiness (`/api/v1/ready`: PostgreSQL + default BlobStore) probes, Prometheus `ServiceMonitor`, and large-upload Ingress annotations (`proxy-body-size: "0"`, `proxy-request-buffering: "off"`).
 
 ### 2. Multi-Replica Distributed Job Coordination
-- Upgrade background workers so N stateless `arka` replicas never duplicate work:
-  - Retention & Blob GC schedulers coordinated via `pg_try_advisory_lock` / lease table.
-  - Webhook delivery and migration job runners claim work via PostgreSQL `SELECT ... FOR UPDATE SKIP LOCKED` with exponential backoff and dead-letter visibility.
+- [x] Added PostgreSQL `0003_operations_ha.sql` (`async_jobs` + `scheduler_leases`) and tracked worker pool (`internal/jobs/worker.go`):
+  - [x] Retention & Blob GC protected by PostgreSQL session advisory locks (`pg_try_advisory_lock`) and cluster scheduler leases (`scheduler_leases`) so N stateless replicas never duplicate maintenance sweeps.
+  - [x] Webhook delivery, Nexus migration sync, and maintenance jobs claimed via `SELECT ... FOR UPDATE SKIP LOCKED` with lease heartbeats, expired-lease recovery, exponential backoff, dead-letter queue visibility, and manual retry/cancel.
 
 ### 3. Multi-Storage-Pool Management & Quotas
-- Add `/api/v1/storage-pools` CRUD (`POST` / `PATCH` / `DELETE` / `POST .../test`) + Console Storage Pools page so operators can bind repositories to dedicated RustFS buckets or cold S3 tiers (encrypting/redacting S3 secrets cleanly via `pkg/api`).
-- Add per-repository soft warning and hard capacity quotas (`quotaBytes`) enforced atomically on upload.
+- [x] Added `/api/v1/storage-pools` full CRUD (`GET`/`POST`/`PATCH`/`DELETE`/`POST .../test`) with secret redaction & preservation on patch, cross-replica hot-reload, default pool switching, usage stats, `arkactl pools`, and Console Storage Pools page (`/storage-pools`).
+- [x] Added per-repository soft warning (`quotaWarnPercent`) and atomic hard capacity quotas (`quotaBytes`) enforced transactionally on upload (`HTTP 507 quota_exceeded`) with audit events and Console quota bars/settings.
 
 ### 4. Async Job & Maintenance Center
-- Unified Console Jobs view & `/api/v1/jobs` visibility for long-running operations: Nexus migrations, Blob GC sweeps, Retention dry-runs/executions, and format metadata re-indexing (e.g. rebuild Maven metadata / Helm `index.yaml`).
+- [x] Added `/api/v1/jobs` (`list`/`get`/`enqueue`/`retry`/`cancel`), `arkactl jobs`, `spi.ReindexableFormat` (implemented for Maven `maven-metadata.xml` and Helm `index.yaml`), and Console Jobs & Maintenance Center (`/jobs`).
 
 ---
 

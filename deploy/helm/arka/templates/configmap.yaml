@@ -1,0 +1,9 @@
+{{- include "arka.validate" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "arka.fullname" . }}
+  labels:
+    {{- include "arka.labels" . | nindent 4 }}
+data:
+  {{- include "arka.configData" . | nindent 2 }}

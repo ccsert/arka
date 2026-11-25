@@ -2,10 +2,24 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowUpRight, Check, Copy, Download, Gauge, Globe, Shield, Trash2, Upload } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Check,
+  Copy,
+  Download,
+  Gauge,
+  Globe,
+  HardDrive,
+  RefreshCw,
+  Shield,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import {
   deleteRepositoryAsset,
   deleteRepositoryGrant,
+  enqueueJob,
   getRepository,
   getRepositoryRetention,
   getRepositorySnippets,
@@ -57,6 +71,11 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
   const [proxyNegTtl, setProxyNegTtl] = useState(0);
   const [proxyPersist, setProxyPersist] = useState(true);
   const [proxySaved, setProxySaved] = useState(false);
+
+  const [quotaMiB, setQuotaMiB] = useState(0);
+  const [quotaWarnPercent, setQuotaWarnPercent] = useState(80);
+  const [quotaSaved, setQuotaSaved] = useState(false);
+  const [reindexJobId, setReindexJobId] = useState('');
 
   const repoQuery = useQuery({
     queryKey: ['repository', id],
@@ -129,6 +148,22 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
     }
   }, [repoQuery.data?.upstream]);
 
+  useEffect(() => {
+    if (repoQuery.data) {
+      setQuotaMiB(Math.round((repoQuery.data.quotaBytes ?? 0) / (1024 * 1024)));
+      setQuotaWarnPercent(repoQuery.data.quotaWarnPercent ?? 80);
+    }
+  }, [repoQuery.data]);
+
+  const reindexMut = useMutation({
+    mutationFn: async () =>
+      unwrap(await enqueueJob({ body: { kind: 'metadata_reindex', repoId: id } })),
+    onSuccess: (job) => {
+      setReindexJobId(job.id);
+      void qc.invalidateQueries({ queryKey: ['jobs'] });
+    },
+  });
+
   const promoteMut = useMutation({
     mutationFn: async () => unwrap(await promoteRepository({ path: { id } })),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['repository', id] }),
@@ -138,6 +173,8 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
     mutationFn: async (patch: {
       anonymousRead?: boolean;
       online?: boolean;
+      quotaBytes?: number;
+      quotaWarnPercent?: number;
       upstream?: {
         url: string;
         cacheTtlSeconds: number;
@@ -270,6 +307,34 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
           <div className="mt-1 font-mono text-xs" style={{ color: 'var(--text-muted)' }}>
             {repo.endpointUrl}
           </div>
+          {repo.quotaBytes > 0 && (
+            <div className="mt-2 flex items-center gap-3 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              <div
+                className="h-1.5 w-36 overflow-hidden rounded-full"
+                style={{ backgroundColor: 'var(--bg-active)' }}
+              >
+                <div
+                  className="h-full rounded-full"
+                  style={{
+                    width: `${Math.min(100, Math.max(0, repo.quotaUsagePercent))}%`,
+                    backgroundColor:
+                      repo.quotaStatus === 'exceeded'
+                        ? '#f43f5e'
+                        : repo.quotaStatus === 'warning'
+                          ? '#f59e0b'
+                          : 'var(--accent)',
+                  }}
+                />
+              </div>
+              <span className="tabular-nums text-[11px]">
+                {t('repoDetail.quotaUsed', {
+                  used: formatBytes(repo.totalBytes),
+                  limit: formatBytes(repo.quotaBytes),
+                  pct: Math.round(repo.quotaUsagePercent),
+                })}
+              </span>
+            </div>
+          )}
         </div>
 
         {canAdmin && repo.type === 'proxy' && (
@@ -679,6 +744,116 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                     )}
                   </div>
                 </form>
+              </section>
+            )}
+
+            {/* Storage Capacity Quota */}
+            {repo.type !== 'group' && (
+              <section className="max-w-3xl space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div>
+                  <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    <HardDrive className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+                    {t('repoDetail.quotaTitle')}
+                  </div>
+                  <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                    {t('repoDetail.quotaHint')}
+                  </p>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setQuotaSaved(false);
+                    updateSettingsMut.mutate(
+                      {
+                        quotaBytes: quotaMiB > 0 ? quotaMiB * 1024 * 1024 : 0,
+                        quotaWarnPercent,
+                      },
+                      {
+                        onSuccess: () => {
+                          setQuotaSaved(true);
+                          setTimeout(() => setQuotaSaved(false), 2500);
+                        },
+                      },
+                    );
+                  }}
+                  className="space-y-4"
+                >
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <NumberInput
+                      label={t('repos.fieldQuotaMiB')}
+                      value={quotaMiB}
+                      onChange={setQuotaMiB}
+                      min={0}
+                      max={10485760}
+                      step={256}
+                      unit="MiB"
+                    />
+                    <NumberInput
+                      label={t('repos.fieldQuotaWarn')}
+                      value={quotaWarnPercent}
+                      onChange={setQuotaWarnPercent}
+                      min={0}
+                      max={100}
+                      step={5}
+                      unit="%"
+                    />
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <Button type="submit" variant="primary" disabled={updateSettingsMut.isPending}>
+                      {updateSettingsMut.isPending ? t('common.saving') : t('common.save')}
+                    </Button>
+                    {quotaSaved && (
+                      <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
+                        <Check className="h-3.5 w-3.5" />
+                        {t('repoDetail.quotaSaved')}
+                      </span>
+                    )}
+                  </div>
+                </form>
+              </section>
+            )}
+
+            {/* Metadata Index Maintenance */}
+            {repo.type === 'hosted' && (
+              <section className="max-w-3xl space-y-3 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      <RefreshCw className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+                      {t('repoDetail.reindexTitle')}
+                    </div>
+                    <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                      {t('repoDetail.reindexHint')}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={reindexMut.isPending}
+                    onClick={() => reindexMut.mutate()}
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${reindexMut.isPending ? 'animate-spin' : ''}`} />
+                    {t('repoDetail.reindexBtn')}
+                  </Button>
+                </div>
+                {reindexJobId && (
+                  <div
+                    className="flex items-center justify-between rounded-md border px-3 py-2 text-xs"
+                    style={{
+                      backgroundColor: 'var(--bg-subtle)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <span>
+                      {t('repoDetail.reindexQueued')}: <span className="font-mono">{reindexJobId.slice(0, 8)}</span>
+                    </span>
+                    <Link to="/jobs" className="font-medium hover:underline" style={{ color: 'var(--accent-text)' }}>
+                      {t('repoDetail.reindexViewJobs')}
+                    </Link>
+                  </div>
+                )}
               </section>
             )}
 

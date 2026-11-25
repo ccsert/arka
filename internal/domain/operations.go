@@ -1,0 +1,126 @@
+package domain
+
+import (
+	"database/sql/driver"
+	"encoding/json"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// AsyncJobID uniquely identifies a durable asynchronous background job.
+type AsyncJobID struct{ uuid.UUID }
+
+func NewAsyncJobID() AsyncJobID { return AsyncJobID{uuid.New()} }
+
+func ParseAsyncJobID(s string) (AsyncJobID, error) {
+	id, err := uuid.Parse(s)
+	return AsyncJobID{id}, err
+}
+
+func (id AsyncJobID) IsZero() bool              { return id.UUID == uuid.Nil }
+func (id *AsyncJobID) Scan(src any) error       { return scanUUID(&id.UUID, src) }
+func (id AsyncJobID) Value() (driver.Value, error) { return id.UUID.String(), nil }
+
+// AsyncJobKind enumerates durable background job types coordinated across replicas.
+type AsyncJobKind string
+
+const (
+	JobKindBlobGC          AsyncJobKind = "blob_gc"
+	JobKindRetentionRun    AsyncJobKind = "retention_run"
+	JobKindMetadataReindex AsyncJobKind = "metadata_reindex"
+	JobKindWebhookDelivery AsyncJobKind = "webhook_delivery"
+	JobKindMigrationSync   AsyncJobKind = "migration_sync"
+)
+
+func (k AsyncJobKind) Valid() bool {
+	switch k {
+	case JobKindBlobGC, JobKindRetentionRun, JobKindMetadataReindex, JobKindWebhookDelivery, JobKindMigrationSync:
+		return true
+	default:
+		return false
+	}
+}
+
+// AsyncJobStatus represents the durable lifecycle state of an AsyncJob.
+type AsyncJobStatus string
+
+const (
+	JobStatusQueued     AsyncJobStatus = "queued"
+	JobStatusRunning    AsyncJobStatus = "running"
+	JobStatusSucceeded  AsyncJobStatus = "succeeded"
+	JobStatusFailed     AsyncJobStatus = "failed"
+	JobStatusDeadLetter AsyncJobStatus = "dead_letter"
+	JobStatusCanceled   AsyncJobStatus = "canceled"
+)
+
+func (s AsyncJobStatus) Valid() bool {
+	switch s {
+	case JobStatusQueued, JobStatusRunning, JobStatusSucceeded, JobStatusFailed, JobStatusDeadLetter, JobStatusCanceled:
+		return true
+	default:
+		return false
+	}
+}
+
+// AsyncJob is a durable background unit of work claimed via PostgreSQL FOR UPDATE SKIP LOCKED.
+type AsyncJob struct {
+	ID          AsyncJobID
+	Kind        AsyncJobKind
+	Status      AsyncJobStatus
+	Payload     json.RawMessage
+	Result      json.RawMessage
+	Attempts    int
+	MaxAttempts int
+	RunAfter    time.Time
+	LockedBy    string
+	LockedAt    *time.Time
+	LeaseUntil  *time.Time
+	LastError   string
+	CreatedBy   string
+	RepoID      *RepoID
+	StartedAt   *time.Time
+	CompletedAt *time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+// AsyncJobFilter filters queries over the async_jobs table.
+type AsyncJobFilter struct {
+	Kind   AsyncJobKind
+	Status AsyncJobStatus
+	RepoID *RepoID
+	Limit  int
+	Offset int
+}
+
+// StoragePoolUsage aggregates repository count and deduplicated physical blob consumption per pool.
+type StoragePoolUsage struct {
+	PoolID          PoolID
+	RepositoryCount int64
+	BlobCount       int64
+	TotalBytes      int64
+}
+
+// StoragePoolTestResult captures a live connectivity test against a storage pool.
+type StoragePoolTestResult struct {
+	OK        bool
+	Driver    string
+	LatencyMs int64
+	Message   string
+}
+
+// ReadinessCheck describes one subsystem readiness check (PostgreSQL, default BlobStore, etc.).
+type ReadinessCheck struct {
+	Name      string
+	Status    string
+	LatencyMs int64
+	Message   string
+}
+
+// ReadinessStatus aggregates live readiness across critical dependencies for K8s probes.
+type ReadinessStatus struct {
+	Status    string
+	ReplicaID string
+	Checks    []ReadinessCheck
+}

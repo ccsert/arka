@@ -1,0 +1,150 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+
+	"github.com/ccsert/arka/internal/domain"
+	"github.com/jackc/pgx/v5"
+)
+
+const poolColumns = "id, name, driver, config, is_default, created_at, updated_at"
+
+func scanPool(row pgx.Row) (domain.StoragePool, error) {
+	var p domain.StoragePool
+	err := row.Scan(&p.ID, &p.Name, &p.Driver, &p.Config, &p.IsDefault, &p.CreatedAt, &p.UpdatedAt)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return p, domain.NotFound("storage pool not found")
+	case isUniqueViolation(err):
+		return p, domain.Conflict("storage pool with this name already exists")
+	case err != nil:
+		return p, domain.Internal("write storage pool", err)
+	default:
+		return p, nil
+	}
+}
+
+// Pool mutations share a transaction lock so two default changes cannot race,
+// including bootstrap on an empty database.
+func (s *Store) poolTransaction(ctx context.Context, fn func(pgx.Tx) error) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return domain.Internal("begin storage pool transaction", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('storage_pools:write', 0))"); err != nil {
+		return domain.Internal("lock storage pools", err)
+	}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Internal("commit storage pool transaction", err)
+	}
+	return nil
+}
+
+func (s *Store) EnsureDefaultPool(ctx context.Context, pool domain.StoragePool) (out domain.StoragePool, err error) {
+	err = s.poolTransaction(ctx, func(tx pgx.Tx) error {
+		out, err = scanPool(tx.QueryRow(ctx, "SELECT "+poolColumns+" FROM storage_pools WHERE is_default LIMIT 1"))
+		if !domain.IsCode(err, domain.ErrCodeNotFound) {
+			return err
+		}
+		pool.IsDefault = true
+		out, err = insertPool(ctx, tx, pool)
+		return err
+	})
+	return out, err
+}
+
+func insertPool(ctx context.Context, tx pgx.Tx, pool domain.StoragePool) (domain.StoragePool, error) {
+	if pool.ID.IsZero() {
+		pool.ID = domain.NewPoolID()
+	}
+	return scanPool(tx.QueryRow(ctx, `
+		INSERT INTO storage_pools (id, name, driver, config, is_default)
+		VALUES ($1, $2, $3, $4::jsonb, $5) RETURNING `+poolColumns,
+		pool.ID, pool.Name, pool.Driver, ensureJSON(pool.Config), pool.IsDefault))
+}
+
+func clearOtherDefaults(ctx context.Context, tx pgx.Tx, id domain.PoolID) error {
+	if _, err := tx.Exec(ctx, "UPDATE storage_pools SET is_default = FALSE, updated_at = NOW() WHERE is_default AND id <> $1", id); err != nil {
+		return domain.Internal("clear previous default storage pool", err)
+	}
+	return nil
+}
+
+func (s *Store) CreatePool(ctx context.Context, pool domain.StoragePool) (out domain.StoragePool, err error) {
+	err = s.poolTransaction(ctx, func(tx pgx.Tx) error {
+		if pool.IsDefault {
+			if err := clearOtherDefaults(ctx, tx, pool.ID); err != nil {
+				return err
+			}
+		}
+		out, err = insertPool(ctx, tx, pool)
+		return err
+	})
+	return out, err
+}
+
+func (s *Store) UpdatePool(ctx context.Context, pool domain.StoragePool) (out domain.StoragePool, err error) {
+	err = s.poolTransaction(ctx, func(tx pgx.Tx) error {
+		current, err := scanPool(tx.QueryRow(ctx, "SELECT "+poolColumns+" FROM storage_pools WHERE id = $1", pool.ID))
+		if err != nil {
+			return err
+		}
+		if !pool.UpdatedAt.IsZero() && !current.UpdatedAt.Equal(pool.UpdatedAt) {
+			return domain.Conflict("storage pool changed during update")
+		}
+		if current.IsDefault && !pool.IsDefault {
+			return domain.InvalidState("select another default storage pool first")
+		}
+		if pool.IsDefault {
+			if err := clearOtherDefaults(ctx, tx, pool.ID); err != nil {
+				return err
+			}
+		}
+		out, err = scanPool(tx.QueryRow(ctx, `
+			UPDATE storage_pools SET name = $2, config = $3::jsonb, is_default = $4, updated_at = NOW()
+			WHERE id = $1 RETURNING `+poolColumns, pool.ID, pool.Name, ensureJSON(pool.Config), pool.IsDefault))
+		return err
+	})
+	return out, err
+}
+
+func (s *Store) DeletePool(ctx context.Context, id domain.PoolID) error {
+	return s.poolTransaction(ctx, func(tx pgx.Tx) error {
+		pool, err := scanPool(tx.QueryRow(ctx, "SELECT "+poolColumns+" FROM storage_pools WHERE id = $1", id))
+		if err != nil {
+			return err
+		}
+		if pool.IsDefault {
+			return domain.InvalidState("cannot delete the default storage pool")
+		}
+		_, err = tx.Exec(ctx, "DELETE FROM storage_pools WHERE id = $1", id)
+		if isForeignKeyViolation(err) {
+			return domain.Conflict("storage pool is still referenced by repositories or blobs")
+		}
+		if err != nil {
+			return domain.Internal("delete storage pool", err)
+		}
+		return nil
+	})
+}
+
+func (s *Store) GetDefaultPool(ctx context.Context) (domain.StoragePool, error) {
+	return scanPool(s.pool.QueryRow(ctx, "SELECT "+poolColumns+" FROM storage_pools WHERE is_default LIMIT 1"))
+}
+
+func (s *Store) StoragePoolUsageStats(ctx context.Context, id domain.PoolID) (domain.StoragePoolUsage, error) {
+	usage := domain.StoragePoolUsage{PoolID: id}
+	err := s.pool.QueryRow(ctx, `
+		SELECT (SELECT COUNT(*) FROM repositories WHERE pool_id = $1), COUNT(*), COALESCE(SUM(size_bytes), 0)
+		FROM blobs WHERE pool_id = $1
+	`, id).Scan(&usage.RepositoryCount, &usage.BlobCount, &usage.TotalBytes)
+	if err != nil {
+		return usage, domain.Internal("read storage pool usage", err)
+	}
+	return usage, nil
+}

@@ -15,7 +15,8 @@ import (
 
 // Store implements spi.Store backed by a single shared pgxpool.Pool.
 type Store struct {
-	pool *pgxpool.Pool
+	pool          *pgxpool.Pool
+	advisorySlots chan struct{}
 }
 
 var _ spi.Store = (*Store)(nil)
@@ -33,7 +34,7 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 		pool.Close()
 		return nil, fmt.Errorf("ping postgres: %w", err)
 	}
-	return &Store{pool: pool}, nil
+	return &Store{pool: pool, advisorySlots: make(chan struct{}, max(0, int(cfg.MaxConns)-1))}, nil
 }
 
 func (s *Store) Pool() *pgxpool.Pool { return s.pool }
@@ -65,29 +66,6 @@ func ensureJSON(raw json.RawMessage) []byte {
 		return []byte("{}")
 	}
 	return raw
-}
-
-func (s *Store) EnsureDefaultPool(ctx context.Context, pool domain.StoragePool) (domain.StoragePool, error) {
-	if pool.ID.IsZero() {
-		pool.ID = domain.NewPoolID()
-	}
-	var out domain.StoragePool
-	err := s.pool.QueryRow(ctx, `
-		INSERT INTO storage_pools (id, name, driver, config, is_default)
-		VALUES ($1, $2, $3, $4::jsonb, TRUE)
-		ON CONFLICT (name) DO UPDATE SET
-			driver = EXCLUDED.driver,
-			config = EXCLUDED.config,
-			is_default = TRUE,
-			updated_at = NOW()
-		RETURNING id, name, driver, config, is_default, created_at, updated_at
-	`, pool.ID, pool.Name, pool.Driver, ensureJSON(pool.Config)).Scan(
-		&out.ID, &out.Name, &out.Driver, &out.Config, &out.IsDefault, &out.CreatedAt, &out.UpdatedAt,
-	)
-	if err != nil {
-		return domain.StoragePool{}, domain.Internal("ensure default storage pool", err)
-	}
-	return out, nil
 }
 
 func (s *Store) GetPool(ctx context.Context, id domain.PoolID) (domain.StoragePool, error) {

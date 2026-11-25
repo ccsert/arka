@@ -33,9 +33,11 @@ type Kernel struct {
 	tracer           *observability.Tracer
 	presign          PresignConfig
 	proxyCache       *proxyCacheManager
+	jobEnqueuer      spi.AsyncJobEnqueuer
 
 	poolMu    sync.RWMutex
-	poolCache map[domain.PoolID]spi.BlobStore
+	poolCache map[domain.PoolID]cachedBlobStore
+	poolOps   sync.Mutex
 
 	bgMu     sync.Mutex
 	bgWG     sync.WaitGroup
@@ -56,6 +58,7 @@ type KernelOptions struct {
 	Metrics          *observability.Metrics
 	Tracer           *observability.Tracer
 	Presign          PresignConfig
+	JobEnqueuer      spi.AsyncJobEnqueuer
 }
 
 func NewKernel(opts KernelOptions) *Kernel {
@@ -64,9 +67,9 @@ func NewKernel(opts KernelOptions) *Kernel {
 	if metrics == nil {
 		metrics = observability.NewMetrics()
 	}
-	poolCache := make(map[domain.PoolID]spi.BlobStore)
+	poolCache := make(map[domain.PoolID]cachedBlobStore)
 	if !opts.DefaultPoolID.IsZero() && opts.DefaultBlobStore != nil {
-		poolCache[opts.DefaultPoolID] = observability.InstrumentBlobStore(opts.DefaultBlobStore, metrics, opts.Tracer)
+		poolCache[opts.DefaultPoolID] = cachedBlobStore{store: observability.InstrumentBlobStore(opts.DefaultBlobStore, metrics, opts.Tracer), checkedAt: time.Now()}
 	}
 	k := &Kernel{
 		store:            opts.Store,
@@ -82,6 +85,7 @@ func NewKernel(opts KernelOptions) *Kernel {
 		tracer:           opts.Tracer,
 		presign:          opts.Presign,
 		proxyCache:       newProxyCacheManager(),
+		jobEnqueuer:      opts.JobEnqueuer,
 		poolCache:        poolCache,
 		bgCtx:            bgCtx,
 		bgCancel:         bgCancel,
@@ -152,7 +156,9 @@ func NewKernel(opts KernelOptions) *Kernel {
 
 // Shutdown cancels background jobs (e.g. running migrations) and waits cleanly before DB pools close.
 func (k *Kernel) Shutdown(ctx context.Context) error {
+	k.bgMu.Lock()
 	k.bgCancel()
+	k.bgMu.Unlock()
 	done := make(chan struct{})
 	go func() {
 		k.bgWG.Wait()
@@ -204,38 +210,18 @@ func (k *Kernel) BootstrapAdmin(ctx context.Context, username, password string) 
 	return err
 }
 
-func (k *Kernel) blobStoreForPool(ctx context.Context, poolID domain.PoolID) (spi.BlobStore, error) {
-	k.poolMu.RLock()
-	bs, ok := k.poolCache[poolID]
-	k.poolMu.RUnlock()
-	if ok {
-		return bs, nil
-	}
-	pool, err := k.store.GetPool(ctx, poolID)
-	if err != nil {
-		return nil, err
-	}
-	built, err := k.blobStores.Build(ctx, pool.Driver, pool.Config)
-	if err != nil {
-		return nil, domain.StorageError("initialize blob store for pool", err)
-	}
-	built = observability.InstrumentBlobStore(built, k.metrics, k.tracer)
-	k.poolMu.Lock()
-	k.poolCache[poolID] = built
-	k.poolMu.Unlock()
-	return built, nil
-}
-
 type CreateRepositoryInput struct {
-	Name          string
-	Format        string
-	Type          domain.RepoType
-	PoolID        domain.PoolID
-	Description   string
-	AnonymousRead bool
-	Upstream      *domain.UpstreamConfig
-	FormatConfig  json.RawMessage
-	MemberIDs     []domain.RepoID
+	Name             string
+	Format           string
+	Type             domain.RepoType
+	PoolID           domain.PoolID
+	Description      string
+	AnonymousRead    bool
+	Upstream         *domain.UpstreamConfig
+	FormatConfig     json.RawMessage
+	MemberIDs        []domain.RepoID
+	QuotaBytes       int64
+	QuotaWarnPercent int
 }
 
 func (k *Kernel) CreateRepository(ctx context.Context, actor domain.Principal, in CreateRepositoryInput) (domain.Repository, error) {
@@ -279,21 +265,30 @@ func (k *Kernel) CreateRepository(ctx context.Context, actor domain.Principal, i
 
 	poolID := in.PoolID
 	if poolID.IsZero() {
-		poolID = k.defaultPoolID
+		var err error
+		poolID, err = k.resolveDefaultPoolID(ctx)
+		if err != nil {
+			return domain.Repository{}, err
+		}
 	}
 
+	if err := validateQuota(in.QuotaBytes, &in.QuotaWarnPercent); err != nil {
+		return domain.Repository{}, err
+	}
 	repo, err := k.store.CreateRepository(ctx, domain.Repository{
-		ID:            domain.NewRepoID(),
-		Name:          in.Name,
-		Format:        in.Format,
-		Type:          in.Type,
-		PoolID:        poolID,
-		Description:   in.Description,
-		AnonymousRead: in.AnonymousRead,
-		Online:        true,
-		Upstream:      in.Upstream,
-		FormatConfig:  in.FormatConfig,
-		MemberIDs:     in.MemberIDs,
+		ID:               domain.NewRepoID(),
+		Name:             in.Name,
+		Format:           in.Format,
+		Type:             in.Type,
+		PoolID:           poolID,
+		Description:      in.Description,
+		AnonymousRead:    in.AnonymousRead,
+		Online:           true,
+		Upstream:         in.Upstream,
+		FormatConfig:     in.FormatConfig,
+		MemberIDs:        in.MemberIDs,
+		QuotaBytes:       in.QuotaBytes,
+		QuotaWarnPercent: in.QuotaWarnPercent,
 	})
 	if err != nil {
 		return domain.Repository{}, err
@@ -332,13 +327,15 @@ func (k *Kernel) validateGroupMembers(ctx context.Context, format string, selfID
 }
 
 type UpdateRepositoryInput struct {
-	ID            domain.RepoID
-	Description   *string
-	AnonymousRead *bool
-	Online        *bool
-	Upstream      *domain.UpstreamConfig
-	FormatConfig  json.RawMessage
-	MemberIDs     []domain.RepoID
+	ID               domain.RepoID
+	Description      *string
+	AnonymousRead    *bool
+	Online           *bool
+	Upstream         *domain.UpstreamConfig
+	FormatConfig     json.RawMessage
+	MemberIDs        []domain.RepoID
+	QuotaBytes       *int64
+	QuotaWarnPercent *int
 }
 
 func (k *Kernel) UpdateRepository(ctx context.Context, actor domain.Principal, in UpdateRepositoryInput) (domain.Repository, error) {
@@ -383,6 +380,15 @@ func (k *Kernel) UpdateRepository(ctx context.Context, actor domain.Principal, i
 		existing.MemberIDs = in.MemberIDs
 	}
 
+	if in.QuotaBytes != nil {
+		existing.QuotaBytes = *in.QuotaBytes
+	}
+	if in.QuotaWarnPercent != nil {
+		existing.QuotaWarnPercent = *in.QuotaWarnPercent
+	}
+	if err := validateQuota(existing.QuotaBytes, &existing.QuotaWarnPercent); err != nil {
+		return domain.Repository{}, err
+	}
 	updated, err := k.store.UpdateRepository(ctx, existing)
 	if err != nil {
 		return domain.Repository{}, err

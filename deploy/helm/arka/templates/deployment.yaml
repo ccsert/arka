@@ -1,0 +1,112 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "arka.fullname" . }}
+  labels:
+    {{- include "arka.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  {{- if eq .Values.storage.driver "fs" }}
+  strategy:
+    type: Recreate
+  {{- else }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "arka.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "arka.selectorLabels" . | nindent 8 }}
+      annotations:
+        {{- $checksums := dict "checksum/config" (include "arka.configData" . | sha256sum) }}
+        {{- if not .Values.existingSecret }}
+        {{- $_ := set $checksums "checksum/secret" (include "arka.secretData" . | sha256sum) }}
+        {{- end }}
+        {{- merge $checksums .Values.podAnnotations | toYaml | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "arka.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- range . }}
+        {{- $selector := dict "labelSelector" (dict "matchLabels" (include "arka.selectorLabels" $ | fromYaml)) }}
+        - {{ mergeOverwrite (deepCopy .) $selector | toYaml | nindent 10 | trim }}
+        {{- end }}
+      {{- end }}
+      {{- if eq .Values.migration.mode "initContainer" }}
+      initContainers:
+        - {{ include "arka.migrationContainer" (dict "root" . "secretName" (include "arka.secretName" .)) | nindent 10 | trim }}
+      {{- end }}
+      containers:
+        - name: arka
+          image: {{ include "arka.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["serve"]
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+            {{- if and .Values.metrics.enabled .Values.metrics.dedicatedPort }}
+            - name: metrics
+              containerPort: 9090
+            {{- end }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "arka.fullname" . }}
+          env:
+            - name: ARKA_REPLICA_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- include "arka.serverSecretEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          startupProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /api/v1/ready
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if eq .Values.storage.driver "fs" }}
+            - name: blobs
+              mountPath: {{ .Values.storage.fs.root | quote }}
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if eq .Values.storage.driver "fs" }}
+        - name: blobs
+          persistentVolumeClaim:
+            claimName: {{ required "storage.fs.existingClaim is required for filesystem storage" .Values.storage.fs.existingClaim }}
+        {{- end }}
