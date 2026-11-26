@@ -1,0 +1,167 @@
+package auth
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/ccsert/arka/internal/domain"
+)
+
+type ResourceScope struct {
+	Path, Namespace, Name string
+	RepoDiscoveryOnly     bool
+	DeferWriteToPutAsset  bool
+}
+
+const resourceScopeKey ctxKey = requestIDKey + 1
+
+func WithResourceScope(ctx context.Context, scope ResourceScope) context.Context {
+	return context.WithValue(ctx, resourceScopeKey, scope)
+}
+
+func ResourceScopeFrom(ctx context.Context) ResourceScope {
+	scope, _ := ctx.Value(resourceScopeKey).(ResourceScope)
+	return scope
+}
+
+func HasResourceScope(ctx context.Context) bool {
+	_, ok := ctx.Value(resourceScopeKey).(ResourceScope)
+	return ok
+}
+
+func safeScopePath(path string) bool {
+	if !safePathSegments(path) {
+		return false
+	}
+	// Proxy requests can interpret percent escapes again when building the upstream URL.
+	if decoded, err := url.PathUnescape(path); err == nil && decoded != path {
+		return safePathSegments(decoded)
+	}
+	return true
+}
+
+func safePathSegments(path string) bool {
+	if strings.ContainsRune(path, '\\') || strings.IndexFunc(path, unicode.IsControl) >= 0 {
+		return false
+	}
+	for segment := range strings.SplitSeq(path, "/") {
+		if segment == ".." || segment == "." {
+			return false
+		}
+	}
+	return true
+}
+
+func NormalizePathPrefix(raw string) (string, error) {
+	if !utf8.ValidString(raw) || !safeScopePath(raw) {
+		return "", domain.InvalidInput("invalid path prefix")
+	}
+	prefix := strings.TrimLeft(strings.TrimSpace(raw), "/")
+	if utf8.RuneCountInString(prefix) > 256 || !safeScopePath(prefix) ||
+		prefix == "*" || strings.Contains(strings.TrimSuffix(prefix, "*"), "*") {
+		return "", domain.InvalidInput("path prefix must have at most 256 characters and only one trailing wildcard")
+	}
+	return prefix, nil
+}
+
+func ScopeMatches(prefix string, scope ResourceScope) bool {
+	if prefix == "" {
+		return true
+	}
+	if !safeScopePath(scope.Path) {
+		return false
+	}
+	if scope.RepoDiscoveryOnly || scope.DeferWriteToPutAsset {
+		return true
+	}
+	candidates := []string{scope.Path, scope.Namespace, scope.Name}
+	if scope.Namespace != "" && scope.Name != "" {
+		candidates = append(candidates, scope.Namespace+"/"+scope.Name, scope.Namespace+"."+scope.Name)
+	}
+	dotStyle := strings.Contains(prefix, ".") && !strings.Contains(prefix, "/")
+	for _, candidate := range candidates {
+		candidate = strings.TrimLeft(candidate, "/")
+		if candidate == "" || !safeScopePath(candidate) {
+			continue
+		}
+		if matchesPrefix(prefix, candidate) {
+			return true
+		}
+		if dotStyle && matchesPrefix(strings.ReplaceAll(prefix, ".", "/"), strings.ReplaceAll(candidate, ".", "/")) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesPrefix(prefix, candidate string) bool {
+	if base, wildcard := strings.CutSuffix(prefix, "*"); wildcard {
+		return strings.HasPrefix(candidate, base)
+	}
+	if strings.HasSuffix(prefix, "/") {
+		return strings.HasPrefix(candidate, prefix)
+	}
+	return candidate == prefix || strings.HasPrefix(candidate, prefix+"/")
+}
+
+func (s *Service) AuthorizeRepository(ctx context.Context, p domain.Principal, repo domain.Repository, perm domain.Permission) error {
+	check, err := s.RepositoryAccess(ctx, p, repo, perm)
+	if err != nil {
+		return err
+	}
+	if !check(ResourceScopeFrom(ctx)) {
+		return domain.Forbidden("insufficient repository permission")
+	}
+	return nil
+}
+
+func (s *Service) AuthorizeRepositoryScope(ctx context.Context, p domain.Principal, repo domain.Repository, perm domain.Permission, scope ResourceScope) error {
+	return s.AuthorizeRepository(WithResourceScope(ctx, scope), p, repo, perm)
+}
+
+// RepositoryAccess loads grants once for callers that must filter multiple resources.
+func (s *Service) RepositoryAccess(ctx context.Context, p domain.Principal, repo domain.Repository, perm domain.Permission) (func(ResourceScope) bool, error) {
+	if !repo.Online {
+		return nil, domain.InvalidState(fmt.Sprintf("repository %q is offline", repo.Name))
+	}
+	if p.Authenticated && p.Role == domain.RoleAdmin || perm == domain.PermRead && repo.AnonymousRead {
+		return func(ResourceScope) bool { return true }, nil
+	}
+	if !p.Authenticated {
+		return nil, domain.Unauthorized("authentication required")
+	}
+	if s == nil || s.store == nil || p.UserID.IsZero() {
+		return nil, domain.Forbidden("insufficient repository permission")
+	}
+	var grants []domain.Grant
+	if s.grants != nil {
+		var err error
+		grants, err = s.grants.ListEffectiveUserRepoGrants(ctx, p.UserID, repo.ID)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		grant, ok, err := s.store.GetUserRepoGrant(ctx, p.UserID, repo.ID)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			grants = append(grants, grant)
+		}
+	}
+	return func(scope ResourceScope) bool {
+		scope.RepoDiscoveryOnly = scope.RepoDiscoveryOnly && perm == domain.PermRead
+		scope.DeferWriteToPutAsset = scope.DeferWriteToPutAsset && perm == domain.PermWrite
+		for _, grant := range grants {
+			if permissionSatisfies(grant.Permission, perm) && (perm != domain.PermAdmin || grant.PathPrefix == "") &&
+				ScopeMatches(grant.PathPrefix, scope) {
+				return true
+			}
+		}
+		return false
+	}, nil
+}

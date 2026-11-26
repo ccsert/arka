@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -213,6 +214,9 @@ func TestOIDCFullFlowPKCEAndAdminGroupMapping(t *testing.T) {
 
 	authSvc := NewService(idStore, "oidc-test-signing-key", time.Hour)
 	oidcSvc := NewOIDCService(authSvc, oidcStore, idStore, srv.Client())
+	teamSync := &oidcTeamSyncRecorder{}
+	oidcSvc.SetTeamStore(teamSync)
+	authSvc.SetTeamStore(teamSync)
 
 	// Case 1: Admin user via AdminGroups -> provisioned as admin + canonical arka1.* token.
 	authURLStr, stateToken, err := oidcSvc.StartLogin(ctx, "corp-sso")
@@ -252,7 +256,10 @@ func TestOIDCFullFlowPKCEAndAdminGroupMapping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse minted session token: %v", err)
 	}
-	if !principal.Authenticated || principal.UserID != user.ID || principal.Role != domain.RoleAdmin {
+	if teamSync.user != user.ID || teamSync.source != "oidc" || !slices.Equal(teamSync.groups, []string{"developers", "platform-admins"}) {
+		t.Fatalf("OIDC sync received %+v", teamSync)
+	}
+	if !principal.Authenticated || principal.UserID != user.ID || principal.Role != domain.RoleAdmin || !slices.Equal(principal.Teams, []string{"engineering"}) {
 		t.Fatalf("unexpected parsed principal: %+v", principal)
 	}
 
@@ -358,4 +365,20 @@ func TestOIDCRejectsTamperedStateAndProviderMismatch(t *testing.T) {
 	if _, _, _, err := oidcSvc.CompleteCallback(ctx, "other-provider", "code", stateToken); !domain.IsCode(err, domain.ErrCodeUnauthorized) {
 		t.Fatalf("expected unauthorized for provider mismatch, got %v", err)
 	}
+}
+
+type oidcTeamSyncRecorder struct {
+	spi.TeamStore
+	user   domain.UserID
+	source string
+	groups []string
+}
+
+func (s *oidcTeamSyncRecorder) SyncExternalTeamMemberships(_ context.Context, user domain.UserID, source string, groups []string) error {
+	s.user, s.source, s.groups = user, source, slices.Clone(groups)
+	return nil
+}
+
+func (s *oidcTeamSyncRecorder) ListUserTeams(context.Context, domain.UserID) ([]domain.Team, error) {
+	return []domain.Team{{Name: "engineering", Role: domain.RoleMember}}, nil
 }

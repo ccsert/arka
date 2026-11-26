@@ -195,6 +195,8 @@ func runServer() error {
 
 	authSvc := auth.NewService(pgStore, cfg.AuthSigningKey, cfg.TokenTTL)
 	oidcSvc := auth.NewOIDCService(authSvc, pgStore, pgStore, nil)
+	ldapSvc := auth.NewLDAPService(pgStore, pgStore, pgStore)
+	authSvc.SetLDAPAuthenticator(ldapSvc)
 	bus := events.NewBus()
 
 	webhookDispatcher := webhooks.NewDispatcher(pgStore, nil)
@@ -236,6 +238,7 @@ func runServer() error {
 		Webhooks:         webhookDispatcher,
 		Retention:        retentionSvc,
 		OIDC:             oidcSvc,
+		LDAP:             ldapSvc,
 		ConsoleDistDir:   cfg.ConsoleDistDir,
 		DisableMetrics:   !cfg.MetricsEnabled || cfg.MetricsListenAddr != "",
 		MetricsAuthToken: cfg.MetricsAuthToken,

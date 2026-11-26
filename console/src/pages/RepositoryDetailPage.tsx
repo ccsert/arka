@@ -15,6 +15,8 @@ import {
   Shield,
   Trash2,
   Upload,
+  User as UserIcon,
+  Users,
 } from 'lucide-react';
 import {
   deleteRepositoryAsset,
@@ -26,6 +28,7 @@ import {
   listRepositoryArtifacts,
   listRepositoryAssets,
   listRepositoryGrants,
+  listTeams,
   listUsers,
   promoteRepository,
   runRepositoryRetention,
@@ -33,7 +36,7 @@ import {
   upsertRepositoryGrant,
   upsertRepositoryRetention,
 } from '../client/sdk.gen';
-import type { User } from '../client/types.gen';
+import type { Team, User } from '../client/types.gen';
 import { Button } from '../components/ui/Button';
 import { FileDropzone } from '../components/ui/FileDropzone';
 import { AccessBadge, FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
@@ -62,8 +65,10 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
   const [pathPrefix, setPathPrefix] = useState('');
   const [retentionEnabled, setRetentionEnabled] = useState(true);
 
-  const [grantUserId, setGrantUserId] = useState('');
+  const [grantSubjectType, setGrantSubjectType] = useState<'user' | 'team'>('user');
+  const [grantTargetId, setGrantTargetId] = useState('');
   const [grantPermission, setGrantPermission] = useState<'read' | 'write' | 'admin'>('read');
+  const [grantPathPrefix, setGrantPathPrefix] = useState('');
 
   const [proxyUpstreamUrl, setProxyUpstreamUrl] = useState('');
   const [proxyCacheTtl, setProxyCacheTtl] = useState(3600);
@@ -120,6 +125,12 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
     queryFn: async () => unwrap(await listUsers()),
   });
 
+  const teamsQuery = useQuery({
+    queryKey: ['teams'],
+    enabled: Boolean(canAdmin),
+    queryFn: async () => unwrap(await listTeams()),
+  });
+
   const userById = useMemo(() => {
     const map = new Map<string, User>();
     for (const u of usersQuery.data?.items ?? []) {
@@ -127,6 +138,14 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
     }
     return map;
   }, [usersQuery.data]);
+
+  const teamById = useMemo(() => {
+    const map = new Map<string, Team>();
+    for (const team of teamsQuery.data?.items ?? []) {
+      map.set(team.id, team);
+    }
+    return map;
+  }, [teamsQuery.data]);
 
   useEffect(() => {
     if (retentionQuery.data) {
@@ -213,16 +232,26 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
   });
 
   const upsertGrantMut = useMutation({
-    mutationFn: async () =>
-      unwrap(
-        await upsertRepositoryGrant({
-          path: { id },
-          body: { userId: grantUserId, permission: grantPermission },
-        }),
-      ),
+    mutationFn: async () => {
+      const trimmedPrefix = grantPermission === 'admin' ? '' : grantPathPrefix.trim();
+      const body =
+        grantSubjectType === 'team'
+          ? {
+              teamId: grantTargetId,
+              permission: grantPermission,
+              ...(trimmedPrefix ? { pathPrefix: trimmedPrefix } : {}),
+            }
+          : {
+              userId: grantTargetId,
+              permission: grantPermission,
+              ...(trimmedPrefix ? { pathPrefix: trimmedPrefix } : {}),
+            };
+      return unwrap(await upsertRepositoryGrant({ path: { id }, body }));
+    },
     onSuccess: () => {
-      setGrantUserId('');
+      setGrantTargetId('');
       setGrantPermission('read');
+      setGrantPathPrefix('');
       void qc.invalidateQueries({ queryKey: ['repository', id, 'grants'] });
     },
   });
@@ -858,7 +887,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
             )}
 
             {/* Repository RBAC Grants */}
-            <section className="max-w-3xl space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+            <section className="max-w-4xl space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
               <div>
                 <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
                   <Shield className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
@@ -872,41 +901,83 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (!grantUserId) return;
+                  if (!grantTargetId) return;
                   upsertGrantMut.mutate();
                 }}
                 className="grid grid-cols-1 items-end gap-2.5 sm:grid-cols-12"
               >
                 <AppSelect
-                  label={t('repoDetail.grantsUser')}
-                  value={grantUserId}
-                  onValueChange={setGrantUserId}
-                  placeholder={t('repoDetail.grantsSelectUser')}
-                  options={(usersQuery.data?.items ?? []).map((u) => ({
-                    value: u.id,
-                    label: u.username,
-                    description: u.displayName || u.role,
-                  }))}
-                  className="sm:col-span-5"
+                  label={t('repoDetail.grantsSubjectType')}
+                  value={grantSubjectType}
+                  onValueChange={(v) => {
+                    if (v === 'user' || v === 'team') {
+                      setGrantSubjectType(v);
+                      setGrantTargetId('');
+                    }
+                  }}
+                  options={[
+                    { value: 'user', label: t('repoDetail.grantsTypeUser') },
+                    { value: 'team', label: t('repoDetail.grantsTypeTeam') },
+                  ]}
+                  className="sm:col-span-2"
+                />
+                <AppSelect
+                  label={grantSubjectType === 'team' ? t('repoDetail.grantsTeam') : t('repoDetail.grantsUser')}
+                  value={grantTargetId}
+                  onValueChange={setGrantTargetId}
+                  placeholder={
+                    grantSubjectType === 'team'
+                      ? t('repoDetail.grantsSelectTeam')
+                      : t('repoDetail.grantsSelectUser')
+                  }
+                  options={
+                    grantSubjectType === 'team'
+                      ? (teamsQuery.data?.items ?? []).map((team) => ({
+                          value: team.id,
+                          label: team.name,
+                          description: `${team.role.toUpperCase()} · ${team.memberCount}`,
+                        }))
+                      : (usersQuery.data?.items ?? []).map((u) => ({
+                          value: u.id,
+                          label: u.username,
+                          description: u.displayName || u.role,
+                        }))
+                  }
+                  className="sm:col-span-3"
                 />
                 <AppSelect
                   label={t('repoDetail.grantsPermission')}
                   value={grantPermission}
                   onValueChange={(v) => {
-                    if (v === 'read' || v === 'write' || v === 'admin') setGrantPermission(v);
+                    if (v === 'read' || v === 'write' || v === 'admin') {
+                      setGrantPermission(v);
+                      if (v === 'admin') setGrantPathPrefix('');
+                    }
                   }}
                   options={[
                     { value: 'read', label: t('repoDetail.grantsPermRead') },
                     { value: 'write', label: t('repoDetail.grantsPermWrite') },
                     { value: 'admin', label: t('repoDetail.grantsPermAdmin') },
                   ]}
-                  className="sm:col-span-4"
+                  className="sm:col-span-2"
                 />
-                <div className="sm:col-span-3">
+                <TextInput
+                  label={t('repoDetail.grantsScope')}
+                  value={grantPathPrefix}
+                  onChange={setGrantPathPrefix}
+                  disabled={grantPermission === 'admin'}
+                  placeholder={
+                    grantPermission === 'admin'
+                      ? t('repoDetail.grantsScopeAdminNote')
+                      : t('repoDetail.grantsScopePlaceholder')
+                  }
+                  className="sm:col-span-3"
+                />
+                <div className="sm:col-span-2">
                   <Button
                     type="submit"
                     variant="primary"
-                    disabled={!grantUserId || upsertGrantMut.isPending}
+                    disabled={!grantTargetId || upsertGrantMut.isPending}
                     className="w-full"
                   >
                     {upsertGrantMut.isPending ? t('common.saving') : t('repoDetail.grantsAdd')}
@@ -932,6 +1003,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                   >
                     <tr>
                       <th className="px-4 py-2">{t('repoDetail.grantsColUser')}</th>
+                      <th className="px-4 py-2">{t('repoDetail.grantsColScope')}</th>
                       <th className="px-4 py-2">{t('repoDetail.grantsColPermission')}</th>
                       <th className="px-4 py-2">{t('repoDetail.grantsColGrantedAt')}</th>
                       <th className="px-4 py-2 text-right">{t('repos.colActions')}</th>
@@ -940,13 +1012,15 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                   <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
                     {(grantsQuery.data?.items ?? []).length === 0 ? (
                       <tr>
-                        <td colSpan={4} className="px-4 py-6 text-center" style={{ color: 'var(--text-muted)' }}>
+                        <td colSpan={5} className="px-4 py-6 text-center" style={{ color: 'var(--text-muted)' }}>
                           {t('repoDetail.grantsEmpty')}
                         </td>
                       </tr>
                     ) : (
                       (grantsQuery.data?.items ?? []).map((g) => {
-                        const user = userById.get(g.userId);
+                        const isTeamGrant = Boolean(g.teamId);
+                        const team = g.teamId ? teamById.get(g.teamId) : undefined;
+                        const user = g.userId ? userById.get(g.userId) : undefined;
                         const permDot =
                           g.permission === 'admin'
                             ? '#8b5cf6'
@@ -956,13 +1030,59 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                         return (
                           <tr key={g.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
                             <td className="px-4 py-2.5">
-                              <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
-                                {user?.username ?? g.userId}
-                              </div>
-                              {user?.displayName && (
-                                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                                  {user.displayName}
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium uppercase"
+                                  style={{
+                                    backgroundColor: 'var(--bg-subtle)',
+                                    borderColor: 'var(--border-subtle)',
+                                    color: 'var(--text-muted)',
+                                  }}
+                                >
+                                  {isTeamGrant ? (
+                                    <Users className="h-2.5 w-2.5" />
+                                  ) : (
+                                    <UserIcon className="h-2.5 w-2.5" />
+                                  )}
+                                  {isTeamGrant
+                                    ? t('repoDetail.grantsTypeTeam')
+                                    : t('repoDetail.grantsTypeUser')}
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                                    {isTeamGrant
+                                      ? (team?.name ?? g.teamId)
+                                      : (user?.username ?? g.userId)}
+                                  </div>
+                                  {!isTeamGrant && user?.displayName && (
+                                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                      {user.displayName}
+                                    </div>
+                                  )}
+                                  {isTeamGrant && team?.description && (
+                                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                      {team.description}
+                                    </div>
+                                  )}
                                 </div>
+                              </div>
+                            </td>
+                            <td className="px-4 py-2.5">
+                              {g.pathPrefix ? (
+                                <code
+                                  className="rounded border px-1.5 py-0.5 font-mono text-[11px]"
+                                  style={{
+                                    backgroundColor: 'var(--bg-subtle)',
+                                    borderColor: 'var(--border-subtle)',
+                                    color: 'var(--text-primary)',
+                                  }}
+                                >
+                                  {g.pathPrefix}
+                                </code>
+                              ) : (
+                                <span style={{ color: 'var(--text-muted)' }}>
+                                  {t('repoDetail.grantsScopeWhole')}
+                                </span>
                               )}
                             </td>
                             <td className="px-4 py-2.5">

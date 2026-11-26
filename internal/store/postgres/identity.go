@@ -185,68 +185,8 @@ func (s *Store) RevokeAPIToken(ctx context.Context, id domain.TokenID) error {
 	return nil
 }
 
-func (s *Store) UpsertGrant(ctx context.Context, grant domain.Grant) (domain.Grant, error) {
-	if grant.ID.IsZero() {
-		grant.ID = domain.NewGrantID()
-	}
-	var out domain.Grant
-	var perm string
-	err := s.pool.QueryRow(ctx, `
-		INSERT INTO repository_grants (id, user_id, repo_id, permission)
-		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (user_id, repo_id) DO UPDATE SET permission = EXCLUDED.permission
-		RETURNING id, user_id, repo_id, permission, created_at
-	`, grant.ID, grant.UserID, grant.RepoID, string(grant.Permission)).Scan(
-		&out.ID, &out.UserID, &out.RepoID, &perm, &out.CreatedAt,
-	)
-	if err != nil {
-		return domain.Grant{}, domain.Internal("upsert grant", err)
-	}
-	out.Permission = domain.Permission(perm)
-	return out, nil
-}
-
-func (s *Store) ListGrantsByRepo(ctx context.Context, repoID domain.RepoID) ([]domain.Grant, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT id, user_id, repo_id, permission, created_at
-		FROM repository_grants WHERE repo_id = $1 ORDER BY created_at ASC
-	`, repoID)
-	if err != nil {
-		return nil, domain.Internal("list grants", err)
-	}
-	defer rows.Close()
-	var out []domain.Grant
-	for rows.Next() {
-		var g domain.Grant
-		var perm string
-		if err := rows.Scan(&g.ID, &g.UserID, &g.RepoID, &perm, &g.CreatedAt); err != nil {
-			return nil, domain.Internal("scan grant", err)
-		}
-		g.Permission = domain.Permission(perm)
-		out = append(out, g)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) GetUserRepoGrant(ctx context.Context, userID domain.UserID, repoID domain.RepoID) (domain.Grant, bool, error) {
-	var g domain.Grant
-	var perm string
-	err := s.pool.QueryRow(ctx, `
-		SELECT id, user_id, repo_id, permission, created_at
-		FROM repository_grants WHERE user_id = $1 AND repo_id = $2
-	`, userID, repoID).Scan(&g.ID, &g.UserID, &g.RepoID, &perm, &g.CreatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.Grant{}, false, nil
-	}
-	if err != nil {
-		return domain.Grant{}, false, domain.Internal("get user repo grant", err)
-	}
-	g.Permission = domain.Permission(perm)
-	return g, true, nil
-}
-
-func (s *Store) DeleteGrant(ctx context.Context, id domain.GrantID) error {
-	tag, err := s.pool.Exec(ctx, "DELETE FROM repository_grants WHERE id = $1", id)
+func (s *Store) DeleteGrant(ctx context.Context, repoID domain.RepoID, id domain.GrantID) error {
+	tag, err := s.pool.Exec(ctx, "DELETE FROM repository_grants WHERE id = $1 AND repo_id = $2", id, repoID)
 	if err != nil {
 		return domain.Internal("delete grant", err)
 	}

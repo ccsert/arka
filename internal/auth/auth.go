@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -50,6 +49,9 @@ func RequestIDFrom(ctx context.Context) string {
 // Service provides single-format session tokens, API tokens, Basic Auth (Nexus compatible), and fail-closed RBAC.
 type Service struct {
 	store      spi.IdentityStore
+	teams      spi.TeamStore
+	grants     spi.RBACGrantStore
+	ldap       LDAPAuthenticator
 	signingKey []byte
 	tokenTTL   time.Duration
 }
@@ -58,11 +60,38 @@ func NewService(store spi.IdentityStore, signingKey string, tokenTTL time.Durati
 	if tokenTTL <= 0 {
 		tokenTTL = 24 * time.Hour
 	}
-	return &Service{
+	svc := &Service{
 		store:      store,
 		signingKey: []byte(signingKey),
 		tokenTTL:   tokenTTL,
 	}
+	svc.teams, _ = store.(spi.TeamStore)
+	svc.grants, _ = store.(spi.RBACGrantStore)
+	return svc
+}
+
+func (s *Service) SetTeamStore(store spi.TeamStore)            { s.teams = store }
+func (s *Service) SetLDAPAuthenticator(ldap LDAPAuthenticator) { s.ldap = ldap }
+
+func (s *Service) resolveEffectivePrincipal(ctx context.Context, user domain.User, method string) (domain.Principal, error) {
+	if user.Disabled {
+		return domain.Principal{}, domain.Unauthorized("account unavailable")
+	}
+	p := domain.Principal{UserID: user.ID, Username: user.Username, Role: user.Role, Authenticated: true, AuthMethod: method}
+	if s.teams == nil {
+		return p, nil
+	}
+	teams, err := s.teams.ListUserTeams(ctx, user.ID)
+	if err != nil {
+		return domain.Principal{}, err
+	}
+	for _, team := range teams {
+		p.Teams = append(p.Teams, team.Name)
+		if team.Role == domain.RoleAdmin {
+			p.Role = domain.RoleAdmin
+		}
+	}
+	return p, nil
 }
 
 func HashPassword(password string) (string, error) {
@@ -81,20 +110,26 @@ func VerifyPassword(hash, password string) bool {
 }
 
 type sessionClaims struct {
-	UserID   string `json:"uid"`
-	Username string `json:"sub"`
-	Role     string `json:"role"`
-	Exp      int64  `json:"exp"`
+	UserID   string   `json:"uid"`
+	Username string   `json:"sub"`
+	Role     string   `json:"role"`
+	Exp      int64    `json:"exp"`
+	Teams    []string `json:"teams,omitempty"`
 }
 
 // IssueSessionToken mints a single canonical v1 signed token ("arka1.<payload>.<sig>").
 func (s *Service) IssueSessionToken(u domain.User) (string, time.Time, error) {
+	return s.issueSessionToken(u, nil)
+}
+
+func (s *Service) issueSessionToken(u domain.User, teams []string) (string, time.Time, error) {
 	exp := time.Now().UTC().Add(s.tokenTTL)
 	payload, err := json.Marshal(sessionClaims{
 		UserID:   u.ID.String(),
 		Username: u.Username,
 		Role:     string(u.Role),
 		Exp:      exp.Unix(),
+		Teams:    teams,
 	})
 	if err != nil {
 		return "", time.Time{}, err
@@ -134,6 +169,7 @@ func (s *Service) ParseSessionToken(raw string) (domain.Principal, error) {
 		Role:          domain.Role(claims.Role),
 		Authenticated: true,
 		AuthMethod:    "session",
+		Teams:         claims.Teams,
 	}, nil
 }
 
@@ -162,20 +198,55 @@ func HashAPIToken(plaintext string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Login authenticates a local user by username and password.
-func (s *Service) Login(ctx context.Context, username, password string) (domain.User, string, time.Time, error) {
-	u, err := s.store.GetUserByUsername(ctx, strings.TrimSpace(username))
+func (s *Service) authenticatePassword(ctx context.Context, username, password string) (domain.User, error) {
+	username = strings.TrimSpace(username)
+	invalid := domain.Unauthorized("invalid username or password")
+	if username == "" || password == "" || s.store == nil {
+		return domain.User{}, invalid
+	}
+	user, err := s.store.GetUserByUsername(ctx, username)
+	if err == nil {
+		if user.Disabled {
+			return domain.User{}, invalid
+		}
+		switch user.PasswordHash {
+		case oidcFederatedPasswordSentinel:
+			return domain.User{}, invalid
+		case ldapFederatedPasswordSentinel:
+		default:
+			if VerifyPassword(user.PasswordHash, password) {
+				return user, nil
+			}
+			return domain.User{}, invalid
+		}
+	} else if !domain.IsCode(err, domain.ErrCodeNotFound) {
+		return domain.User{}, err
+	}
+	if s.ldap != nil {
+		return s.ldap.Authenticate(ctx, username, password)
+	}
+	return domain.User{}, invalid
+}
+
+func (s *Service) issueUserSession(ctx context.Context, user domain.User) (domain.User, string, time.Time, error) {
+	p, err := s.resolveEffectivePrincipal(ctx, user, "session")
 	if err != nil {
-		return domain.User{}, "", time.Time{}, domain.Unauthorized("invalid username or password")
+		return domain.User{}, "", time.Time{}, err
 	}
-	if u.Disabled || !VerifyPassword(u.PasswordHash, password) {
-		return domain.User{}, "", time.Time{}, domain.Unauthorized("invalid username or password")
-	}
-	tok, exp, err := s.IssueSessionToken(u)
+	user.Role = p.Role
+	tok, exp, err := s.issueSessionToken(user, p.Teams)
 	if err != nil {
 		return domain.User{}, "", time.Time{}, domain.Internal("issue token", err)
 	}
-	return u, tok, exp, nil
+	return user, tok, exp, nil
+}
+
+func (s *Service) Login(ctx context.Context, username, password string) (domain.User, string, time.Time, error) {
+	user, err := s.authenticatePassword(ctx, username, password)
+	if err != nil {
+		return domain.User{}, "", time.Time{}, err
+	}
+	return s.issueUserSession(ctx, user)
 }
 
 // AuthenticateRequest resolves Bearer tokens, Basic Auth, and native repository API tokens.
@@ -201,7 +272,18 @@ func (s *Service) AuthenticateRequest(ctx context.Context, r *http.Request) (dom
 		if strings.HasPrefix(raw, "arkat_") {
 			return s.authenticateAPIToken(ctx, raw)
 		}
-		return s.ParseSessionToken(raw)
+		p, err := s.ParseSessionToken(raw)
+		if err != nil || s.store == nil {
+			return p, err
+		}
+		user, err := s.store.GetUser(ctx, p.UserID)
+		if domain.IsCode(err, domain.ErrCodeNotFound) {
+			return domain.Principal{}, domain.Unauthorized("account unavailable")
+		}
+		if err != nil {
+			return domain.Principal{}, err
+		}
+		return s.resolveEffectivePrincipal(ctx, user, "session")
 	}
 	if strings.HasPrefix(authz, "Basic ") {
 		user, pass, ok := r.BasicAuth()
@@ -212,61 +294,25 @@ func (s *Service) AuthenticateRequest(ctx context.Context, r *http.Request) (dom
 		if strings.HasPrefix(pass, "arkat_") {
 			return s.authenticateAPIToken(ctx, pass)
 		}
-		u, err := s.store.GetUserByUsername(ctx, user)
-		if err != nil || u.Disabled || !VerifyPassword(u.PasswordHash, pass) {
-			return domain.Principal{}, domain.Unauthorized("invalid basic credentials")
+		u, err := s.authenticatePassword(ctx, user, pass)
+		if err != nil {
+			return domain.Principal{}, err
 		}
-		return domain.Principal{
-			UserID:        u.ID,
-			Username:      u.Username,
-			Role:          u.Role,
-			Authenticated: true,
-			AuthMethod:    "basic",
-		}, nil
+		return s.resolveEffectivePrincipal(ctx, u, "basic")
 	}
 	return domain.Principal{}, domain.Unauthorized("unsupported authorization scheme")
 }
 
 func (s *Service) authenticateAPIToken(ctx context.Context, raw string) (domain.Principal, error) {
+	if s.store == nil {
+		return domain.Principal{}, domain.Unauthorized("account unavailable")
+	}
 	tok, user, err := s.store.FindActiveAPITokenByHash(ctx, HashAPIToken(raw))
 	if err != nil {
 		return domain.Principal{}, err
 	}
 	_ = s.store.TouchAPIToken(ctx, tok.ID)
-	return domain.Principal{
-		UserID:        user.ID,
-		Username:      user.Username,
-		Role:          user.Role,
-		Authenticated: true,
-		AuthMethod:    "token",
-	}, nil
-}
-
-// AuthorizeRepository enforces fail-closed RBAC on repository operations.
-func (s *Service) AuthorizeRepository(ctx context.Context, p domain.Principal, repo domain.Repository, perm domain.Permission) error {
-	if !repo.Online {
-		return domain.InvalidState(fmt.Sprintf("repository %q is offline", repo.Name))
-	}
-	if p.Authenticated && p.Role == domain.RoleAdmin {
-		return nil
-	}
-	if perm == domain.PermRead && repo.AnonymousRead {
-		return nil
-	}
-	if !p.Authenticated {
-		return domain.Unauthorized("authentication required")
-	}
-	grant, ok, err := s.store.GetUserRepoGrant(ctx, p.UserID, repo.ID)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return domain.Forbidden("insufficient repository permission")
-	}
-	if permissionSatisfies(grant.Permission, perm) {
-		return nil
-	}
-	return domain.Forbidden("insufficient repository permission")
+	return s.resolveEffectivePrincipal(ctx, user, "token")
 }
 
 func permissionSatisfies(held, required domain.Permission) bool {
@@ -275,7 +321,7 @@ func permissionSatisfies(held, required domain.Permission) bool {
 		domain.PermWrite: 2,
 		domain.PermAdmin: 3,
 	}
-	return rank[held] >= rank[required]
+	return rank[required] > 0 && rank[held] >= rank[required]
 }
 
 // RequireAdmin verifies that the principal is an authenticated platform administrator.

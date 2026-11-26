@@ -247,11 +247,12 @@ type LoginResponse struct {
 }
 
 type CurrentPrincipal struct {
-	Authenticated bool   `json:"authenticated"`
-	UserID        string `json:"userId,omitempty"`
-	Username      string `json:"username"`
-	Role          string `json:"role"`
-	AuthMethod    string `json:"authMethod"`
+	Authenticated bool     `json:"authenticated"`
+	UserID        string   `json:"userId,omitempty"`
+	Username      string   `json:"username"`
+	Role          string   `json:"role"`
+	AuthMethod    string   `json:"authMethod"`
+	Teams         []string `json:"teams"`
 }
 
 type APIToken struct {
@@ -284,7 +285,9 @@ type APITokenList struct {
 
 type Grant struct {
 	ID         string    `json:"id"`
-	UserID     string    `json:"userId"`
+	UserID     string    `json:"userId,omitempty"`
+	TeamID     string    `json:"teamId,omitempty"`
+	PathPrefix string    `json:"pathPrefix,omitempty"`
 	RepoID     string    `json:"repoId"`
 	Permission string    `json:"permission" enum:"read,write,admin"`
 	CreatedAt  time.Time `json:"createdAt"`
@@ -296,7 +299,9 @@ type GrantList struct {
 }
 
 type UpsertGrantRequest struct {
-	UserID     string `json:"userId" required:"true"`
+	UserID     string `json:"userId,omitempty" format:"uuid"`
+	TeamID     string `json:"teamId,omitempty" format:"uuid"`
+	PathPrefix string `json:"pathPrefix,omitempty"`
 	Permission string `json:"permission" required:"true" enum:"read,write,admin"`
 }
 

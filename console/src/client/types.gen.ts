@@ -262,6 +262,17 @@ export type CreateStoragePoolRequest = {
     secretKey?: string;
 };
 
+export type CreateTeamRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    description?: string;
+    externalGroups?: Array<string> | null;
+    name: string;
+    role?: 'member' | 'admin';
+};
+
 export type CreateUserRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -297,6 +308,7 @@ export type CurrentPrincipal = {
     authMethod: string;
     authenticated: boolean;
     role: string;
+    teams: Array<string> | null;
     userId?: string;
     username: string;
 };
@@ -352,9 +364,11 @@ export type Grant = {
     readonly $schema?: string;
     createdAt: string;
     id: string;
+    pathPrefix?: string;
     permission: 'read' | 'write' | 'admin';
     repoId: string;
-    userId: string;
+    teamId?: string;
+    userId?: string;
 };
 
 export type GrantList = {
@@ -373,6 +387,51 @@ export type HealthResponse = {
     readonly $schema?: string;
     status: string;
     version: string;
+};
+
+export type LdapProvider = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    adminGroups: Array<string> | null;
+    bindDn: string;
+    createdAt: string;
+    defaultRole: 'member' | 'admin';
+    displayNameAttr: string;
+    emailAttr: string;
+    enabled: boolean;
+    groupBaseDn: string;
+    groupFilter: string;
+    groupNameAttr: string;
+    hasBindPassword: boolean;
+    id: string;
+    insecureSkipVerify: boolean;
+    name: string;
+    startTls: boolean;
+    updatedAt: string;
+    url: string;
+    userBaseDn: string;
+    userFilter: string;
+    usernameAttr: string;
+};
+
+export type LdapProviderList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<LdapProvider> | null;
+    total: number;
+};
+
+export type LdapTestResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    latencyMs: number;
+    success: boolean;
 };
 
 export type LoginRequest = {
@@ -783,6 +842,57 @@ export type StoragePoolTestResponse = {
     ok: boolean;
 };
 
+export type Team = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    createdAt: string;
+    description: string;
+    externalGroups: Array<string> | null;
+    id: string;
+    memberCount: number;
+    name: string;
+    role: 'member' | 'admin';
+    updatedAt: string;
+};
+
+export type TeamDetail = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    createdAt: string;
+    description: string;
+    externalGroups: Array<string> | null;
+    id: string;
+    memberCount: number;
+    members: Array<TeamMember> | null;
+    name: string;
+    role: 'member' | 'admin';
+    updatedAt: string;
+};
+
+export type TeamList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<Team> | null;
+    total: number;
+};
+
+export type TeamMember = {
+    createdAt: string;
+    displayName: string;
+    email: string;
+    source: 'manual' | 'oidc' | 'ldap';
+    teamId: string;
+    userId: string;
+    userRole: 'member' | 'admin';
+    username: string;
+};
+
 export type UpdateRepositoryRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -815,13 +925,50 @@ export type UpdateStoragePoolRequest = {
     secretKey?: string;
 };
 
+export type UpdateTeamRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    description?: string;
+    externalGroups?: Array<string> | null;
+    name?: string;
+    role?: 'member' | 'admin';
+};
+
 export type UpsertGrantRequest = {
     /**
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    pathPrefix?: string;
     permission: 'read' | 'write' | 'admin';
-    userId: string;
+    teamId?: string;
+    userId?: string;
+};
+
+export type UpsertLdapProviderRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    adminGroups?: Array<string> | null;
+    bindDn?: string;
+    bindPassword?: string;
+    defaultRole?: 'member' | 'admin';
+    displayNameAttr?: string;
+    emailAttr?: string;
+    enabled?: boolean;
+    groupBaseDn?: string;
+    groupFilter?: string;
+    groupNameAttr?: string;
+    insecureSkipVerify?: boolean;
+    name: string;
+    startTls?: boolean;
+    url: string;
+    userBaseDn: string;
+    userFilter?: string;
+    usernameAttr?: string;
 };
 
 export type UpsertOidcProviderRequest = {
@@ -987,6 +1134,110 @@ export type ListAuditEventsResponses = {
 };
 
 export type ListAuditEventsResponse = ListAuditEventsResponses[keyof ListAuditEventsResponses];
+
+export type ListLdapProvidersData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/ldap/providers';
+};
+
+export type ListLdapProvidersErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListLdapProvidersError = ListLdapProvidersErrors[keyof ListLdapProvidersErrors];
+
+export type ListLdapProvidersResponses = {
+    /**
+     * OK
+     */
+    200: LdapProviderList;
+};
+
+export type ListLdapProvidersResponse = ListLdapProvidersResponses[keyof ListLdapProvidersResponses];
+
+export type UpsertLdapProviderData = {
+    body: UpsertLdapProviderRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/ldap/providers';
+};
+
+export type UpsertLdapProviderErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type UpsertLdapProviderError = UpsertLdapProviderErrors[keyof UpsertLdapProviderErrors];
+
+export type UpsertLdapProviderResponses = {
+    /**
+     * OK
+     */
+    200: LdapProvider;
+};
+
+export type UpsertLdapProviderResponse = UpsertLdapProviderResponses[keyof UpsertLdapProviderResponses];
+
+export type DeleteLdapProviderData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/auth/ldap/providers/{id}';
+};
+
+export type DeleteLdapProviderErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type DeleteLdapProviderError = DeleteLdapProviderErrors[keyof DeleteLdapProviderErrors];
+
+export type DeleteLdapProviderResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteLdapProviderResponse = DeleteLdapProviderResponses[keyof DeleteLdapProviderResponses];
+
+export type TestLdapProviderData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/auth/ldap/providers/{id}/test';
+};
+
+export type TestLdapProviderErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type TestLdapProviderError = TestLdapProviderErrors[keyof TestLdapProviderErrors];
+
+export type TestLdapProviderResponses = {
+    /**
+     * OK
+     */
+    200: LdapTestResponse;
+};
+
+export type TestLdapProviderResponse = TestLdapProviderResponses[keyof TestLdapProviderResponses];
 
 export type LoginData = {
     body: LoginRequest;
@@ -2329,6 +2580,193 @@ export type RunBlobGcResponses = {
 };
 
 export type RunBlobGcResponse = RunBlobGcResponses[keyof RunBlobGcResponses];
+
+export type ListTeamsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/teams';
+};
+
+export type ListTeamsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListTeamsError = ListTeamsErrors[keyof ListTeamsErrors];
+
+export type ListTeamsResponses = {
+    /**
+     * OK
+     */
+    200: TeamList;
+};
+
+export type ListTeamsResponse = ListTeamsResponses[keyof ListTeamsResponses];
+
+export type CreateTeamData = {
+    body: CreateTeamRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/teams';
+};
+
+export type CreateTeamErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type CreateTeamError = CreateTeamErrors[keyof CreateTeamErrors];
+
+export type CreateTeamResponses = {
+    /**
+     * Created
+     */
+    201: Team;
+};
+
+export type CreateTeamResponse = CreateTeamResponses[keyof CreateTeamResponses];
+
+export type DeleteTeamData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/teams/{id}';
+};
+
+export type DeleteTeamErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type DeleteTeamError = DeleteTeamErrors[keyof DeleteTeamErrors];
+
+export type DeleteTeamResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteTeamResponse = DeleteTeamResponses[keyof DeleteTeamResponses];
+
+export type GetTeamData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/teams/{id}';
+};
+
+export type GetTeamErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetTeamError = GetTeamErrors[keyof GetTeamErrors];
+
+export type GetTeamResponses = {
+    /**
+     * OK
+     */
+    200: TeamDetail;
+};
+
+export type GetTeamResponse = GetTeamResponses[keyof GetTeamResponses];
+
+export type UpdateTeamData = {
+    body: UpdateTeamRequest;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/teams/{id}';
+};
+
+export type UpdateTeamErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type UpdateTeamError = UpdateTeamErrors[keyof UpdateTeamErrors];
+
+export type UpdateTeamResponses = {
+    /**
+     * OK
+     */
+    200: Team;
+};
+
+export type UpdateTeamResponse = UpdateTeamResponses[keyof UpdateTeamResponses];
+
+export type RemoveTeamMemberData = {
+    body?: never;
+    path: {
+        id: string;
+        userId: string;
+    };
+    query?: never;
+    url: '/api/v1/teams/{id}/members/{userId}';
+};
+
+export type RemoveTeamMemberErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type RemoveTeamMemberError = RemoveTeamMemberErrors[keyof RemoveTeamMemberErrors];
+
+export type RemoveTeamMemberResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type RemoveTeamMemberResponse = RemoveTeamMemberResponses[keyof RemoveTeamMemberResponses];
+
+export type AddTeamMemberData = {
+    body?: never;
+    path: {
+        id: string;
+        userId: string;
+    };
+    query?: never;
+    url: '/api/v1/teams/{id}/members/{userId}';
+};
+
+export type AddTeamMemberErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type AddTeamMemberError = AddTeamMemberErrors[keyof AddTeamMemberErrors];
+
+export type AddTeamMemberResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type AddTeamMemberResponse = AddTeamMemberResponses[keyof AddTeamMemberResponses];
 
 export type ListMyTokensData = {
     body?: never;

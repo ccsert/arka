@@ -130,6 +130,9 @@ func (k *Kernel) ResolveProxyAsset(ctx context.Context, repo domain.Repository, 
 	var spanErr error
 	defer func() { end(spanErr) }()
 
+	if err := k.authorizeProtocolRead(ctx, repo, relPath, opts.Coordinate); err != nil {
+		return domain.Asset{}, false, err
+	}
 	cacheKey := repo.ID.String() + ":" + relPath
 	ttl := effectiveProxyTTL(repo.Upstream, opts.Mutable)
 
@@ -170,7 +173,7 @@ func (k *Kernel) ResolveProxyAsset(ctx context.Context, repo domain.Repository, 
 		}
 
 		up, err := spi.FetchProxyUpstream(relPath, opts, func(path string) (*spi.UpstreamResponse, error) {
-			return k.FetchUpstreamWithOptions(ctx, repo, path, fetchOpts)
+			return k.fetchUpstream(ctx, repo, path, fetchOpts)
 		})
 		if err != nil {
 			if hasCached {

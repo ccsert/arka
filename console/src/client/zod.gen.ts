@@ -246,6 +246,20 @@ export const zCreateStoragePoolRequest = z.object({
     secretKey: z.string().optional()
 });
 
+export const zCreateTeamRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    description: z.string().max(2048).optional(),
+    externalGroups: z.union([
+        z.array(z.string()).max(256),
+        z.null()
+    ]).optional(),
+    name: z.string().min(1).max(128),
+    role: z.enum([
+        'member',
+        'admin'
+    ]).optional()
+});
+
 export const zCreateUserRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
     displayName: z.string().max(128).optional(),
@@ -275,6 +289,10 @@ export const zCurrentPrincipal = z.object({
     authMethod: z.string(),
     authenticated: z.boolean(),
     role: z.string(),
+    teams: z.union([
+        z.array(z.string()),
+        z.null()
+    ]),
     userId: z.string().optional(),
     username: z.string()
 });
@@ -319,13 +337,15 @@ export const zGrant = z.object({
     '$schema': z.string().url().readonly().optional(),
     createdAt: z.string().datetime(),
     id: z.string(),
+    pathPrefix: z.string().optional(),
     permission: z.enum([
         'read',
         'write',
         'admin'
     ]),
     repoId: z.string(),
-    userId: z.string()
+    teamId: z.string().optional(),
+    userId: z.string().optional()
 });
 
 export const zGrantList = z.object({
@@ -341,6 +361,51 @@ export const zHealthResponse = z.object({
     '$schema': z.string().url().readonly().optional(),
     status: z.string(),
     version: z.string()
+});
+
+export const zLdapProvider = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    adminGroups: z.union([
+        z.array(z.string()),
+        z.null()
+    ]),
+    bindDn: z.string(),
+    createdAt: z.string().datetime(),
+    defaultRole: z.enum([
+        'member',
+        'admin'
+    ]),
+    displayNameAttr: z.string(),
+    emailAttr: z.string(),
+    enabled: z.boolean(),
+    groupBaseDn: z.string(),
+    groupFilter: z.string(),
+    groupNameAttr: z.string(),
+    hasBindPassword: z.boolean(),
+    id: z.string(),
+    insecureSkipVerify: z.boolean(),
+    name: z.string(),
+    startTls: z.boolean(),
+    updatedAt: z.string().datetime(),
+    url: z.string(),
+    userBaseDn: z.string(),
+    userFilter: z.string(),
+    usernameAttr: z.string()
+});
+
+export const zLdapProviderList = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    items: z.union([
+        z.array(zLdapProvider),
+        z.null()
+    ]),
+    total: z.coerce.bigint()
+});
+
+export const zLdapTestResponse = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    latencyMs: z.coerce.bigint(),
+    success: z.boolean()
 });
 
 export const zLoginRequest = z.object({
@@ -755,6 +820,73 @@ export const zStoragePoolTestResponse = z.object({
     ok: z.boolean()
 });
 
+export const zTeam = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    createdAt: z.string().datetime(),
+    description: z.string(),
+    externalGroups: z.union([
+        z.array(z.string()),
+        z.null()
+    ]),
+    id: z.string(),
+    memberCount: z.coerce.bigint(),
+    name: z.string(),
+    role: z.enum([
+        'member',
+        'admin'
+    ]),
+    updatedAt: z.string().datetime()
+});
+
+export const zTeamMember = z.object({
+    createdAt: z.string().datetime(),
+    displayName: z.string(),
+    email: z.string(),
+    source: z.enum([
+        'manual',
+        'oidc',
+        'ldap'
+    ]),
+    teamId: z.string(),
+    userId: z.string(),
+    userRole: z.enum([
+        'member',
+        'admin'
+    ]),
+    username: z.string()
+});
+
+export const zTeamDetail = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    createdAt: z.string().datetime(),
+    description: z.string(),
+    externalGroups: z.union([
+        z.array(z.string()),
+        z.null()
+    ]),
+    id: z.string(),
+    memberCount: z.coerce.bigint(),
+    members: z.union([
+        z.array(zTeamMember),
+        z.null()
+    ]),
+    name: z.string(),
+    role: z.enum([
+        'member',
+        'admin'
+    ]),
+    updatedAt: z.string().datetime()
+});
+
+export const zTeamList = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    items: z.union([
+        z.array(zTeam),
+        z.null()
+    ]),
+    total: z.coerce.bigint()
+});
+
 export const zUpdateRepositoryRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
     anonymousRead: z.boolean().optional(),
@@ -784,14 +916,57 @@ export const zUpdateStoragePoolRequest = z.object({
     secretKey: z.string().optional()
 });
 
+export const zUpdateTeamRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    description: z.string().max(2048).optional(),
+    externalGroups: z.union([
+        z.array(z.string()).max(256),
+        z.null()
+    ]).optional(),
+    name: z.string().min(1).max(128).optional(),
+    role: z.enum([
+        'member',
+        'admin'
+    ]).optional()
+});
+
 export const zUpsertGrantRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
+    pathPrefix: z.string().optional(),
     permission: z.enum([
         'read',
         'write',
         'admin'
     ]),
-    userId: z.string()
+    teamId: z.string().uuid().optional(),
+    userId: z.string().uuid().optional()
+});
+
+export const zUpsertLdapProviderRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    adminGroups: z.union([
+        z.array(z.string()).max(256),
+        z.null()
+    ]).optional(),
+    bindDn: z.string().max(8192).optional(),
+    bindPassword: z.string().optional(),
+    defaultRole: z.enum([
+        'member',
+        'admin'
+    ]).optional(),
+    displayNameAttr: z.string().max(128).optional(),
+    emailAttr: z.string().max(128).optional(),
+    enabled: z.boolean().optional().default(true),
+    groupBaseDn: z.string().max(8192).optional(),
+    groupFilter: z.string().max(8192).optional(),
+    groupNameAttr: z.string().max(128).optional(),
+    insecureSkipVerify: z.boolean().optional(),
+    name: z.string().min(1).max(128),
+    startTls: z.boolean().optional(),
+    url: z.string().min(1).max(2048),
+    userBaseDn: z.string().min(1).max(8192),
+    userFilter: z.string().max(8192).optional(),
+    usernameAttr: z.string().max(128).optional()
 });
 
 export const zUpsertOidcProviderRequest = z.object({
@@ -893,6 +1068,54 @@ export const zListAuditEventsData = z.object({
  * OK
  */
 export const zListAuditEventsResponse = zAuditEventList;
+
+export const zListLdapProvidersData = z.object({
+    body: z.never().optional(),
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zListLdapProvidersResponse = zLdapProviderList;
+
+export const zUpsertLdapProviderData = z.object({
+    body: zUpsertLdapProviderRequest,
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zUpsertLdapProviderResponse = zLdapProvider;
+
+export const zDeleteLdapProviderData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * No Content
+ */
+export const zDeleteLdapProviderResponse = z.void();
+
+export const zTestLdapProviderData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zTestLdapProviderResponse = zLdapTestResponse;
 
 export const zLoginData = z.object({
     body: zLoginRequest,
@@ -1545,6 +1768,95 @@ export const zRunBlobGcData = z.object({
  * OK
  */
 export const zRunBlobGcResponse = zBlobGcResult;
+
+export const zListTeamsData = z.object({
+    body: z.never().optional(),
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zListTeamsResponse = zTeamList;
+
+export const zCreateTeamData = z.object({
+    body: zCreateTeamRequest,
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * Created
+ */
+export const zCreateTeamResponse = zTeam;
+
+export const zDeleteTeamData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * No Content
+ */
+export const zDeleteTeamResponse = z.void();
+
+export const zGetTeamData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zGetTeamResponse = zTeamDetail;
+
+export const zUpdateTeamData = z.object({
+    body: zUpdateTeamRequest,
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zUpdateTeamResponse = zTeam;
+
+export const zRemoveTeamMemberData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid(),
+        userId: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * No Content
+ */
+export const zRemoveTeamMemberResponse = z.void();
+
+export const zAddTeamMemberData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid(),
+        userId: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * No Content
+ */
+export const zAddTeamMemberResponse = z.void();
 
 export const zListMyTokensData = z.object({
     body: z.never().optional(),

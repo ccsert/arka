@@ -1,26 +1,57 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, ExternalLink, Globe, HardDrive, Key, ListChecks, RefreshCw, RotateCcw, Server, Trash2 } from 'lucide-react';
+import {
+  Activity,
+  Building2,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  Globe,
+  HardDrive,
+  Key,
+  ListChecks,
+  Pencil,
+  Plug,
+  RefreshCw,
+  RotateCcw,
+  Server,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   createWebhook,
+  deleteLdapProvider,
   deleteOidcProvider,
   deleteWebhook,
   getObservabilityStatus,
   getReadiness,
+  listLdapProviders,
   listOidcProviders,
   listWebhookDeliveries,
   listWebhooks,
   replayWebhookDelivery,
   runBlobGc,
+  testLdapProvider,
+  upsertLdapProvider,
   upsertOidcProvider,
 } from '../client/sdk.gen';
+import type { LdapProvider } from '../client/types.gen';
 import { Button } from '../components/ui/Button';
 import { TextInput } from '../components/ui/Input';
 import { NumberInput } from '../components/ui/NumberInput';
 import { AppSelect } from '../components/ui/Select';
+import { AppSwitch } from '../components/ui/Switch';
 import { formatBytes, formatDate, unwrap, unwrapVoid } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+
+function parseCommaList(raw: string): string[] {
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
 
 export function PlatformPage() {
   const { t } = useI18n();
@@ -37,6 +68,30 @@ export function PlatformPage() {
   const [oidcClientId, setOidcClientId] = useState('');
   const [oidcRedirect, setOidcRedirect] = useState('http://localhost:8080/auth/oidc/callback');
   const [oidcDefaultRole, setOidcDefaultRole] = useState<'member' | 'admin'>('member');
+
+  const [editingLdapId, setEditingLdapId] = useState('');
+  const [ldapName, setLdapName] = useState('');
+  const [ldapUrl, setLdapUrl] = useState('');
+  const [ldapUserBaseDn, setLdapUserBaseDn] = useState('');
+  const [ldapBindDn, setLdapBindDn] = useState('');
+  const [ldapBindPassword, setLdapBindPassword] = useState('');
+  const [ldapUserFilter, setLdapUserFilter] = useState('(|(uid=%s)(sAMAccountName=%s)(mail=%s))');
+  const [ldapUsernameAttr, setLdapUsernameAttr] = useState('uid');
+  const [ldapDisplayNameAttr, setLdapDisplayNameAttr] = useState('cn');
+  const [ldapEmailAttr, setLdapEmailAttr] = useState('mail');
+  const [ldapGroupBaseDn, setLdapGroupBaseDn] = useState('');
+  const [ldapGroupFilter, setLdapGroupFilter] = useState('(|(member=%s)(uniqueMember=%s)(memberUid=%s))');
+  const [ldapGroupNameAttr, setLdapGroupNameAttr] = useState('cn');
+  const [ldapAdminGroups, setLdapAdminGroups] = useState('');
+  const [ldapDefaultRole, setLdapDefaultRole] = useState<'member' | 'admin'>('member');
+  const [ldapStartTls, setLdapStartTls] = useState(false);
+  const [ldapInsecureTls, setLdapInsecureTls] = useState(false);
+  const [ldapEnabled, setLdapEnabled] = useState(true);
+  const [showLdapAdvanced, setShowLdapAdvanced] = useState(false);
+  const [ldapTestResults, setLdapTestResults] = useState<
+    Record<string, { ok: boolean; latencyMs?: number; error?: string }>
+  >({});
+  const [testingLdapId, setTestingLdapId] = useState('');
 
   const readinessQuery = useQuery({
     queryKey: ['system', 'readiness'],
@@ -62,6 +117,11 @@ export function PlatformPage() {
   const oidcQuery = useQuery({
     queryKey: ['oidc', 'providers'],
     queryFn: async () => unwrap(await listOidcProviders()),
+  });
+
+  const ldapQuery = useQuery({
+    queryKey: ['ldap', 'providers'],
+    queryFn: async () => unwrap(await listLdapProviders()),
   });
 
   const createWhMut = useMutation({
@@ -121,6 +181,112 @@ export function PlatformPage() {
     mutationFn: async (id: string) => unwrapVoid(await deleteOidcProvider({ path: { id } })),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['oidc', 'providers'] }),
   });
+
+  const resetLdapForm = () => {
+    setEditingLdapId('');
+    setLdapName('');
+    setLdapUrl('');
+    setLdapUserBaseDn('');
+    setLdapBindDn('');
+    setLdapBindPassword('');
+    setLdapUserFilter('(|(uid=%s)(sAMAccountName=%s)(mail=%s))');
+    setLdapUsernameAttr('uid');
+    setLdapDisplayNameAttr('cn');
+    setLdapEmailAttr('mail');
+    setLdapGroupBaseDn('');
+    setLdapGroupFilter('(|(member=%s)(uniqueMember=%s)(memberUid=%s))');
+    setLdapGroupNameAttr('cn');
+    setLdapAdminGroups('');
+    setLdapDefaultRole('member');
+    setLdapStartTls(false);
+    setLdapInsecureTls(false);
+    setLdapEnabled(true);
+  };
+
+  const upsertLdapMut = useMutation({
+    mutationFn: async () =>
+      unwrap(
+        await upsertLdapProvider({
+          body: {
+            name: ldapName.trim(),
+            url: ldapUrl.trim(),
+            startTls: ldapStartTls,
+            insecureSkipVerify: ldapInsecureTls,
+            bindDn: ldapBindDn.trim(),
+            bindPassword: ldapBindPassword,
+            userBaseDn: ldapUserBaseDn.trim(),
+            userFilter: ldapUserFilter.trim(),
+            usernameAttr: ldapUsernameAttr.trim(),
+            displayNameAttr: ldapDisplayNameAttr.trim(),
+            emailAttr: ldapEmailAttr.trim(),
+            groupBaseDn: ldapGroupBaseDn.trim(),
+            groupFilter: ldapGroupFilter.trim(),
+            groupNameAttr: ldapGroupNameAttr.trim(),
+            defaultRole: ldapDefaultRole,
+            adminGroups: parseCommaList(ldapAdminGroups),
+            enabled: ldapEnabled,
+          },
+        }),
+      ),
+    onSuccess: () => {
+      resetLdapForm();
+      void qc.invalidateQueries({ queryKey: ['ldap', 'providers'] });
+    },
+  });
+
+  const deleteLdapMut = useMutation({
+    mutationFn: async (id: string) => unwrapVoid(await deleteLdapProvider({ path: { id } })),
+    onSuccess: (_, id) => {
+      if (editingLdapId === id) resetLdapForm();
+      void qc.invalidateQueries({ queryKey: ['ldap', 'providers'] });
+    },
+  });
+
+  const testLdapMut = useMutation({
+    mutationFn: async (id: string) => {
+      setTestingLdapId(id);
+      return unwrap(await testLdapProvider({ path: { id } }));
+    },
+    onSuccess: (res, id) => {
+      setLdapTestResults((prev) => ({
+        ...prev,
+        [id]: { ok: res.success, latencyMs: res.latencyMs },
+      }));
+    },
+    onError: (err, id) => {
+      setLdapTestResults((prev) => ({
+        ...prev,
+        [id]: { ok: false, error: err.message },
+      }));
+    },
+    onSettled: () => setTestingLdapId(''),
+  });
+
+  const handleEditLdap = (p: LdapProvider) => {
+    setEditingLdapId(p.id);
+    setLdapName(p.name);
+    setLdapUrl(p.url);
+    setLdapUserBaseDn(p.userBaseDn);
+    setLdapBindDn(p.bindDn);
+    setLdapBindPassword('');
+    setLdapUserFilter(p.userFilter || '(|(uid=%s)(sAMAccountName=%s)(mail=%s))');
+    setLdapUsernameAttr(p.usernameAttr || 'uid');
+    setLdapDisplayNameAttr(p.displayNameAttr || 'cn');
+    setLdapEmailAttr(p.emailAttr || 'mail');
+    setLdapGroupBaseDn(p.groupBaseDn);
+    setLdapGroupFilter(p.groupFilter || '(|(member=%s)(uniqueMember=%s)(memberUid=%s))');
+    setLdapGroupNameAttr(p.groupNameAttr || 'cn');
+    setLdapAdminGroups((p.adminGroups ?? []).join(', '));
+    setLdapDefaultRole(p.defaultRole);
+    setLdapStartTls(p.startTls);
+    setLdapInsecureTls(p.insecureSkipVerify);
+    setLdapEnabled(p.enabled);
+  };
+
+  const handleSaveLdap = (e: FormEvent) => {
+    e.preventDefault();
+    upsertLdapMut.mutate();
+  };
 
   const handleCreateWh = (e: FormEvent) => {
     e.preventDefault();
@@ -471,7 +637,7 @@ export function PlatformPage() {
       </section>
 
       {/* OIDC */}
-      <section>
+      <section className="border-b" style={{ borderColor: 'var(--border-subtle)' }}>
         <div
           className="border-b px-6 py-2 text-xs font-medium"
           style={{
@@ -551,6 +717,309 @@ export function PlatformPage() {
                 </td>
               </tr>
             ))}
+          </tbody>
+        </table>
+      </section>
+
+      {/* LDAP / Active Directory */}
+      <section>
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-b px-6 py-2"
+          style={{
+            backgroundColor: 'var(--bg-subtle)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+            <Building2 className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+            {t('platform.ldapTitle')}
+          </span>
+          {editingLdapId && (
+            <Button size="sm" variant="ghost" onClick={resetLdapForm}>
+              <X className="h-3 w-3" />
+              {t('common.cancel')}
+            </Button>
+          )}
+        </div>
+
+        <form
+          onSubmit={handleSaveLdap}
+          className="space-y-3 border-b px-6 py-4"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            {t('platform.ldapHint')}
+          </p>
+
+          <div className="grid grid-cols-1 items-end gap-2.5 md:grid-cols-12">
+            <TextInput
+              label={t('platform.ldapName')}
+              value={ldapName}
+              onChange={setLdapName}
+              required
+              placeholder="corp-ad"
+              className="md:col-span-2"
+            />
+            <TextInput
+              label={t('platform.ldapUrl')}
+              value={ldapUrl}
+              onChange={setLdapUrl}
+              required
+              placeholder="ldaps://ad.company.com:636"
+              className="md:col-span-4"
+            />
+            <TextInput
+              label={t('platform.ldapUserBaseDn')}
+              value={ldapUserBaseDn}
+              onChange={setLdapUserBaseDn}
+              required
+              placeholder="ou=users,dc=corp,dc=local"
+              className="md:col-span-4"
+            />
+            <AppSelect
+              label={t('platform.ldapDefaultRole')}
+              value={ldapDefaultRole}
+              onValueChange={(v) => {
+                if (v === 'member' || v === 'admin') setLdapDefaultRole(v);
+              }}
+              options={[
+                { value: 'member', label: 'Member' },
+                { value: 'admin', label: 'Admin' },
+              ]}
+              className="md:col-span-2"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 items-end gap-2.5 md:grid-cols-12">
+            <TextInput
+              label={t('platform.ldapBindDn')}
+              value={ldapBindDn}
+              onChange={setLdapBindDn}
+              placeholder="cn=svc-arka,ou=service,dc=corp,dc=local"
+              className="md:col-span-3"
+            />
+            <TextInput
+              label={t('platform.ldapBindPassword')}
+              type="password"
+              value={ldapBindPassword}
+              onChange={setLdapBindPassword}
+              placeholder={editingLdapId ? t('platform.ldapPasswordKeepHint') : '••••••••'}
+              leftIcon={<Key className="h-3.5 w-3.5" />}
+              className="md:col-span-3"
+            />
+            <TextInput
+              label={t('platform.ldapAdminGroups')}
+              value={ldapAdminGroups}
+              onChange={setLdapAdminGroups}
+              placeholder="cn=arka-admins,ou=groups,dc=corp,dc=local"
+              className="md:col-span-4"
+            />
+            <div className="md:col-span-2">
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={upsertLdapMut.isPending}
+                className="w-full"
+              >
+                {upsertLdapMut.isPending
+                  ? t('common.saving')
+                  : editingLdapId
+                    ? t('platform.ldapUpdate')
+                    : t('platform.ldapSave')}
+              </Button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+            <div className="flex flex-wrap items-center gap-5">
+              <AppSwitch checked={ldapEnabled} onCheckedChange={setLdapEnabled} label={t('platform.ldapEnabled')} />
+              <AppSwitch checked={ldapStartTls} onCheckedChange={setLdapStartTls} label={t('platform.ldapStartTls')} />
+              <AppSwitch
+                checked={ldapInsecureTls}
+                onCheckedChange={setLdapInsecureTls}
+                label={t('platform.ldapInsecureTls')}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowLdapAdvanced((v) => !v)}
+              className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {showLdapAdvanced ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+              {showLdapAdvanced ? t('platform.ldapAdvancedHide') : t('platform.ldapAdvancedShow')}
+            </button>
+          </div>
+
+          {showLdapAdvanced && (
+            <div
+              className="grid grid-cols-1 gap-2.5 rounded-md border p-3.5 md:grid-cols-12"
+              style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
+            >
+              <TextInput
+                label={t('platform.ldapUserFilter')}
+                value={ldapUserFilter}
+                onChange={setLdapUserFilter}
+                className="md:col-span-6"
+              />
+              <TextInput
+                label={t('platform.ldapUsernameAttr')}
+                value={ldapUsernameAttr}
+                onChange={setLdapUsernameAttr}
+                className="md:col-span-2"
+              />
+              <TextInput
+                label={t('platform.ldapDisplayNameAttr')}
+                value={ldapDisplayNameAttr}
+                onChange={setLdapDisplayNameAttr}
+                className="md:col-span-2"
+              />
+              <TextInput
+                label={t('platform.ldapEmailAttr')}
+                value={ldapEmailAttr}
+                onChange={setLdapEmailAttr}
+                className="md:col-span-2"
+              />
+              <TextInput
+                label={t('platform.ldapGroupBaseDn')}
+                value={ldapGroupBaseDn}
+                onChange={setLdapGroupBaseDn}
+                placeholder="ou=groups,dc=corp,dc=local"
+                className="md:col-span-4"
+              />
+              <TextInput
+                label={t('platform.ldapGroupFilter')}
+                value={ldapGroupFilter}
+                onChange={setLdapGroupFilter}
+                className="md:col-span-6"
+              />
+              <TextInput
+                label={t('platform.ldapGroupNameAttr')}
+                value={ldapGroupNameAttr}
+                onChange={setLdapGroupNameAttr}
+                className="md:col-span-2"
+              />
+            </div>
+          )}
+
+          {upsertLdapMut.isError && (
+            <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-600 dark:text-rose-400">
+              {upsertLdapMut.error.message}
+            </div>
+          )}
+        </form>
+
+        <table className="w-full text-left text-xs">
+          <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            {(ldapQuery.data?.items ?? []).length === 0 ? (
+              <tr>
+                <td className="px-6 py-6 text-center" style={{ color: 'var(--text-muted)' }}>
+                  {t('platform.ldapEmpty')}
+                </td>
+              </tr>
+            ) : (
+              (ldapQuery.data?.items ?? []).map((p) => {
+                const tlsMode = p.url.toLowerCase().startsWith('ldaps://')
+                  ? 'LDAPS'
+                  : p.startTls
+                    ? 'StartTLS'
+                    : 'LDAP';
+                const testResult = ldapTestResults[p.id];
+                const isTesting = testingLdapId === p.id;
+                return (
+                  <tr key={p.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <td className="px-6 py-2.5">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{ backgroundColor: p.enabled ? '#10b981' : 'var(--text-muted)' }}
+                        />
+                        <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                          {p.name}
+                        </span>
+                        <span
+                          className="rounded border px-1.5 py-0.5 font-mono text-[10px]"
+                          style={{
+                            backgroundColor: 'var(--bg-subtle)',
+                            borderColor: 'var(--border-subtle)',
+                            color: 'var(--text-muted)',
+                          }}
+                        >
+                          {tlsMode}
+                        </span>
+                      </div>
+                      {testResult && (
+                        <div
+                          className={`mt-1 inline-flex items-center gap-1 text-[11px] ${
+                            testResult.ok
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-rose-600 dark:text-rose-400'
+                          }`}
+                        >
+                          {testResult.ok ? (
+                            <>
+                              <Check className="h-3 w-3" />
+                              {t('platform.ldapTestOk', { ms: testResult.latencyMs ?? 0 })}
+                            </>
+                          ) : (
+                            t('platform.ldapTestFail', { msg: testResult.error ?? 'error' })
+                          )}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5 font-mono" style={{ color: 'var(--text-muted)' }}>
+                      <div>{p.url}</div>
+                      <div className="text-[11px]">{p.userBaseDn}</div>
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <div className="font-mono text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                        {p.bindDn || 'anonymous'}
+                      </div>
+                      {p.hasBindPassword && (
+                        <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          {t('platform.ldapPasswordStored')}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5 uppercase" style={{ color: 'var(--text-secondary)' }}>
+                      {p.defaultRole}
+                    </td>
+                    <td className="px-6 py-2.5 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={isTesting}
+                          onClick={() => testLdapMut.mutate(p.id)}
+                        >
+                          <Plug className="h-3 w-3" />
+                          {isTesting ? t('platform.ldapTesting') : t('platform.ldapTestBtn')}
+                        </Button>
+                        <button
+                          type="button"
+                          onClick={() => handleEditLdap(p)}
+                          className="cursor-pointer rounded p-1 hover:bg-[var(--bg-hover)]"
+                          style={{ color: 'var(--text-muted)' }}
+                          title={t('platform.ldapEdit')}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deleteLdapMut.isPending}
+                          onClick={() => deleteLdapMut.mutate(p.id)}
+                          className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500 disabled:opacity-45"
+                          style={{ color: 'var(--text-muted)' }}
+                          title={t('common.delete')}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
           </tbody>
         </table>
       </section>

@@ -98,9 +98,10 @@
 - **Event-driven Vulnerability Scanning**: Subscribe to `spi.EventBus` (`asset.published`) to trigger async Trivy / Grype scans, store vulnerability summaries in PostgreSQL, surface badges in Console, and support optional **download quarantine policies** (block `CRITICAL` CVEs on Proxy/Hosted repos with break-glass allowlists).
 - **SBOM & Provenance**: Attach SPDX / CycloneDX SBOM metadata and verify Sigstore / Cosign OCI signatures.
 
-### 2. Enterprise Identity & Organization RBAC
-- Add **Teams / Groups** with role inheritance and **LDAP / Active Directory** authentication provider alongside OIDC PKCE.
-- Add fine-grained **prefix / coordinate-scoped grants** (e.g., grant CI write access only to `@corp/*` or `com.company.*`).
+### 2. Enterprise Identity & Organization RBAC ✅ Completed
+- [x] Added **Teams / Groups** (`0004_enterprise_rbac_ldap.sql`, `/api/v1/teams`, `arkactl teams`, Console Access page) with live **role inheritance** (immediate privilege updates on membership changes) and automatic **OIDC / LDAP external group synchronization** that preserves manual team memberships.
+- [x] Added pure-Go RFC 4511 **LDAP / Active Directory** authentication provider (`internal/ldapclient/`, `internal/auth/ldap.go`, `/api/v1/auth/ldap/providers`, `arkactl ldap`, Console Platform page) supporting `ldap://`, StartTLS, `ldaps://`, RFC 4515 filter escaping, service bind + user DN re-bind, `memberOf` & `groupBaseDn` lookup, bind-password redaction/preservation, anti-hijack protection for local accounts, and live connectivity tests.
+- [x] Added fine-grained **prefix / coordinate-scoped grants** (`repository_grants` user/team mutually exclusive grants + `path_prefix` enforced fail-closed across all 15 formats via micro-kernel scope matching, `arkactl grants`, and Console Repository Settings).
 
 ### 3. Format Plugins Wave 3 (Playbook A — Zero Kernel Changes) ✅ Completed
 - [x] Implemented all 6 Wave 3 formats strictly as self-contained `internal/formats/<name>` plugins (zero new `go.mod` dependencies, full Hosted/Proxy/Group, RustFS 302 presign offloading, Range/ETag, official `simple-icons` marks, and live PostgreSQL + RustFS E2E verification):

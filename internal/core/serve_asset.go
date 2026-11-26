@@ -44,7 +44,7 @@ func (k *Kernel) ServeAsset(w http.ResponseWriter, r *http.Request, repo domain.
 	var spanErr error
 	defer func() { end(spanErr) }()
 
-	asset, err := k.store.GetAssetByPath(ctx, repo.ID, relPath)
+	asset, err := k.HeadAsset(ctx, repo, relPath)
 	if err != nil {
 		spanErr = err
 		return err

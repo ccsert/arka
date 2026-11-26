@@ -158,7 +158,9 @@ type APIToken struct {
 // Grant binds a User to a Repository with a specific Permission.
 type Grant struct {
 	ID         GrantID
-	UserID     UserID
+	UserID     *UserID
+	TeamID     *TeamID
+	PathPrefix string
 	RepoID     RepoID
 	Permission Permission
 	CreatedAt  time.Time
@@ -170,6 +172,7 @@ type Principal struct {
 	Username      string
 	Role          Role
 	Authenticated bool
+	Teams         []string
 	AuthMethod    string // "session", "token", "basic", "anonymous"
 }
 

@@ -53,7 +53,7 @@ func (s *Server) registerRepositoryRoutes() {
 		}
 		items := make([]api.Repository, 0, len(repos))
 		for _, r := range repos {
-			cnt, bytes, err := s.kernel.Store().RepositoryStats(ctx, r.ID)
+			cnt, bytes, err := s.visibleRepositoryStats(ctx, r)
 			if err != nil {
 				return nil, toAPIError(ctx, err)
 			}
@@ -117,10 +117,10 @@ func (s *Server) registerRepositoryRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		if err := s.kernel.Auth().AuthorizeRepository(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead); err != nil {
+		if err := s.kernel.Auth().AuthorizeRepositoryScope(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead, auth.ResourceScope{RepoDiscoveryOnly: true}); err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		cnt, bytes, err := s.kernel.Store().RepositoryStats(ctx, repo.ID)
+		cnt, bytes, err := s.visibleRepositoryStats(ctx, repo)
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
@@ -205,7 +205,7 @@ func (s *Server) registerRepositoryRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		if err := s.kernel.Auth().AuthorizeRepository(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead); err != nil {
+		if err := s.kernel.Auth().AuthorizeRepositoryScope(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead, auth.ResourceScope{RepoDiscoveryOnly: true}); err != nil {
 			return nil, toAPIError(ctx, err)
 		}
 		drv, ok := s.kernel.Formats().Get(repo.Format)
@@ -245,10 +245,19 @@ func (s *Server) registerRepositoryRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		if err := s.kernel.Auth().AuthorizeRepository(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead); err != nil {
+		check, err := s.kernel.Auth().RepositoryAccess(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead)
+		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		arts, total, err := s.kernel.Store().ListArtifacts(ctx, repo.ID, input.Query, input.Limit, input.Offset)
+		if !check(auth.ResourceScope{RepoDiscoveryOnly: true}) {
+			return nil, toAPIError(ctx, domain.Forbidden("insufficient repository permission"))
+		}
+		arts, total, err := scopedPage(input.Limit, input.Offset, check(auth.ResourceScope{}),
+			func(limit, offset int) ([]domain.Artifact, int64, error) {
+				return s.kernel.Store().ListArtifacts(ctx, repo.ID, input.Query, limit, offset)
+			}, func(a domain.Artifact) bool {
+				return check(auth.ResourceScope{Namespace: a.Namespace, Name: a.Name})
+			})
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
@@ -288,10 +297,19 @@ func (s *Server) registerRepositoryRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		if err := s.kernel.Auth().AuthorizeRepository(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead); err != nil {
+		check, err := s.kernel.Auth().RepositoryAccess(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead)
+		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		assets, total, err := s.kernel.Store().ListAssets(ctx, repo.ID, input.Prefix, input.Limit, input.Offset)
+		if !check(auth.ResourceScope{RepoDiscoveryOnly: true}) {
+			return nil, toAPIError(ctx, domain.Forbidden("insufficient repository permission"))
+		}
+		assets, total, err := scopedPage(input.Limit, input.Offset, check(auth.ResourceScope{}),
+			func(limit, offset int) ([]domain.Asset, int64, error) {
+				return s.kernel.Store().ListAssets(ctx, repo.ID, input.Prefix, limit, offset)
+			}, func(a domain.Asset) bool {
+				return check(s.kernel.AssetScope(repo, a.Path, nil))
+			})
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
@@ -341,7 +359,7 @@ func (s *Server) registerRepositoryRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		if err := s.kernel.Auth().AuthorizeRepository(ctx, auth.PrincipalFrom(ctx), repo, domain.PermWrite); err != nil {
+		if err := s.kernel.Auth().AuthorizeRepositoryScope(ctx, auth.PrincipalFrom(ctx), repo, domain.PermWrite, s.kernel.AssetScope(repo, input.Path, nil)); err != nil {
 			return nil, toAPIError(ctx, err)
 		}
 		if err := s.kernel.DeleteAsset(ctx, repo, input.Path); err != nil {

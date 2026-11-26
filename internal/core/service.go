@@ -418,7 +418,7 @@ func (k *Kernel) ListRepositories(ctx context.Context, actor domain.Principal, f
 	}
 	visible := make([]domain.Repository, 0, len(all))
 	for _, r := range all {
-		if k.auth.AuthorizeRepository(ctx, actor, r, domain.PermRead) == nil {
+		if k.auth.AuthorizeRepositoryScope(ctx, actor, r, domain.PermRead, auth.ResourceScope{RepoDiscoveryOnly: true}) == nil {
 			visible = append(visible, r)
 		}
 	}

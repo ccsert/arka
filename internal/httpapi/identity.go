@@ -51,6 +51,7 @@ func (s *Server) registerIdentityRoutes() {
 				Username:      p.Username,
 				Role:          string(p.Role),
 				AuthMethod:    p.AuthMethod,
+				Teams:         append([]string{}, p.Teams...),
 			},
 		}, nil
 	})
@@ -214,13 +215,7 @@ func (s *Server) registerIdentityRoutes() {
 		}
 		items := make([]api.Grant, 0, len(grants))
 		for _, g := range grants {
-			items = append(items, api.Grant{
-				ID:         g.ID.String(),
-				UserID:     g.UserID.String(),
-				RepoID:     g.RepoID.String(),
-				Permission: string(g.Permission),
-				CreatedAt:  g.CreatedAt,
-			})
+			items = append(items, mapGrant(g))
 		}
 		return &struct{ Body api.GrantList }{Body: api.GrantList{Items: items, Total: len(items)}}, nil
 	})
@@ -229,7 +224,7 @@ func (s *Server) registerIdentityRoutes() {
 		OperationID: "upsertRepositoryGrant",
 		Method:      http.MethodPut,
 		Path:        "/api/v1/repositories/{id}/grants",
-		Summary:     "Grant or update a user's permission on a repository",
+		Summary:     "Grant or update a user or team permission on a repository",
 		Tags:        []string{"Identity"},
 	}, func(ctx context.Context, input *struct {
 		ID   string `path:"id" format:"uuid"`
@@ -242,28 +237,15 @@ func (s *Server) registerIdentityRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
 		}
-		userID, err := domain.ParseUserID(input.Body.UserID)
-		if err != nil {
-			return nil, toAPIError(ctx, domain.InvalidInput("invalid user id"))
-		}
-		g, err := s.kernel.Store().UpsertGrant(ctx, domain.Grant{
-			ID:         domain.NewGrantID(),
-			UserID:     userID,
-			RepoID:     repoID,
-			Permission: domain.Permission(input.Body.Permission),
-		})
+		grant, err := parseGrantInput(repoID, input.Body)
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		return &struct{ Body api.Grant }{
-			Body: api.Grant{
-				ID:         g.ID.String(),
-				UserID:     g.UserID.String(),
-				RepoID:     g.RepoID.String(),
-				Permission: string(g.Permission),
-				CreatedAt:  g.CreatedAt,
-			},
-		}, nil
+		g, err := s.kernel.UpsertRepositoryGrant(ctx, auth.PrincipalFrom(ctx), grant)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		return &struct{ Body api.Grant }{Body: mapGrant(g)}, nil
 	})
 
 	huma.Register(s.humaAPI, huma.Operation{
@@ -280,11 +262,15 @@ func (s *Server) registerIdentityRoutes() {
 		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
 			return nil, toAPIError(ctx, err)
 		}
+		repoID, err := domain.ParseRepoID(input.ID)
+		if err != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
+		}
 		gid, err := domain.ParseGrantID(input.GrantID)
 		if err != nil {
 			return nil, toAPIError(ctx, domain.InvalidInput("invalid grant id"))
 		}
-		if err := s.kernel.Store().DeleteGrant(ctx, gid); err != nil {
+		if err := s.kernel.DeleteRepositoryGrant(ctx, auth.PrincipalFrom(ctx), repoID, gid); err != nil {
 			return nil, toAPIError(ctx, err)
 		}
 		return &struct{}{}, nil
@@ -319,4 +305,40 @@ func mapToken(t domain.APIToken) api.APIToken {
 		RevokedAt:   t.RevokedAt,
 		CreatedAt:   t.CreatedAt,
 	}
+}
+
+func parseGrantInput(repo domain.RepoID, input api.UpsertGrantRequest) (domain.Grant, error) {
+	if (input.UserID == "") == (input.TeamID == "") {
+		return domain.Grant{}, domain.InvalidInput("exactly one of userId or teamId is required")
+	}
+	prefix, err := auth.NormalizePathPrefix(input.PathPrefix)
+	if err != nil {
+		return domain.Grant{}, err
+	}
+	g := domain.Grant{RepoID: repo, Permission: domain.Permission(input.Permission), PathPrefix: prefix}
+	if input.UserID != "" {
+		id, err := domain.ParseUserID(input.UserID)
+		if err != nil || id.IsZero() {
+			return domain.Grant{}, domain.InvalidInput("invalid user id")
+		}
+		g.UserID = &id
+	} else {
+		id, err := domain.ParseTeamID(input.TeamID)
+		if err != nil || id.IsZero() {
+			return domain.Grant{}, domain.InvalidInput("invalid team id")
+		}
+		g.TeamID = &id
+	}
+	return g, nil
+}
+
+func mapGrant(g domain.Grant) api.Grant {
+	out := api.Grant{ID: g.ID.String(), RepoID: g.RepoID.String(), Permission: string(g.Permission), PathPrefix: g.PathPrefix, CreatedAt: g.CreatedAt}
+	if g.UserID != nil {
+		out.UserID = g.UserID.String()
+	}
+	if g.TeamID != nil {
+		out.TeamID = g.TeamID.String()
+	}
+	return out
 }

@@ -101,6 +101,16 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		observability.SpanAttr{Key: "repo.format", Value: repo.Format},
 		observability.SpanAttr{Key: "repo.type", Value: string(repo.Type)},
 	)
+	scope := rt.kernel.AssetScope(repo, relPath, nil)
+	if _, isDistribution := driver.(distributionV2Driver); isDistribution {
+		if strings.HasPrefix(relPath, "v2/") {
+			scope = distributionScope(strings.TrimPrefix(relPath, "v2/"))
+		}
+		scope.RepoDiscoveryOnly = relPath == "v2" || relPath == "v2/"
+	} else {
+		scope.DeferWriteToPutAsset = (r.Method == http.MethodPost || r.Method == http.MethodPut) && scope.Name == ""
+	}
+	ctx = auth.WithResourceScope(ctx, scope)
 	sw := &protocolStatusWriter{ResponseWriter: w}
 	driver.Serve(sw, r.WithContext(ctx), req, rt.kernel)
 	status := sw.status
@@ -227,6 +237,7 @@ func (rt *Router) ServeV2(w http.ResponseWriter, r *http.Request) {
 		observability.SpanAttr{Key: "repo.format", Value: repo.Format},
 		observability.SpanAttr{Key: "repo.type", Value: string(repo.Type)},
 	)
+	ctx = auth.WithResourceScope(ctx, distributionScope(restPath))
 	sw := &protocolStatusWriter{ResponseWriter: w}
 	v2.ServeV2(sw, r.WithContext(ctx), repo, restPath, auth.PrincipalFrom(ctx), rt.kernel.BaseURL(), rt.kernel)
 	status := sw.status
@@ -235,4 +246,30 @@ func (rt *Router) ServeV2(w http.ResponseWriter, r *http.Request) {
 	}
 	endSpan(nil)
 	rt.kernel.Metrics().ObserveHTTPRequest("protocol", repo.Format, string(repo.Type), r.Method, status, time.Since(start))
+}
+
+func distributionScope(path string) auth.ResourceScope {
+	clean := strings.Trim(path, "/")
+	// Upload sessions and layer digests are shared by a repository. Image-scoped
+	// callers cannot establish ownership of a session through its URL alone.
+	_, session := strings.CutSuffix(clean, "/blobs/uploads")
+	i := strings.LastIndex(clean, "/blobs/uploads/")
+	if session || (i > 0 && !strings.Contains(clean[i+len("/blobs/uploads/"):], "/")) {
+		return auth.ResourceScope{}
+	}
+	return auth.ResourceScope{Path: path, Name: distributionImage(clean), RepoDiscoveryOnly: clean == ""}
+}
+
+// Distribution paths end in image-specific registry operations.
+func distributionImage(path string) string {
+	path = strings.Trim(path, "/")
+	if image, ok := strings.CutSuffix(path, "/tags/list"); ok {
+		return image
+	}
+	for _, marker := range []string{"/blobs/", "/manifests/"} {
+		if i := strings.LastIndex(path, marker); i > 0 && !strings.Contains(path[i+len(marker):], "/") {
+			return path[:i]
+		}
+	}
+	return ""
 }

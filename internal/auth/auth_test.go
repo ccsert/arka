@@ -96,3 +96,45 @@ func TestAuthenticateRequestNuGetAPIKey(t *testing.T) {
 		t.Fatalf("X-NuGet-ApiKey must only apply to /repository/* data plane, got %+v, err=%v", p, err)
 	}
 }
+
+type teamPrincipalStore struct {
+	spi.IdentityStore
+	spi.TeamStore
+	user  domain.User
+	teams []domain.Team
+}
+
+func (s *teamPrincipalStore) GetUser(context.Context, domain.UserID) (domain.User, error) {
+	return s.user, nil
+}
+
+func (s *teamPrincipalStore) ListUserTeams(context.Context, domain.UserID) ([]domain.Team, error) {
+	return s.teams, nil
+}
+
+func TestSessionRoleUsesLiveTeamMembership(t *testing.T) {
+	store := &teamPrincipalStore{
+		user:  domain.User{ID: domain.NewUserID(), Username: "member", Role: domain.RoleMember},
+		teams: []domain.Team{{Name: "platform", Role: domain.RoleAdmin}},
+	}
+	svc := NewService(store, "key", time.Hour)
+	_, tok, _, err := svc.issueUserSession(context.Background(), store.user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	p, err := svc.AuthenticateRequest(context.Background(), req)
+	if err != nil || p.Role != domain.RoleAdmin || len(p.Teams) != 1 || p.Teams[0] != "platform" {
+		t.Fatalf("principal=%+v, err=%v", p, err)
+	}
+	store.teams = nil
+	p, err = svc.AuthenticateRequest(context.Background(), req)
+	if err != nil || p.Role != domain.RoleMember || len(p.Teams) != 0 {
+		t.Fatalf("stale permission: principal=%+v, err=%v", p, err)
+	}
+	store.user.Disabled = true
+	if _, err := svc.AuthenticateRequest(context.Background(), req); !domain.IsCode(err, domain.ErrCodeUnauthorized) {
+		t.Fatalf("disabled user: %v", err)
+	}
+}

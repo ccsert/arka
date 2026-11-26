@@ -36,10 +36,10 @@ type cachedDiscovery struct {
 }
 
 type oidcStateClaims struct {
-	Provider      string `json:"prv"`
-	SealedVerif   string `json:"cv"`
-	Nonce         string `json:"nonce"`
-	Exp           int64  `json:"exp"`
+	Provider    string `json:"prv"`
+	SealedVerif string `json:"cv"`
+	Nonce       string `json:"nonce"`
+	Exp         int64  `json:"exp"`
 }
 
 type oidcTokenResponse struct {
@@ -65,6 +65,7 @@ type OIDCService struct {
 	auth       *Service
 	oidcStore  spi.OIDCStore
 	idStore    spi.IdentityStore
+	teamStore  spi.TeamStore
 	httpClient *http.Client
 	signingKey []byte
 	stateTTL   time.Duration
@@ -81,10 +82,12 @@ func NewOIDCService(authSvc *Service, oidcStore spi.OIDCStore, idStore spi.Ident
 	if authSvc != nil {
 		key = authSvc.signingKey
 	}
+	teams, _ := idStore.(spi.TeamStore)
 	return &OIDCService{
 		auth:       authSvc,
 		oidcStore:  oidcStore,
 		idStore:    idStore,
+		teamStore:  teams,
 		httpClient: httpClient,
 		signingKey: key,
 		stateTTL:   10 * time.Minute,
@@ -197,7 +200,7 @@ func (s *OIDCService) CompleteCallback(ctx context.Context, providerName, code, 
 	displayName := firstNonEmpty(claims.Name, username)
 	role := mapOIDCRole(provider, claims)
 
-	user, err := s.ensureUser(ctx, username, displayName, claims.Email, role)
+	user, err := s.ensureUser(ctx, username, displayName, claims.Email)
 	if err != nil {
 		return domain.User{}, "", time.Time{}, err
 	}
@@ -205,17 +208,19 @@ func (s *OIDCService) CompleteCallback(ctx context.Context, providerName, code, 
 		return domain.User{}, "", time.Time{}, domain.Forbidden("user account is disabled")
 	}
 
-	// Reflect federated role mapping dynamically in the minted session token.
-	if user.PasswordHash == oidcFederatedPasswordSentinel || role == domain.RoleAdmin {
-		user.Role = role
+	if user.PasswordHash != oidcFederatedPasswordSentinel {
+		return domain.User{}, "", time.Time{}, domain.Forbidden("username is already assigned to another authentication method")
 	}
-
-	sessionToken, exp, err := s.auth.IssueSessionToken(user)
+	user.DisplayName, user.Email, user.Role = displayName, claims.Email, role
+	groups := append(append([]string(nil), claims.Groups...), claims.Roles...)
+	user, err = syncFederatedIdentity(ctx, s.idStore, s.teamStore, user, "oidc", groups)
 	if err != nil {
-		return domain.User{}, "", time.Time{}, domain.Internal("issue session token", err)
+		return domain.User{}, "", time.Time{}, err
 	}
-	return user, sessionToken, exp, nil
+	return s.auth.issueUserSession(ctx, user)
 }
+
+func (s *OIDCService) SetTeamStore(store spi.TeamStore) { s.teamStore = store }
 
 func (s *OIDCService) discover(ctx context.Context, issuerURL string) (oidcDiscoveryDoc, error) {
 	issuer := strings.TrimRight(strings.TrimSpace(issuerURL), "/")
@@ -367,7 +372,7 @@ func (s *OIDCService) fetchUserInfo(ctx context.Context, endpoint, accessToken s
 	return claims, nil
 }
 
-func (s *OIDCService) ensureUser(ctx context.Context, username, displayName, email string, role domain.Role) (domain.User, error) {
+func (s *OIDCService) ensureUser(ctx context.Context, username, displayName, email string) (domain.User, error) {
 	u, err := s.idStore.GetUserByUsername(ctx, username)
 	if err == nil {
 		return u, nil
@@ -381,7 +386,7 @@ func (s *OIDCService) ensureUser(ctx context.Context, username, displayName, ema
 		Username:     username,
 		DisplayName:  displayName,
 		Email:        email,
-		Role:         role,
+		Role:         domain.RoleMember,
 		PasswordHash: oidcFederatedPasswordSentinel,
 		Disabled:     false,
 	})

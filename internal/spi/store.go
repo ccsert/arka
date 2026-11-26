@@ -65,7 +65,7 @@ type IdentityStore interface {
 	UpsertGrant(ctx context.Context, grant domain.Grant) (domain.Grant, error)
 	ListGrantsByRepo(ctx context.Context, repoID domain.RepoID) ([]domain.Grant, error)
 	GetUserRepoGrant(ctx context.Context, userID domain.UserID, repoID domain.RepoID) (domain.Grant, bool, error)
-	DeleteGrant(ctx context.Context, id domain.GrantID) error
+	DeleteGrant(ctx context.Context, repoID domain.RepoID, id domain.GrantID) error
 }
 
 type MigrationStore interface {

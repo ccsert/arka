@@ -37,6 +37,11 @@ func (k *Kernel) IssueProtocolSession(ctx context.Context, principal domain.Prin
 }
 
 func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.Asset, error) {
+	if !req.IsProxyCache {
+		if err := k.authorizeAssetMutation(ctx, req.Repository, req.RelPath, req.Coordinate); err != nil {
+			return domain.Asset{}, err
+		}
+	}
 	bs, err := k.blobStoreForPool(ctx, req.Repository.PoolID)
 	if err != nil {
 		return domain.Asset{}, err
@@ -127,7 +132,7 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 }
 
 func (k *Kernel) GetAsset(ctx context.Context, repo domain.Repository, relPath string) (domain.Asset, io.ReadCloser, error) {
-	asset, err := k.store.GetAssetByPath(ctx, repo.ID, relPath)
+	asset, err := k.HeadAsset(ctx, repo, relPath)
 	if err != nil {
 		return domain.Asset{}, nil, err
 	}
@@ -143,16 +148,58 @@ func (k *Kernel) GetAsset(ctx context.Context, repo domain.Repository, relPath s
 }
 
 func (k *Kernel) HeadAsset(ctx context.Context, repo domain.Repository, relPath string) (domain.Asset, error) {
+	if err := k.authorizeProtocolRead(ctx, repo, relPath, nil); err != nil {
+		return domain.Asset{}, err
+	}
 	return k.store.GetAssetByPath(ctx, repo.ID, relPath)
 }
 
 func (k *Kernel) DeleteAsset(ctx context.Context, repo domain.Repository, relPath string) error {
+	if err := k.authorizeAssetMutation(ctx, repo, relPath, nil); err != nil {
+		return err
+	}
 	return k.store.DeleteAssetByPath(ctx, repo.ID, relPath)
 }
 
 func (k *Kernel) ListAssets(ctx context.Context, repoID domain.RepoID, prefix string, limit int) ([]domain.Asset, error) {
-	items, _, err := k.store.ListAssets(ctx, repoID, prefix, limit, 0)
-	return items, err
+	if !auth.HasResourceScope(ctx) {
+		items, _, err := k.store.ListAssets(ctx, repoID, prefix, limit, 0)
+		return items, err
+	}
+	repo, err := k.store.GetRepository(ctx, repoID)
+	if err != nil {
+		return nil, err
+	}
+	check, err := k.auth.RepositoryAccess(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead)
+	if err != nil {
+		return nil, err
+	}
+	if !check(auth.ResourceScope{RepoDiscoveryOnly: true}) {
+		return nil, domain.Forbidden("insufficient repository permission")
+	}
+	if check(auth.ResourceScope{}) {
+		items, _, err := k.store.ListAssets(ctx, repoID, prefix, limit, 0)
+		return items, err
+	}
+	items := make([]domain.Asset, 0)
+	for offset := 0; len(items) < limit; offset += 200 {
+		page, _, err := k.store.ListAssets(ctx, repoID, prefix, 200, offset)
+		if err != nil {
+			return nil, err
+		}
+		for _, asset := range page {
+			if check(k.AssetScope(repo, asset.Path, nil)) {
+				items = append(items, asset)
+				if len(items) == limit {
+					break
+				}
+			}
+		}
+		if len(page) < 200 {
+			break
+		}
+	}
+	return items, nil
 }
 
 // ResolveGroupMembers returns ordered, online, and read-authorized member repositories (fail-closed).
@@ -180,6 +227,13 @@ func (k *Kernel) FetchUpstream(ctx context.Context, repo domain.Repository, relP
 }
 
 func (k *Kernel) FetchUpstreamWithOptions(ctx context.Context, repo domain.Repository, relPath string, opts spi.UpstreamFetchOptions) (*spi.UpstreamResponse, error) {
+	if err := k.authorizeProtocolRead(ctx, repo, relPath, nil); err != nil {
+		return nil, err
+	}
+	return k.fetchUpstream(ctx, repo, relPath, opts)
+}
+
+func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relPath string, opts spi.UpstreamFetchOptions) (*spi.UpstreamResponse, error) {
 	if repo.Upstream == nil || repo.Upstream.URL == "" {
 		return nil, domain.InvalidState("proxy repository has no upstream url configured")
 	}

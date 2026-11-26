@@ -35,6 +35,9 @@ func main() {
 
 	root.AddCommand(
 		loginCmd(),
+		teamsCmd(),
+		ldapCmd(),
+		grantsCmd(),
 		healthCmd(),
 		readyCmd(),
 		poolsCmd(),

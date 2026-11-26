@@ -56,6 +56,10 @@ func init() {
 		detail := message
 		if len(errs) > 0 && errs[0] != nil {
 			detail = errs[0].Error()
+			var field *huma.ErrorDetail
+			if errors.As(errs[0], &field) && strings.HasPrefix(field.Location, "body.bindPassword") {
+				detail = "invalid LDAP bind password"
+			}
 		}
 		return &problemDetail{
 			Type:   "https://arka.dev/problems/" + code,
@@ -64,6 +68,11 @@ func init() {
 			Code:   code,
 			Detail: detail,
 		}
+	}
+	huma.NewErrorWithContext = func(ctx huma.Context, status int, message string, errs ...error) huma.StatusError {
+		out := huma.NewError(status, message, errs...).(*problemDetail)
+		out.RequestID = auth.RequestIDFrom(ctx.Context())
+		return out
 	}
 }
 
@@ -105,6 +114,7 @@ type Server struct {
 	webhooks         *webhooks.Dispatcher
 	retention        *retention.Service
 	oidc             *auth.OIDCService
+	ldap             *auth.LDAPService
 	metricsEnabled   bool
 	metricsAuthToken string
 	mux              *http.ServeMux
@@ -120,6 +130,7 @@ type ServerOptions struct {
 	Webhooks         *webhooks.Dispatcher
 	Retention        *retention.Service
 	OIDC             *auth.OIDCService
+	LDAP             *auth.LDAPService
 	ConsoleDistDir   string
 	DisableMetrics   bool
 	MetricsAuthToken string
@@ -155,6 +166,7 @@ func NewServer(opts ServerOptions) *Server {
 		webhooks:         opts.Webhooks,
 		retention:        opts.Retention,
 		oidc:             opts.OIDC,
+		ldap:             opts.LDAP,
 		metricsEnabled:   !opts.DisableMetrics,
 		metricsAuthToken: strings.TrimSpace(opts.MetricsAuthToken),
 		mux:              mux,
@@ -163,6 +175,7 @@ func NewServer(opts ServerOptions) *Server {
 
 	s.registerSystemRoutes()
 	s.registerIdentityRoutes()
+	s.registerRBACRoutes()
 	s.registerRepositoryRoutes()
 	s.registerStoragePoolRoutes()
 	s.registerOperationsRoutes()
@@ -288,6 +301,10 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 					http.Error(sw, "unauthorized", http.StatusUnauthorized)
 					return
 				}
+				detail := "authentication failed"
+				if problem, ok := domain.AsError(err); ok {
+					detail = problem.Message
+				}
 				sw.Header().Set("Content-Type", "application/problem+json")
 				sw.WriteHeader(http.StatusUnauthorized)
 				_ = json.NewEncoder(sw).Encode(api.ProblemError{
@@ -295,7 +312,7 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 					Title:     "Unauthorized",
 					Status:    http.StatusUnauthorized,
 					Code:      string(domain.ErrCodeUnauthorized),
-					Detail:    err.Error(),
+					Detail:    detail,
 					RequestID: reqID,
 				})
 				return
