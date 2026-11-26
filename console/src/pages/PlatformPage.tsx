@@ -7,10 +7,12 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   ExternalLink,
   Globe,
   HardDrive,
   Key,
+  KeyRound,
   ListChecks,
   Pencil,
   Plug,
@@ -24,11 +26,15 @@ import {
   createWebhook,
   deleteLdapProvider,
   deleteOidcProvider,
+  deleteSigningKey,
   deleteWebhook,
+  generateSigningKey,
   getObservabilityStatus,
   getReadiness,
   listLdapProviders,
   listOidcProviders,
+  listRepositories,
+  listSigningKeys,
   listWebhookDeliveries,
   listWebhooks,
   replayWebhookDelivery,
@@ -37,7 +43,7 @@ import {
   upsertLdapProvider,
   upsertOidcProvider,
 } from '../client/sdk.gen';
-import type { LdapProvider } from '../client/types.gen';
+import type { LdapProvider, Repository } from '../client/types.gen';
 import { Button } from '../components/ui/Button';
 import { TextInput } from '../components/ui/Input';
 import { NumberInput } from '../components/ui/NumberInput';
@@ -93,6 +99,11 @@ export function PlatformPage() {
   >({});
   const [testingLdapId, setTestingLdapId] = useState('');
 
+  const [keyName, setKeyName] = useState('');
+  const [keyAlgo, setKeyAlgo] = useState<'rsa-2048' | 'rsa-4096' | 'ecdsa-p256'>('rsa-2048');
+  const [keyRepoId, setKeyRepoId] = useState('__default__');
+  const [copiedKeyId, setCopiedKeyId] = useState('');
+
   const readinessQuery = useQuery({
     queryKey: ['system', 'readiness'],
     queryFn: async () => unwrap(await getReadiness()),
@@ -122,6 +133,16 @@ export function PlatformPage() {
   const ldapQuery = useQuery({
     queryKey: ['ldap', 'providers'],
     queryFn: async () => unwrap(await listLdapProviders()),
+  });
+
+  const signingKeysQuery = useQuery({
+    queryKey: ['security', 'signing-keys'],
+    queryFn: async () => unwrap(await listSigningKeys()),
+  });
+
+  const reposQuery = useQuery({
+    queryKey: ['repositories'],
+    queryFn: async () => unwrap(await listRepositories()),
   });
 
   const createWhMut = useMutation({
@@ -287,6 +308,34 @@ export function PlatformPage() {
     e.preventDefault();
     upsertLdapMut.mutate();
   };
+
+  const generateKeyMut = useMutation({
+    mutationFn: async () =>
+      unwrap(
+        await generateSigningKey({
+          body: {
+            name: keyName.trim(),
+            algorithm: keyAlgo,
+            ...(keyRepoId && keyRepoId !== '__default__' ? { repoId: keyRepoId } : {}),
+          },
+        }),
+      ),
+    onSuccess: () => {
+      setKeyName('');
+      setKeyRepoId('__default__');
+      void qc.invalidateQueries({ queryKey: ['security', 'signing-keys'] });
+    },
+  });
+
+  const deleteKeyMut = useMutation({
+    mutationFn: async (id: string) => unwrapVoid(await deleteSigningKey({ path: { id } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['security', 'signing-keys'] }),
+  });
+
+  const repoById = new Map<string, Repository>();
+  for (const r of reposQuery.data?.items ?? []) {
+    repoById.set(r.id, r);
+  }
 
   const handleCreateWh = (e: FormEvent) => {
     e.preventDefault();
@@ -722,7 +771,7 @@ export function PlatformPage() {
       </section>
 
       {/* LDAP / Active Directory */}
-      <section>
+      <section className="border-b" style={{ borderColor: 'var(--border-subtle)' }}>
         <div
           className="flex flex-wrap items-center justify-between gap-2 border-b px-6 py-2"
           style={{
@@ -1008,6 +1057,170 @@ export function PlatformPage() {
                           type="button"
                           disabled={deleteLdapMut.isPending}
                           onClick={() => deleteLdapMut.mutate(p.id)}
+                          className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500 disabled:opacity-45"
+                          style={{ color: 'var(--text-muted)' }}
+                          title={t('common.delete')}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </section>
+
+      {/* Repository & Provenance Signing Keys (OpenPGP / Cosign) */}
+      <section>
+        <div
+          className="border-b px-6 py-2 text-xs font-medium"
+          style={{
+            backgroundColor: 'var(--bg-subtle)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <KeyRound className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+            {t('sec.keysTitle')}
+          </span>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!keyName.trim()) return;
+            generateKeyMut.mutate();
+          }}
+          className="space-y-3 border-b px-6 py-4"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            {t('sec.keysHint')}
+          </p>
+          <div className="grid grid-cols-1 items-end gap-2.5 md:grid-cols-12">
+            <TextInput
+              label={t('sec.keyName')}
+              value={keyName}
+              onChange={setKeyName}
+              required
+              placeholder="apt-release-key"
+              className="md:col-span-3"
+            />
+            <AppSelect
+              label={t('sec.keyAlgo')}
+              value={keyAlgo}
+              onValueChange={(v) => {
+                if (v === 'rsa-2048' || v === 'rsa-4096' || v === 'ecdsa-p256') setKeyAlgo(v);
+              }}
+              options={[
+                { value: 'rsa-2048', label: 'RSA-2048 (OpenPGP APT/RPM)' },
+                { value: 'rsa-4096', label: 'RSA-4096 (OpenPGP APT/RPM)' },
+                { value: 'ecdsa-p256', label: 'ECDSA P-256 (Cosign / DSSE)' },
+              ]}
+              className="md:col-span-3"
+            />
+            <AppSelect
+              label={t('sec.keyScope')}
+              value={keyRepoId}
+              onValueChange={setKeyRepoId}
+              options={[
+                { value: '__default__', label: t('sec.keyPlatformDefault') },
+                ...(reposQuery.data?.items ?? []).map((r) => ({
+                  value: r.id,
+                  label: r.name,
+                  description: `${r.format} · ${r.type}`,
+                })),
+              ]}
+              className="md:col-span-4"
+            />
+            <div className="md:col-span-2">
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={!keyName.trim() || generateKeyMut.isPending}
+                className="w-full"
+              >
+                {generateKeyMut.isPending ? t('sec.keyGenerating') : t('sec.keyGenerateBtn')}
+              </Button>
+            </div>
+          </div>
+          {generateKeyMut.isError && (
+            <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-600 dark:text-rose-400">
+              {generateKeyMut.error.message}
+            </div>
+          )}
+        </form>
+
+        <table className="w-full text-left text-xs">
+          <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            {(signingKeysQuery.data?.items ?? []).length === 0 ? (
+              <tr>
+                <td className="px-6 py-6 text-center" style={{ color: 'var(--text-muted)' }}>
+                  {t('sec.keyEmpty')}
+                </td>
+              </tr>
+            ) : (
+              (signingKeysQuery.data?.items ?? []).map((k) => {
+                const boundRepo = k.repoId ? repoById.get(k.repoId) : undefined;
+                const isCopied = copiedKeyId === k.id;
+                return (
+                  <tr key={k.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <td className="px-6 py-2.5">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{ backgroundColor: k.enabled ? '#10b981' : 'var(--text-muted)' }}
+                        />
+                        <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                          {k.name}
+                        </span>
+                        <span
+                          className="rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase"
+                          style={{
+                            backgroundColor: 'var(--bg-subtle)',
+                            borderColor: 'var(--border-subtle)',
+                            color: 'var(--text-muted)',
+                          }}
+                        >
+                          {k.algorithm}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {t('sec.keyFingerprint')}: {k.fingerprint}
+                      </div>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-2.5 font-mono text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      {boundRepo ? `${boundRepo.name} (${boundRepo.format})` : t('sec.keyPlatformDefault')}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-2.5 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      {k.keyId}
+                    </td>
+                    <td className="tabular-nums whitespace-nowrap px-4 py-2.5" style={{ color: 'var(--text-muted)' }}>
+                      {formatDate(k.createdAt)}
+                    </td>
+                    <td className="whitespace-nowrap px-6 py-2.5 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="whitespace-nowrap"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(k.publicKeyArmored);
+                            setCopiedKeyId(k.id);
+                            setTimeout(() => setCopiedKeyId(''), 1500);
+                          }}
+                        >
+                          {isCopied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+                          {isCopied ? t('common.copied') : t('sec.keyCopyPub')}
+                        </Button>
+                        <button
+                          type="button"
+                          disabled={deleteKeyMut.isPending}
+                          onClick={() => deleteKeyMut.mutate(k.id)}
                           className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500 disabled:opacity-45"
                           style={{ color: 'var(--text-muted)' }}
                           title={t('common.delete')}

@@ -37,6 +37,8 @@ import (
 	"github.com/ccsert/arka/internal/migration/nexus3"
 	"github.com/ccsert/arka/internal/observability"
 	"github.com/ccsert/arka/internal/retention"
+	"github.com/ccsert/arka/internal/security"
+	"github.com/ccsert/arka/internal/signing"
 	"github.com/ccsert/arka/internal/spi"
 	fsstore "github.com/ccsert/arka/internal/storage/fs"
 	s3store "github.com/ccsert/arka/internal/storage/s3"
@@ -203,7 +205,14 @@ func runServer() error {
 	webhookDispatcher.SetEnqueuer(pgStore)
 	webhookDispatcher.Attach(bus)
 
-	kernel := core.NewKernel(core.KernelOptions{
+	var kernel *core.Kernel
+	securitySvc := security.NewService(pgStore, pgStore, func(ctx context.Context, id domain.PoolID) (spi.BlobStore, error) {
+		return kernel.ResolveBlobStore(ctx, id)
+	}, bus)
+	signingSvc := signing.NewService(pgStore)
+	kernel = core.NewKernel(core.KernelOptions{
+		DownloadGuard:    securitySvc,
+		MetadataSigner:   signingSvc,
 		Store:            pgStore,
 		Formats:          formatRegistry,
 		BlobStores:       blobRegistry,
@@ -223,6 +232,7 @@ func runServer() error {
 		},
 	})
 
+	securitySvc.Attach(bus)
 	retentionSvc := retention.NewService(pgStore, pgStore, pgStore, kernel.ResolveBlobStore, bus)
 	retentionSvc.SetLocker(pgStore)
 
@@ -231,8 +241,9 @@ func runServer() error {
 	}
 
 	apiServer := httpapi.NewServer(httpapi.ServerOptions{
-		Kernel:           kernel,
-		Enterprise:       pgStore,
+		Kernel:     kernel,
+		Enterprise: pgStore,
+		Security:   pgStore, SecurityService: securitySvc, SigningService: signingSvc,
 		Operations:       pgStore,
 		ReplicaID:        cfg.ReplicaID,
 		Webhooks:         webhookDispatcher,
@@ -245,7 +256,7 @@ func runServer() error {
 	})
 
 	worker := jobs.NewWorker(jobs.Options{
-		Store: pgStore, Maintenance: retentionSvc, Repositories: kernel, Webhooks: webhookDispatcher, Policies: pgStore,
+		SecurityScanner: securitySvc, Store: pgStore, Maintenance: retentionSvc, Repositories: kernel, Webhooks: webhookDispatcher, Policies: pgStore,
 		ReplicaID: cfg.ReplicaID, Concurrency: cfg.JobConcurrency, PollInterval: cfg.JobPollInterval, LeaseTTL: cfg.JobLeaseTTL,
 		RetentionInterval: cfg.RetentionScheduleInterval, GCInterval: cfg.GCScheduleInterval,
 	})

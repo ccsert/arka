@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"maps"
@@ -50,6 +51,15 @@ func (k *Kernel) ServeAsset(w http.ResponseWriter, r *http.Request, repo domain.
 		return err
 	}
 
+	if k.downloadGuard != nil {
+		if err := k.downloadGuard.CheckDownload(ctx, repo, asset); err != nil {
+			if domain.IsCode(err, domain.ErrCodeQuarantined) {
+				w.Header().Set("X-Arka-Error-Code", string(domain.ErrCodeQuarantined))
+			}
+			spanErr = err
+			return err
+		}
+	}
 	headers := make(http.Header)
 	etag := spi.SetAssetHeaders(headers, asset, opts)
 
@@ -85,7 +95,17 @@ func (k *Kernel) ServeAsset(w http.ResponseWriter, r *http.Request, repo domain.
 	// 4. Optional RustFS / S3 302 presigned download offloading.
 	// Serve range and If-Range requests here, where Arka's validators apply.
 	if !hasRange && r.Header.Get("Range") == "" && opts.AllowPresignRedirect && k.presign.Enabled && asset.SizeBytes >= k.presign.MinBytes {
-		if presigner, ok := bs.(spi.PresignableBlobStore); ok {
+		canPresign := k.downloadGuard == nil
+		if policy, ok := k.downloadGuard.(interface {
+			AllowPresignedDownload(context.Context, domain.Repository) (bool, error)
+		}); ok {
+			canPresign, err = policy.AllowPresignedDownload(ctx, repo)
+			if err != nil {
+				spanErr = err
+				return err
+			}
+		}
+		if presigner, ok := bs.(spi.PresignableBlobStore); ok && canPresign {
 			ttl := k.presign.TTL
 			if ttl <= 0 {
 				ttl = 5 * time.Minute

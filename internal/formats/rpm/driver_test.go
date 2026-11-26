@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/signing"
+	"github.com/ccsert/arka/internal/spi"
 )
 
 type tag struct {
@@ -231,5 +233,56 @@ func TestRPMParsingFallbackAndMalformedHeaders(t *testing.T) {
 	minimal[2] = 0xea
 	if _, err := readRPM(bytes.NewReader(minimal), "test-1.0-1.noarch.rpm"); !domain.IsCode(err, domain.ErrCodeInvalidInput) {
 		t.Fatal("wrong magic accepted", err)
+	}
+}
+
+type signingTestStore struct {
+	spi.SecurityStore
+	key domain.SigningKey
+}
+
+func (s *signingTestStore) CreateSigningKey(_ context.Context, key domain.SigningKey) (domain.SigningKey, error) {
+	s.key = key
+	return key, nil
+}
+
+func (s *signingTestStore) GetActiveSigningKeyForRepo(context.Context, domain.RepoID) (domain.SigningKey, error) {
+	if s.key.ID.IsZero() {
+		return domain.SigningKey{}, domain.NotFound("key not found")
+	}
+	return s.key, nil
+}
+
+type signingTestRuntime struct {
+	*testRuntime
+	spi.MetadataSigner
+}
+
+func TestSignedRepomdEndpoints(t *testing.T) {
+	d := New()
+	store := &signingTestStore{}
+	signer := signing.NewService(store)
+	rt := signingTestRuntime{newRuntime(), signer}
+	repo := repository("host", domain.RepoTypeHosted)
+	for _, p := range []string{repomdPath + ".asc", repomdPath + ".key", "RPM-GPG-KEY"} {
+		request(t, d, rt, repo, "GET", p, nil, nil, 404)
+	}
+	if _, err := signer.Generate(context.Background(), "Arka RPM", "rsa-2048", &repo.ID); err != nil {
+		t.Fatal(err)
+	}
+	plain := request(t, d, rt, repo, "GET", repomdPath, nil, nil, 200).Body.Bytes()
+	key := request(t, d, rt, repo, "GET", repomdPath+".key", nil, nil, 200)
+	if key.Header().Get("Content-Type") != "application/pgp-keys" {
+		t.Fatal("invalid key media type")
+	}
+	if alias := request(t, d, rt, repo, "GET", "RPM-GPG-KEY", nil, nil, 200).Body.Bytes(); !bytes.Equal(alias, key.Body.Bytes()) {
+		t.Fatal("public key alias differs")
+	}
+	sig := request(t, d, rt, repo, "GET", repomdPath+".asc", nil, nil, 200)
+	if sig.Header().Get("Content-Type") != "application/pgp-signature" {
+		t.Fatal("invalid signature media type")
+	}
+	if err := signing.VerifyDetachedASCII(key.Body.Bytes(), sig.Body.Bytes(), plain); err != nil {
+		t.Fatal(err)
 	}
 }

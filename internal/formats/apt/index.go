@@ -34,6 +34,21 @@ type indexFile struct {
 }
 
 func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, rt spi.Runtime) error {
+	signer, _ := rt.(spi.MetadataSigner)
+	if req.RelPath == "key.gpg" || req.RelPath == "public.gpg" {
+		if signer == nil {
+			return domain.NotFound("APT signing key not found")
+		}
+		data, ok, err := signer.PublicKeyArmored(r.Context(), req.Repository)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return domain.NotFound("APT signing key not found")
+		}
+		serveIndexBytes(w, r, "application/pgp-keys", data)
+		return nil
+	}
 	parts := strings.Split(req.RelPath, "/")
 	if len(parts) < 3 || parts[0] != "dists" || !slug.MatchString(parts[1]) {
 		return domain.NotFound("APT resource not found")
@@ -51,16 +66,27 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 		case parts[len(parts)-1] == "Packages" || parts[len(parts)-1] == "Release" || parts[len(parts)-1] == "InRelease":
 			ct = "text/plain; charset=utf-8"
 		}
-		data, err := readProxy(r.Context(), rt, req.Repository, req.RelPath, ct)
+		data, err := spi.ReadProxyDownload(r.Context(), rt, req.Repository, req.RelPath, spi.ProxyCacheOptions{Mutable: true, ContentType: ct, MaxBytes: maxIndex})
 		if err != nil {
 			return err
 		}
 		serveIndexBytes(w, r, ct, data)
 		return nil
 	}
-	// Hosted/Group repositories synthesize unsigned Release files; unsigned InRelease must 404
-	// so apt-get cleanly falls back to Release instead of failing clearsign parsing.
-	isRelease := len(parts) == 3 && parts[2] == "Release"
+	signedRelease := len(parts) == 3 && (parts[2] == "InRelease" || parts[2] == "Release.gpg")
+	if signedRelease {
+		if signer == nil {
+			return domain.NotFound("APT signature not found")
+		}
+		_, ok, err := signer.PublicKeyArmored(r.Context(), req.Repository)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return domain.NotFound("APT signature not found")
+		}
+	}
+	isRelease := len(parts) == 3 && (parts[2] == "Release" || signedRelease)
 	isPackages := len(parts) == 5 && slug.MatchString(parts[2]) && strings.HasPrefix(parts[3], "binary-") &&
 		slug.MatchString(strings.TrimPrefix(parts[3], "binary-")) && (parts[4] == "Packages" || parts[4] == "Packages.gz")
 	if !isRelease && !isPackages {
@@ -95,6 +121,18 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 		}
 	} else {
 		_, data, err = catalog.release(ctx, rt, cfg, parts[1])
+	}
+	if err == nil && signedRelease {
+		var signed bool
+		if parts[2] == "InRelease" {
+			data, signed, err = signer.SignClearsign(ctx, req.Repository, data)
+		} else {
+			ct = "application/pgp-signature"
+			data, signed, err = signer.SignDetachedASCII(ctx, req.Repository, data)
+		}
+		if err == nil && !signed {
+			return domain.NotFound("APT signature not found")
+		}
 	}
 	if err == nil {
 		serveIndexBytes(w, r, ct, data)

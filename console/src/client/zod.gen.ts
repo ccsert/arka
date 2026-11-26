@@ -72,6 +72,68 @@ export const zAssetList = z.object({
     total: z.coerce.bigint()
 });
 
+export const zAssetSbom = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    assetId: z.string().uuid().optional(),
+    assetPath: z.string(),
+    componentCount: z.coerce.bigint(),
+    createdAt: z.string().datetime(),
+    document: z.unknown(),
+    format: z.enum([
+        'spdx',
+        'cyclonedx'
+    ]),
+    id: z.string().uuid(),
+    repoId: z.string().uuid(),
+    sha256: z.string(),
+    specVersion: z.string(),
+    updatedAt: z.string().datetime(),
+    uploadedBy: z.string()
+});
+
+export const zAssetSbomList = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    items: z.union([
+        z.array(zAssetSbom),
+        z.null()
+    ]),
+    total: z.coerce.bigint()
+});
+
+export const zAssetSignature = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    assetId: z.string().uuid().optional(),
+    assetPath: z.string(),
+    createdAt: z.string().datetime(),
+    createdBy: z.string(),
+    id: z.string().uuid(),
+    keyId: z.string(),
+    payload: z.unknown(),
+    payloadBase64: z.string().optional(),
+    publicKeyPem: z.string(),
+    repoId: z.string().uuid(),
+    scheme: z.enum([
+        'cosign',
+        'sigstore',
+        'pgp'
+    ]),
+    sha256: z.string(),
+    signature: z.string(),
+    trustedBy: z.string().optional(),
+    verified: z.boolean(),
+    verifiedAt: z.string().datetime().optional(),
+    verifyError: z.string()
+});
+
+export const zAssetSignatureList = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    items: z.union([
+        z.array(zAssetSignature),
+        z.null()
+    ]),
+    total: z.coerce.bigint()
+});
+
 export const zAsyncJob = z.object({
     '$schema': z.string().url().readonly().optional(),
     attempts: z.coerce.bigint(),
@@ -84,7 +146,8 @@ export const zAsyncJob = z.object({
         'retention_run',
         'metadata_reindex',
         'webhook_delivery',
-        'migration_sync'
+        'migration_sync',
+        'vulnerability_scan'
     ]),
     lastError: z.string().optional(),
     leaseUntil: z.string().datetime().optional(),
@@ -114,6 +177,22 @@ export const zAsyncJobList = z.object({
         z.null()
     ]),
     total: z.coerce.bigint()
+});
+
+export const zAttachAssetSignatureRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    assetPath: z.string().min(1).max(4096),
+    keyId: z.string().optional(),
+    payload: z.unknown().optional(),
+    payloadBase64: z.string().optional(),
+    publicKeyPem: z.string().optional(),
+    scheme: z.enum([
+        'cosign',
+        'sigstore',
+        'pgp'
+    ]),
+    sha256: z.string().regex(/^[a-fA-F0-9]{64}$/).optional(),
+    signature: z.string().optional()
 });
 
 export const zAuditEvent = z.object({
@@ -193,6 +272,15 @@ export const zCreateMigrationSourceRequest = z.object({
     name: z.string().min(1).max(64),
     password: z.string().optional(),
     username: z.string().optional()
+});
+
+export const zCreateQuarantineAllowlistRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    assetPath: z.string().optional(),
+    cveId: z.string().optional(),
+    expiresAt: z.string().datetime().optional(),
+    reason: z.string().min(1).max(2048),
+    sha256: z.string().regex(/^[a-fA-F0-9]{64}$/).optional()
 });
 
 export const zUpstreamConfigInput = z.object({
@@ -331,6 +419,17 @@ export const zFormatList = z.object({
         z.null()
     ]),
     total: z.coerce.bigint()
+});
+
+export const zGenerateSigningKeyRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    algorithm: z.enum([
+        'rsa-2048',
+        'rsa-4096',
+        'ecdsa-p256'
+    ]),
+    name: z.string().min(1).max(200),
+    repoId: z.string().uuid().optional()
 });
 
 export const zGrant = z.object({
@@ -663,6 +762,28 @@ export const zProvisionFromSourceResponse = z.object({
     unsupported: z.coerce.bigint()
 });
 
+export const zQuarantineAllowlist = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    assetPath: z.string(),
+    createdAt: z.string().datetime(),
+    createdBy: z.string(),
+    cveId: z.string(),
+    expiresAt: z.string().datetime().optional(),
+    id: z.string().uuid(),
+    reason: z.string(),
+    repoId: z.string().uuid(),
+    sha256: z.string()
+});
+
+export const zQuarantineAllowlistList = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    items: z.union([
+        z.array(zQuarantineAllowlist),
+        z.null()
+    ]),
+    total: z.coerce.bigint()
+});
+
 export const zRemoteRepository = z.object({
     format: z.string(),
     name: z.string(),
@@ -767,6 +888,70 @@ export const zRetentionRunResult = z.object({
     evaluatedCount: z.coerce.bigint(),
     reclaimedBytes: z.coerce.bigint(),
     repoId: z.string()
+});
+
+export const zSecurityPolicy = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    blockSeverity: z.enum([
+        'critical',
+        'high',
+        'medium',
+        'low'
+    ]),
+    blockUnscanned: z.boolean(),
+    createdAt: z.string().datetime().optional(),
+    id: z.string().uuid().optional(),
+    quarantineEnabled: z.boolean(),
+    repoId: z.string().uuid(),
+    requireSignature: z.boolean(),
+    scanOnPublish: z.boolean(),
+    scannerDriver: z.enum([
+        'builtin',
+        'trivy',
+        'grype'
+    ]),
+    updatedAt: z.string().datetime().optional()
+});
+
+export const zSigningKey = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    algorithm: z.enum([
+        'rsa-2048',
+        'rsa-4096',
+        'ecdsa-p256'
+    ]),
+    createdAt: z.string().datetime(),
+    enabled: z.boolean(),
+    fingerprint: z.string(),
+    hasPrivateKey: z.boolean(),
+    id: z.string().uuid(),
+    keyId: z.string(),
+    name: z.string(),
+    publicKeyArmored: z.string(),
+    repoId: z.string().uuid().optional(),
+    updatedAt: z.string().datetime()
+});
+
+export const zSigningKeyList = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    items: z.union([
+        z.array(zSigningKey),
+        z.null()
+    ]),
+    total: z.coerce.bigint()
+});
+
+export const zSigningPublicKey = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    algorithm: z.enum([
+        'rsa-2048',
+        'rsa-4096',
+        'ecdsa-p256'
+    ]),
+    fingerprint: z.string(),
+    id: z.string().uuid(),
+    keyId: z.string(),
+    publicKeyArmored: z.string()
 });
 
 export const zStartMigrationJobRequest = z.object({
@@ -887,6 +1072,30 @@ export const zTeamList = z.object({
     total: z.coerce.bigint()
 });
 
+export const zVulnerabilityFinding = z.object({
+    fixedVersion: z.string().optional(),
+    id: z.string(),
+    installedVersion: z.string().optional(),
+    package: z.string().optional(),
+    severity: z.enum([
+        'critical',
+        'high',
+        'medium',
+        'low',
+        'unknown'
+    ]),
+    title: z.string().optional(),
+    url: z.string().optional()
+});
+
+export const zTriggerScanRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    assetPath: z.string().min(1).max(4096),
+    findings: z.array(zVulnerabilityFinding).optional(),
+    scanner: z.string().optional(),
+    sha256: z.string().regex(/^[a-fA-F0-9]{64}$/).optional()
+});
+
 export const zUpdateRepositoryRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
     anonymousRead: z.boolean().optional(),
@@ -1000,10 +1209,78 @@ export const zUpsertRetentionPolicyRequest = z.object({
     pathPrefix: z.string().optional()
 });
 
+export const zUpsertSbomRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    assetPath: z.string().min(1).max(4096),
+    document: z.unknown(),
+    format: z.enum([
+        'spdx',
+        'cyclonedx'
+    ]),
+    sha256: z.string().regex(/^[a-fA-F0-9]{64}$/).optional()
+});
+
+export const zUpsertSecurityPolicyRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    blockSeverity: z.enum([
+        'critical',
+        'high',
+        'medium',
+        'low'
+    ]).optional(),
+    blockUnscanned: z.boolean().optional(),
+    quarantineEnabled: z.boolean().optional(),
+    requireSignature: z.boolean().optional(),
+    scanOnPublish: z.boolean().optional(),
+    scannerDriver: z.enum([
+        'builtin',
+        'trivy',
+        'grype'
+    ]).optional()
+});
+
 export const zUserList = z.object({
     '$schema': z.string().url().readonly().optional(),
     items: z.union([
         z.array(zUser),
+        z.null()
+    ]),
+    total: z.coerce.bigint()
+});
+
+export const zVulnerabilityScan = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    assetId: z.string().uuid().optional(),
+    assetPath: z.string(),
+    createdAt: z.string().datetime(),
+    criticalCount: z.coerce.bigint(),
+    errorMessage: z.string(),
+    findings: z.union([
+        z.array(zVulnerabilityFinding),
+        z.null()
+    ]),
+    highCount: z.coerce.bigint(),
+    id: z.string().uuid(),
+    lowCount: z.coerce.bigint(),
+    mediumCount: z.coerce.bigint(),
+    repoId: z.string().uuid(),
+    scannedAt: z.string().datetime().optional(),
+    scanner: z.string(),
+    sha256: z.string(),
+    status: z.enum([
+        'pending',
+        'running',
+        'completed',
+        'failed'
+    ]),
+    unknownCount: z.coerce.bigint(),
+    updatedAt: z.string().datetime()
+});
+
+export const zVulnerabilityScanList = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    items: z.union([
+        z.array(zVulnerabilityScan),
         z.null()
     ]),
     total: z.coerce.bigint()
@@ -1232,7 +1509,8 @@ export const zListJobsData = z.object({
             'retention_run',
             'metadata_reindex',
             'webhook_delivery',
-            'migration_sync'
+            'migration_sync',
+            'vulnerability_scan'
         ]).optional(),
         status: z.enum([
             '',
@@ -1671,6 +1949,186 @@ export const zRunRepositoryRetentionData = z.object({
  */
 export const zRunRepositoryRetentionResponse = zRetentionRunResult;
 
+export const zListQuarantineAllowlistsData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zListQuarantineAllowlistsResponse = zQuarantineAllowlistList;
+
+export const zCreateQuarantineAllowlistData = z.object({
+    body: zCreateQuarantineAllowlistRequest,
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * Created
+ */
+export const zCreateQuarantineAllowlistResponse = zQuarantineAllowlist;
+
+export const zDeleteQuarantineAllowlistData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid(),
+        allowlistId: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * No Content
+ */
+export const zDeleteQuarantineAllowlistResponse = z.void();
+
+export const zGetRepositorySecurityPolicyData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zGetRepositorySecurityPolicyResponse = zSecurityPolicy;
+
+export const zUpsertRepositorySecurityPolicyData = z.object({
+    body: zUpsertSecurityPolicyRequest,
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zUpsertRepositorySecurityPolicyResponse = zSecurityPolicy;
+
+export const zListRepositorySbomsData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.object({
+        path: z.string().max(4096).optional()
+    }).optional()
+});
+
+/**
+ * OK
+ */
+export const zListRepositorySbomsResponse = zAssetSbomList;
+
+export const zUpsertAssetSbomData = z.object({
+    body: zUpsertSbomRequest,
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zUpsertAssetSbomResponse = zAssetSbom;
+
+export const zDeleteAssetSbomData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid(),
+        sbomId: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * No Content
+ */
+export const zDeleteAssetSbomResponse = z.void();
+
+export const zListRepositoryScansData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.object({
+        path: z.string().max(4096).optional(),
+        limit: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(200)).optional().default(BigInt(50)),
+        offset: z.coerce.bigint().gte(BigInt(0)).optional().default(BigInt(0))
+    }).optional()
+});
+
+/**
+ * OK
+ */
+export const zListRepositoryScansResponse = zVulnerabilityScanList;
+
+export const zTriggerRepositoryScanData = z.object({
+    body: zTriggerScanRequest,
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * Accepted
+ */
+export const zTriggerRepositoryScanResponse = zVulnerabilityScan;
+
+export const zListAssetSignaturesData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.object({
+        path: z.string().max(4096).optional()
+    }).optional()
+});
+
+/**
+ * OK
+ */
+export const zListAssetSignaturesResponse = zAssetSignatureList;
+
+export const zAttachAssetSignatureData = z.object({
+    body: zAttachAssetSignatureRequest,
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * Created
+ */
+export const zAttachAssetSignatureResponse = zAssetSignature;
+
+export const zDeleteAssetSignatureData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid(),
+        signatureId: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * No Content
+ */
+export const zDeleteAssetSignatureResponse = z.void();
+
 export const zGetRepositorySnippetsData = z.object({
     body: z.never().optional(),
     path: z.object({
@@ -1683,6 +2141,67 @@ export const zGetRepositorySnippetsData = z.object({
  * OK
  */
 export const zGetRepositorySnippetsResponse = zClientSnippetList;
+
+export const zGetVulnerabilityScanData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        scanId: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zGetVulnerabilityScanResponse = zVulnerabilityScan;
+
+export const zListSigningKeysData = z.object({
+    body: z.never().optional(),
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zListSigningKeysResponse = zSigningKeyList;
+
+export const zGenerateSigningKeyData = z.object({
+    body: zGenerateSigningKeyRequest,
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * Created
+ */
+export const zGenerateSigningKeyResponse = zSigningKey;
+
+export const zDeleteSigningKeyData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * No Content
+ */
+export const zDeleteSigningKeyResponse = z.void();
+
+export const zGetSigningPublicKeyData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zGetSigningPublicKeyResponse = zSigningPublicKey;
 
 export const zListStoragePoolsData = z.object({
     body: z.never().optional(),

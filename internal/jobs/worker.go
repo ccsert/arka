@@ -32,7 +32,12 @@ type RetentionPolicies interface {
 	ListRetentionPolicies(context.Context) ([]domain.RetentionPolicy, error)
 }
 
+type SecurityScanner interface {
+	ExecuteScanJob(context.Context, spi.ScanJobPayload) (domain.VulnerabilityScan, error)
+}
+
 type Options struct {
+	SecurityScanner               SecurityScanner
 	Store                         spi.OperationsStore
 	Maintenance                   Maintenance
 	Repositories                  RepositoryOperations
@@ -209,6 +214,21 @@ func (w *Worker) execute(ctx context.Context, job domain.AsyncJob) (json.RawMess
 			DeliveryID string `json:"deliveryId"`
 			StatusCode int    `json:"statusCode"`
 		}{delivery.ID.String(), delivery.StatusCode}, err)
+	case domain.JobKindVulnerabilityScan:
+		if w.opts.SecurityScanner == nil {
+			return nil, domain.InvalidState("vulnerability scanner unavailable")
+		}
+		var input spi.ScanJobPayload
+		if err := json.Unmarshal(job.Payload, &input); err != nil {
+			return nil, err
+		}
+		if input.ScanID.UUID != job.ID.UUID || job.RepoID == nil || input.RepoID != *job.RepoID {
+			return nil, domain.InvalidInput("scan job scope mismatch")
+		}
+		_, err := w.opts.SecurityScanner.ExecuteScanJob(ctx, input)
+		return encodeResult(struct {
+			ScanID domain.VulnerabilityScanID `json:"scanId"`
+		}{input.ScanID}, err)
 	case domain.JobKindMigrationSync:
 		var input spi.MigrationJobPayload
 		if err := json.Unmarshal(job.Payload, &input); err != nil {

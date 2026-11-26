@@ -17,6 +17,8 @@ import (
 	"github.com/ccsert/arka/internal/observability"
 	"github.com/ccsert/arka/internal/protocol"
 	"github.com/ccsert/arka/internal/retention"
+	"github.com/ccsert/arka/internal/security"
+	"github.com/ccsert/arka/internal/signing"
 	"github.com/ccsert/arka/internal/spi"
 	"github.com/ccsert/arka/internal/webhooks"
 	"github.com/ccsert/arka/pkg/api"
@@ -110,6 +112,9 @@ type Server struct {
 	kernel           *core.Kernel
 	enterprise       spi.EnterpriseStore
 	operations       spi.OperationsStore
+	security         spi.SecurityStore
+	securityService  *security.Service
+	signingService   *signing.Service
 	replicaID        string
 	webhooks         *webhooks.Dispatcher
 	retention        *retention.Service
@@ -126,6 +131,9 @@ type ServerOptions struct {
 	Kernel           *core.Kernel
 	Enterprise       spi.EnterpriseStore
 	Operations       spi.OperationsStore
+	Security         spi.SecurityStore
+	SecurityService  *security.Service
+	SigningService   *signing.Service
 	ReplicaID        string
 	Webhooks         *webhooks.Dispatcher
 	Retention        *retention.Service
@@ -159,9 +167,10 @@ func NewServer(opts ServerOptions) *Server {
 	humaAPI := humago.New(mux, humaCfg)
 
 	s := &Server{
-		kernel:           opts.Kernel,
-		enterprise:       opts.Enterprise,
-		operations:       opts.Operations,
+		kernel:     opts.Kernel,
+		enterprise: opts.Enterprise,
+		operations: opts.Operations,
+		security:   opts.Security, securityService: opts.SecurityService, signingService: opts.SigningService,
 		replicaID:        opts.ReplicaID,
 		webhooks:         opts.Webhooks,
 		retention:        opts.Retention,
@@ -179,6 +188,7 @@ func NewServer(opts ServerOptions) *Server {
 	s.registerRepositoryRoutes()
 	s.registerStoragePoolRoutes()
 	s.registerOperationsRoutes()
+	s.registerSecurityRoutes()
 	s.registerMigrationRoutes()
 	s.registerEnterpriseRoutes()
 

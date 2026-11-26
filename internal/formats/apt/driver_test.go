@@ -15,6 +15,8 @@ import (
 	"testing"
 
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/signing"
+	"github.com/ccsert/arka/internal/spi"
 )
 
 func tarGzip(t *testing.T, name, text string) []byte {
@@ -194,5 +196,62 @@ func TestAPTPathsAndXZFallback(t *testing.T) {
 	xz.Write([]byte{0xfd, '7', 'z', 'X', 'Z', 0})
 	if _, err := readDeb(bytes.NewReader(xz.Bytes()), "example_1.0_arm64.deb"); !domain.IsCode(err, domain.ErrCodeInvalidInput) {
 		t.Fatalf("expected explicit rejection for unsupported control.tar.xz, got %v", err)
+	}
+}
+
+type signingTestStore struct {
+	spi.SecurityStore
+	key domain.SigningKey
+}
+
+func (s *signingTestStore) CreateSigningKey(_ context.Context, key domain.SigningKey) (domain.SigningKey, error) {
+	s.key = key
+	return key, nil
+}
+
+func (s *signingTestStore) GetActiveSigningKeyForRepo(context.Context, domain.RepoID) (domain.SigningKey, error) {
+	if s.key.ID.IsZero() {
+		return domain.SigningKey{}, domain.NotFound("key not found")
+	}
+	return s.key, nil
+}
+
+type signingTestRuntime struct {
+	*testRuntime
+	spi.MetadataSigner
+}
+
+func TestSignedReleaseEndpoints(t *testing.T) {
+	d := New()
+	store := &signingTestStore{}
+	signer := signing.NewService(store)
+	rt := signingTestRuntime{newRuntime(), signer}
+	repo := repository("host", domain.RepoTypeHosted)
+	request(t, d, rt, repo, "PUT", "demo.deb", debPackage(t, "demo", "1", "amd64", "demo"), nil, 201)
+	base := "dists/stable/"
+	for _, p := range []string{base + "InRelease", base + "Release.gpg", "key.gpg", "public.gpg"} {
+		request(t, d, rt, repo, "GET", p, nil, nil, 404)
+	}
+	if _, err := signer.Generate(context.Background(), "Arka APT", "rsa-2048", &repo.ID); err != nil {
+		t.Fatal(err)
+	}
+	release := request(t, d, rt, repo, "GET", base+"Release", nil, nil, 200).Body.Bytes()
+	key := request(t, d, rt, repo, "GET", "key.gpg", nil, nil, 200).Body.Bytes()
+	if alias := request(t, d, rt, repo, "GET", "public.gpg", nil, nil, 200).Body.Bytes(); !bytes.Equal(alias, key) {
+		t.Fatal("public key alias differs")
+	}
+	clear := request(t, d, rt, repo, "GET", base+"InRelease", nil, nil, 200)
+	if clear.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Fatal("invalid InRelease media type")
+	}
+	if err := signing.VerifyClearsign(key, clear.Body.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	detached := request(t, d, rt, repo, "GET", base+"Release.gpg", nil, nil, 200)
+	if detached.Header().Get("Content-Type") != "application/pgp-signature" {
+		t.Fatal("invalid detached signature media type")
+	}
+	if err := signing.VerifyDetachedASCII(key, detached.Body.Bytes(), release); err != nil {
+		t.Fatal(err)
 	}
 }

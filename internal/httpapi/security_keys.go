@@ -1,0 +1,71 @@
+package httpapi
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/pkg/api"
+	"github.com/danielgtaylor/huma/v2"
+)
+
+type signingKeyPath struct {
+	ID string `path:"id" format:"uuid"`
+}
+
+func (s *Server) registerSigningKeyRoutes() {
+	const path = "/security/signing-keys"
+	huma.Register(s.humaAPI, securityOp("listSigningKeys", http.MethodGet, path, "List signing keys", 200),
+		func(ctx context.Context, _ *struct{}) (*securityBody[api.SigningKeyList], error) {
+			if err := s.requireSecurityAdmin(ctx); err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+			keys, err := s.security.ListSigningKeys(ctx)
+			if err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+			return &securityBody[api.SigningKeyList]{Body: api.SigningKeyList{Items: mapSecurityItems(keys, mapSigningKey), Total: int64(len(keys))}}, nil
+		})
+	huma.Register(s.humaAPI, securityOp("generateSigningKey", http.MethodPost, path+"/generate", "Generate a managed signing key", 201),
+		func(ctx context.Context, in *securityBody[api.GenerateSigningKeyRequest]) (*securityBody[api.SigningKey], error) {
+			if err := s.requireSecurityAdmin(ctx); err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+			if s.signingService == nil {
+				return nil, toAPIError(ctx, domain.StorageError("signing service unavailable", nil))
+			}
+			var repo *domain.RepoID
+			if in.Body.RepoID != "" {
+				repository, err := s.securityRepository(ctx, in.Body.RepoID, domain.PermAdmin, "", false)
+				if err != nil {
+					return nil, toAPIError(ctx, err)
+				}
+				repo = &repository.ID
+			}
+			key, err := s.signingService.Generate(ctx, in.Body.Name, in.Body.Algorithm, repo)
+			return securityResponse(ctx, key, err, mapSigningKey)
+		})
+	huma.Register(s.humaAPI, securityOp("getSigningPublicKey", http.MethodGet, path+"/{id}/public-key", "Get public signing key material", 200),
+		func(ctx context.Context, in *signingKeyPath) (*securityBody[api.SigningPublicKey], error) {
+			if err := s.securityAvailable(); err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+			id, err := parseSecurityID(in.ID, domain.ParseSigningKeyID)
+			if err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+			key, err := s.security.GetSigningKey(ctx, id)
+			return securityResponse(ctx, key, err, mapSigningPublicKey)
+		})
+	huma.Register(s.humaAPI, securityOp("deleteSigningKey", http.MethodDelete, path+"/{id}", "Delete a managed signing key", 204),
+		func(ctx context.Context, in *signingKeyPath) (*struct{}, error) {
+			if err := s.requireSecurityAdmin(ctx); err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+			id, err := parseSecurityID(in.ID, domain.ParseSigningKeyID)
+			if err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+			return nil, toAPIError(ctx, s.security.DeleteSigningKey(ctx, id))
+		})
+}

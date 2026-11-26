@@ -216,7 +216,7 @@ func cacheManifestDigest(ctx context.Context, repo domain.Repository, imageName 
 }
 
 func (d *Driver) tryServeLocalOCI(w http.ResponseWriter, r *http.Request, repo domain.Repository, assetPath, defaultCT string, rt spi.Runtime) bool {
-	return spi.ServeAsset(w, r, rt, repo, assetPath, spi.ServeAssetOptions{
+	err := spi.ServeAsset(w, r, rt, repo, assetPath, spi.ServeAssetOptions{
 		AllowPresignRedirect: strings.HasPrefix(assetPath, "blobs/"),
 		RangeError: func(w http.ResponseWriter) {
 			writeOCIError(w, http.StatusRequestedRangeNotSatisfiable, "UNKNOWN", "requested range not satisfiable")
@@ -231,7 +231,12 @@ func (d *Driver) tryServeLocalOCI(w http.ResponseWriter, r *http.Request, repo d
 				headers.Set("ETag", fmt.Sprintf(`"%s"`, digest))
 			}
 		},
-	}) == nil
+	})
+	if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+		writeDomainOCIError(w, err)
+		return true
+	}
+	return err == nil
 }
 
 // --- Tags List Handler ---

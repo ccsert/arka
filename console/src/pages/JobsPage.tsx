@@ -247,7 +247,15 @@ export function JobsPage() {
       >
         <div className="flex flex-wrap items-center gap-1">
           {(
-            ['', 'blob_gc', 'retention_run', 'metadata_reindex', 'webhook_delivery', 'migration_sync'] as KindFilter[]
+            [
+              '',
+              'blob_gc',
+              'retention_run',
+              'metadata_reindex',
+              'vulnerability_scan',
+              'webhook_delivery',
+              'migration_sync',
+            ] as KindFilter[]
           ).map((k) => {
             const active = kindFilter === k;
             return (

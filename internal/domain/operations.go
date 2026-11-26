@@ -18,24 +18,25 @@ func ParseAsyncJobID(s string) (AsyncJobID, error) {
 	return AsyncJobID{id}, err
 }
 
-func (id AsyncJobID) IsZero() bool              { return id.UUID == uuid.Nil }
-func (id *AsyncJobID) Scan(src any) error       { return scanUUID(&id.UUID, src) }
+func (id AsyncJobID) IsZero() bool                 { return id.UUID == uuid.Nil }
+func (id *AsyncJobID) Scan(src any) error          { return scanUUID(&id.UUID, src) }
 func (id AsyncJobID) Value() (driver.Value, error) { return id.UUID.String(), nil }
 
 // AsyncJobKind enumerates durable background job types coordinated across replicas.
 type AsyncJobKind string
 
 const (
-	JobKindBlobGC          AsyncJobKind = "blob_gc"
-	JobKindRetentionRun    AsyncJobKind = "retention_run"
-	JobKindMetadataReindex AsyncJobKind = "metadata_reindex"
-	JobKindWebhookDelivery AsyncJobKind = "webhook_delivery"
-	JobKindMigrationSync   AsyncJobKind = "migration_sync"
+	JobKindBlobGC            AsyncJobKind = "blob_gc"
+	JobKindRetentionRun      AsyncJobKind = "retention_run"
+	JobKindMetadataReindex   AsyncJobKind = "metadata_reindex"
+	JobKindWebhookDelivery   AsyncJobKind = "webhook_delivery"
+	JobKindMigrationSync     AsyncJobKind = "migration_sync"
+	JobKindVulnerabilityScan AsyncJobKind = "vulnerability_scan"
 )
 
 func (k AsyncJobKind) Valid() bool {
 	switch k {
-	case JobKindBlobGC, JobKindRetentionRun, JobKindMetadataReindex, JobKindWebhookDelivery, JobKindMigrationSync:
+	case JobKindBlobGC, JobKindRetentionRun, JobKindMetadataReindex, JobKindWebhookDelivery, JobKindMigrationSync, JobKindVulnerabilityScan:
 		return true
 	default:
 		return false

@@ -123,18 +123,69 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 			100*float64(projected)/float64(detail.QuotaBytes) >= float64(quotaWarnPercent(req.Repository.QuotaWarnPercent)) {
 			k.emit(ctx, actor, "repository.quota.warning", "repository", asset.RepoID.String(), "warning", detail)
 		}
+		if err == nil {
+			k.publishAsset(ctx, req, saved)
+		}
 		return saved, err
 	}
 	if req.Repository.QuotaBytes > 0 {
 		return domain.Asset{}, domain.Internal("atomic quota enforcement is unavailable", nil)
 	}
-	return k.store.UpsertAsset(ctx, asset)
+	saved, err := k.store.UpsertAsset(ctx, asset)
+	if err == nil {
+		k.publishAsset(ctx, req, saved)
+	}
+	return saved, err
+}
+
+func (k *Kernel) publishAsset(ctx context.Context, req spi.PutAssetRequest, asset domain.Asset) {
+	k.emit(ctx, auth.PrincipalFrom(ctx), "asset.published", "asset", asset.ID.String(), "success", spi.AssetPublishedDetail{
+		RepoID: asset.RepoID, AssetID: asset.ID, Path: asset.Path, SHA256: asset.SHA256, Format: req.Repository.Format, IsProxyCache: req.IsProxyCache,
+	})
+}
+
+func (k *Kernel) SignClearsign(ctx context.Context, repo domain.Repository, data []byte) ([]byte, bool, error) {
+	if k.metadataSigner == nil {
+		return nil, false, nil
+	}
+	return k.metadataSigner.SignClearsign(ctx, repo, data)
+}
+
+func (k *Kernel) SignDetachedASCII(ctx context.Context, repo domain.Repository, data []byte) ([]byte, bool, error) {
+	if k.metadataSigner == nil {
+		return nil, false, nil
+	}
+	return k.metadataSigner.SignDetachedASCII(ctx, repo, data)
+}
+
+func (k *Kernel) PublicKeyArmored(ctx context.Context, repo domain.Repository) ([]byte, bool, error) {
+	if k.metadataSigner == nil {
+		return nil, false, nil
+	}
+	return k.metadataSigner.PublicKeyArmored(ctx, repo)
+}
+
+func (k *Kernel) GetDownloadAsset(ctx context.Context, repo domain.Repository, relPath string) (domain.Asset, io.ReadCloser, error) {
+	return k.getAsset(ctx, repo, relPath, k.downloadGuard)
 }
 
 func (k *Kernel) GetAsset(ctx context.Context, repo domain.Repository, relPath string) (domain.Asset, io.ReadCloser, error) {
+	guard := k.downloadGuard
+	if spi.IsInternalAssetRead(ctx) {
+		guard = nil
+	}
+	return k.getAsset(ctx, repo, relPath, guard)
+}
+
+func (k *Kernel) getAsset(ctx context.Context, repo domain.Repository, relPath string, guard spi.DownloadGuard) (domain.Asset, io.ReadCloser, error) {
 	asset, err := k.HeadAsset(ctx, repo, relPath)
 	if err != nil {
 		return domain.Asset{}, nil, err
+	}
+	if guard != nil {
+		if err := guard.CheckDownload(ctx, repo, asset); err != nil {
+			return domain.Asset{}, nil, err
+		}
 	}
 	bs, err := k.blobStoreForPool(ctx, repo.PoolID)
 	if err != nil {

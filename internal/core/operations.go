@@ -85,7 +85,7 @@ func (k *Kernel) ReindexRepository(ctx context.Context, actor domain.Principal, 
 	}
 	var result spi.ReindexResult
 	if reindexer, ok := driver.(spi.ReindexableFormat); ok && repo.Type == domain.RepoTypeHosted {
-		result, err = reindexer.ReindexRepository(ctx, k, repo)
+		result, err = reindexer.ReindexRepository(spi.WithInternalAssetRead(ctx), k, repo)
 	} else {
 		_, result.ArtifactsIndexed, err = k.store.ListArtifacts(ctx, repo.ID, "", 1, 0)
 		if err == nil && result.ArtifactsIndexed == 0 {

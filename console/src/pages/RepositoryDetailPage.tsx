@@ -13,6 +13,7 @@ import {
   HardDrive,
   RefreshCw,
   Shield,
+  ShieldCheck,
   Trash2,
   Upload,
   User as UserIcon,
@@ -25,9 +26,11 @@ import {
   getRepository,
   getRepositoryRetention,
   getRepositorySnippets,
+  listAssetSignatures,
   listRepositoryArtifacts,
   listRepositoryAssets,
   listRepositoryGrants,
+  listRepositoryScans,
   listTeams,
   listUsers,
   promoteRepository,
@@ -36,7 +39,8 @@ import {
   upsertRepositoryGrant,
   upsertRepositoryRetention,
 } from '../client/sdk.gen';
-import type { Team, User } from '../client/types.gen';
+import type { Team, User, VulnerabilityScan } from '../client/types.gen';
+import { RepositorySecurityTab } from '../components/RepositorySecurityTab';
 import { Button } from '../components/ui/Button';
 import { FileDropzone } from '../components/ui/FileDropzone';
 import { AccessBadge, FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
@@ -146,6 +150,38 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
     }
     return map;
   }, [teamsQuery.data]);
+
+  const scansOverviewQuery = useQuery({
+    queryKey: ['repository', id, 'security', 'scans'],
+    enabled: Boolean(id) && !publicMode && Boolean(principal?.authenticated),
+    retry: false,
+    queryFn: async () => unwrap(await listRepositoryScans({ path: { id }, query: { limit: 200 } })),
+  });
+
+  const sigsOverviewQuery = useQuery({
+    queryKey: ['repository', id, 'security', 'signatures'],
+    enabled: Boolean(id) && !publicMode && Boolean(principal?.authenticated),
+    retry: false,
+    queryFn: async () => unwrap(await listAssetSignatures({ path: { id } })),
+  });
+
+  const latestScanByPath = useMemo(() => {
+    const map = new Map<string, VulnerabilityScan>();
+    for (const scan of scansOverviewQuery.data?.items ?? []) {
+      if (!map.has(scan.assetPath)) {
+        map.set(scan.assetPath, scan);
+      }
+    }
+    return map;
+  }, [scansOverviewQuery.data]);
+
+  const verifiedPaths = useMemo(() => {
+    const set = new Set<string>();
+    for (const sig of sigsOverviewQuery.data?.items ?? []) {
+      if (sig.verified) set.add(sig.assetPath);
+    }
+    return set;
+  }, [sigsOverviewQuery.data]);
 
   useEffect(() => {
     if (retentionQuery.data) {
@@ -394,6 +430,9 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
             {t('repoDetail.tabArtifacts')} ({artifactsQuery.data?.total ?? 0})
           </TabTrigger>
           <TabTrigger value="snippets">{t('repoDetail.tabSnippets')}</TabTrigger>
+          {!publicMode && principal?.authenticated && (
+            <TabTrigger value="security">{t('repoDetail.tabSecurity')}</TabTrigger>
+          )}
           {canAdmin && <TabTrigger value="retention">{t('repoDetail.tabRetention')}</TabTrigger>}
           {canAdmin && <TabTrigger value="settings">{t('repoDetail.tabSettings')}</TabTrigger>}
         </Tabs.List>
@@ -457,10 +496,39 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                   </td>
                 </tr>
               ) : (
-                (assetsQuery.data?.items ?? []).map((a) => (
+                (assetsQuery.data?.items ?? []).map((a) => {
+                  const scan = latestScanByPath.get(a.path);
+                  const isVerified = verifiedPaths.has(a.path);
+                  const vulnTotal = scan
+                    ? scan.criticalCount + scan.highCount + scan.mediumCount + scan.lowCount + scan.unknownCount
+                    : 0;
+                  return (
                   <tr key={a.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
                     <td className="px-6 py-2.5 font-mono font-medium" style={{ color: 'var(--text-primary)' }}>
-                      {a.path}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span>{a.path}</span>
+                        {isVerified && (
+                          <span className="inline-flex items-center gap-0.5 rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-sans text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                            <ShieldCheck className="h-2.5 w-2.5" />
+                            {t('sec.assetVerifiedBadge')}
+                          </span>
+                        )}
+                        {scan && scan.status === 'completed' && vulnTotal === 0 && (
+                          <span className="inline-flex items-center rounded border border-emerald-500/25 bg-emerald-500/8 px-1.5 py-0.5 font-sans text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                            {t('sec.assetCleanBadge')}
+                          </span>
+                        )}
+                        {scan && scan.criticalCount > 0 && (
+                          <span className="inline-flex items-center rounded border border-rose-500/35 bg-rose-500/12 px-1.5 py-0.5 font-mono text-[10px] font-medium text-rose-600 dark:text-rose-400">
+                            C:{scan.criticalCount}
+                          </span>
+                        )}
+                        {scan && scan.highCount > 0 && (
+                          <span className="inline-flex items-center rounded border border-amber-500/35 bg-amber-500/12 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-700 dark:text-amber-400">
+                            H:{scan.highCount}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="tabular-nums px-4 py-2.5" style={{ color: 'var(--text-secondary)' }}>
                       {formatBytes(a.sizeBytes)}
@@ -495,7 +563,8 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                       </div>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -582,6 +651,17 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
             </div>
           ))}
         </Tabs.Content>
+
+        {!publicMode && principal?.authenticated && (
+          <Tabs.Content value="security">
+            <RepositorySecurityTab
+              repoId={id}
+              repoType={repo.type}
+              canAdmin={Boolean(canAdmin)}
+              assets={assetsQuery.data?.items ?? []}
+            />
+          </Tabs.Content>
+        )}
 
         {canAdmin && (
           <Tabs.Content value="retention" className="max-w-2xl space-y-5 px-6 py-5">

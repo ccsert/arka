@@ -12,6 +12,7 @@ type ErrorCode string
 const (
 	ErrCodeInvalidInput      ErrorCode = "invalid_input"
 	ErrCodeUnauthorized      ErrorCode = "unauthorized"
+	ErrCodeQuarantined       ErrorCode = "quarantined"
 	ErrCodeForbidden         ErrorCode = "forbidden"
 	ErrCodeNotFound          ErrorCode = "not_found"
 	ErrCodeConflict          ErrorCode = "conflict"
@@ -106,4 +107,8 @@ func IsCode(err error, code ErrorCode) bool {
 		return de.Code == code
 	}
 	return false
+}
+
+func Quarantined(msg string) error {
+	return &Error{Code: ErrCodeQuarantined, Status: http.StatusForbidden, Message: msg}
 }

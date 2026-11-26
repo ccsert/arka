@@ -37,13 +37,42 @@ type metadataFile struct {
 
 func serveMetadata(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, rt spi.Runtime) error {
 	p, ctx := req.RelPath, r.Context()
+	signer, _ := rt.(spi.MetadataSigner)
+	if p == repomdPath+".key" || p == "RPM-GPG-KEY" {
+		if signer == nil {
+			return domain.NotFound("RPM signing key not found")
+		}
+		data, ok, err := signer.PublicKeyArmored(ctx, req.Repository)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return domain.NotFound("RPM signing key not found")
+		}
+		serveBytes(w, r, "application/pgp-keys", data)
+		return nil
+	}
 	if !strings.HasPrefix(p, "repodata/") {
 		return domain.NotFound("RPM resource not found")
 	}
-	exact := p == repomdPath
 	if req.Repository.Type == domain.RepoTypeProxy {
 		return serveProxyMetadata(w, r, rt, req.Repository, p)
 	}
+	signed := p == repomdPath+".asc"
+	if signed {
+		if signer == nil {
+			return domain.NotFound("RPM signature not found")
+		}
+		_, ok, err := signer.PublicKeyArmored(ctx, req.Repository)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return domain.NotFound("RPM signature not found")
+		}
+		p = repomdPath
+	}
+	exact := p == repomdPath
 	if !exact && !isGeneratedPath(p) {
 		return domain.NotFound("RPM metadata not found")
 	}
@@ -64,6 +93,17 @@ func serveMetadata(w http.ResponseWriter, r *http.Request, req spi.ProtocolReque
 	}
 	for _, file := range files {
 		if file.path == p {
+			if signed {
+				data, ok, err := signer.SignDetachedASCII(ctx, req.Repository, file.raw)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return domain.NotFound("RPM signature not found")
+				}
+				serveBytes(w, r, "application/pgp-signature", data)
+				return nil
+			}
 			serveBytes(w, r, file.contentType, file.raw)
 			return nil
 		}
@@ -101,6 +141,8 @@ func metadataContentType(p string) string {
 	switch {
 	case strings.HasSuffix(p, ".gz"):
 		return "application/gzip"
+	case p == repomdPath+".asc":
+		return "application/pgp-signature"
 	case strings.HasSuffix(p, ".xml"):
 		return "application/xml"
 	default:
@@ -110,7 +152,10 @@ func metadataContentType(p string) string {
 
 func serveProxyMetadata(w http.ResponseWriter, r *http.Request, rt spi.Runtime, repo domain.Repository, p string) error {
 	ctx := r.Context()
-	raw, err := proxyMetadata(ctx, rt, repo, p)
+	download := func(p string) ([]byte, error) {
+		return spi.ReadProxyDownload(ctx, rt, repo, p, spi.ProxyCacheOptions{Mutable: true, ContentType: metadataContentType(p), MaxBytes: maxMetadata})
+	}
+	raw, err := download(p)
 	if domain.IsCode(err, domain.ErrCodeNotFound) {
 		for _, kind := range metadataKinds {
 			if p != "repodata/"+kind+".xml.gz" {
@@ -122,7 +167,7 @@ func serveProxyMetadata(w http.ResponseWriter, r *http.Request, rt spi.Runtime, 
 			}
 			data, found := findData(md, kind)
 			if found && strings.HasSuffix(data.Location.Href, ".xml.gz") && data.Location.Href != p {
-				raw, err = proxyMetadata(ctx, rt, repo, data.Location.Href)
+				raw, err = download(data.Location.Href)
 			}
 		}
 	}

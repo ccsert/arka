@@ -34,6 +34,8 @@ type Kernel struct {
 	presign          PresignConfig
 	proxyCache       *proxyCacheManager
 	jobEnqueuer      spi.AsyncJobEnqueuer
+	downloadGuard    spi.DownloadGuard
+	metadataSigner   spi.MetadataSigner
 
 	poolMu    sync.RWMutex
 	poolCache map[domain.PoolID]cachedBlobStore
@@ -59,6 +61,8 @@ type KernelOptions struct {
 	Tracer           *observability.Tracer
 	Presign          PresignConfig
 	JobEnqueuer      spi.AsyncJobEnqueuer
+	DownloadGuard    spi.DownloadGuard
+	MetadataSigner   spi.MetadataSigner
 }
 
 func NewKernel(opts KernelOptions) *Kernel {
@@ -86,6 +90,8 @@ func NewKernel(opts KernelOptions) *Kernel {
 		presign:          opts.Presign,
 		proxyCache:       newProxyCacheManager(),
 		jobEnqueuer:      opts.JobEnqueuer,
+		downloadGuard:    opts.DownloadGuard,
+		metadataSigner:   opts.MetadataSigner,
 		poolCache:        poolCache,
 		bgCtx:            bgCtx,
 		bgCancel:         bgCancel,

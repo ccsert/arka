@@ -354,7 +354,24 @@ func StoreProxyResponse(ctx context.Context, rt Runtime, repo domain.Repository,
 }
 
 // ReadProxyAsset resolves an upstream asset before reading its cached bytes for format-specific processing.
+// Enforces download quarantine guard whenever available so cached metadata/assets cannot bypass member policies.
 func ReadProxyAsset(ctx context.Context, rt Runtime, repo domain.Repository, relPath string, opts ProxyCacheOptions) ([]byte, error) {
+	return ReadProxyDownload(ctx, rt, repo, relPath, opts)
+}
+
+// ReadProxyDownload reads a cached upstream response that is returned directly to a client.
+func ReadProxyDownload(ctx context.Context, rt Runtime, repo domain.Repository, relPath string, opts ProxyCacheOptions) ([]byte, error) {
+	read := rt.GetAsset
+	if guarded, ok := rt.(interface {
+		GetDownloadAsset(context.Context, domain.Repository, string) (domain.Asset, io.ReadCloser, error)
+	}); ok {
+		read = guarded.GetDownloadAsset
+	}
+	return readProxyAsset(ctx, rt, repo, relPath, opts, read)
+}
+
+func readProxyAsset(ctx context.Context, rt Runtime, repo domain.Repository, relPath string, opts ProxyCacheOptions,
+	read func(context.Context, domain.Repository, string) (domain.Asset, io.ReadCloser, error)) ([]byte, error) {
 	_, found, err := ResolveProxyAsset(ctx, rt, repo, relPath, opts)
 	if err != nil {
 		return nil, err
@@ -362,7 +379,7 @@ func ReadProxyAsset(ctx context.Context, rt Runtime, repo domain.Repository, rel
 	if !found {
 		return nil, domain.NotFound("upstream asset not found")
 	}
-	_, rc, err := rt.GetAsset(ctx, repo, relPath)
+	_, rc, err := read(ctx, repo, relPath)
 	if err != nil {
 		return nil, err
 	}

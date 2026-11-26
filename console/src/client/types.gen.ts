@@ -67,6 +67,67 @@ export type AssetList = {
     total: number;
 };
 
+export type AssetSbom = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    assetId?: string;
+    assetPath: string;
+    componentCount: number;
+    createdAt: string;
+    document: unknown;
+    format: 'spdx' | 'cyclonedx';
+    id: string;
+    repoId: string;
+    sha256: string;
+    specVersion: string;
+    updatedAt: string;
+    uploadedBy: string;
+};
+
+export type AssetSbomList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<AssetSbom> | null;
+    total: number;
+};
+
+export type AssetSignature = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    assetId?: string;
+    assetPath: string;
+    createdAt: string;
+    createdBy: string;
+    id: string;
+    keyId: string;
+    payload: unknown;
+    payloadBase64?: string;
+    publicKeyPem: string;
+    repoId: string;
+    scheme: 'cosign' | 'sigstore' | 'pgp';
+    sha256: string;
+    signature: string;
+    trustedBy?: string;
+    verified: boolean;
+    verifiedAt?: string;
+    verifyError: string;
+};
+
+export type AssetSignatureList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<AssetSignature> | null;
+    total: number;
+};
+
 export type AsyncJob = {
     /**
      * A URL to the JSON Schema for this object.
@@ -77,7 +138,7 @@ export type AsyncJob = {
     createdAt: string;
     createdBy: string;
     id: string;
-    kind: 'blob_gc' | 'retention_run' | 'metadata_reindex' | 'webhook_delivery' | 'migration_sync';
+    kind: 'blob_gc' | 'retention_run' | 'metadata_reindex' | 'webhook_delivery' | 'migration_sync' | 'vulnerability_scan';
     lastError?: string;
     leaseUntil?: string;
     lockedAt?: string;
@@ -99,6 +160,24 @@ export type AsyncJobList = {
     readonly $schema?: string;
     items: Array<AsyncJob> | null;
     total: number;
+};
+
+export type AttachAssetSignatureRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    assetPath: string;
+    keyId?: string;
+    payload?: unknown;
+    /**
+     * Exact signed JSON bytes in standard base64
+     */
+    payloadBase64?: string;
+    publicKeyPem?: string;
+    scheme: 'cosign' | 'sigstore' | 'pgp';
+    sha256?: string;
+    signature?: string;
 };
 
 export type AuditEvent = {
@@ -191,6 +270,18 @@ export type CreateMigrationSourceRequest = {
     name: string;
     password?: string;
     username?: string;
+};
+
+export type CreateQuarantineAllowlistRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    assetPath?: string;
+    cveId?: string;
+    expiresAt?: string;
+    reason: string;
+    sha256?: string;
 };
 
 export type CreateRepositoryRequest = {
@@ -355,6 +446,16 @@ export type FormatList = {
     readonly $schema?: string;
     items: Array<FormatDescriptor> | null;
     total: number;
+};
+
+export type GenerateSigningKeyRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    algorithm: 'rsa-2048' | 'rsa-4096' | 'ecdsa-p256';
+    name: string;
+    repoId?: string;
 };
 
 export type Grant = {
@@ -663,6 +764,31 @@ export type ProvisionedRepository = {
     upstreamUrl?: string;
 };
 
+export type QuarantineAllowlist = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    assetPath: string;
+    createdAt: string;
+    createdBy: string;
+    cveId: string;
+    expiresAt?: string;
+    id: string;
+    reason: string;
+    repoId: string;
+    sha256: string;
+};
+
+export type QuarantineAllowlistList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<QuarantineAllowlist> | null;
+    total: number;
+};
+
 export type ReadinessCheck = {
     latencyMs: number;
     message?: string;
@@ -782,6 +908,62 @@ export type RetentionRunResult = {
     repoId: string;
 };
 
+export type SecurityPolicy = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    blockSeverity: 'critical' | 'high' | 'medium' | 'low';
+    blockUnscanned: boolean;
+    createdAt?: string;
+    id?: string;
+    quarantineEnabled: boolean;
+    repoId: string;
+    requireSignature: boolean;
+    scanOnPublish: boolean;
+    scannerDriver: 'builtin' | 'trivy' | 'grype';
+    updatedAt?: string;
+};
+
+export type SigningKey = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    algorithm: 'rsa-2048' | 'rsa-4096' | 'ecdsa-p256';
+    createdAt: string;
+    enabled: boolean;
+    fingerprint: string;
+    hasPrivateKey: boolean;
+    id: string;
+    keyId: string;
+    name: string;
+    publicKeyArmored: string;
+    repoId?: string;
+    updatedAt: string;
+};
+
+export type SigningKeyList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<SigningKey> | null;
+    total: number;
+};
+
+export type SigningPublicKey = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    algorithm: 'rsa-2048' | 'rsa-4096' | 'ecdsa-p256';
+    fingerprint: string;
+    id: string;
+    keyId: string;
+    publicKeyArmored: string;
+};
+
 export type StartMigrationJobRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -893,6 +1075,17 @@ export type TeamMember = {
     username: string;
 };
 
+export type TriggerScanRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    assetPath: string;
+    findings?: Array<VulnerabilityFinding>;
+    scanner?: string;
+    sha256?: string;
+};
+
 export type UpdateRepositoryRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -998,6 +1191,30 @@ export type UpsertRetentionPolicyRequest = {
     pathPrefix?: string;
 };
 
+export type UpsertSbomRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    assetPath: string;
+    document: unknown;
+    format: 'spdx' | 'cyclonedx';
+    sha256?: string;
+};
+
+export type UpsertSecurityPolicyRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    blockSeverity?: 'critical' | 'high' | 'medium' | 'low';
+    blockUnscanned?: boolean;
+    quarantineEnabled?: boolean;
+    requireSignature?: boolean;
+    scanOnPublish?: boolean;
+    scannerDriver?: 'builtin' | 'trivy' | 'grype';
+};
+
 export type UpstreamConfigInput = {
     bearerToken?: string;
     /**
@@ -1055,6 +1272,49 @@ export type UserList = {
      */
     readonly $schema?: string;
     items: Array<User> | null;
+    total: number;
+};
+
+export type VulnerabilityFinding = {
+    fixedVersion?: string;
+    id: string;
+    installedVersion?: string;
+    package?: string;
+    severity: 'critical' | 'high' | 'medium' | 'low' | 'unknown';
+    title?: string;
+    url?: string;
+};
+
+export type VulnerabilityScan = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    assetId?: string;
+    assetPath: string;
+    createdAt: string;
+    criticalCount: number;
+    errorMessage: string;
+    findings: Array<VulnerabilityFinding> | null;
+    highCount: number;
+    id: string;
+    lowCount: number;
+    mediumCount: number;
+    repoId: string;
+    scannedAt?: string;
+    scanner: string;
+    sha256: string;
+    status: 'pending' | 'running' | 'completed' | 'failed';
+    unknownCount: number;
+    updatedAt: string;
+};
+
+export type VulnerabilityScanList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<VulnerabilityScan> | null;
     total: number;
 };
 
@@ -1474,7 +1734,7 @@ export type ListJobsData = {
     body?: never;
     path?: never;
     query?: {
-        kind?: '' | 'blob_gc' | 'retention_run' | 'metadata_reindex' | 'webhook_delivery' | 'migration_sync';
+        kind?: '' | 'blob_gc' | 'retention_run' | 'metadata_reindex' | 'webhook_delivery' | 'migration_sync' | 'vulnerability_scan';
         status?: '' | 'queued' | 'running' | 'succeeded' | 'failed' | 'dead_letter' | 'canceled';
         repoId?: string;
         limit?: number;
@@ -2371,6 +2631,368 @@ export type RunRepositoryRetentionResponses = {
 
 export type RunRepositoryRetentionResponse = RunRepositoryRetentionResponses[keyof RunRepositoryRetentionResponses];
 
+export type ListQuarantineAllowlistsData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/security/allowlists';
+};
+
+export type ListQuarantineAllowlistsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListQuarantineAllowlistsError = ListQuarantineAllowlistsErrors[keyof ListQuarantineAllowlistsErrors];
+
+export type ListQuarantineAllowlistsResponses = {
+    /**
+     * OK
+     */
+    200: QuarantineAllowlistList;
+};
+
+export type ListQuarantineAllowlistsResponse = ListQuarantineAllowlistsResponses[keyof ListQuarantineAllowlistsResponses];
+
+export type CreateQuarantineAllowlistData = {
+    body: CreateQuarantineAllowlistRequest;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/security/allowlists';
+};
+
+export type CreateQuarantineAllowlistErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type CreateQuarantineAllowlistError = CreateQuarantineAllowlistErrors[keyof CreateQuarantineAllowlistErrors];
+
+export type CreateQuarantineAllowlistResponses = {
+    /**
+     * Created
+     */
+    201: QuarantineAllowlist;
+};
+
+export type CreateQuarantineAllowlistResponse = CreateQuarantineAllowlistResponses[keyof CreateQuarantineAllowlistResponses];
+
+export type DeleteQuarantineAllowlistData = {
+    body?: never;
+    path: {
+        id: string;
+        allowlistId: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/security/allowlists/{allowlistId}';
+};
+
+export type DeleteQuarantineAllowlistErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type DeleteQuarantineAllowlistError = DeleteQuarantineAllowlistErrors[keyof DeleteQuarantineAllowlistErrors];
+
+export type DeleteQuarantineAllowlistResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteQuarantineAllowlistResponse = DeleteQuarantineAllowlistResponses[keyof DeleteQuarantineAllowlistResponses];
+
+export type GetRepositorySecurityPolicyData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/security/policy';
+};
+
+export type GetRepositorySecurityPolicyErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetRepositorySecurityPolicyError = GetRepositorySecurityPolicyErrors[keyof GetRepositorySecurityPolicyErrors];
+
+export type GetRepositorySecurityPolicyResponses = {
+    /**
+     * OK
+     */
+    200: SecurityPolicy;
+};
+
+export type GetRepositorySecurityPolicyResponse = GetRepositorySecurityPolicyResponses[keyof GetRepositorySecurityPolicyResponses];
+
+export type UpsertRepositorySecurityPolicyData = {
+    body: UpsertSecurityPolicyRequest;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/security/policy';
+};
+
+export type UpsertRepositorySecurityPolicyErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type UpsertRepositorySecurityPolicyError = UpsertRepositorySecurityPolicyErrors[keyof UpsertRepositorySecurityPolicyErrors];
+
+export type UpsertRepositorySecurityPolicyResponses = {
+    /**
+     * OK
+     */
+    200: SecurityPolicy;
+};
+
+export type UpsertRepositorySecurityPolicyResponse = UpsertRepositorySecurityPolicyResponses[keyof UpsertRepositorySecurityPolicyResponses];
+
+export type ListRepositorySbomsData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        path?: string;
+    };
+    url: '/api/v1/repositories/{id}/security/sboms';
+};
+
+export type ListRepositorySbomsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListRepositorySbomsError = ListRepositorySbomsErrors[keyof ListRepositorySbomsErrors];
+
+export type ListRepositorySbomsResponses = {
+    /**
+     * OK
+     */
+    200: AssetSbomList;
+};
+
+export type ListRepositorySbomsResponse = ListRepositorySbomsResponses[keyof ListRepositorySbomsResponses];
+
+export type UpsertAssetSbomData = {
+    body: UpsertSbomRequest;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/security/sboms';
+};
+
+export type UpsertAssetSbomErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type UpsertAssetSbomError = UpsertAssetSbomErrors[keyof UpsertAssetSbomErrors];
+
+export type UpsertAssetSbomResponses = {
+    /**
+     * OK
+     */
+    200: AssetSbom;
+};
+
+export type UpsertAssetSbomResponse = UpsertAssetSbomResponses[keyof UpsertAssetSbomResponses];
+
+export type DeleteAssetSbomData = {
+    body?: never;
+    path: {
+        id: string;
+        sbomId: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/security/sboms/{sbomId}';
+};
+
+export type DeleteAssetSbomErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type DeleteAssetSbomError = DeleteAssetSbomErrors[keyof DeleteAssetSbomErrors];
+
+export type DeleteAssetSbomResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteAssetSbomResponse = DeleteAssetSbomResponses[keyof DeleteAssetSbomResponses];
+
+export type ListRepositoryScansData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        path?: string;
+        limit?: number;
+        offset?: number;
+    };
+    url: '/api/v1/repositories/{id}/security/scans';
+};
+
+export type ListRepositoryScansErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListRepositoryScansError = ListRepositoryScansErrors[keyof ListRepositoryScansErrors];
+
+export type ListRepositoryScansResponses = {
+    /**
+     * OK
+     */
+    200: VulnerabilityScanList;
+};
+
+export type ListRepositoryScansResponse = ListRepositoryScansResponses[keyof ListRepositoryScansResponses];
+
+export type TriggerRepositoryScanData = {
+    body: TriggerScanRequest;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/security/scans';
+};
+
+export type TriggerRepositoryScanErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type TriggerRepositoryScanError = TriggerRepositoryScanErrors[keyof TriggerRepositoryScanErrors];
+
+export type TriggerRepositoryScanResponses = {
+    /**
+     * Accepted
+     */
+    202: VulnerabilityScan;
+};
+
+export type TriggerRepositoryScanResponse = TriggerRepositoryScanResponses[keyof TriggerRepositoryScanResponses];
+
+export type ListAssetSignaturesData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        path?: string;
+    };
+    url: '/api/v1/repositories/{id}/security/signatures';
+};
+
+export type ListAssetSignaturesErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListAssetSignaturesError = ListAssetSignaturesErrors[keyof ListAssetSignaturesErrors];
+
+export type ListAssetSignaturesResponses = {
+    /**
+     * OK
+     */
+    200: AssetSignatureList;
+};
+
+export type ListAssetSignaturesResponse = ListAssetSignaturesResponses[keyof ListAssetSignaturesResponses];
+
+export type AttachAssetSignatureData = {
+    body: AttachAssetSignatureRequest;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/security/signatures';
+};
+
+export type AttachAssetSignatureErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type AttachAssetSignatureError = AttachAssetSignatureErrors[keyof AttachAssetSignatureErrors];
+
+export type AttachAssetSignatureResponses = {
+    /**
+     * Created
+     */
+    201: AssetSignature;
+};
+
+export type AttachAssetSignatureResponse = AttachAssetSignatureResponses[keyof AttachAssetSignatureResponses];
+
+export type DeleteAssetSignatureData = {
+    body?: never;
+    path: {
+        id: string;
+        signatureId: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/security/signatures/{signatureId}';
+};
+
+export type DeleteAssetSignatureErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type DeleteAssetSignatureError = DeleteAssetSignatureErrors[keyof DeleteAssetSignatureErrors];
+
+export type DeleteAssetSignatureResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteAssetSignatureResponse = DeleteAssetSignatureResponses[keyof DeleteAssetSignatureResponses];
+
 export type GetRepositorySnippetsData = {
     body?: never;
     path: {
@@ -2397,6 +3019,137 @@ export type GetRepositorySnippetsResponses = {
 };
 
 export type GetRepositorySnippetsResponse = GetRepositorySnippetsResponses[keyof GetRepositorySnippetsResponses];
+
+export type GetVulnerabilityScanData = {
+    body?: never;
+    path: {
+        scanId: string;
+    };
+    query?: never;
+    url: '/api/v1/security/scans/{scanId}';
+};
+
+export type GetVulnerabilityScanErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetVulnerabilityScanError = GetVulnerabilityScanErrors[keyof GetVulnerabilityScanErrors];
+
+export type GetVulnerabilityScanResponses = {
+    /**
+     * OK
+     */
+    200: VulnerabilityScan;
+};
+
+export type GetVulnerabilityScanResponse = GetVulnerabilityScanResponses[keyof GetVulnerabilityScanResponses];
+
+export type ListSigningKeysData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/security/signing-keys';
+};
+
+export type ListSigningKeysErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListSigningKeysError = ListSigningKeysErrors[keyof ListSigningKeysErrors];
+
+export type ListSigningKeysResponses = {
+    /**
+     * OK
+     */
+    200: SigningKeyList;
+};
+
+export type ListSigningKeysResponse = ListSigningKeysResponses[keyof ListSigningKeysResponses];
+
+export type GenerateSigningKeyData = {
+    body: GenerateSigningKeyRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/security/signing-keys/generate';
+};
+
+export type GenerateSigningKeyErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GenerateSigningKeyError = GenerateSigningKeyErrors[keyof GenerateSigningKeyErrors];
+
+export type GenerateSigningKeyResponses = {
+    /**
+     * Created
+     */
+    201: SigningKey;
+};
+
+export type GenerateSigningKeyResponse = GenerateSigningKeyResponses[keyof GenerateSigningKeyResponses];
+
+export type DeleteSigningKeyData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/security/signing-keys/{id}';
+};
+
+export type DeleteSigningKeyErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type DeleteSigningKeyError = DeleteSigningKeyErrors[keyof DeleteSigningKeyErrors];
+
+export type DeleteSigningKeyResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteSigningKeyResponse = DeleteSigningKeyResponses[keyof DeleteSigningKeyResponses];
+
+export type GetSigningPublicKeyData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/security/signing-keys/{id}/public-key';
+};
+
+export type GetSigningPublicKeyErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetSigningPublicKeyError = GetSigningPublicKeyErrors[keyof GetSigningPublicKeyErrors];
+
+export type GetSigningPublicKeyResponses = {
+    /**
+     * OK
+     */
+    200: SigningPublicKey;
+};
+
+export type GetSigningPublicKeyResponse = GetSigningPublicKeyResponses[keyof GetSigningPublicKeyResponses];
 
 export type ListStoragePoolsData = {
     body?: never;

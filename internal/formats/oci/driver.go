@@ -742,7 +742,7 @@ func writeDomainOCIErrorWithChallenge(w http.ResponseWriter, err error, baseURL,
 		case domain.ErrCodeUnauthorized:
 			code = "UNAUTHORIZED"
 			w.Header().Set("WWW-Authenticate", BuildBearerChallenge(baseURL, scope))
-		case domain.ErrCodeForbidden:
+		case domain.ErrCodeForbidden, domain.ErrCodeQuarantined:
 			code = "DENIED"
 		case domain.ErrCodeNotFound:
 			code = "NAME_UNKNOWN"

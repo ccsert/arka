@@ -58,7 +58,7 @@ func (s *Server) registerOperationsRoutes() {
 	}
 	huma.Register(s.humaAPI, op("listJobs", http.MethodGet, "", "List durable jobs", http.StatusOK),
 		func(ctx context.Context, input *struct {
-			Kind   string `query:"kind" enum:",blob_gc,retention_run,metadata_reindex,webhook_delivery,migration_sync"`
+			Kind   string `query:"kind" enum:",blob_gc,retention_run,metadata_reindex,webhook_delivery,migration_sync,vulnerability_scan"`
 			Status string `query:"status" enum:",queued,running,succeeded,failed,dead_letter,canceled"`
 			RepoID string `query:"repoId" format:"uuid"`
 			Limit  int    `query:"limit" default:"50" minimum:"1" maximum:"200"`

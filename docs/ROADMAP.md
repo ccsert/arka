@@ -90,13 +90,16 @@
 
 ---
 
-## 🛡 v0.4 — Enterprise Supply Chain & Format Wave 3
+## ✅ v0.4 — Enterprise Supply Chain & Format Wave 3 (Completed)
 
 > **Goal**: Enterprise security governance and broader ecosystem coverage without complicating the micro-kernel.
 
-### 1. Software Supply Chain Security (Playbook E)
-- **Event-driven Vulnerability Scanning**: Subscribe to `spi.EventBus` (`asset.published`) to trigger async Trivy / Grype scans, store vulnerability summaries in PostgreSQL, surface badges in Console, and support optional **download quarantine policies** (block `CRITICAL` CVEs on Proxy/Hosted repos with break-glass allowlists).
-- **SBOM & Provenance**: Attach SPDX / CycloneDX SBOM metadata and verify Sigstore / Cosign OCI signatures.
+### 1. Software Supply Chain Security & Signing (Playbook E) ✅ Completed
+- [x] **Event-driven Vulnerability Scanning & Download Quarantine** (`0005_supply_chain_security.sql`, `internal/security/`, `internal/jobs/worker.go`):
+  - [x] Subscribes to `spi.EventBus` (`asset.published`) to enqueue durable `vulnerability_scan` jobs (`builtin`, `trivy`, and `grype` adapters) and persists structured CVE findings in PostgreSQL.
+  - [x] Enforces fail-closed `spi.DownloadGuard` before GET/HEAD/Range/304 and RustFS 302 presign redirects (`HTTP 403 quarantined`) with severity thresholds, `blockUnscanned`, `requireSignature`, and auditable break-glass `quarantine_allowlists`.
+- [x] **SBOM & Provenance**: Validates and stores SPDX / CycloneDX SBOM documents (`asset_sboms`) and verifies Cosign SimpleSigning / in-toto DSSE / PGP signatures (`asset_signatures`).
+- [x] **Pure-Go OpenPGP Repository Signing**: Zero-dep RFC 4880 v4 RSA-SHA256 signing (`internal/signing/`) wired via `spi.MetadataSigner` for APT (`InRelease`, `Release.gpg`, `key.gpg`) and RPM (`repomd.xml.asc`, `repomd.xml.key`), with `arkactl security` CLI and Console Security / Signing Keys UI.
 
 ### 2. Enterprise Identity & Organization RBAC ✅ Completed
 - [x] Added **Teams / Groups** (`0004_enterprise_rbac_ldap.sql`, `/api/v1/teams`, `arkactl teams`, Console Access page) with live **role inheritance** (immediate privilege updates on membership changes) and automatic **OIDC / LDAP external group synchronization** that preserves manual team memberships.

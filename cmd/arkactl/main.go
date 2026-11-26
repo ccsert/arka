@@ -42,6 +42,7 @@ func main() {
 		readyCmd(),
 		poolsCmd(),
 		jobsCmd(),
+		securityCmd(),
 		observabilityCmd(),
 		formatsCmd(),
 		repoCmd(),

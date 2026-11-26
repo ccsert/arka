@@ -76,7 +76,7 @@ type StoragePoolTestResponse struct {
 
 type AsyncJob struct {
 	ID          string          `json:"id"`
-	Kind        string          `json:"kind" enum:"blob_gc,retention_run,metadata_reindex,webhook_delivery,migration_sync"`
+	Kind        string          `json:"kind" enum:"blob_gc,retention_run,metadata_reindex,webhook_delivery,migration_sync,vulnerability_scan"`
 	Status      string          `json:"status" enum:"queued,running,succeeded,failed,dead_letter,canceled"`
 	Payload     json.RawMessage `json:"payload,omitempty"`
 	Result      json.RawMessage `json:"result,omitempty"`
