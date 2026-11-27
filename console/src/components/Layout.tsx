@@ -24,6 +24,11 @@ import {
 import { getHealth, getReadiness } from '../client/sdk.gen';
 import { unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import {
+  canAccessAuditsPage,
+  canAccessPlatformPage,
+  isPlatformAdmin,
+} from '../lib/m2Payloads';
 import { BreadcrumbProvider, useBreadcrumbContext } from '../lib/breadcrumb';
 import { getCommandShortcutLabel } from '../lib/hooks';
 import { useI18n } from '../lib/i18n';
@@ -74,7 +79,10 @@ function LayoutShell() {
   });
 
   const isAuthenticated = Boolean(principal?.authenticated);
-  const isAdmin = isAuthenticated && principal?.role === 'admin';
+  const isAdmin = isPlatformAdmin(principal);
+  const canPlatform = canAccessPlatformPage(principal);
+  const canAudits = canAccessAuditsPage(principal);
+  const delegatedCapCount = !isAdmin ? (principal?.capabilities?.length ?? 0) : 0;
   const shortcutLabel = getCommandShortcutLabel();
 
   const toggleCollapsed = () => {
@@ -154,9 +162,9 @@ function LayoutShell() {
     {
       label: t('nav.groupGovernance'),
       items: [
-        ...(isAdmin ? [{ to: '/platform', label: t('nav.platform'), icon: Sliders, end: false }] : []),
+        ...(canPlatform ? [{ to: '/platform', label: t('nav.platform'), icon: Sliders, end: false }] : []),
         { to: '/access', label: t('nav.access'), icon: KeyRound, end: false },
-        ...(isAdmin ? [{ to: '/audits', label: t('nav.audits'), icon: FileClock, end: false }] : []),
+        ...(canAudits ? [{ to: '/audits', label: t('nav.audits'), icon: FileClock, end: false }] : []),
       ],
     },
   ];
@@ -386,8 +394,20 @@ function LayoutShell() {
                   <div className="truncate text-xs font-medium leading-tight" style={{ color: 'var(--text-primary)' }}>
                     {principal?.username}
                   </div>
-                  <div className="truncate text-[10px] leading-tight" style={{ color: 'var(--text-muted)' }}>
-                    {principal?.role === 'admin' ? t('access.roleAdmin') : t('access.roleMember')}
+                  <div
+                    className="truncate text-[10px] leading-tight"
+                    style={{ color: 'var(--text-muted)' }}
+                    title={
+                      delegatedCapCount > 0
+                        ? (principal?.capabilities ?? []).join(', ')
+                        : undefined
+                    }
+                  >
+                    {principal?.role === 'admin'
+                      ? t('access.roleAdmin')
+                      : delegatedCapCount > 0
+                        ? `${t('access.roleMember')} · ${t('nav.delegatedCaps', { count: delegatedCapCount })}`
+                        : t('access.roleMember')}
                   </div>
                 </div>
               )}

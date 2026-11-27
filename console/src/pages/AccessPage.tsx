@@ -25,6 +25,7 @@ import {
   createUser,
   deleteTeam,
   getTeam,
+  listContentSelectors,
   listLdapProviders,
   listMyTokens,
   listOidcProviders,
@@ -36,6 +37,7 @@ import {
   updateUser,
 } from '../client/sdk.gen';
 import type { ApiToken, Team, User } from '../client/types.gen';
+import { ContentSelectorsTab } from '../components/ContentSelectorsTab';
 import { SsoLdapTab } from '../components/SsoLdapTab';
 import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
 import { Button } from '../components/ui/Button';
@@ -53,6 +55,12 @@ import { useToast } from '../components/ui/Toast';
 import { formatDate, unwrap, unwrapVoid } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
+import {
+  ALL_CAPABILITIES,
+  canManageContentSelectors,
+  isPlatformAdmin,
+  type Capability,
+} from '../lib/m2Payloads';
 
 function parseCommaList(raw: string): string[] {
   return raw
@@ -69,17 +77,20 @@ export function AccessPage() {
   const toast = useToast();
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
-  const isAdmin = principal?.role === 'admin';
+  const isAdmin = isPlatformAdmin(principal);
+  const canSelectors = canManageContentSelectors(principal);
 
   const rawTab = searchParams.get('tab') ?? 'tokens';
   const activeTab =
-    rawTab === 'teams' && isAdmin
-      ? 'teams'
-      : rawTab === 'users' && isAdmin
-        ? 'users'
-        : (rawTab === 'sso' || rawTab === 'identity') && isAdmin
-          ? 'sso'
-          : 'tokens';
+    rawTab === 'selectors' && canSelectors
+      ? 'selectors'
+      : rawTab === 'teams' && isAdmin
+        ? 'teams'
+        : rawTab === 'users' && isAdmin
+          ? 'users'
+          : (rawTab === 'sso' || rawTab === 'identity') && isAdmin
+            ? 'sso'
+            : 'tokens';
 
   const handleTabChange = (nextTab: string) => {
     const next = new URLSearchParams(searchParams);
@@ -117,6 +128,7 @@ export function AccessPage() {
   const [teamDesc, setTeamDesc] = useState('');
   const [teamRole, setTeamRole] = useState<'member' | 'admin'>('member');
   const [teamExtGroups, setTeamExtGroups] = useState('');
+  const [teamCapabilities, setTeamCapabilities] = useState<Capability[]>([]);
   const [selectedTeamId, setSelectedTeamId] = useState('');
   const [addMemberUserId, setAddMemberUserId] = useState('');
 
@@ -137,6 +149,12 @@ export function AccessPage() {
   const tokensQuery = useQuery({
     queryKey: ['tokens'],
     queryFn: async () => unwrap(await listMyTokens()),
+  });
+
+  const selectorsCountQuery = useQuery({
+    queryKey: ['security', 'content-selectors'],
+    enabled: canSelectors,
+    queryFn: async () => unwrap(await listContentSelectors()),
   });
 
   const usersQuery = useQuery({
@@ -219,6 +237,7 @@ export function AccessPage() {
     setTeamDesc('');
     setTeamRole('member');
     setTeamExtGroups('');
+    setTeamCapabilities([]);
   };
 
   const openEditTeam = (team: Team) => {
@@ -227,7 +246,17 @@ export function AccessPage() {
     setTeamDesc(team.description ?? '');
     setTeamRole(team.role);
     setTeamExtGroups((team.externalGroups ?? []).join(', '));
+    const validCaps = (team.capabilities ?? []).filter((c): c is Capability =>
+      (ALL_CAPABILITIES as readonly string[]).includes(c),
+    );
+    setTeamCapabilities(validCaps);
     setTeamDialogOpen(true);
+  };
+
+  const toggleTeamCapability = (cap: Capability) => {
+    setTeamCapabilities((prev) =>
+      prev.includes(cap) ? prev.filter((item) => item !== cap) : [...prev, cap],
+    );
   };
 
   const openEditUser = (u: User) => {
@@ -242,6 +271,7 @@ export function AccessPage() {
   const saveTeamMut = useMutation({
     mutationFn: async () => {
       const ext = parseCommaList(teamExtGroups);
+      const caps = teamRole === 'admin' ? [] : teamCapabilities;
       if (editingTeamId) {
         return unwrap(
           await updateTeam({
@@ -251,6 +281,7 @@ export function AccessPage() {
               description: teamDesc.trim(),
               role: teamRole,
               externalGroups: ext,
+              capabilities: caps,
             },
           }),
         );
@@ -262,6 +293,7 @@ export function AccessPage() {
             description: teamDesc.trim() || undefined,
             role: teamRole,
             externalGroups: ext,
+            capabilities: caps.length > 0 ? caps : undefined,
           },
         }),
       );
@@ -427,6 +459,11 @@ export function AccessPage() {
           <AppTabTrigger value="tokens">
             {t('access.myTokens')} ({tokens.length})
           </AppTabTrigger>
+          {canSelectors && (
+            <AppTabTrigger value="selectors">
+              {t('access.tabSelectors')} ({selectorsCountQuery.data?.items?.length ?? 0})
+            </AppTabTrigger>
+          )}
           {isAdmin && (
             <AppTabTrigger value="teams">
               {t('access.tabTeams')} ({teams.length})
@@ -594,6 +631,13 @@ export function AccessPage() {
           </div>
         </Tabs.Content>
 
+        {/* Tab: Content Selectors */}
+        {canSelectors && (
+          <Tabs.Content value="selectors">
+            <ContentSelectorsTab />
+          </Tabs.Content>
+        )}
+
         {/* Tab 2: Teams */}
         {isAdmin && (
           <Tabs.Content value="teams">
@@ -669,6 +713,23 @@ export function AccessPage() {
                           {(tm.externalGroups ?? []).length > 0 && (
                             <div className="truncate font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
                               {(tm.externalGroups ?? []).join(', ')}
+                            </div>
+                          )}
+                          {(tm.capabilities ?? []).length > 0 && (
+                            <div className="flex flex-wrap gap-1 pt-1">
+                              {(tm.capabilities ?? []).map((cap) => (
+                                <span
+                                  key={cap}
+                                  className="rounded border px-1.5 py-0.25 font-mono text-[10px]"
+                                  style={{
+                                    backgroundColor: 'var(--accent-soft)',
+                                    borderColor: 'var(--accent-border)',
+                                    color: 'var(--accent-text)',
+                                  }}
+                                >
+                                  {cap}
+                                </span>
+                              ))}
                             </div>
                           )}
                         </div>
@@ -915,7 +976,7 @@ export function AccessPage() {
           if (!open) resetTeamForm();
         }}
         title={editingTeamId ? t('access.editTeam') : t('access.createTeam')}
-        size="md"
+        size="lg"
       >
         <form
           onSubmit={(e: FormEvent) => {
@@ -939,6 +1000,70 @@ export function AccessPage() {
             ]}
           />
           <TextInput label={t('access.teamExtGroups')} value={teamExtGroups} onChange={setTeamExtGroups} placeholder={t('access.teamExtGroupsPlaceholder')} />
+
+          {/* Delegated Governance Capabilities */}
+          <div
+            className="space-y-2 rounded-lg border p-3"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <div>
+              <div className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+                {t('cap.sectionTitle')}
+              </div>
+              <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                {teamRole === 'admin' ? t('cap.adminAllNote') : t('cap.sectionHint')}
+              </p>
+            </div>
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {ALL_CAPABILITIES.map((cap) => {
+                const active = teamRole === 'admin' || teamCapabilities.includes(cap);
+                return (
+                  <button
+                    key={cap}
+                    type="button"
+                    disabled={teamRole === 'admin'}
+                    aria-pressed={active}
+                    onClick={() => toggleTeamCapability(cap)}
+                    className="flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-65"
+                    style={{
+                      borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                      backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                    }}
+                  >
+                    <span
+                      className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border text-[9px] font-bold"
+                      style={{
+                        borderColor: active ? 'var(--accent)' : 'var(--border-strong)',
+                        backgroundColor: active ? 'var(--accent)' : 'transparent',
+                        color: active ? '#ffffff' : 'transparent',
+                      }}
+                    >
+                      ✓
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+                          {t(`cap.${cap}.label`)}
+                        </span>
+                        <span
+                          className="font-mono text-[10px]"
+                          style={{ color: active ? 'var(--accent-text)' : 'var(--text-muted)' }}
+                        >
+                          {cap}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[10px] leading-snug" style={{ color: 'var(--text-muted)' }}>
+                        {t(`cap.${cap}.desc`)}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
           {saveTeamMut.isError && (
             <div className="text-xs" style={{ color: 'var(--status-danger-text)' }}>
               {saveTeamMut.error.message}

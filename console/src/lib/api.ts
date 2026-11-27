@@ -10,19 +10,28 @@ const ProblemSchema = z.object({
   code: z.string().optional(),
   detail: z.string().optional(),
   requestId: z.string().optional(),
+  references: z.array(z.string()).nullable().optional(),
 });
 
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly requestId: string;
+  readonly references: string[];
 
-  constructor(status: number, code: string, detail: string, requestId = '') {
+  constructor(
+    status: number,
+    code: string,
+    detail: string,
+    requestId = '',
+    references: string[] = [],
+  ) {
     super(detail);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.requestId = requestId;
+    this.references = references;
   }
 }
 
@@ -69,6 +78,7 @@ export function unwrap<TData>(result: {
         parsed.data.code ?? 'api_error',
         parsed.data.detail,
         parsed.data.requestId ?? result.response.headers.get('X-Request-Id') ?? '',
+        parsed.data.references ?? [],
       );
     }
     throw new ApiError(
@@ -92,7 +102,8 @@ export function unwrapVoid(result: { error?: unknown; response: Response }): voi
         parsed.data.status ?? result.response.status,
         parsed.data.code ?? 'api_error',
         parsed.data.detail,
-        parsed.data.requestId ?? '',
+        parsed.data.requestId ?? result.response.headers.get('X-Request-Id') ?? '',
+        parsed.data.references ?? [],
       );
     }
     throw new ApiError(result.response.status, 'http_error', `Request failed with HTTP ${result.response.status}`);

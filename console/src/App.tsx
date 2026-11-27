@@ -3,6 +3,11 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { ForbiddenState } from './components/ui/ErrorState';
 import { useAuth } from './lib/auth';
+import {
+  canAccessAuditsPage,
+  canAccessPlatformPage,
+  isPlatformAdmin,
+} from './lib/m2Payloads';
 import { AccessPage } from './pages/AccessPage';
 import { AuditsPage } from './pages/AuditsPage';
 import { JobsPage } from './pages/JobsPage';
@@ -17,14 +22,16 @@ import { RepositoryDetailPage } from './pages/RepositoryDetailPage';
 import { SearchPage } from './pages/SearchPage';
 import { StoragePoolsPage } from './pages/StoragePoolsPage';
 
-function AdminRoute({ isAdmin, children }: { isAdmin: boolean; children: ReactElement }) {
-  return isAdmin ? children : <ForbiddenState />;
+function GuardedRoute({ allowed, children }: { allowed: boolean; children: ReactElement }) {
+  return allowed ? children : <ForbiddenState />;
 }
 
 export function App() {
   const { principal, loading } = useAuth();
   const isAuthenticated = Boolean(principal?.authenticated);
-  const isAdmin = isAuthenticated && principal?.role === 'admin';
+  const isAdmin = isPlatformAdmin(principal);
+  const canPlatform = canAccessPlatformPage(principal);
+  const canAudits = canAccessAuditsPage(principal);
 
   if (loading) {
     return (
@@ -58,12 +65,12 @@ export function App() {
               <Route index element={<OverviewPage />} />
               <Route path="/repositories" element={<RepositoriesPage />} />
               <Route path="/repositories/:id" element={<RepositoryDetailPage />} />
-              <Route path="/storage-pools" element={<AdminRoute isAdmin={isAdmin}><StoragePoolsPage /></AdminRoute>} />
-              <Route path="/jobs" element={<AdminRoute isAdmin={isAdmin}><JobsPage /></AdminRoute>} />
-              <Route path="/migrations" element={<AdminRoute isAdmin={isAdmin}><MigrationsPage /></AdminRoute>} />
-              <Route path="/platform" element={<AdminRoute isAdmin={isAdmin}><PlatformPage /></AdminRoute>} />
+              <Route path="/storage-pools" element={<GuardedRoute allowed={isAdmin}><StoragePoolsPage /></GuardedRoute>} />
+              <Route path="/jobs" element={<GuardedRoute allowed={isAdmin}><JobsPage /></GuardedRoute>} />
+              <Route path="/migrations" element={<GuardedRoute allowed={isAdmin}><MigrationsPage /></GuardedRoute>} />
+              <Route path="/platform" element={<GuardedRoute allowed={canPlatform}><PlatformPage /></GuardedRoute>} />
               <Route path="/access" element={<AccessPage />} />
-              <Route path="/audits" element={<AdminRoute isAdmin={isAdmin}><AuditsPage /></AdminRoute>} />
+              <Route path="/audits" element={<GuardedRoute allowed={canAudits}><AuditsPage /></GuardedRoute>} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </>
           ) : (

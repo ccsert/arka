@@ -22,6 +22,11 @@ import {
 import { searchAssets } from '../client/sdk.gen';
 import { unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import {
+  canAccessAuditsPage,
+  canAccessPlatformPage,
+  isPlatformAdmin,
+} from '../lib/m2Payloads';
 import { getCommandShortcutLabel, useDebouncedValue } from '../lib/hooks';
 import { useI18n } from '../lib/i18n';
 import { useTheme } from '../lib/theme';
@@ -53,7 +58,9 @@ export function CommandPalette({
 
   const debouncedQuery = useDebouncedValue(query.trim(), 250);
   const isAuth = Boolean(principal?.authenticated);
-  const isAdmin = isAuth && principal?.role === 'admin';
+  const isAdmin = isPlatformAdmin(principal);
+  const canPlatform = canAccessPlatformPage(principal);
+  const canAudits = canAccessAuditsPage(principal);
   const shortcutLabel = getCommandShortcutLabel();
 
   const reposQuery = useRepositoryDirectory(open);
@@ -106,11 +113,13 @@ export function CommandPalette({
                 { id: 'nav-pools', group: gNav, label: t('nav.storagePools'), icon: <HardDrive className="h-3.5 w-3.5" />, run: () => go('/storage-pools') },
                 { id: 'nav-jobs', group: gNav, label: t('nav.jobs'), icon: <ListChecks className="h-3.5 w-3.5" />, run: () => go('/jobs') },
                 { id: 'nav-mig', group: gNav, label: t('nav.migrations'), icon: <ArrowLeftRight className="h-3.5 w-3.5" />, run: () => go('/migrations') },
-                { id: 'nav-plat', group: gNav, label: t('nav.platform'), icon: <Sliders className="h-3.5 w-3.5" />, run: () => go('/platform') },
               ]
             : []),
+          ...(canPlatform
+            ? [{ id: 'nav-plat', group: gNav, label: t('nav.platform'), icon: <Sliders className="h-3.5 w-3.5" />, run: () => go('/platform') }]
+            : []),
           { id: 'nav-access', group: gNav, label: t('nav.access'), icon: <KeyRound className="h-3.5 w-3.5" />, run: () => go('/access') },
-          ...(isAdmin
+          ...(canAudits
             ? [{ id: 'nav-audits', group: gNav, label: t('nav.audits'), icon: <FileClock className="h-3.5 w-3.5" />, run: () => go('/audits') }]
             : []),
           { id: 'nav-public', group: gNav, label: t('nav.publicBrowse'), icon: <Compass className="h-3.5 w-3.5" />, run: () => go('/public') },
@@ -202,6 +211,8 @@ export function CommandPalette({
     return [...matchedStatic, ...liveArtifacts];
   }, [
     artifactsSearchQuery.data,
+    canAudits,
+    canPlatform,
     debouncedQuery,
     isAdmin,
     isAuth,
