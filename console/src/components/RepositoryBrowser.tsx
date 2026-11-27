@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -22,7 +22,6 @@ import {
   Trash2,
   Upload,
   User as UserIcon,
-  X,
 } from 'lucide-react';
 import {
   browseRepositoryTree,
@@ -37,9 +36,9 @@ import type {
   Repository,
   VulnerabilityScan,
 } from '../client/types.gen';
+import { MultiFileUploadModal } from './MultiFileUploadModal';
 import { Button } from './ui/Button';
 import { CopyButton } from './ui/CopyButton';
-import { FileDropzone } from './ui/FileDropzone';
 import { FormatIcon } from './ui/FormatIcon';
 import { TextInput } from './ui/Input';
 import { AppSelect } from './ui/Select';
@@ -67,13 +66,6 @@ export function RepositoryBrowser({
   canAdmin,
   latestScanByPath,
   verifiedPaths,
-  uploadPath,
-  onUploadPathChange,
-  uploadFile,
-  onUploadFileChange,
-  uploading,
-  uploadError,
-  onUploadSubmit,
   onDeleteAsset,
   deletingAsset,
 }: {
@@ -82,13 +74,6 @@ export function RepositoryBrowser({
   canAdmin: boolean;
   latestScanByPath: Map<string, VulnerabilityScan>;
   verifiedPaths: Set<string>;
-  uploadPath: string;
-  onUploadPathChange: (val: string) => void;
-  uploadFile: File | null;
-  onUploadFileChange: (f: File | null) => void;
-  uploading: boolean;
-  uploadError: string | null;
-  onUploadSubmit: (e: FormEvent) => void;
   onDeleteAsset: (path: string) => void;
   deletingAsset: boolean;
 }) {
@@ -96,7 +81,7 @@ export function RepositoryBrowser({
   const [searchParams, setSearchParams] = useSearchParams();
   const [viewMode, setViewMode] = useState<ViewMode>('tree');
   const [filter, setFilter] = useState('');
-  const [showUpload, setShowUpload] = useState(false);
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [listOffset, setListOffset] = useState(0);
   const [pkgOffset, setPkgOffset] = useState(0);
 
@@ -233,51 +218,21 @@ export function RepositoryBrowser({
             className="w-56 sm:w-64"
           />
           {canAdmin && repo.type === 'hosted' && (
-            <Button
-              size="sm"
-              variant={showUpload ? 'secondary' : 'primary'}
-              onClick={() => setShowUpload((v) => !v)}
-            >
-              {showUpload ? <X className="h-3.5 w-3.5" /> : <Upload className="h-3.5 w-3.5" />}
+            <Button size="sm" variant="primary" onClick={() => setUploadModalOpen(true)}>
+              <Upload className="h-3.5 w-3.5" />
               {t('repoDetail.uploadBtn')}
             </Button>
           )}
         </div>
       </div>
 
-      {/* Collapsible Upload Drawer */}
-      {canAdmin && repo.type === 'hosted' && showUpload && (
-        <form
-          onSubmit={onUploadSubmit}
-          className="grid grid-cols-1 items-end gap-3 border-b px-6 py-4 md:grid-cols-12"
-          style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-        >
-          <TextInput
-            label={t('repoDetail.uploadPath')}
-            value={uploadPath}
-            onChange={onUploadPathChange}
-            placeholder="releases/v1.0.0/app.tar.gz"
-            className="md:col-span-5"
-          />
-          <div className="md:col-span-5">
-            <FileDropzone
-              file={uploadFile}
-              onFileChange={onUploadFileChange}
-              placeholder={t('repoDetail.dropzone')}
-            />
-          </div>
-          <div className="md:col-span-2">
-            <Button type="submit" variant="primary" disabled={!uploadFile || uploading} className="w-full">
-              <Upload className="h-3.5 w-3.5" />
-              {uploading ? t('repoDetail.uploading') : t('repoDetail.uploadBtn')}
-            </Button>
-          </div>
-          {uploadError && (
-            <div className="text-xs md:col-span-12" style={{ color: 'var(--status-danger-text)' }}>
-              {uploadError}
-            </div>
-          )}
-        </form>
+      {canAdmin && repo.type === 'hosted' && (
+        <MultiFileUploadModal
+          open={uploadModalOpen}
+          onOpenChange={setUploadModalOpen}
+          repoId={repo.id}
+          repoName={repo.name}
+        />
       )}
 
       {totalAssetCount === 0 ? (

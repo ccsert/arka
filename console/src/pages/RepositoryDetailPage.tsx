@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -51,7 +51,7 @@ import { NumberInput } from '../components/ui/NumberInput';
 import { AppSelect } from '../components/ui/Select';
 import { AppSwitch } from '../components/ui/Switch';
 import { useToast } from '../components/ui/Toast';
-import { formatBytes, formatDate, getStoredToken, unwrap, unwrapVoid } from '../lib/api';
+import { formatBytes, formatDate, unwrap, unwrapVoid } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useBreadcrumbDetail } from '../lib/breadcrumb';
 import { copyToClipboard } from '../lib/clipboard';
@@ -71,8 +71,6 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
   const [pendingDeleteAsset, setPendingDeleteAsset] = useState<string | null>(null);
   const [pendingDeleteGrant, setPendingDeleteGrant] = useState<{ id: string; label: string } | null>(null);
 
-  const [uploadPath, setUploadPath] = useState('');
-  const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [copiedTitle, setCopiedTitle] = useState('');
 
   const [maxAgeDays, setMaxAgeDays] = useState(30);
@@ -373,31 +371,6 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
     onError: (err) => toast.apiError(err),
   });
 
-  const uploadMut = useMutation({
-    mutationFn: async () => {
-      const repo = repoQuery.data;
-      if (!repo || !uploadFile) throw new Error('Select a file first');
-      const targetPath = (uploadPath || uploadFile.name).replace(/^\/+/, '');
-      const token = getStoredToken();
-      const res = await fetch(`/repository/${encodeURIComponent(repo.name)}/${targetPath}`, {
-        method: 'PUT',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        body: uploadFile,
-      });
-      if (!res.ok) {
-        const text = await res.text();
-        throw new Error(text || `Upload failed (${res.status})`);
-      }
-    },
-    onSuccess: () => {
-      setUploadPath('');
-      setUploadFile(null);
-      toast.success(t('toast.uploaded'));
-      void qc.invalidateQueries({ queryKey: ['repository', id] });
-    },
-    onError: (err) => toast.apiError(err),
-  });
-
   const repo = repoQuery.data;
   if (repoQuery.isError) {
     return (
@@ -416,11 +389,6 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
       </div>
     );
   }
-
-  const handleUpload = (e: FormEvent) => {
-    e.preventDefault();
-    uploadMut.mutate();
-  };
 
   const copySnippet = async (title: string, content: string) => {
     const ok = await copyToClipboard(content);
@@ -547,13 +515,6 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
             canAdmin={Boolean(canAdmin)}
             latestScanByPath={latestScanByPath}
             verifiedPaths={verifiedPaths}
-            uploadPath={uploadPath}
-            onUploadPathChange={setUploadPath}
-            uploadFile={uploadFile}
-            onUploadFileChange={setUploadFile}
-            uploading={uploadMut.isPending}
-            uploadError={uploadMut.isError ? uploadMut.error.message : null}
-            onUploadSubmit={handleUpload}
             onDeleteAsset={(path) => setPendingDeleteAsset(path)}
             deletingAsset={deleteAssetMut.isPending}
           />
