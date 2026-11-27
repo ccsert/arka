@@ -1,9 +1,12 @@
 package ohpm
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -195,6 +198,96 @@ func TestPublishDistTagsAndDelete(t *testing.T) {
 	}
 	call(http.MethodDelete, tag+"/next", "", 204)
 	call(http.MethodGet, tag+"/next", "", 404)
+	call(http.MethodDelete, tag+"/latest", "", 204)
+	call(http.MethodGet, tag+"/latest", "", 404)
 	call(http.MethodDelete, archive, "", 204)
 	call(http.MethodGet, pkg, "", 404)
+}
+
+func TestImportedHARMetadata(t *testing.T) {
+	driver := New()
+	repo := domain.Repository{Name: "ohpm-hosted", Type: domain.RepoTypeHosted}
+	rt := &testRuntime{testStorage: &testStorage{data: map[string][]byte{}}}
+	const packageName = "@org/demo"
+	const version = "1.10.0"
+	const archive = packageName + "/-/demo-" + version + ".har"
+	manifest := `{
+		// Manifest strings can contain comment markers.
+		name: '@org/demo',
+		version: '1.10.0',
+		main: 'Index.ets',
+		description: 'It\'s at https://example.test',
+		dependencies: {helper: '^2.0.0',},
+		_ohpmVersion: '5.0.2',
+		dist: {tarball: 'https://untrusted.test/wrong.har'},
+	}`
+	payload := makeHAR(t, "./package/oh-package.json5", manifest)
+	put := func(rel string, data []byte) {
+		t.Helper()
+		digest := fmt.Sprintf("%x", sha256.Sum256(data))
+		if _, err := driver.ImportAsset(t.Context(), rt, repo, rel, "", bytes.NewReader(data), digest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(archive, payload)
+	put(packageName+"/-/demo-1.2.0.har", makeHAR(t, "oh-package.json5", `{name: 'wrong', version: '1.2.0', main: 'wrong'}`))
+	put(packageName+"/-/demo-2.0.0-rc.1.har", []byte("legacy archive"))
+	call := func(method, rel string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		driver.Serve(w, httptest.NewRequest(method, "/"+rel, nil), spi.ProtocolRequest{
+			Repository: repo, RelPath: rel, BaseURL: "https://arka.test",
+		}, rt)
+		if w.Code != want {
+			t.Fatalf("%s %s: %d, %s", method, rel, w.Code, w.Body)
+		}
+		return w
+	}
+	w := call(http.MethodGet, packageName, http.StatusOK)
+	if w.Header().Get("package-type") != "ohpm" {
+		t.Fatalf("missing package type: %v", w.Header())
+	}
+	doc, err := decodePackument(w.Body.Bytes(), packageName)
+	if err != nil || doc.Tags["latest"] != version || len(doc.Versions) != 3 {
+		t.Fatalf("packument: %s (%v)", w.Body, err)
+	}
+	meta := doc.Versions[version]
+	var deps map[string]string
+	if err := json.Unmarshal(meta["dependencies"], &deps); err != nil || deps["helper"] != "^2.0.0" ||
+		string(meta["main"]) != `"Index.ets"` || string(meta["_ohpmVersion"]) != `"5.0.2"` ||
+		string(meta["description"]) != `"It's at https://example.test"` || doc.Versions["1.2.0"]["main"] != nil {
+		t.Fatalf("manifest: %s", w.Body)
+	}
+	var dist map[string]string
+	if err := json.Unmarshal(meta["dist"], &dist); err != nil || dist["tarball"] != "https://arka.test/repository/ohpm-hosted/"+archive {
+		t.Fatalf("dist: %s (%v)", meta["dist"], err)
+	}
+	if w := call(http.MethodHead, packageName, http.StatusOK); w.Header().Get("package-type") != "ohpm" || w.Body.Len() != 0 {
+		t.Fatalf("HEAD response: %v %s", w.Header(), w.Body)
+	}
+	if w := call(http.MethodGet, archive, http.StatusOK); !bytes.Equal(w.Body.Bytes(), payload) {
+		t.Fatal("HAR bytes changed")
+	}
+	rt.quarantined = true
+	call(http.MethodGet, packageName, http.StatusNotFound)
+}
+
+func makeHAR(t *testing.T, path, manifest string) []byte {
+	t.Helper()
+	var data bytes.Buffer
+	gz := gzip.NewWriter(&data)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: path, Mode: 0o644, Size: int64(len(manifest))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(tw, manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return data.Bytes()
 }

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/ccsert/arka/internal/domain"
@@ -126,6 +127,7 @@ func servePackument(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequ
 		return err
 	}
 	result := emptyPackument(p.pkg)
+	var inferredLatest string
 	root := spi.RepositoryURL(req.BaseURL, req.Repository)
 	for _, repo := range members {
 		incoming, err := loadPackument(ctx, rt, repo, p)
@@ -136,6 +138,7 @@ func servePackument(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequ
 		if skippable {
 			incoming = emptyPackument(p.pkg)
 		}
+		inferred := make(map[string]bool)
 		if repo.Type == domain.RepoTypeHosted {
 			err = spi.WalkRepositoryAssets(ctx, rt, repo.ID, p.pkg+"/-/", func(asset domain.Asset) error {
 				if path.Dir(asset.Path) != p.pkg+"/-" || !isArchive(asset.Path) {
@@ -143,12 +146,21 @@ func servePackument(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequ
 				}
 				file := path.Base(asset.Path)
 				version := inferVersion(p.pkg, file)
-				if version != "" && incoming.Versions[version] == nil {
-					meta := map[string]json.RawMessage{}
-					setJSON(meta, "name", p.pkg)
-					setJSON(meta, "version", version)
-					setJSON(meta, "dist", map[string]string{"tarball": asset.Path, "shasum": asset.SHA1})
-					incoming.Versions[version] = meta
+				if version == "" || incoming.Versions[version] != nil || result.Versions[version] != nil {
+					return nil
+				}
+				verified, body, err := spi.ReadAssetGuarded(ctx, rt, repo, asset.Path)
+				if spi.PackageMemberMiss(err, req) || domain.IsCode(err, domain.ErrCodeForbidden) || domain.IsCode(err, domain.ErrCodeQuarantined) {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				defer body.Close()
+				meta := inferredVersionMetadata(body, p.pkg, version, verified)
+				incoming.Versions[version] = meta
+				if skippable {
+					inferred[version] = true
 				}
 				return nil
 			})
@@ -170,6 +182,9 @@ func servePackument(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequ
 				continue
 			}
 			visibleVersions[version] = true
+			if inferred[version] && (inferredLatest == "" || compareVersions(version, inferredLatest) > 0) {
+				inferredLatest = version
+			}
 			if _, exists := result.Versions[version]; !exists {
 				setJSON(dist, "tarball", root+"/"+p.archive(file))
 				setJSON(meta, "dist", dist)
@@ -185,6 +200,10 @@ func servePackument(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequ
 	if len(result.Versions) == 0 {
 		return domain.NotFound("OHPM package not found")
 	}
+	if inferredLatest != "" && result.Tags["latest"] == "" {
+		result.Tags["latest"] = inferredLatest
+	}
+	w.Header().Set("package-type", "ohpm")
 	if p.kind == "tags" {
 		if p.tag != "" {
 			value, exists := result.Tags[p.tag]
@@ -196,6 +215,59 @@ func servePackument(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequ
 		return spi.ServePackageJSON(w, r, "application/json", result.Tags)
 	}
 	return spi.ServePackageJSON(w, r, "application/json", result)
+}
+
+func inferredVersionMetadata(body io.Reader, pkg, version string, asset domain.Asset) map[string]json.RawMessage {
+	meta := readArchiveManifest(body, pkg, version)
+	if meta == nil {
+		meta = map[string]json.RawMessage{}
+	}
+	setJSON(meta, "name", pkg)
+	setJSON(meta, "version", version)
+	setJSON(meta, "dist", map[string]string{"tarball": asset.Path, "shasum": asset.SHA1})
+	return meta
+}
+
+// Compare SemVer precedence, ignoring build metadata. Prefer a stable
+// version for the default tag when any stable version is available.
+func compareVersions(a, b string) int {
+	coreA, _, _ := strings.Cut(a, "+")
+	coreB, _, _ := strings.Cut(b, "+")
+	releaseA, preA, _ := strings.Cut(coreA, "-")
+	releaseB, preB, _ := strings.Cut(coreB, "-")
+	if (preA == "") != (preB == "") {
+		if preA == "" {
+			return 1
+		}
+		return -1
+	}
+	if order := slices.CompareFunc(strings.Split(releaseA, "."), strings.Split(releaseB, "."), compareVersionParts); order != 0 {
+		return order
+	}
+	if order := slices.CompareFunc(strings.Split(preA, "."), strings.Split(preB, "."), compareVersionParts); order != 0 {
+		return order
+	}
+	return strings.Compare(a, b)
+}
+
+func compareVersionParts(a, b string) int {
+	isNumeric := func(part string) bool {
+		return part != "" && strings.Trim(part, "0123456789") == ""
+	}
+	numA, numB := isNumeric(a), isNumeric(b)
+	if numA != numB {
+		if numA {
+			return -1
+		}
+		return 1
+	}
+	if numA {
+		a, b = strings.TrimLeft(a, "0"), strings.TrimLeft(b, "0")
+		if len(a) != len(b) {
+			return len(a) - len(b)
+		}
+	}
+	return strings.Compare(a, b)
 }
 
 func archiveOptions(rt spi.Runtime, p route) spi.ProxyCacheOptions {

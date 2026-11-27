@@ -20,7 +20,7 @@ From a source checkout, start PostgreSQL, RustFS and the Arka Console on an isol
 
 Open the [Console](http://127.0.0.1:18080/login) or [public portal](http://127.0.0.1:18080/public). The initial local login is `admin` / `arka-admin-dev`. Use `./scripts/quickstart.sh --stop` to keep the data for your next run. See the [Quickstart](docs/quickstart.md) for release images, upgrades and the four-client acceptance matrix.
 
-Client guides: [Maven](docs/guides/maven.md) · [npm](docs/guides/npm.md) · [PyPI](docs/guides/pypi.md) · [OCI/Docker](docs/guides/oci.md).
+See the [format guides and native CLI results](#format-guides-and-native-cli-results) for client configuration, publishing and troubleshooting.
 
 ### Development setup
 
@@ -50,11 +50,45 @@ make verify
 ## Documentation
 
 - [Engineering Constitution (`AGENTS.md`)](./AGENTS.md) — non-negotiable architectural invariants, extension playbooks, and Definition of Done.
+- [Format guides and native CLI results](#format-guides-and-native-cli-results) — configuration and acceptance results for 16 ecosystems.
 - [System Architecture (`docs/ARCHITECTURE.md`)](./docs/ARCHITECTURE.md) — tech stack, layered diagrams, SPI contracts, and format plugin model.
 - [Roadmap (`docs/ROADMAP.md`)](./docs/ROADMAP.md) — `v0.1` → `v1.0` GA completed milestones.
 - [Scale & Performance Tuning (`docs/PERFORMANCE.md`)](./docs/PERFORMANCE.md) — 1,000-repository benchmarks (`scripts/bench.sh`) and PostgreSQL/RustFS tuning guide.
 - [Operations Handbook (`docs/OPERATIONS.md`)](./docs/OPERATIONS.md) — PostgreSQL + RustFS backup/restore drills (`scripts/backup-drill.sh`), secret rotation SOP, and Nexus 3 cutover/rollback playbook.
 - [`/api/v1` Stability Contract (`docs/API_STABILITY.md`)](./docs/API_STABILITY.md) — GA backward-compatibility guarantees enforced in CI.
+
+### Format guides and native CLI results
+
+An isolated Quickstart built from `0435d1c` on 2026-11-28 ran both client matrices against PostgreSQL and RustFS. Of the 16 formats exercised, 13 passed and 3 failed. The wave-two cases use authenticated writes to temporary Hosted repositories with anonymous reads. The guides also describe private repositories and Proxy/Group configuration.
+
+| Format guide | Native client | Result | Flow exercised |
+|---|---|---|---|
+| [Maven](docs/guides/maven.md) | Maven | PASS | Release and timestamped SNAPSHOT deploy, Hosted/Group resolution and content checks. An accessible Maven Central mirror supplied build plugins. |
+| [npm](docs/guides/npm.md) | npm | PASS | Scoped publish, lockfile integrity, two clean installs. |
+| [PyPI](docs/guides/pypi.md) | Twine / pip | PASS | Build and upload a wheel, install into two isolated directories and import. |
+| [OCI / Docker](docs/guides/oci.md) | crane | PASS | Push, digest-pinned pulls and root filesystem comparison. |
+| [Go](docs/guides/go.md) | Go 1.26.9 | PASS | Upload info/mod/zip, download via GOPROXY, check versions, hashes and cached files. |
+| [Cargo](docs/guides/cargo.md) | Cargo 1.85.1 | PASS | Sparse registry publish, fresh consumer fetch and offline execution, yank and verify index. |
+| [Helm](docs/guides/helm.md) | Helm 3.19.0 | PASS | Package chart, multipart upload, repo add/update, versioned pull and byte comparison. |
+| [NuGet](docs/guides/nuget.md) | .NET SDK 8.0.428 | FAIL | Native push appends a slash and receives HTTP 400. Direct upload to the advertised path and native restore both succeed. |
+| [RubyGems](docs/guides/rubygems.md) | RubyGems 3.6.7 | PASS | Build, authenticated gem push, fetch from the configured source and compare. |
+| [APT](docs/guides/apt.md) | APT 2.6.1 | PASS | Build/upload a Debian package, update an isolated unsigned index and download the exact version. |
+| [RPM](docs/guides/rpm.md) | DNF 5.2.18 / rpm | PASS | Upload RPM, makecache, download and compare the package, inspect its identity. |
+| [Conan](docs/guides/conan.md) | Conan 2.22.2 | FAIL | Login and upload succeed. Download by name receives HTTP 400 on revision search. Download by full binary reference passes. |
+| [Alpine](docs/guides/alpine.md) | apk-tools 2.14.12 | PASS | Upload a distribution APK, update the generated unsigned index, fetch and compare to the original. |
+| [Composer](docs/guides/composer.md) | Composer 2.11.3 | PASS | Upload dist ZIP, resolve via packages.json/p2, install with Packagist disabled, check lockfile and contents. |
+| [Dart / Pub](docs/guides/pub.md) | Dart 3.14.1 | PASS | Upload tarball, resolve with a fresh PUB_CACHE and execute code importing that package. |
+| [OHPM](docs/guides/ohpm.md) | Huawei OHPM 5.0.2 | FAIL | Direct HAR upload, packument and archive bytes pass. Official install rejects the metadata before fetching the archive. |
+
+Run the second matrix against a dedicated test instance. Set `ARKA_MATRIX_USER` and `ARKA_MATRIX_PASSWORD` to its administrator credentials. Docker clients must be able to reach the same public URL as the host. Loopback URLs require host networking on Linux or Docker Desktop. To include Huawei's official CLI in Docker mode, set `ARKA_MATRIX_OHPM_HOME` to the extracted `ohpm` directory containing `bin/pm-cli.js`.
+
+```bash
+./scripts/cli-matrix-wave2.sh --base-url "$ARKA_URL" --docker-clients \
+  --report-json wave2.json --report-md wave2.md
+./scripts/cli-matrix-wave2.sh --base-url "$ARKA_URL" --formats go,cargo
+```
+
+A missing native tool or image is reported as `SKIPPED`. Protocol-only OHPM checks never count as a native pass. Exit status is 0 for all passes, 1 for a failure, and 2 for skipped cases or invalid arguments. The ten other drivers (Raw, Hugging Face, Conda, Terraform, Git LFS, Swift, CocoaPods, CRAN, Ansible and Hex) are outside this 16-format run.
 
 ## Project Layout
 

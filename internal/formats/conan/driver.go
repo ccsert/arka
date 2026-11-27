@@ -51,6 +51,7 @@ const (
 	routeAuthenticate
 	routeCheckCredentials
 	routeSearch
+	routePackageSearch
 	routeRecipeRevisions
 	routeRecipeLatest
 	routeRecipeFilesList
@@ -172,6 +173,13 @@ func parseConanRoute(relPath string) (parsedConanRoute, error) {
 		base.rrev = rrev
 		rrevBase := fmt.Sprintf("%s/revisions/%s", recipeBase, rrev)
 
+		if len(rest) == 3 && rest[2] == "search" {
+			base.kind = routePackageSearch
+			base.cleanPath = rrevBase + "/search"
+			base.upstreamPath = "v2/" + base.cleanPath
+			return base, nil
+		}
+
 		// .../revisions/{rrev}/files
 		if len(rest) == 3 && rest[2] == "files" {
 			base.kind = routeRecipeFilesList
@@ -274,6 +282,9 @@ func (d *Driver) ParsePath(relPath string) (string, *spi.Coordinate, error) {
 	if err != nil {
 		return "", nil, err
 	}
+	if parsed.kind == routePackageSearch {
+		return parsed.cleanPath, &spi.Coordinate{Namespace: parsed.user + "/" + parsed.channel, Name: parsed.name, Version: parsed.version}, nil
+	}
 	return parsed.cleanPath, buildCoord(parsed), nil
 }
 
@@ -327,6 +338,20 @@ func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 			return
 		}
 		d.serveSearch(w, r, req, rt)
+
+	case routePackageSearch:
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if err := rt.Authorize(r.Context(), req.Principal, req.Repository, domain.PermRead); err != nil {
+			writeError(w, err)
+			return
+		}
+		if err := servePackageSearch(w, r, req, parsed, rt); err != nil {
+			writeError(w, err)
+		}
 
 	case routeRecipeRevisions:
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
