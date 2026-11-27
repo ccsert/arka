@@ -1,0 +1,261 @@
+package core
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding"
+	"encoding/hex"
+	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
+	"io"
+	"log/slog"
+	"time"
+)
+
+type uploadStore interface {
+	CreateUpload(context.Context, domain.Repository, string) (domain.UploadSession, error)
+	ReadUpload(context.Context, domain.UploadID) (domain.UploadSession, error)
+	MutateUpload(context.Context, domain.UploadID, func(*domain.UploadSession) error) error
+	PendingUploadCleanup(context.Context) ([]domain.UploadID, error)
+	CleanUpload(context.Context, domain.UploadID, func(domain.UploadSession) error) error
+}
+
+func (k *Kernel) uploadStore() (uploadStore, error) {
+	s, ok := k.store.(uploadStore)
+	if !ok {
+		return nil, domain.InvalidState("upload session storage unavailable")
+	}
+	return s, nil
+}
+func (k *Kernel) stagingFor(ctx context.Context, id domain.PoolID) (spi.StagingStore, error) {
+	if _, err := k.blobStoreForPool(ctx, id); err != nil {
+		return nil, err
+	}
+	k.poolMu.RLock()
+	stage := k.poolCache[id].staging
+	k.poolMu.RUnlock()
+	if stage == nil {
+		return nil, domain.InvalidState("pool does not support shared staging")
+	}
+	return stage, nil
+}
+func (k *Kernel) StartUpload(ctx context.Context, r domain.Repository, target string) (domain.UploadSession, error) {
+	if err := r.CheckWrite(); err != nil {
+		return domain.UploadSession{}, err
+	}
+	s, err := k.uploadStore()
+	if err != nil {
+		return domain.UploadSession{}, err
+	}
+	if _, err = k.stagingFor(ctx, r.PoolID); err != nil {
+		return domain.UploadSession{}, err
+	}
+	return s.CreateUpload(ctx, r, target)
+}
+func checkUpload(u domain.UploadSession, r domain.Repository, target string) error {
+	if u.RepoID != r.ID || u.Target != target {
+		return domain.NotFound("upload session not found")
+	}
+	return nil
+}
+func (k *Kernel) InspectUpload(ctx context.Context, r domain.Repository, target string, id domain.UploadID) (domain.UploadSession, error) {
+	s, err := k.uploadStore()
+	if err != nil {
+		return domain.UploadSession{}, err
+	}
+	u, err := s.ReadUpload(ctx, id)
+	if err != nil {
+		return domain.UploadSession{}, err
+	}
+	return u, checkUpload(u, r, target)
+}
+func (k *Kernel) WriteUpload(ctx context.Context, r domain.Repository, target string, id domain.UploadID, offset, length int64, body io.Reader, path, digest string) (out domain.UploadSession, err error) {
+	s, err := k.uploadStore()
+	if err != nil {
+		return out, err
+	}
+	apply := func(ctx context.Context) error {
+		return s.MutateUpload(ctx, id, func(u *domain.UploadSession) error {
+			if err := checkUpload(*u, r, target); err != nil {
+				return err
+			}
+			if u.Cancelled {
+				return domain.NotFound("upload session cancelled")
+			}
+			if u.Digest != "" {
+				if digest == u.Digest {
+					out = *u
+					return nil
+				}
+				return domain.Conflict("upload already completed")
+			}
+			if u.Offset != offset {
+				return domain.Conflict("upload offset mismatch")
+			}
+			stage, err := k.stagingFor(ctx, u.PoolID)
+			if err != nil {
+				return err
+			}
+			if err = appendUpload(ctx, stage, u, body, length); err != nil {
+				return err
+			}
+			if digest != "" {
+				h := sha256.New()
+				if err = h.(encoding.BinaryUnmarshaler).UnmarshalBinary(u.HashState); err != nil {
+					return err
+				}
+				if hex.EncodeToString(h.Sum(nil)) != digest {
+					return domain.ChecksumMismatch("upload digest mismatch")
+				}
+				stream := &uploadReader{ctx: ctx, stage: stage, id: id, parts: u.Parts}
+				defer stream.Close()
+				if _, err = k.PutAsset(ctx, spi.PutAssetRequest{Repository: r, RelPath: path, Body: stream, ContentType: "application/octet-stream", ExpectedSHA256: digest}); err != nil {
+					return err
+				}
+				u.Digest = digest
+			}
+			out = *u
+			return nil
+		})
+	}
+	if digest != "" {
+		err = k.WithPublication(ctx, r.ID, apply)
+	} else {
+		err = apply(ctx)
+	}
+	if err == nil && digest != "" {
+		k.tryCleanUpload(ctx, s, id)
+	}
+	return out, err
+}
+func appendUpload(ctx context.Context, stage spi.StagingStore, u *domain.UploadSession, body io.Reader, length int64) error {
+	h := sha256.New()
+	if len(u.HashState) > 0 {
+		if err := h.(encoding.BinaryUnmarshaler).UnmarshalBinary(u.HashState); err != nil {
+			return err
+		}
+	}
+	start := u.Offset
+	if body != nil {
+		buf := make([]byte, 4<<20)
+		for {
+			n, err := io.ReadFull(body, buf)
+			if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+				return err
+			}
+			if n > 0 {
+				if len(u.Parts) >= 100000 {
+					return domain.InvalidInput("upload has too many parts")
+				}
+				part := domain.NewUploadID()
+				if e := stage.WritePart(ctx, u.ID, part, buf[:n]); e != nil {
+					return domain.StorageError("write staged upload part", e)
+				}
+				h.Write(buf[:n])
+				u.Parts = append(u.Parts, part)
+				u.Offset += int64(n)
+			}
+			if err != nil {
+				break
+			}
+		}
+	}
+	if length >= 0 && u.Offset-start != length {
+		return domain.InvalidInput("upload length disagrees with content range")
+	}
+	var err error
+	u.HashState, err = h.(encoding.BinaryMarshaler).MarshalBinary()
+	return err
+}
+
+type uploadReader struct {
+	ctx    context.Context
+	stage  spi.StagingStore
+	id     domain.UploadID
+	parts  []domain.UploadID
+	reader io.ReadCloser
+}
+
+func (r *uploadReader) Close() error {
+	if r.reader != nil {
+		return r.reader.Close()
+	}
+	return nil
+}
+func (r *uploadReader) Read(b []byte) (int, error) {
+	for {
+		if r.reader == nil {
+			if len(r.parts) == 0 {
+				return 0, io.EOF
+			}
+			var err error
+			r.reader, err = r.stage.OpenPart(r.ctx, r.id, r.parts[0])
+			if err != nil {
+				return 0, err
+			}
+			r.parts = r.parts[1:]
+		}
+		n, err := r.reader.Read(b)
+		if err != io.EOF {
+			return n, err
+		}
+		if err = r.reader.Close(); err != nil {
+			return n, err
+		}
+		r.reader = nil
+		if n > 0 {
+			return n, nil
+		}
+	}
+}
+func (k *Kernel) CancelUpload(ctx context.Context, r domain.Repository, target string, id domain.UploadID) error {
+	s, err := k.uploadStore()
+	if err != nil {
+		return err
+	}
+	err = s.MutateUpload(ctx, id, func(u *domain.UploadSession) error {
+		if err := checkUpload(*u, r, target); err != nil {
+			return err
+		}
+		if u.Digest != "" {
+			return domain.Conflict("upload already completed")
+		}
+		u.Cancelled = true
+		return nil
+	})
+	if err == nil {
+		k.tryCleanUpload(ctx, s, id)
+	}
+	return err
+}
+func (k *Kernel) tryCleanUpload(ctx context.Context, s uploadStore, id domain.UploadID) {
+	err := s.CleanUpload(ctx, id, func(u domain.UploadSession) error {
+		stage, err := k.stagingFor(ctx, u.PoolID)
+		if err != nil {
+			return err
+		}
+		return stage.ClearParts(ctx, id)
+	})
+	if err != nil && ctx.Err() == nil {
+		slog.Warn("upload staging cleanup will retry", "upload", id.String())
+	}
+}
+func (k *Kernel) cleanAbandonedUploads() {
+	s, _ := k.uploadStore()
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-k.bgCtx.Done():
+			return
+		case <-ticker.C:
+			ids, err := s.PendingUploadCleanup(k.bgCtx)
+			if err != nil {
+				continue
+			}
+			for _, id := range ids {
+				k.tryCleanUpload(k.bgCtx, s, id)
+			}
+		}
+	}
+}
