@@ -33,9 +33,11 @@ import { AppSelect } from '../components/ui/Select';
 import { AppSwitch } from '../components/ui/Switch';
 import { TableSkeleton } from '../components/ui/TableSkeleton';
 import { useToast } from '../components/ui/Toast';
+import { WritePolicyBadge, WritePolicySelector } from '../components/ui/WritePolicyBadge';
 import { formatBytes, unwrap, unwrapVoid } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
+import { buildCreateRepositoryWritePolicy, type WritePolicy } from '../lib/m1Payloads';
 
 const MIB = 1024 * 1024;
 
@@ -420,7 +422,10 @@ export function RepositoriesPage() {
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-4 py-2.5">
-                        <RepoTypeBadge type={repo.type} />
+                        <div className="inline-flex items-center gap-1.5">
+                          <RepoTypeBadge type={repo.type} />
+                          {repo.type === 'hosted' && <WritePolicyBadge policy={repo.writePolicy} />}
+                        </div>
                       </td>
                       <td className="hidden whitespace-nowrap px-4 py-2.5 sm:table-cell">
                         <AccessBadge anonymousRead={repo.anonymousRead} />
@@ -597,6 +602,7 @@ function CreateRepositoryModal({
   const [name, setName] = useState('');
   const [format, setFormat] = useState(initialFormat ?? formats[0]?.name ?? 'maven');
   const [type, setType] = useState<'hosted' | 'proxy' | 'group'>('hosted');
+  const [writePolicy, setWritePolicy] = useState<WritePolicy>('allow');
   const [poolId, setPoolId] = useState('__default__');
   const [quotaMiB, setQuotaMiB] = useState(0);
   const [quotaWarnPercent, setQuotaWarnPercent] = useState(80);
@@ -623,6 +629,7 @@ function CreateRepositoryModal({
             name,
             format,
             type,
+            writePolicy: buildCreateRepositoryWritePolicy(type, writePolicy),
             poolId: poolId === '__default__' ? undefined : poolId,
             quotaBytes: quotaMiB > 0 ? quotaMiB * MIB : 0,
             quotaWarnPercent,
@@ -648,6 +655,7 @@ function CreateRepositoryModal({
     onSuccess: () => {
       setName('');
       setDescription('');
+      setWritePolicy('allow');
       setPoolId('__default__');
       setQuotaMiB(0);
       setQuotaWarnPercent(80);
@@ -671,7 +679,7 @@ function CreateRepositoryModal({
   };
 
   return (
-    <Modal open={open} onOpenChange={onOpenChange} title={t('repos.dialogTitle')} size="md">
+    <Modal open={open} onOpenChange={onOpenChange} title={t('repos.dialogTitle')} size="lg">
       <form onSubmit={handleSubmit} className="space-y-3.5">
         <div className="grid grid-cols-2 gap-3">
           <AppSelect
@@ -716,6 +724,10 @@ function CreateRepositoryModal({
           onChange={setDescription}
           placeholder="..."
         />
+
+        {type === 'hosted' && (
+          <WritePolicySelector value={writePolicy} onChange={setWritePolicy} />
+        )}
 
         {pools.length > 0 && type !== 'group' && (
           <AppSelect

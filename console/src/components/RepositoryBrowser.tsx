@@ -15,6 +15,7 @@ import {
   Layers,
   List,
   Loader2,
+  Lock,
   Package,
   Search,
   ShieldAlert,
@@ -147,6 +148,7 @@ export function RepositoryBrowser({
   const pagedAssetsTotal = pagedAssetsQuery.data?.total ?? 0;
   const pagedArtifacts = pagedArtifactsQuery.data?.items ?? [];
   const pagedArtifactsTotal = pagedArtifactsQuery.data?.total ?? 0;
+  const isReadOnlyHosted = repo.type === 'hosted' && repo.writePolicy === 'deny';
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -208,15 +210,47 @@ export function RepositoryBrowser({
             className="w-56 sm:w-64"
           />
           {canAdmin && repo.type === 'hosted' && (
-            <Button size="sm" variant="primary" onClick={() => setUploadModalOpen(true)}>
-              <Upload className="h-3.5 w-3.5" />
-              {t('repoDetail.uploadBtn')}
-            </Button>
+            <span
+              className="inline-flex"
+              title={isReadOnlyHosted ? t('repoDetail.uploadReadOnlyTip') : undefined}
+            >
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={isReadOnlyHosted}
+                aria-disabled={isReadOnlyHosted}
+                onClick={() => {
+                  if (!isReadOnlyHosted) setUploadModalOpen(true);
+                }}
+              >
+                {isReadOnlyHosted ? (
+                  <Lock className="h-3.5 w-3.5" />
+                ) : (
+                  <Upload className="h-3.5 w-3.5" />
+                )}
+                {t('repoDetail.uploadBtn')}
+              </Button>
+            </span>
           )}
         </div>
       </div>
 
-      {canAdmin && repo.type === 'hosted' && (
+      {canAdmin && isReadOnlyHosted && (
+        <div
+          role="status"
+          className="flex shrink-0 items-center gap-2 border-b px-6 py-2 text-xs"
+          style={{
+            backgroundColor: 'var(--status-warning-bg)',
+            borderColor: 'var(--status-warning-border)',
+            color: 'var(--status-warning-text)',
+          }}
+        >
+          <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{t('repoDetail.uploadReadOnlyTip')}</span>
+        </div>
+      )}
+
+      {canAdmin && repo.type === 'hosted' && !isReadOnlyHosted && (
         <MultiFileUploadModal
           open={uploadModalOpen}
           onOpenChange={setUploadModalOpen}

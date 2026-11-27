@@ -11,8 +11,10 @@ import {
   Gauge,
   Globe,
   HardDrive,
+  Lock,
   RefreshCw,
   Shield,
+  ShieldCheck,
   Trash2,
   User as UserIcon,
   Users,
@@ -36,13 +38,14 @@ import {
   upsertRepositoryGrant,
   upsertRepositoryRetention,
 } from '../client/sdk.gen';
-import type { Team, User, VulnerabilityScan } from '../client/types.gen';
+import type { Team, UpstreamConfigInput, User, VulnerabilityScan } from '../client/types.gen';
 import { RepositoryBrowser } from '../components/RepositoryBrowser';
 import { RepositorySecurityTab } from '../components/RepositorySecurityTab';
 import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { CopyButton } from '../components/ui/CopyButton';
+import { CredentialStatusBadge } from '../components/ui/CredentialStatusBadge';
 import { ErrorState } from '../components/ui/ErrorState';
 import { AccessBadge, FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
 import { GroupMemberOrderEditor } from '../components/ui/GroupMemberOrderEditor';
@@ -51,11 +54,19 @@ import { NumberInput } from '../components/ui/NumberInput';
 import { AppSelect } from '../components/ui/Select';
 import { AppSwitch } from '../components/ui/Switch';
 import { useToast } from '../components/ui/Toast';
+import { WritePolicyBadge, WritePolicySelector } from '../components/ui/WritePolicyBadge';
 import { formatBytes, formatDate, unwrap, unwrapVoid } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useBreadcrumbDetail } from '../lib/breadcrumb';
 import { copyToClipboard } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
+import {
+  buildUpdateRepositoryWritePolicy,
+  buildUpdateUpstreamPayload,
+  getWritePolicyChangeRisk,
+  type WritePolicy,
+  type WritePolicyChangeRisk,
+} from '../lib/m1Payloads';
 
 export function RepositoryDetailPage({ publicMode = false }: { publicMode?: boolean }) {
   const { id = '' } = useParams();
@@ -88,6 +99,9 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
   const [grantPathPrefix, setGrantPathPrefix] = useState('');
 
   const [proxyUpstreamUrl, setProxyUpstreamUrl] = useState('');
+  const [proxyOriginUser, setProxyOriginUser] = useState('');
+  const [proxyOriginPass, setProxyOriginPass] = useState('');
+  const [proxyOriginToken, setProxyOriginToken] = useState('');
   const [proxyOutboundUrl, setProxyOutboundUrl] = useState('');
   const [proxyOutboundUser, setProxyOutboundUser] = useState('');
   const [proxyOutboundPass, setProxyOutboundPass] = useState('');
@@ -97,6 +111,13 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
   const [proxyNegTtl, setProxyNegTtl] = useState(0);
   const [proxyPersist, setProxyPersist] = useState(true);
   const [proxySaved, setProxySaved] = useState(false);
+
+  const [writePolicy, setWritePolicy] = useState<WritePolicy>('allow');
+  const [writePolicySaved, setWritePolicySaved] = useState(false);
+  const [pendingWritePolicyRisk, setPendingWritePolicyRisk] = useState<{
+    risk: Exclude<WritePolicyChangeRisk, null>;
+    next: WritePolicy;
+  } | null>(null);
 
   const [quotaMiB, setQuotaMiB] = useState(0);
   const [quotaWarnPercent, setQuotaWarnPercent] = useState(80);
@@ -220,6 +241,9 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
     const up = repoQuery.data?.upstream;
     if (up) {
       setProxyUpstreamUrl(up.url);
+      setProxyOriginUser(up.username ?? '');
+      setProxyOriginPass('');
+      setProxyOriginToken('');
       setProxyOutboundUrl(up.proxyUrl ?? '');
       setProxyOutboundUser(up.proxyUsername ?? '');
       setProxyOutboundPass('');
@@ -233,6 +257,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
 
   useEffect(() => {
     if (repoQuery.data) {
+      setWritePolicy(repoQuery.data.writePolicy);
       setQuotaMiB(Math.round((repoQuery.data.quotaBytes ?? 0) / (1024 * 1024)));
       setQuotaWarnPercent(repoQuery.data.quotaWarnPercent ?? 80);
       setGroupMembers(repoQuery.data.memberIds ?? []);
@@ -265,20 +290,11 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
     mutationFn: async (patch: {
       anonymousRead?: boolean;
       online?: boolean;
+      writePolicy?: WritePolicy;
       quotaBytes?: number;
       quotaWarnPercent?: number;
       memberIds?: string[];
-      upstream?: {
-        url: string;
-        proxyUrl?: string;
-        proxyUsername?: string;
-        proxyPassword?: string;
-        clearProxyAuth?: boolean;
-        cacheTtlSeconds: number;
-        metadataCacheTtlSeconds: number;
-        negativeCacheTtlSeconds: number;
-        pullThroughPersist: boolean;
-      };
+      upstream?: UpstreamConfigInput;
     }) => unwrap(await updateRepository({ path: { id }, body: patch })),
     onSuccess: () => {
       toast.success(t('toast.saved'));
@@ -439,6 +455,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
               </span>
               <RepoTypeBadge type={repo.type} />
               <AccessBadge anonymousRead={repo.anonymousRead} />
+              {repo.type === 'hosted' && <WritePolicyBadge policy={repo.writePolicy} />}
             </div>
 
             <div className="mt-0.5 flex flex-wrap items-center gap-3 text-xs">
@@ -699,6 +716,66 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
               </div>
             </div>
 
+            {/* Hosted Repository Write Policy */}
+            {repo.type === 'hosted' && (
+              <section className="max-w-3xl space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      <ShieldCheck className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+                      {t('writePolicy.sectionTitle')}
+                    </div>
+                    <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                      {t('writePolicy.sectionHint')}
+                    </p>
+                  </div>
+                  <WritePolicyBadge policy={repo.writePolicy} showDefault />
+                </div>
+
+                <WritePolicySelector
+                  value={writePolicy}
+                  onChange={setWritePolicy}
+                  disabled={updateSettingsMut.isPending}
+                  label=""
+                />
+
+                <div className="flex items-center gap-3">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    disabled={writePolicy === repo.writePolicy || updateSettingsMut.isPending}
+                    onClick={() => {
+                      const nextPolicy = buildUpdateRepositoryWritePolicy(repo.type, repo.writePolicy, writePolicy);
+                      if (!nextPolicy) return;
+                      const risk = getWritePolicyChangeRisk(repo.writePolicy, nextPolicy);
+                      if (risk) {
+                        setPendingWritePolicyRisk({ risk, next: nextPolicy });
+                        return;
+                      }
+                      setWritePolicySaved(false);
+                      updateSettingsMut.mutate(
+                        { writePolicy: nextPolicy },
+                        {
+                          onSuccess: () => {
+                            setWritePolicySaved(true);
+                            setTimeout(() => setWritePolicySaved(false), 2500);
+                          },
+                        },
+                      );
+                    }}
+                  >
+                    {updateSettingsMut.isPending ? t('common.saving') : t('common.save')}
+                  </Button>
+                  {writePolicySaved && (
+                    <span className="inline-flex items-center gap-1 text-xs" style={{ color: 'var(--status-success-text)' }}>
+                      <Check className="h-3.5 w-3.5" />
+                      {t('writePolicy.saved')}
+                    </span>
+                  )}
+                </div>
+              </section>
+            )}
+
             {/* Group Member Resolution Priority */}
             {repo.type === 'group' && (
               <section className="max-w-2xl space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -767,20 +844,25 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                     setProxySaved(false);
                     updateSettingsMut.mutate(
                       {
-                        upstream: {
+                        upstream: buildUpdateUpstreamPayload(repo.upstream, {
                           url: proxyUpstreamUrl,
-                          proxyUrl: proxyOutboundUrl.trim(),
-                          proxyUsername: proxyOutboundUser.trim() || undefined,
-                          proxyPassword: proxyOutboundPass || undefined,
-                          clearProxyAuth: clearProxyAuth || undefined,
+                          username: proxyOriginUser,
+                          password: proxyOriginPass,
+                          bearerToken: proxyOriginToken,
+                          proxyUrl: proxyOutboundUrl,
+                          proxyUsername: proxyOutboundUser,
+                          proxyPassword: proxyOutboundPass,
+                          clearProxyAuth,
                           cacheTtlSeconds: proxyCacheTtl,
                           metadataCacheTtlSeconds: proxyMetaTtl,
                           negativeCacheTtlSeconds: proxyNegTtl,
                           pullThroughPersist: proxyPersist,
-                        },
+                        }),
                       },
                       {
                         onSuccess: () => {
+                          setProxyOriginPass('');
+                          setProxyOriginToken('');
                           setProxyOutboundPass('');
                           setClearProxyAuth(false);
                           setProxySaved(true);
@@ -800,6 +882,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                     leftIcon={<Globe className="h-3.5 w-3.5" />}
                   />
 
+                  {/* Origin Authentication Credentials */}
                   <div
                     className="space-y-3 rounded-lg border p-3.5"
                     style={{
@@ -807,22 +890,92 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                       borderColor: 'var(--border-subtle)',
                     }}
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+                        {t('repoDetail.originAuthTitle')}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {repo.upstream.hasPassword && (
+                          <CredentialStatusBadge
+                            configured
+                            label={t('cred.passwordEncrypted')}
+                            size="xs"
+                          />
+                        )}
+                        {repo.upstream.hasBearerToken && (
+                          <CredentialStatusBadge
+                            configured
+                            label={t('cred.bearerTokenEncrypted')}
+                            size="xs"
+                          />
+                        )}
+                        {!repo.upstream.hasPassword && !repo.upstream.hasBearerToken && (
+                          <CredentialStatusBadge
+                            configured={false}
+                            unconfiguredLabel={t('cred.noAuthConfigured')}
+                            size="xs"
+                          />
+                        )}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <TextInput
+                        label={t('repoDetail.originUser')}
+                        value={proxyOriginUser}
+                        onChange={setProxyOriginUser}
+                        placeholder="upstream-user"
+                      />
+                      <TextInput
+                        label={t('repoDetail.originPass')}
+                        labelExtra={
+                          <CredentialStatusBadge
+                            configured={repo.upstream.hasPassword}
+                            size="xs"
+                          />
+                        }
+                        type="password"
+                        value={proxyOriginPass}
+                        onChange={setProxyOriginPass}
+                        placeholder="••••••••"
+                        hint={repo.upstream.hasPassword ? t('repoDetail.secretKeepBlankHint') : undefined}
+                        leftIcon={<Lock className="h-3.5 w-3.5" />}
+                      />
+                    </div>
+                    <TextInput
+                      label={t('repoDetail.originBearerToken')}
+                      labelExtra={
+                        <CredentialStatusBadge
+                          configured={repo.upstream.hasBearerToken}
+                          size="xs"
+                        />
+                      }
+                      type="password"
+                      value={proxyOriginToken}
+                      onChange={setProxyOriginToken}
+                      placeholder="••••••••"
+                      hint={repo.upstream.hasBearerToken ? t('repoDetail.secretKeepBlankHint') : undefined}
+                      leftIcon={<Lock className="h-3.5 w-3.5" />}
+                    />
+                  </div>
+
+                  {/* Outbound Proxy Settings & Auth */}
+                  <div
+                    className="space-y-3 rounded-lg border p-3.5"
+                    style={{
+                      backgroundColor: 'var(--bg-subtle)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
                         {t('repos.fieldOutboundProxy')}
                       </span>
-                      {repo.upstream.hasProxyPassword && (
-                        <span
-                          className="rounded border px-1.5 py-0.5 text-[10px] font-medium"
-                          style={{
-                            borderColor: 'var(--border-subtle)',
-                            backgroundColor: 'var(--bg-surface)',
-                            color: 'var(--text-secondary)',
-                          }}
-                        >
-                          {t('repoDetail.proxyAuthStored')}
-                        </span>
-                      )}
+                      <CredentialStatusBadge
+                        configured={repo.upstream.hasProxyPassword}
+                        label={t('cred.proxyPasswordEncrypted')}
+                        unconfiguredLabel={t('cred.unconfigured')}
+                        size="xs"
+                      />
                     </div>
                     <TextInput
                       value={proxyOutboundUrl}
@@ -834,21 +987,35 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                         label={t('repos.fieldProxyUser')}
                         value={proxyOutboundUser}
                         onChange={setProxyOutboundUser}
+                        disabled={clearProxyAuth}
                         placeholder="proxy-user"
                       />
                       <TextInput
                         label={t('repos.fieldProxyPass')}
+                        labelExtra={
+                          <CredentialStatusBadge
+                            configured={repo.upstream.hasProxyPassword}
+                            size="xs"
+                          />
+                        }
                         type="password"
                         value={proxyOutboundPass}
                         onChange={setProxyOutboundPass}
-                        placeholder={repo.upstream.hasProxyPassword ? t('platform.ldapPasswordKeepHint') : '••••••••'}
+                        disabled={clearProxyAuth}
+                        placeholder="••••••••"
+                        hint={repo.upstream.hasProxyPassword ? t('repoDetail.secretKeepBlankHint') : undefined}
+                        leftIcon={<Lock className="h-3.5 w-3.5" />}
                       />
                     </div>
                     {(repo.upstream.hasProxyPassword || repo.upstream.proxyUsername) && (
                       <AppSwitch
                         checked={clearProxyAuth}
-                        onCheckedChange={setClearProxyAuth}
+                        onCheckedChange={(checked) => {
+                          setClearProxyAuth(checked);
+                          if (checked) setProxyOutboundPass('');
+                        }}
                         label={t('repoDetail.clearProxyAuth')}
+                        description={t('repoDetail.clearProxyAuthHint')}
                       />
                     )}
                   </div>
@@ -1267,6 +1434,50 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
           </Tabs.Content>
         )}
       </Tabs.Root>
+
+      <ConfirmDialog
+        open={Boolean(pendingWritePolicyRisk)}
+        onOpenChange={(open) => {
+          if (!open) setPendingWritePolicyRisk(null);
+        }}
+        title={
+          pendingWritePolicyRisk?.risk === 'block_writes'
+            ? t('confirm.writePolicyDenyTitle')
+            : t('confirm.writePolicyRelaxTitle')
+        }
+        description={
+          pendingWritePolicyRisk?.risk === 'block_writes'
+            ? t('confirm.writePolicyDenyDesc')
+            : t('confirm.writePolicyRelaxDesc')
+        }
+        impact={
+          pendingWritePolicyRisk?.risk === 'block_writes'
+            ? t('confirm.writePolicyDenyImpact')
+            : t('confirm.writePolicyRelaxImpact')
+        }
+        targetName={`${repo.name} (${repo.writePolicy} → ${pendingWritePolicyRisk?.next ?? ''})`}
+        confirmLabel={t('confirm.writePolicyApply')}
+        variant="warning"
+        loading={updateSettingsMut.isPending}
+        onConfirm={() => {
+          if (!pendingWritePolicyRisk) return;
+          const next = pendingWritePolicyRisk.next;
+          setWritePolicySaved(false);
+          updateSettingsMut.mutate(
+            { writePolicy: next },
+            {
+              onSuccess: () => {
+                setPendingWritePolicyRisk(null);
+                setWritePolicySaved(true);
+                setTimeout(() => setWritePolicySaved(false), 2500);
+              },
+              onError: () => {
+                setPendingWritePolicyRisk(null);
+              },
+            },
+          );
+        }}
+      />
 
       <ConfirmDialog
         open={confirmPromoteOpen}

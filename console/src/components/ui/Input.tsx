@@ -3,6 +3,7 @@ import { Eye, EyeOff, X } from 'lucide-react';
 
 interface TextInputProps {
   label?: string;
+  labelExtra?: ReactNode;
   hint?: string;
   value: string;
   onChange: (value: string) => void;
@@ -17,6 +18,7 @@ interface TextInputProps {
 
 export function TextInput({
   label,
+  labelExtra,
   hint,
   value,
   onChange,
@@ -36,19 +38,26 @@ export function TextInput({
 
   return (
     <div className={className}>
-      {label && (
-        <label
-          htmlFor={id}
-          className="mb-1 block text-xs font-medium"
-          style={{ color: 'var(--text-secondary)' }}
-        >
-          {label}
-          {required && (
-            <span className="ml-0.5" style={{ color: 'var(--status-danger-text)' }}>
-              *
-            </span>
+      {(label || labelExtra) && (
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+          {label ? (
+            <label
+              htmlFor={id}
+              className="block text-xs font-medium"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {label}
+              {required && (
+                <span className="ml-0.5" style={{ color: 'var(--status-danger-text)' }}>
+                  *
+                </span>
+              )}
+            </label>
+          ) : (
+            <span />
           )}
-        </label>
+          {labelExtra}
+        </div>
       )}
       <div
         className="flex h-8 items-center gap-2 rounded-md border px-2.5 transition-colors"
