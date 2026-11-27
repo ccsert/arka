@@ -3,32 +3,10 @@ package postgres
 import (
 	"context"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 )
 
-// LISTEN needs one persistent session per worker instance. Keep it outside the
-// query pool so advisory locks, callbacks and lease heartbeats retain their slots.
 func (s *Store) ListenForJobs(ctx context.Context, wake func()) error {
-	conn, err := pgx.ConnectConfig(ctx, s.pool.Config().ConnConfig.Copy())
-	if err != nil {
-		return err
-	}
-	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = conn.Close(closeCtx)
-	}()
-	if _, err := conn.Exec(ctx, "LISTEN arka_jobs"); err != nil {
-		return err
-	}
-	wake() // Drain after LISTEN is committed, including jobs queued during reconnection.
-	for {
-		if _, err := conn.WaitForNotification(ctx); err != nil {
-			return err
-		}
-		wake()
-	}
+	return s.listen(ctx, "arka_jobs", wake)
 }
 
 func (s *Store) NextJobDelay(ctx context.Context, fallback time.Duration) (time.Duration, error) {

@@ -17,6 +17,7 @@ import (
 
 // Store implements spi.Store backed by a single shared pgxpool.Pool.
 type Store struct {
+	notifications   notificationHub
 	keys            *credentialcrypto.Keyring
 	pool            *pgxpool.Pool
 	downloads       writeGroups[domain.AssetID, *downloadWrite]
@@ -66,6 +67,7 @@ func (s *Store) Health(ctx context.Context) error {
 }
 
 func (s *Store) Close() {
+	s.notifications.close()
 	s.pool.Close()
 }
 

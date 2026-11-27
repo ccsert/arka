@@ -289,7 +289,14 @@ func TestLivePostgresGroupMemberReorder(t *testing.T) {
 	mustV10(t, err)
 	nested, err := admin.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "priority-nested", Format: "raw", Type: "group", MemberIDs: []string{a.ID}})
 	mustV10(t, err)
-	for _, bad := range [][]string{{group.ID}, {nested.ID}, {mismatch.ID}, {a.ID, a.ID}} {
+	_, err = admin.UpdateRepository(ctx, group.ID, api.UpdateRepositoryRequest{MemberIDs: []string{nested.ID, b.ID}})
+	mustV10(t, err)
+	checkDownload(contentA)
+	_, err = admin.UpdateRepository(ctx, nested.ID, api.UpdateRepositoryRequest{MemberIDs: []string{group.ID}})
+	expectArkaStatus(t, err, http.StatusBadRequest)
+	_, err = admin.UpdateRepository(ctx, group.ID, api.UpdateRepositoryRequest{MemberIDs: want})
+	mustV10(t, err)
+	for _, bad := range [][]string{{group.ID}, {mismatch.ID}, {a.ID, a.ID}} {
 		_, err := admin.UpdateRepository(ctx, group.ID, api.UpdateRepositoryRequest{MemberIDs: bad})
 		expectArkaStatus(t, err, http.StatusBadRequest)
 	}

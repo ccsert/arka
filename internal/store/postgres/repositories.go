@@ -89,6 +89,11 @@ func (s *Store) CreateRepository(ctx context.Context, repo domain.Repository) (d
 		return domain.Repository{}, domain.Internal("begin tx", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if repo.Type == domain.RepoTypeGroup && repo.MemberIDs != nil {
+		if err := lockGroupTopology(ctx, tx); err != nil {
+			return domain.Repository{}, err
+		}
+	}
 
 	var out domain.Repository
 	var rawUpstream []byte
@@ -120,6 +125,9 @@ func (s *Store) CreateRepository(ctx context.Context, repo domain.Repository) (d
 			`, out.ID, memberID, idx); err != nil {
 				return domain.Repository{}, domain.InvalidInput("invalid group member repository")
 			}
+		}
+		if err := validateGroupTopology(ctx, tx, out.ID); err != nil {
+			return domain.Repository{}, err
 		}
 		out.MemberIDs = append([]domain.RepoID(nil), repo.MemberIDs...)
 	}
@@ -267,6 +275,11 @@ func (s *Store) UpdateRepository(ctx context.Context, repo domain.Repository) (d
 		return domain.Repository{}, domain.Internal("begin update repo tx", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if repo.Type == domain.RepoTypeGroup && repo.MemberIDs != nil {
+		if err := lockGroupTopology(ctx, tx); err != nil {
+			return domain.Repository{}, err
+		}
+	}
 
 	var out domain.Repository
 	var rawUpstream []byte
@@ -319,6 +332,9 @@ func (s *Store) UpdateRepository(ctx context.Context, repo domain.Repository) (d
 			if _, err := tx.Exec(ctx, "INSERT INTO group_members (group_id, member_id, position) VALUES ($1, $2, $3)", out.ID, memberID, idx); err != nil {
 				return domain.Repository{}, domain.InvalidInput("invalid group member repository")
 			}
+		}
+		if err := validateGroupTopology(ctx, tx, out.ID); err != nil {
+			return domain.Repository{}, err
 		}
 		out.MemberIDs = append([]domain.RepoID(nil), repo.MemberIDs...)
 	} else if out.Type == domain.RepoTypeGroup {

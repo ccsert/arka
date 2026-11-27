@@ -73,6 +73,7 @@ type UpstreamConfig struct {
 
 // Repository is the core format-agnostic repository entity.
 type Repository struct {
+	GroupAncestors   []Repository // Ordered entry-to-parent chain on a resolved group member only.
 	WritePolicy      WritePolicy
 	ID               RepoID
 	Name             string

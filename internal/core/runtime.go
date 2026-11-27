@@ -278,6 +278,11 @@ func (k *Kernel) getAsset(ctx context.Context, repo domain.Repository, relPath s
 }
 
 func (k *Kernel) HeadAsset(ctx context.Context, repo domain.Repository, relPath string) (domain.Asset, error) {
+	for _, group := range repo.GroupAncestors {
+		if err := k.authorizeProtocolRead(ctx, group, relPath, nil); err != nil {
+			return domain.Asset{}, err
+		}
+	}
 	if err := k.authorizeProtocolRead(ctx, repo, relPath, nil); err != nil {
 		return domain.Asset{}, err
 	}
@@ -324,26 +329,6 @@ func (k *Kernel) ListAssets(ctx context.Context, repoID domain.RepoID, prefix st
 		return len(items) < limit, nil
 	})
 	return items, err
-}
-
-// ResolveGroupMembers returns ordered, online, and read-authorized member repositories (fail-closed).
-func (k *Kernel) ResolveGroupMembers(ctx context.Context, group domain.Repository, principal domain.Principal) ([]domain.Repository, error) {
-	if group.Type != domain.RepoTypeGroup {
-		return nil, domain.InvalidInput("repository is not a group")
-	}
-	members := make([]domain.Repository, 0, len(group.MemberIDs))
-	for _, mid := range group.MemberIDs {
-		m, err := k.store.GetRepository(ctx, mid)
-		if err != nil || !m.Online {
-			continue
-		}
-		// Enforce per-member RBAC strictly (never fail-open).
-		if k.auth.AuthorizeRepository(ctx, principal, m, domain.PermRead) != nil {
-			continue
-		}
-		members = append(members, m)
-	}
-	return members, nil
 }
 
 func (k *Kernel) FetchUpstream(ctx context.Context, repo domain.Repository, relPath string) (*spi.UpstreamResponse, error) {
@@ -428,6 +413,11 @@ func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relP
 }
 
 func (k *Kernel) Authorize(ctx context.Context, principal domain.Principal, repo domain.Repository, perm domain.Permission) error {
+	for _, group := range repo.GroupAncestors {
+		if err := k.auth.AuthorizeRepository(ctx, principal, group, perm); err != nil {
+			return err
+		}
+	}
 	if err := k.auth.AuthorizeRepository(ctx, principal, repo, perm); err != nil {
 		return err
 	}

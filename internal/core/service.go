@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ccsert/arka/internal/auth"
@@ -20,23 +21,24 @@ var validRepoNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
 // Kernel is the format-agnostic micro-kernel orchestrating repositories, assets, auth, events, and migrations.
 type Kernel struct {
-	store            spi.Store
-	formats          *spi.FormatRegistry
-	blobStores       *spi.BlobStoreRegistry
-	migrationDrivers *spi.MigrationSourceRegistry
-	auth             *auth.Service
-	events           spi.EventBus
-	httpClient       *http.Client
-	outboundProxies  outboundProxyPool
-	baseURL          string
-	defaultPoolID    domain.PoolID
-	metrics          *observability.Metrics
-	tracer           *observability.Tracer
-	presign          PresignConfig
-	proxyCache       *proxyCacheManager
-	jobEnqueuer      spi.AsyncJobEnqueuer
-	downloadGuard    spi.DownloadGuard
-	metadataSigner   spi.MetadataSigner
+	routingGeneration atomic.Int64
+	store             spi.Store
+	formats           *spi.FormatRegistry
+	blobStores        *spi.BlobStoreRegistry
+	migrationDrivers  *spi.MigrationSourceRegistry
+	auth              *auth.Service
+	events            spi.EventBus
+	httpClient        *http.Client
+	outboundProxies   outboundProxyPool
+	baseURL           string
+	defaultPoolID     domain.PoolID
+	metrics           *observability.Metrics
+	tracer            *observability.Tracer
+	presign           PresignConfig
+	proxyCache        *proxyCacheManager
+	jobEnqueuer       spi.AsyncJobEnqueuer
+	downloadGuard     spi.DownloadGuard
+	metadataSigner    spi.MetadataSigner
 
 	poolMu    sync.RWMutex
 	poolCache map[domain.PoolID]cachedBlobStore
@@ -101,6 +103,12 @@ func NewKernel(opts KernelOptions) *Kernel {
 		bgCancel:         bgCancel,
 	}
 
+	if k.downloadGuard != nil {
+		k.downloadGuard = groupDownloadGuard{k.downloadGuard}
+	}
+	if store, ok := k.store.(policyChangeSource); ok {
+		k.bgWG.Go(func() { k.watchPolicies(store) })
+	}
 	if !opts.DefaultPoolID.IsZero() && opts.DefaultBlobStore != nil {
 		k.poolCache[opts.DefaultPoolID] = k.cacheBlobStore(opts.DefaultBlobStore, time.Time{})
 	}
@@ -352,9 +360,6 @@ func (k *Kernel) validateGroupMembers(ctx context.Context, format string, selfID
 		}
 		if member.Format != format {
 			return domain.InvalidInput(fmt.Sprintf("group member %q format %q does not match group format %q", member.Name, member.Format, format))
-		}
-		if member.Type == domain.RepoTypeGroup {
-			return domain.InvalidInput("nested group repositories are not allowed in v1")
 		}
 	}
 	return nil

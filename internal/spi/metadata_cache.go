@@ -148,6 +148,12 @@ func (v *MetadataRevision) Add(fields ...string) {
 	v.h.Write(v.buf)
 }
 func (v *MetadataRevision) Repository(r domain.Repository) {
+	for _, group := range r.GroupAncestors {
+		v.Add("ancestor", group.ID.String(), group.UpdatedAt.UTC().Format(time.RFC3339Nano))
+		for _, id := range group.MemberIDs {
+			v.Add("member", id.String())
+		}
+	}
 	upstream, _ := json.Marshal(r.Upstream)
 	v.Add("repo", r.ID.String(), r.Name, string(r.Type), r.Format, r.PoolID.String(), string(r.FormatConfig), string(upstream), r.UpdatedAt.UTC().Format(time.RFC3339Nano))
 }
