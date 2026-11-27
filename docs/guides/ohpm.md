@@ -1,6 +1,6 @@
 # HarmonyOS OHPM 仓库、HAR 分发与客户端兼容性
 
-Arka 可存储 HAR、提供包版本元数据和归档下载。官方 OHPM 5.0.2 在读取由直接上传 HAR 推导出的元数据后拒绝安装；已有 HTTP 校验结果不足以验收真机或 CI 安装。
+Arka 可存储 HAR、提供包版本元数据和归档下载。官方 OHPM 5.0.2 可以从直接上传的 HAR 安装指定版本。
 
 ## 创建仓库
 
@@ -47,11 +47,11 @@ curl -fsS -H "Authorization: Bearer $ARKA_READ_TOKEN" \
 cmp widget-1.2.3.har received.har
 ```
 
-驱动还接受在包根 PUT 带 `versions`、`dist-tags` 和 `_attachments` 的发布文档；归档放在 `包名/-/文件名`。直接上传 HAR 推导出来的版本记录仅包含 name、version 及 dist。固定版本能避免依赖缺失的 latest 标签，但无法解决客户端对仓库类型的判断。
+驱动还接受在包根 PUT 带 `versions`、`dist-tags` 和 `_attachments` 的发布文档。直接上传 HAR 时，Arka 从归档内与包名、版本匹配的 `oh-package.json5` 读取版本元数据，并在包元数据响应上提供 `package-type: ohpm`。只通过归档提供版本时，Arka 为可见版本生成 `latest`，优先选择最新的稳定版本。
 
 | 现象 | 定位与处理 |
 |---|---|
-| 已获取元数据，随后报 tool does not support this registry | 5.0.2 对自建源检查响应头 `package-type: ohpm` 或版本元数据的 `_ohpmVersion`。当前直接上传样本两者均缺失，CLI 在下载前终止。 |
+| 已获取元数据，随后报 tool does not support this registry | 检查包元数据响应和反向代理是否提供 `package-type: ohpm`。 |
 | 可以下载 HAR，按包名找不到版本 | 核对 `包名/-/包名-版本.har` 中的版本，检查 `versions` 和 `dist-tags`，再查 Group 成员可见性。 |
 | 私有源认证失败 | 先用同一账号的 Arka Token 检查 HTTPS 数据面，分别记录 OHPM 版本、访问路径和认证方式。 |
 

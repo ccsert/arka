@@ -44,6 +44,9 @@ func (*Driver) ParsePath(p string) (string, *spi.Coordinate, error) {
 	if strings.ContainsAny(p, "\\%?#\x00\r\n\t ") {
 		return "", nil, domain.InvalidInput("invalid NuGet path")
 	}
+	if p == publishPath+"/" {
+		return publishPath, nil, nil
+	}
 	parts := strings.Split(p, "/")
 	for _, segment := range parts {
 		if segment == "" || segment == "." || segment == ".." {
@@ -193,6 +196,10 @@ func storePackageWithSpec(ctx context.Context, rt spi.Runtime, repo domain.Repos
 
 func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, rt spi.Runtime) {
 	p := req.RelPath
+	if p == publishPath+"/" && strings.HasSuffix(strings.ToLower(r.URL.RawPath), "%2f") {
+		writeError(w, domain.InvalidInput("invalid NuGet path segment"))
+		return
+	}
 	var coord *spi.Coordinate
 	if p != "" {
 		var err error

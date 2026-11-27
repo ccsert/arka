@@ -42,12 +42,12 @@ conan list 'widget/1.2.3#*:*#*' --format=json
 conan download widget/1.2.3 --remote arka-read
 ```
 
-记录上传输出中的完整引用 `widget/1.2.3#RREV:PACKAGE_ID#PREV`。用 `conan download '完整引用' --remote arka-read` 验证指定二进制，`conan cache path '完整引用'` 定位下载结果，再比对头文件或库的校验和。默认按名称下载可能会枚举一个 recipe revision 下的全部 package，这条请求在当前版本上失败。
+按名称下载时，Conan 会枚举 recipe revision 下的二进制 package ID。Arka 通过 revision 的 `search` 端点返回这些 ID 及其 settings 和 options。需要指定二进制时，记录上传输出中的完整引用 `widget/1.2.3#RREV:PACKAGE_ID#PREV`，用 `conan download '完整引用' --remote arka-read` 下载，随后用 `conan cache path '完整引用'` 定位文件并比对校验和。
 
 | 现象 | 定位与处理 |
 |---|---|
 | 登录失败 | 检查 remote 根地址、账号读权限及 Token 有效期。避免在地址末尾手动追加 v2。 |
-| 上传成功，普通 download 报 invalid conan v2 path | 查看错误是否包含 `v2/conans/名称/版本/用户/频道/revisions/RREV/search`。保留完整引用和客户端版本，分别验证按完整引用及按名称下载。 |
+| 按名称下载找不到二进制 | 核对目标 recipe revision，以及二进制是否已上传、对消费账号可见。 |
 | 构建出的包 ID 与预期不同 | 核对 host/build profiles、settings、options 和 recipe revision。先用相同 profiles 重建，再比较 package ID。 |
 
 [Conan 2 下载命令与引用](https://docs.conan.io/2/reference/commands/download.html)

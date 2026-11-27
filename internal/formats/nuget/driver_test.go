@@ -66,7 +66,8 @@ func TestNuGetHostedLifecycle(t *testing.T) {
 	if err := multi.Close(); err != nil {
 		t.Fatal(err)
 	}
-	request(t, d, rt, host, http.MethodPut, publishPath, form.Bytes(), http.Header{"Content-Type": {multi.FormDataContentType()}}, 201)
+	request(t, d, rt, host, http.MethodPut, publishPath+"/", form.Bytes(), http.Header{"Content-Type": {multi.FormDataContentType()}}, 201)
+	request(t, d, rt, host, http.MethodPut, publishPath+"%2F", raw, nil, http.StatusBadRequest)
 
 	for _, p := range []string{"index.json", "v3/index.json"} {
 		index := decode[serviceIndex](t, request(t, d, rt, host, "GET", p, nil, nil, 200).Body.Bytes())
@@ -128,6 +129,7 @@ func TestNuGetHostedLifecycle(t *testing.T) {
 
 	rt.block = domain.PermWrite
 	request(t, d, rt, host, "PUT", publishPath, raw, nil, 403)
+	request(t, d, rt, host, "PUT", publishPath+"/", raw, nil, 403)
 	request(t, d, rt, host, "DELETE", publishPath+"/Arka.Demo/1.2", nil, nil, 403)
 	rt.block = domain.PermRead
 	request(t, d, rt, host, "HEAD", "v3/index.json", nil, nil, 403)
@@ -183,7 +185,7 @@ func TestNuGetProxyDiscoveryCacheAndGroup(t *testing.T) {
 func TestNuGetImportAndValidation(t *testing.T) {
 	d, rt := New(), newRuntime()
 	host := repository("host", domain.RepoTypeHosted)
-	for _, p := range []string{"../x", "a//b", `a\b`, "/x", "a/"} {
+	for _, p := range []string{"../x", "a//b", `a\b`, "/x", "a/", publishPath + "//", publishPath + "/../", publishPath + "%2f", "api//v2/package/"} {
 		if _, _, err := d.ParsePath(p); err == nil {
 			t.Fatalf("accepted unsafe path %q", p)
 		}

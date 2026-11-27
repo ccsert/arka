@@ -1,6 +1,6 @@
 # NuGet V3 源配置、发布与还原
 
-NuGet 通过 V3 service index 发现发布、注册和 flat container 地址。当前驱动可读取包，.NET 8 原生 push 会在发布路径追加斜杠，详见下方兼容说明。
+NuGet 通过 V3 service index 发现发布、注册和 flat container 地址。Arka 接受 .NET 8 原生 push 使用的 `/api/v2/package/`，也接受无尾斜杠的发布路径。
 
 ## 创建仓库
 
@@ -40,7 +40,7 @@ dotnet pack -c Release -o dist
 dotnet nuget push dist/Widget.1.2.3.nupkg --source arkaWrite --api-key "$ARKA_WRITE_TOKEN"
 ```
 
-在当前基线上，原生 push 对 `/api/v2/package/` 的 PUT 返回 400。可先向 Hosted 下精确的发布路径发送原始 nupkg，再由真实客户端 restore。`api/v2/package` 是 NuGet 数据面在仓库前缀下的资源。
+也可直接通过 NuGet 数据面将原始 nupkg 上传至 Hosted，再用空缓存还原。
 
 ```bash
 curl -fsS -H "X-NuGet-ApiKey: $ARKA_WRITE_TOKEN" \
@@ -52,7 +52,7 @@ NUGET_PACKAGES="$(mktemp -d)" dotnet restore App.csproj --configfile NuGet.Confi
 
 | 现象 | 定位与处理 |
 |---|---|
-| 原生 push 返回 400 | 查看 CLI 输出的最后一条 PUT，确认是否含 `package/` 尾斜杠。 |
+| 原生 push 返回 400 | 检查 V3 索引中的发布地址及上传的 nupkg 是否有效。 |
 | NU1301 或返回登录页 | 验证 `v3/index.json` 是带 `resources` 的 JSON。核对凭据环境变量后缀与源名大小写。 |
 | 能看见 ID 但还原指定版本失败 | 用读账号检查 `v3-flatcontainer/widget/index.json` 和版本目录下的 nupkg，确认相同版本没有重复发布不同字节。 |
 
