@@ -349,12 +349,12 @@ export function SearchPage() {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[780px] table-fixed text-left text-xs">
             <colgroup>
-              <col className="w-[25%]" />
-              <col className="w-[21%]" />
+              <col className="w-[24%]" />
+              <col className="w-[18%]" />
               <col className="w-[16%]" />
               <col className="w-[8%]" />
-              <col className="w-[11%]" />
               <col className="w-[12%]" />
+              <col className="w-[15%]" />
               <col className="w-[7%]" />
             </colgroup>
             <thead
@@ -412,8 +412,8 @@ export function SearchPage() {
                         </Link>
                       </td>
                       <td className="px-3 py-2.5">
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <FormatIcon format={item.format} size="sm" />
+                        <div className="flex min-w-0 items-center gap-2">
+                          <FormatIcon format={item.format} size="sm" framed />
                           <Link
                             to={repoHref}
                             className="truncate font-medium hover:underline"

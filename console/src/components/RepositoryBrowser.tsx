@@ -902,7 +902,20 @@ function AssetInspectorPane({
                 className="inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[11px]"
                 style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
               >
-                <span>{t('inspector.scanStatus')}: {sec.latestScanStatus}</span>
+                <span>
+                  {t('inspector.scanStatus')}:{' '}
+                  {sec.latestScanStatus === 'unscanned'
+                    ? t('sec.status.unscanned')
+                    : sec.latestScanStatus === 'pending'
+                      ? t('sec.status.pending')
+                      : sec.latestScanStatus === 'running'
+                        ? t('sec.status.running')
+                        : sec.latestScanStatus === 'completed'
+                          ? t('sec.status.completed')
+                          : sec.latestScanStatus === 'failed'
+                            ? t('sec.status.failed')
+                            : sec.latestScanStatus}
+                </span>
                 {sec.criticalCount > 0 && <span style={{ color: 'var(--status-danger-text)' }}>C:{sec.criticalCount}</span>}
                 {sec.highCount > 0 && <span style={{ color: 'var(--status-warning-text)' }}>H:{sec.highCount}</span>}
                 {sec.mediumCount > 0 && <span>M:{sec.mediumCount}</span>}

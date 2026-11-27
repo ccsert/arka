@@ -272,7 +272,7 @@ const zhCN = {
 
   // Platform & Enterprise
   'platform.title': '平台与企业运维',
-  'platform.subtitle': '集群就绪状态、数据面性能观测、物理 Blob 垃圾回收、HMAC-SHA256 事件 Webhook 订阅与 OIDC 单点登录配置。',
+  'platform.subtitle': '集群就绪状态、数据面性能观测、物理 Blob 垃圾回收、OpenPGP 签名密钥与 Webhook 事件订阅。',
   'platform.readinessTitle': '集群就绪探针 (/api/v1/ready)',
   'platform.readinessReady': '就绪',
   'platform.readinessNotReady': '未就绪',
@@ -780,6 +780,7 @@ const zhCN = {
   'sec.status.running': '扫描中',
   'sec.status.completed': '已完成',
   'sec.status.failed': '失败',
+  'sec.status.unscanned': '未扫描',
   'mig.step1': '1. 添加迁移源',
   'mig.step2': '2. 预检与发现',
   'mig.step3': '3. 建库与导入',
@@ -1122,7 +1123,7 @@ const enUS: Record<MessageKey, string> = {
   'mig.noJobs': 'No migration jobs recorded yet.',
 
   'platform.title': 'Platform & Enterprise',
-  'platform.subtitle': 'Cluster readiness probes, data-plane telemetry, physical blob garbage collection, HMAC-SHA256 webhooks, and OIDC SSO providers.',
+  'platform.subtitle': 'Cluster readiness probes, data-plane telemetry, physical blob GC, OpenPGP signing keys, and webhook subscriptions.',
   'platform.readinessTitle': 'Cluster Readiness Probe (/api/v1/ready)',
   'platform.readinessReady': 'Ready',
   'platform.readinessNotReady': 'Not Ready',
@@ -1624,6 +1625,7 @@ const enUS: Record<MessageKey, string> = {
   'sec.status.running': 'Running',
   'sec.status.completed': 'Completed',
   'sec.status.failed': 'Failed',
+  'sec.status.unscanned': 'Unscanned',
   'mig.step1': '1. Add Source',
   'mig.step2': '2. Preflight & Discover',
   'mig.step3': '3. Provision & Sync',

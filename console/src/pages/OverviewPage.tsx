@@ -106,7 +106,10 @@ export function OverviewPage() {
     [formatList, repoCountByFormat],
   );
 
-  const visibleFormats = showAllFormats ? formatList : activeFormats;
+  const COMPACT_FORMAT_LIMIT = 10;
+  const compactFormats = activeFormats.slice(0, COMPACT_FORMAT_LIMIT);
+  const visibleFormats = showAllFormats ? formatList : compactFormats;
+  const hasMoreFormats = formatList.length > compactFormats.length;
 
   const activeRepos = useMemo(
     () =>
@@ -264,7 +267,7 @@ export function OverviewPage() {
             </span>
           </div>
 
-          {formatList.length > 0 && (
+          {hasMoreFormats && (
             <button
               type="button"
               onClick={() => setShowAllFormats((v) => !v)}
