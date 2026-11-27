@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgconn"
+	"strconv"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -51,7 +53,8 @@ func (s *Store) UpsertArtifact(ctx context.Context, art domain.Artifact) (domain
 }
 
 func (s *Store) UpsertAsset(ctx context.Context, asset domain.Asset) (domain.Asset, error) {
-	return upsertAsset(ctx, s.pool, asset)
+	saved, _, err := s.UpsertAssetWithQuota(ctx, asset, 0)
+	return saved, err
 }
 
 type rowQuerier interface {
@@ -101,45 +104,41 @@ func scanAsset(row pgx.Row) (a domain.Asset, err error) {
 
 var _ spi.QuotaAwareArtifactStore = (*Store)(nil)
 
-func (s *Store) UpsertAssetWithQuota(ctx context.Context, asset domain.Asset, quotaBytes int64) (domain.Asset, int64, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return domain.Asset{}, 0, domain.Internal("begin quota write", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	// The locked row is authoritative if quota changed after the caller read the repository.
-	var configuredQuota int64
-	err = tx.QueryRow(ctx, "SELECT quota_bytes FROM repositories WHERE id = $1 FOR UPDATE", asset.RepoID).Scan(&configuredQuota)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.Asset{}, 0, domain.NotFound("repository not found")
-	}
-	if err != nil {
-		return domain.Asset{}, 0, domain.Internal("lock repository quota", err)
-	}
-	if quotaBytes != configuredQuota {
-		quotaBytes = configuredQuota
-	}
-	var projected int64
-	err = tx.QueryRow(ctx, `
-		SELECT COALESCE(SUM(size_bytes), 0) + $3::bigint
-		FROM assets WHERE repo_id = $1 AND path <> $2
-	`, asset.RepoID, asset.Path, asset.SizeBytes).Scan(&projected)
-	if err != nil {
-		return domain.Asset{}, 0, domain.Internal("calculate repository quota", err)
-	}
-	if quotaBytes > 0 && projected > quotaBytes {
-		return domain.Asset{}, projected, domain.QuotaExceeded("repository storage quota exceeded")
-	}
-	saved, err := upsertAsset(ctx, tx, asset)
-	if err == nil {
-		if commitErr := tx.Commit(ctx); commitErr != nil {
-			err = domain.Internal("commit asset quota write", commitErr)
+func (s *Store) UpsertAssetWithQuota(ctx context.Context, asset domain.Asset, _ int64) (saved domain.Asset, projected int64, err error) {
+	err = s.withRepositoryWrite(ctx, asset.RepoID, func(tx pgx.Tx) error {
+		// ON CONFLICT locks the old asset before the accounting trigger applies its delta.
+		var err error
+		saved, err = upsertAsset(ctx, tx, asset)
+		if err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "AK001" {
+				projected, _ = strconv.ParseInt(pgErr.Detail, 10, 64)
+				return domain.QuotaExceeded("repository storage quota exceeded")
+			}
+			return err
 		}
-	}
+		return tx.QueryRow(ctx, "SELECT used_bytes FROM repositories WHERE id=$1", asset.RepoID).Scan(&projected)
+	})
 	if err != nil {
-		return domain.Asset{}, 0, err
+		return domain.Asset{}, projected, err
 	}
 	return saved, projected, nil
+}
+
+// All managed asset mutations take the repository lock before touching asset rows.
+// The database triggers account for actual changes, including bulk or older writers.
+func (s *Store) withRepositoryWrite(ctx context.Context, id domain.RepoID, write func(pgx.Tx) error) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var locked domain.RepoID
+		err := tx.QueryRow(ctx, "SELECT id FROM repositories WHERE id=$1 FOR NO KEY UPDATE", id).Scan(&locked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.NotFound("repository not found")
+		}
+		if err != nil {
+			return domain.Internal("lock repository", err)
+		}
+		return write(tx)
+	})
 }
 
 func (s *Store) GetAssetByPath(ctx context.Context, repoID domain.RepoID, path string) (domain.Asset, error) {
@@ -156,25 +155,32 @@ func (s *Store) GetAssetByPath(ctx context.Context, repoID domain.RepoID, path s
 }
 
 func (s *Store) DeleteAssetByPath(ctx context.Context, repoID domain.RepoID, path string) error {
-	tag, err := s.pool.Exec(ctx, "DELETE FROM assets WHERE repo_id = $1 AND path = $2", repoID, path)
-	if err != nil {
-		return domain.Internal("delete asset", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return domain.NotFound("asset not found")
-	}
-	return nil
+	return s.withRepositoryWrite(ctx, repoID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, "DELETE FROM assets WHERE repo_id = $1 AND path = $2", repoID, path)
+		if err != nil {
+			return domain.Internal("delete asset", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return domain.NotFound("asset not found")
+		}
+		return nil
+	})
 }
 
 // DeleteAssetIfUnchanged skips assets replaced after the retention scan.
 func (s *Store) DeleteAssetIfUnchanged(ctx context.Context, a domain.Asset) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `
+	var deleted bool
+	err := s.withRepositoryWrite(ctx, a.RepoID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
 		DELETE FROM assets WHERE id = $1 AND repo_id = $2 AND updated_at = $3 AND blob_id = $4 AND size_bytes = $5
 	`, a.ID, a.RepoID, a.UpdatedAt, a.BlobID, a.SizeBytes)
-	if err != nil {
-		return false, domain.Internal("delete retention asset", err)
-	}
-	return tag.RowsAffected() > 0, nil
+		if err != nil {
+			return domain.Internal("delete retention asset", err)
+		}
+		deleted = tag.RowsAffected() > 0
+		return nil
+	})
+	return deleted, err
 }
 
 func (s *Store) ListAssets(ctx context.Context, repoID domain.RepoID, prefix string, limit int, offset int) ([]domain.Asset, int64, error) {
@@ -253,7 +259,7 @@ func (s *Store) ListArtifacts(ctx context.Context, repoID domain.RepoID, query s
 func (s *Store) RepositoryStats(ctx context.Context, repoID domain.RepoID) (int64, int64, error) {
 	var count, bytes int64
 	err := s.pool.QueryRow(ctx, `
-		SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM assets WHERE repo_id = $1
+		SELECT coalesce(max(asset_count),0),coalesce(max(used_bytes),0) FROM repositories WHERE id=$1
 	`, repoID).Scan(&count, &bytes)
 	if err != nil {
 		return 0, 0, domain.Internal("repository stats", err)
@@ -349,8 +355,7 @@ func (s *Store) ListAssetsByArtifactPage(ctx context.Context, repoID domain.Repo
 }
 
 func (s *Store) RepositoryStatsBatch(ctx context.Context, ids []domain.RepoID) (map[domain.RepoID]spi.OverviewStats, error) {
-	rows, err := s.pool.Query(ctx, `SELECT repo_id,count(*),coalesce(sum(size_bytes),0)
-		FROM assets WHERE repo_id=ANY($1::uuid[]) GROUP BY repo_id`, ids)
+	rows, err := s.pool.Query(ctx, `SELECT id,asset_count,used_bytes FROM repositories WHERE id=ANY($1::uuid[])`, ids)
 	if err != nil {
 		return nil, domain.Internal("list repository usage", err)
 	}
