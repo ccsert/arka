@@ -393,7 +393,12 @@ export const zCreateRepositoryRequest = z.object({
         'proxy',
         'group'
     ]),
-    upstream: zUpstreamConfigInput.optional()
+    upstream: zUpstreamConfigInput.optional(),
+    writePolicy: z.enum([
+        'allow',
+        'allow_once',
+        'deny'
+    ]).optional()
 });
 
 export const zCreateStoragePoolRequest = z.object({
@@ -979,7 +984,12 @@ export const zRepository = z.object({
         'group'
     ]),
     updatedAt: z.string().datetime(),
-    upstream: zUpstreamConfigView.optional()
+    upstream: zUpstreamConfigView.optional(),
+    writePolicy: z.enum([
+        'allow',
+        'allow_once',
+        'deny'
+    ])
 });
 
 export const zRepositoryList = z.object({
@@ -1276,7 +1286,12 @@ export const zUpdateRepositoryRequest = z.object({
     online: z.boolean().optional(),
     quotaBytes: z.coerce.bigint().gte(BigInt(0)).optional(),
     quotaWarnPercent: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(100)).optional(),
-    upstream: zUpstreamConfigInput.optional()
+    upstream: zUpstreamConfigInput.optional(),
+    writePolicy: z.enum([
+        'allow',
+        'allow_once',
+        'deny'
+    ]).optional()
 });
 
 export const zUpdateStoragePoolRequest = z.object({
@@ -1585,7 +1600,12 @@ export const zCreateRepositoryRequestWritable = z.object({
         'proxy',
         'group'
     ]),
-    upstream: zUpstreamConfigInput.optional()
+    upstream: zUpstreamConfigInput.optional(),
+    writePolicy: z.enum([
+        'allow',
+        'allow_once',
+        'deny'
+    ]).optional()
 });
 
 export const zUpdateRepositoryRequestWritable = z.object({
@@ -1598,7 +1618,12 @@ export const zUpdateRepositoryRequestWritable = z.object({
     online: z.boolean().optional(),
     quotaBytes: z.coerce.bigint().gte(BigInt(0)).optional(),
     quotaWarnPercent: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(100)).optional(),
-    upstream: zUpstreamConfigInput.optional()
+    upstream: zUpstreamConfigInput.optional(),
+    writePolicy: z.enum([
+        'allow',
+        'allow_once',
+        'deny'
+    ]).optional()
 });
 
 export const zUpdateUserRequestWritable = z.object({

@@ -55,6 +55,8 @@ func New() *Driver {
 	}
 }
 
+func (*Driver) AllowsOverwrite(key string) bool { return strings.HasPrefix(key, "manifests/tags/") }
+
 func (d *Driver) Descriptor() spi.FormatDescriptor {
 	return spi.FormatDescriptor{
 		Name:        "oci",
@@ -712,6 +714,9 @@ func writeDomainOCIError(w http.ResponseWriter, err error) {
 }
 
 func writeDomainOCIErrorWithChallenge(w http.ResponseWriter, err error, baseURL, scope string) {
+	if spi.WritePolicyProblem(w, err) {
+		return
+	}
 	if de, ok := domain.AsError(err); ok {
 		code := "UNKNOWN"
 		switch de.Code {

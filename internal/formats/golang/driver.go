@@ -875,6 +875,9 @@ func writeJSONBytes(w http.ResponseWriter, r *http.Request, body []byte) {
 }
 
 func writeError(w http.ResponseWriter, err error) {
+	if spi.WritePolicyProblem(w, err) {
+		return
+	}
 	if de, ok := domain.AsError(err); ok {
 		if de.Status == http.StatusUnauthorized {
 			w.Header().Set("WWW-Authenticate", `Basic realm="Arka"`)

@@ -73,6 +73,7 @@ type UpstreamConfig struct {
 
 // Repository is the core format-agnostic repository entity.
 type Repository struct {
+	WritePolicy      WritePolicy
 	ID               RepoID
 	Name             string
 	Format           string

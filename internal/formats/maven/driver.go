@@ -22,6 +22,11 @@ var _ spi.FormatDriver = (*Driver)(nil)
 
 func New() *Driver { return &Driver{} }
 
+func (*Driver) AllowsOverwrite(key string) bool {
+	_, _, metadata := splitMetadataRequest(key)
+	return metadata || strings.HasSuffix(path.Base(path.Dir(key)), "-SNAPSHOT")
+}
+
 func (d *Driver) Descriptor() spi.FormatDescriptor {
 	return spi.FormatDescriptor{
 		Name:        "maven",
@@ -596,6 +601,9 @@ func mavenContentType(p string) string {
 }
 
 func writeError(w http.ResponseWriter, err error) {
+	if spi.WritePolicyProblem(w, err) {
+		return
+	}
 	if de, ok := domain.AsError(err); ok {
 		if de.Status == http.StatusUnauthorized {
 			w.Header().Set("WWW-Authenticate", `Basic realm="Arka"`)

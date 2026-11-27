@@ -10,6 +10,7 @@ import (
 )
 
 type migrationWrite struct {
+	mutable      bool
 	ctx          context.Context
 	asset, saved domain.Asset
 	bytes        int64
@@ -43,7 +44,7 @@ func (s *Store) flushMigrationWrites(batch []*migrationWrite) {
 		}
 	}
 	for _, w := range live {
-		w.saved, w.bytes, w.err = s.upsertAccountedAsset(w.ctx, w.asset)
+		w.saved, w.bytes, w.err = s.upsertAccountedAsset(w.ctx, w.asset, w.mutable)
 	}
 }
 
@@ -60,7 +61,7 @@ func (s *Store) bulkMigrationWrites(batch []*migrationWrite) (retry bool) {
 	// Only replay a definitely uncommitted statement. A transport failure during
 	// COMMIT has an unknown outcome and must reach the migration's normal retry.
 	err := s.withRepositoryWrite(ctx, repo, func(tx pgx.Tx, usage lockedRepositoryUsage) error {
-		if usage.quota != 0 {
+		if usage.quota != 0 || usage.repoType == domain.RepoTypeHosted && usage.policy != domain.WriteAllow {
 			retry = true
 			return errors.New("per-item quota required")
 		}

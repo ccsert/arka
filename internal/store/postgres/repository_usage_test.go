@@ -182,3 +182,56 @@ func TestConcurrentRepositoryAccounting(t *testing.T) {
 	}
 	check(before, bytes)
 }
+
+func TestImmutableConcurrentRelease(t *testing.T) {
+	s, r, a := usageFixture(t)
+	if r.WritePolicy != domain.WriteAllow {
+		t.Fatal(r.WritePolicy)
+	}
+	r.WritePolicy = domain.WriteOnce
+	if _, err := s.UpdateRepository(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var accepted, conflicts atomic.Int32
+	for i := range 16 {
+		wg.Go(func() {
+			candidate := a
+			candidate.Path = "releases/pkg.jar"
+			candidate.SHA256 = fmt.Sprint(i)
+			_, _, err := s.WriteAsset(t.Context(), candidate, false)
+			switch {
+			case err == nil:
+				accepted.Add(1)
+			case domain.IsCode(err, domain.ErrCodeConflict):
+				conflicts.Add(1)
+			default:
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	count, used, err := s.RepositoryStats(t.Context(), r.ID)
+	if accepted.Load() != 1 || conflicts.Load() != 15 || count != 1 || used != a.SizeBytes || err != nil {
+		t.Fatal(accepted.Load(), conflicts.Load(), count, used, err)
+	}
+	winner, err := s.GetAssetByPath(t.Context(), r.ID, "releases/pkg.jar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry, _, err := s.WriteAsset(t.Context(), winner, false)
+	if err != nil || retry.UpdatedAt != winner.UpdatedAt {
+		t.Fatal(retry, err)
+	}
+	a.Path = winner.Path
+	if _, _, err = s.WriteAsset(t.Context(), a, true); err != nil {
+		t.Fatal(err)
+	}
+	r.WritePolicy = domain.WriteDeny
+	if _, err = s.UpdateRepository(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.WriteAsset(t.Context(), a, true); !domain.IsCode(err, domain.ErrCodeForbidden) {
+		t.Fatal(err)
+	}
+}

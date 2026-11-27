@@ -228,6 +228,7 @@ func (k *Kernel) BootstrapAdmin(ctx context.Context, username, password string) 
 }
 
 type CreateRepositoryInput struct {
+	WritePolicy      domain.WritePolicy
 	ClearProxyAuth   bool
 	Name             string
 	Format           string
@@ -245,6 +246,10 @@ type CreateRepositoryInput struct {
 func (k *Kernel) CreateRepository(ctx context.Context, actor domain.Principal, in CreateRepositoryInput) (domain.Repository, error) {
 	if err := auth.RequireAdmin(actor); err != nil {
 		return domain.Repository{}, err
+	}
+	in.WritePolicy = in.WritePolicy.Default()
+	if !in.WritePolicy.Valid() {
+		return domain.Repository{}, domain.InvalidInput("unknown write policy")
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if !validRepoNameRe.MatchString(in.Name) {
@@ -301,6 +306,7 @@ func (k *Kernel) CreateRepository(ctx context.Context, actor domain.Principal, i
 	repo, err := k.store.CreateRepository(ctx, domain.Repository{
 		ID:               domain.NewRepoID(),
 		Name:             in.Name,
+		WritePolicy:      in.WritePolicy,
 		Format:           in.Format,
 		Type:             in.Type,
 		PoolID:           poolID,
@@ -320,7 +326,7 @@ func (k *Kernel) CreateRepository(ctx context.Context, actor domain.Principal, i
 	k.emit(ctx, actor, "repository.create", "repository", repo.ID.String(), "success", map[string]string{
 		"name":   repo.Name,
 		"format": repo.Format,
-		"type":   string(repo.Type),
+		"type":   string(repo.Type), "writePolicy": string(repo.WritePolicy),
 	})
 	return repo, nil
 }
@@ -350,6 +356,7 @@ func (k *Kernel) validateGroupMembers(ctx context.Context, format string, selfID
 }
 
 type UpdateRepositoryInput struct {
+	WritePolicy           *string
 	ClearProxyAuth        bool
 	PreserveProxyURL      bool
 	PreserveProxyUsername bool
@@ -371,6 +378,13 @@ func (k *Kernel) UpdateRepository(ctx context.Context, actor domain.Principal, i
 	existing, err := k.store.GetRepository(ctx, in.ID)
 	if err != nil {
 		return domain.Repository{}, err
+	}
+	previousPolicy := existing.WritePolicy
+	if in.WritePolicy != nil {
+		existing.WritePolicy = domain.WritePolicy(*in.WritePolicy)
+		if !existing.WritePolicy.Valid() {
+			return domain.Repository{}, domain.InvalidInput("unknown write policy")
+		}
 	}
 	if in.Description != nil {
 		existing.Description = *in.Description
@@ -416,7 +430,7 @@ func (k *Kernel) UpdateRepository(ctx context.Context, actor domain.Principal, i
 	if err != nil {
 		return domain.Repository{}, err
 	}
-	k.emit(ctx, actor, "repository.update", "repository", updated.ID.String(), "success", map[string]string{"name": updated.Name})
+	k.emit(ctx, actor, "repository.update", "repository", updated.ID.String(), "success", map[string]string{"name": updated.Name, "previousWritePolicy": string(previousPolicy), "writePolicy": string(updated.WritePolicy)})
 	return updated, nil
 }
 

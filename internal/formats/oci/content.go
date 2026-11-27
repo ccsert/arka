@@ -99,36 +99,41 @@ func (d *Driver) handleManifestPut(w http.ResponseWriter, r *http.Request, repo 
 		ct = "application/vnd.oci.image.manifest.v1+json"
 	}
 
-	// Always store manifest by digest at manifests/sha256/{hex}.
-	digestCoord := buildCoord(imageName, "sha256:"+computedHex)
-	if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{
-		Repository:     repo,
-		RelPath:        "manifests/sha256/" + computedHex,
-		ContentType:    ct,
-		Body:           bytes.NewReader(rawManifest),
-		Coordinate:     digestCoord,
-		ExpectedSHA256: computedHex,
-	}); err != nil {
+	err = domain.Publish(ctx, rt, repo.ID, func(ctx context.Context) error {
+		// Always store manifest by digest at manifests/sha256/{hex}.
+		digestCoord := buildCoord(imageName, "sha256:"+computedHex)
+		if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{
+			Repository:     repo,
+			RelPath:        "manifests/sha256/" + computedHex,
+			ContentType:    ct,
+			Body:           bytes.NewReader(rawManifest),
+			Coordinate:     digestCoord,
+			ExpectedSHA256: computedHex,
+		}); err != nil {
+			return err
+		}
+
+		// If reference is a tag, also store at manifests/tags/{name}/{tag} with Coordinate{Namespace: imageName, Name: imageName, Version: reference}.
+		if !isDigest {
+			tagCoord := buildCoord(imageName, ref)
+			if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{
+				Repository:     repo,
+				RelPath:        fmt.Sprintf("manifests/tags/%s/%s", imageName, ref),
+				ContentType:    ct,
+				Body:           bytes.NewReader(rawManifest),
+				Coordinate:     tagCoord,
+				ExpectedSHA256: computedHex,
+			}); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+	if err != nil {
 		writeDomainOCIError(w, err)
 		return
 	}
-
-	// If reference is a tag, also store at manifests/tags/{name}/{tag} with Coordinate{Namespace: imageName, Name: imageName, Version: reference}.
-	if !isDigest {
-		tagCoord := buildCoord(imageName, ref)
-		if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{
-			Repository:     repo,
-			RelPath:        fmt.Sprintf("manifests/tags/%s/%s", imageName, ref),
-			ContentType:    ct,
-			Body:           bytes.NewReader(rawManifest),
-			Coordinate:     tagCoord,
-			ExpectedSHA256: computedHex,
-		}); err != nil {
-			writeDomainOCIError(w, err)
-			return
-		}
-	}
-
 	w.Header().Set("Location", fmt.Sprintf("%s/%s/manifests/sha256:%s", v2Prefix, imageName, computedHex))
 	w.Header().Set("Docker-Content-Digest", "sha256:"+computedHex)
 	w.Header().Set("Content-Length", "0")

@@ -1353,6 +1353,15 @@
           },
           "upstream": {
             "$ref": "#/components/schemas/UpstreamConfigInput"
+          },
+          "writePolicy": {
+            "description": "Hosted repository write policy (default allow)",
+            "enum": [
+              "allow",
+              "allow_once",
+              "deny"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -3365,9 +3374,19 @@
           },
           "upstream": {
             "$ref": "#/components/schemas/UpstreamConfigView"
+          },
+          "writePolicy": {
+            "description": "Hosted repository write policy (default allow)",
+            "enum": [
+              "allow",
+              "allow_once",
+              "deny"
+            ],
+            "type": "string"
           }
         },
         "required": [
+          "writePolicy",
           "id",
           "name",
           "format",
@@ -4391,6 +4410,15 @@
           },
           "upstream": {
             "$ref": "#/components/schemas/UpstreamConfigInput"
+          },
+          "writePolicy": {
+            "description": "Hosted repository write policy (default allow)",
+            "enum": [
+              "allow",
+              "allow_once",
+              "deny"
+            ],
+            "type": "string"
           }
         },
         "type": "object"

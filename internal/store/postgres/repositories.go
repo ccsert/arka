@@ -85,12 +85,12 @@ func (s *Store) CreateRepository(ctx context.Context, repo domain.Repository) (d
 	var rawUpstream []byte
 	var repoType string
 	err = tx.QueryRow(ctx, `
-		INSERT INTO repositories (id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, quota_bytes, quota_warn_percent)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12)
-		RETURNING id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, quota_bytes, quota_warn_percent, created_at, updated_at
-	`, repo.ID, repo.Name, repo.Format, string(repo.Type), repo.PoolID, repo.Description, repo.AnonymousRead, repo.Online, upstreamJSON, ensureJSON(repo.FormatConfig), repo.QuotaBytes, defaultQuotaWarn(repo.QuotaWarnPercent)).Scan(
+		INSERT INTO repositories (id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, quota_bytes, quota_warn_percent, write_policy)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13)
+		RETURNING id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, quota_bytes, quota_warn_percent, write_policy, created_at, updated_at
+	`, repo.ID, repo.Name, repo.Format, string(repo.Type), repo.PoolID, repo.Description, repo.AnonymousRead, repo.Online, upstreamJSON, ensureJSON(repo.FormatConfig), repo.QuotaBytes, defaultQuotaWarn(repo.QuotaWarnPercent), repo.WritePolicy.Default()).Scan(
 		&out.ID, &out.Name, &out.Format, &repoType, &out.PoolID, &out.Description,
-		&out.AnonymousRead, &out.Online, &rawUpstream, &out.FormatConfig, &out.QuotaBytes, &out.QuotaWarnPercent, &out.CreatedAt, &out.UpdatedAt,
+		&out.AnonymousRead, &out.Online, &rawUpstream, &out.FormatConfig, &out.QuotaBytes, &out.QuotaWarnPercent, &out.WritePolicy, &out.CreatedAt, &out.UpdatedAt,
 	)
 	if isUniqueViolation(err) {
 		return domain.Repository{}, domain.Conflict("repository with this name already exists")
@@ -146,7 +146,7 @@ func (s *Store) scanRepository(ctx context.Context, row pgx.Row) (domain.Reposit
 	var repoType string
 	err := row.Scan(
 		&out.ID, &out.Name, &out.Format, &repoType, &out.PoolID, &out.Description,
-		&out.AnonymousRead, &out.Online, &rawUpstream, &out.FormatConfig, &out.QuotaBytes, &out.QuotaWarnPercent, &out.CreatedAt, &out.UpdatedAt,
+		&out.AnonymousRead, &out.Online, &rawUpstream, &out.FormatConfig, &out.QuotaBytes, &out.QuotaWarnPercent, &out.WritePolicy, &out.CreatedAt, &out.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Repository{}, domain.NotFound("repository not found")
@@ -170,7 +170,7 @@ func (s *Store) scanRepository(ctx context.Context, row pgx.Row) (domain.Reposit
 
 func (s *Store) GetRepository(ctx context.Context, id domain.RepoID) (domain.Repository, error) {
 	row := s.readQueries(ctx).QueryRow(ctx, `
-		SELECT id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, quota_bytes, quota_warn_percent, created_at, updated_at
+		SELECT id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, quota_bytes, quota_warn_percent, write_policy, created_at, updated_at
 		FROM repositories WHERE id = $1
 	`, id)
 	return s.scanRepository(ctx, row)
@@ -178,7 +178,7 @@ func (s *Store) GetRepository(ctx context.Context, id domain.RepoID) (domain.Rep
 
 func (s *Store) GetRepositoryByName(ctx context.Context, name string) (domain.Repository, error) {
 	row := s.readQueries(ctx).QueryRow(ctx, `
-		SELECT id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, quota_bytes, quota_warn_percent, created_at, updated_at
+		SELECT id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, quota_bytes, quota_warn_percent, write_policy, created_at, updated_at
 		FROM repositories WHERE name = $1
 	`, name)
 	return s.scanRepository(ctx, row)
@@ -186,7 +186,7 @@ func (s *Store) GetRepositoryByName(ctx context.Context, name string) (domain.Re
 
 func (s *Store) ListRepositories(ctx context.Context, formatFilter string, typeFilter string) ([]domain.Repository, error) {
 	rows, err := s.readQueries(ctx).Query(ctx, `
-		SELECT id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, quota_bytes, quota_warn_percent, created_at, updated_at
+		SELECT id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, quota_bytes, quota_warn_percent, write_policy, created_at, updated_at
 		FROM repositories
 		WHERE ($1 = '' OR format = $1)
 		  AND ($2 = '' OR repo_type = $2)
@@ -204,7 +204,7 @@ func (s *Store) ListRepositories(ctx context.Context, formatFilter string, typeF
 		var repoType string
 		if err := rows.Scan(
 			&r.ID, &r.Name, &r.Format, &repoType, &r.PoolID, &r.Description,
-			&r.AnonymousRead, &r.Online, &rawUpstream, &r.FormatConfig, &r.QuotaBytes, &r.QuotaWarnPercent, &r.CreatedAt, &r.UpdatedAt,
+			&r.AnonymousRead, &r.Online, &rawUpstream, &r.FormatConfig, &r.QuotaBytes, &r.QuotaWarnPercent, &r.WritePolicy, &r.CreatedAt, &r.UpdatedAt,
 		); err != nil {
 			return nil, domain.Internal("scan repository", err)
 		}
@@ -271,12 +271,13 @@ func (s *Store) UpdateRepository(ctx context.Context, repo domain.Repository) (d
 		    format_config = $6::jsonb,
 		    quota_bytes = $7,
 		    quota_warn_percent = $8,
+ write_policy = $9,
 		    updated_at = NOW()
 		WHERE id = $1
-		RETURNING id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, quota_bytes, quota_warn_percent, created_at, updated_at
-	`, repo.ID, repo.Description, repo.AnonymousRead, repo.Online, upstreamJSON, ensureJSON(repo.FormatConfig), repo.QuotaBytes, defaultQuotaWarn(repo.QuotaWarnPercent)).Scan(
+		RETURNING id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, quota_bytes, quota_warn_percent, write_policy, created_at, updated_at
+	`, repo.ID, repo.Description, repo.AnonymousRead, repo.Online, upstreamJSON, ensureJSON(repo.FormatConfig), repo.QuotaBytes, defaultQuotaWarn(repo.QuotaWarnPercent), repo.WritePolicy.Default()).Scan(
 		&out.ID, &out.Name, &out.Format, &repoType, &out.PoolID, &out.Description,
-		&out.AnonymousRead, &out.Online, &rawUpstream, &out.FormatConfig, &out.QuotaBytes, &out.QuotaWarnPercent, &out.CreatedAt, &out.UpdatedAt,
+		&out.AnonymousRead, &out.Online, &rawUpstream, &out.FormatConfig, &out.QuotaBytes, &out.QuotaWarnPercent, &out.WritePolicy, &out.CreatedAt, &out.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Repository{}, domain.NotFound("repository not found")
@@ -320,7 +321,7 @@ func (s *Store) PromoteRepositoryToHosted(ctx context.Context, id domain.RepoID)
 		    upstream_config = NULL,
 		    updated_at = NOW()
 		WHERE id = $1 AND repo_type = 'proxy'
-		RETURNING id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, quota_bytes, quota_warn_percent, created_at, updated_at
+		RETURNING id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, quota_bytes, quota_warn_percent, write_policy, created_at, updated_at
 	`, id)
 	out, err := s.scanRepository(ctx, row)
 	if err != nil {

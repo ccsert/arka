@@ -40,6 +40,9 @@ func RepositoryURL(base string, repo domain.Repository) string {
 }
 
 func ProtocolError(w http.ResponseWriter, err error) {
+	if WritePolicyProblem(w, err) {
+		return
+	}
 	if failure, ok := domain.AsError(err); ok {
 		if failure.Code == domain.ErrCodeQuarantined {
 			w.Header().Set("X-Arka-Error-Code", string(failure.Code))

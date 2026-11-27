@@ -90,6 +90,7 @@ func (s *Server) registerRepositoryRoutes() {
 			ClearProxyAuth:   input.Body.Upstream != nil && input.Body.Upstream.ClearProxyAuth,
 			MemberIDs:        memberIDs,
 			QuotaBytes:       input.Body.QuotaBytes,
+			WritePolicy:      domain.WritePolicy(input.Body.WritePolicy),
 			QuotaWarnPercent: input.Body.QuotaWarnPercent,
 		})
 		if err != nil {
@@ -157,6 +158,7 @@ func (s *Server) registerRepositoryRoutes() {
 			ClearProxyAuth:        input.Body.Upstream != nil && input.Body.Upstream.ClearProxyAuth,
 			MemberIDs:             members,
 			QuotaBytes:            input.Body.QuotaBytes,
+			WritePolicy:           input.Body.WritePolicy,
 			QuotaWarnPercent:      input.Body.QuotaWarnPercent,
 		})
 		if err != nil {
@@ -422,6 +424,7 @@ func mapRepository(baseURL string, r domain.Repository, assetCount, totalBytes i
 		AssetCount:        assetCount,
 		TotalBytes:        totalBytes,
 		QuotaBytes:        r.QuotaBytes,
+		WritePolicy:       string(r.WritePolicy.Default()),
 		QuotaWarnPercent:  warn,
 		QuotaStatus:       status,
 		QuotaUsagePercent: usage,

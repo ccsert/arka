@@ -37,7 +37,7 @@ func (s *Store) UpsertArtifact(ctx context.Context, art domain.Artifact) (domain
 		art.ID = domain.NewArtifactID()
 	}
 	var out domain.Artifact
-	err := s.pool.QueryRow(ctx, `
+	err := s.readQueries(ctx).QueryRow(ctx, `
 		INSERT INTO artifacts (id, repo_id, namespace, name, version, attributes)
 		VALUES ($1, $2, $3, $4, $5, $6::jsonb)
 		ON CONFLICT (repo_id, namespace, name, version) DO UPDATE SET
@@ -108,16 +108,42 @@ func scanAsset(row pgx.Row) (a domain.Asset, err error) {
 var _ spi.QuotaAwareArtifactStore = (*Store)(nil)
 
 func (s *Store) UpsertAssetWithQuota(ctx context.Context, asset domain.Asset, _ int64) (domain.Asset, int64, error) {
+	return s.WriteAsset(ctx, asset, false)
+}
+
+func (s *Store) WriteAsset(ctx context.Context, asset domain.Asset, mutable bool) (domain.Asset, int64, error) {
 	if asset.Origin == "migration" {
-		write := &migrationWrite{ctx: ctx, asset: asset}
+		write := &migrationWrite{ctx: ctx, asset: asset, mutable: mutable}
 		s.migrationWrites.run(asset.RepoID, write, s.flushMigrationWrites)
 		return write.saved, write.bytes, write.err
 	}
-	return s.upsertAccountedAsset(ctx, asset)
+	return s.upsertAccountedAsset(ctx, asset, mutable)
 }
 
-func (s *Store) upsertAccountedAsset(ctx context.Context, asset domain.Asset) (saved domain.Asset, projected int64, err error) {
+func (s *Store) upsertAccountedAsset(ctx context.Context, asset domain.Asset, mutable bool) (saved domain.Asset, projected int64, err error) {
 	err = s.withRepositoryWrite(ctx, asset.RepoID, func(tx pgx.Tx, usage lockedRepositoryUsage) error {
+		if usage.repoType == domain.RepoTypeHosted {
+			switch usage.policy {
+			case domain.WriteDeny:
+				return domain.WritesDenied()
+			case domain.WriteOnce:
+				if !mutable {
+					old, lookupErr := scanAsset(tx.QueryRow(ctx, "SELECT "+assetColumns+" FROM assets WHERE repo_id=$1 AND path=$2", asset.RepoID, asset.Path))
+					switch {
+					case lookupErr == nil:
+						if old.SHA256 != asset.SHA256 {
+							err := domain.Conflict("repository write policy protects this published path")
+							err.Cause = domain.ErrWritePolicy
+							return err
+						}
+						saved, projected = old, usage.bytes
+						return nil
+					case !errors.Is(lookupErr, pgx.ErrNoRows):
+						return lookupErr
+					}
+				}
+			}
+		}
 		// Reject doomed writes before inserting index entries or checking blob FKs.
 		// An overwrite can release space, so consult its old size under the repository lock.
 		if usage.quota > 0 && asset.SizeBytes > usage.quota-usage.bytes {
@@ -154,14 +180,18 @@ func (s *Store) upsertAccountedAsset(ctx context.Context, asset domain.Asset) (s
 	return saved, projected, nil
 }
 
-type lockedRepositoryUsage struct{ quota, bytes int64 }
+type lockedRepositoryUsage struct {
+	quota, bytes int64
+	repoType     domain.RepoType
+	policy       domain.WritePolicy
+}
 
 // All managed asset mutations take the repository lock before touching asset rows.
 // The database triggers account for actual changes, including bulk or older writers.
 func (s *Store) withRepositoryWrite(ctx context.Context, id domain.RepoID, write func(pgx.Tx, lockedRepositoryUsage) error) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	lockedWrite := func(tx pgx.Tx) error {
 		var usage lockedRepositoryUsage
-		err := tx.QueryRow(ctx, "SELECT quota_bytes,used_bytes FROM repositories WHERE id=$1 FOR NO KEY UPDATE", id).Scan(&usage.quota, &usage.bytes)
+		err := tx.QueryRow(ctx, "SELECT quota_bytes,used_bytes,repo_type,write_policy FROM repositories WHERE id=$1 FOR NO KEY UPDATE", id).Scan(&usage.quota, &usage.bytes, &usage.repoType, &usage.policy)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.NotFound("repository not found")
 		}
@@ -169,11 +199,15 @@ func (s *Store) withRepositoryWrite(ctx context.Context, id domain.RepoID, write
 			return domain.Internal("lock repository", err)
 		}
 		return write(tx, usage)
-	})
+	}
+	if p, ok := ctx.Value(publicationKey{}).(publication); ok && p.store == s && p.repo == id {
+		return lockedWrite(p.tx)
+	}
+	return pgx.BeginFunc(ctx, s.pool, lockedWrite)
 }
 
 func (s *Store) GetAssetByPath(ctx context.Context, repoID domain.RepoID, path string) (domain.Asset, error) {
-	out, err := scanAsset(s.pool.QueryRow(ctx, `SELECT `+assetColumns+`
+	out, err := scanAsset(s.readQueries(ctx).QueryRow(ctx, `SELECT `+assetColumns+`
   FROM assets WHERE repo_id = $1 AND path = $2
  `, repoID, path))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -186,7 +220,10 @@ func (s *Store) GetAssetByPath(ctx context.Context, repoID domain.RepoID, path s
 }
 
 func (s *Store) DeleteAssetByPath(ctx context.Context, repoID domain.RepoID, path string) error {
-	return s.withRepositoryWrite(ctx, repoID, func(tx pgx.Tx, _ lockedRepositoryUsage) error {
+	return s.withRepositoryWrite(ctx, repoID, func(tx pgx.Tx, usage lockedRepositoryUsage) error {
+		if usage.repoType == domain.RepoTypeHosted && usage.policy == domain.WriteDeny {
+			return domain.WritesDenied()
+		}
 		tag, err := tx.Exec(ctx, "DELETE FROM assets WHERE repo_id = $1 AND path = $2", repoID, path)
 		if err != nil {
 			return domain.Internal("delete asset", err)

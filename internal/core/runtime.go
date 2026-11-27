@@ -37,6 +37,9 @@ func (k *Kernel) IssueProtocolSession(ctx context.Context, principal domain.Prin
 }
 
 func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.Asset, error) {
+	if err := req.Repository.CheckWrite(); err != nil {
+		return domain.Asset{}, err
+	}
 	if !req.IsProxyCache {
 		if err := k.authorizeAssetMutation(ctx, req.Repository, req.RelPath, req.Coordinate); err != nil {
 			return domain.Asset{}, err
@@ -73,6 +76,15 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 		return domain.Asset{}, err
 	}
 
+	if auth.AssetOriginFrom(ctx) == "migration" || req.IsProxyCache {
+		return k.recordAsset(ctx, req, blob)
+	}
+	var saved domain.Asset
+	err = k.WithPublication(ctx, req.Repository.ID, func(ctx context.Context) error { var err error; saved, err = k.recordAsset(ctx, req, blob); return err })
+	return saved, err
+}
+func (k *Kernel) recordAsset(ctx context.Context, req spi.PutAssetRequest, blob domain.Blob) (domain.Asset, error) {
+	var err error
 	var artifactID *domain.ArtifactID
 	if req.Coordinate != nil && req.Coordinate.Name != "" {
 		art, err := k.store.UpsertArtifact(ctx, domain.Artifact{
@@ -136,7 +148,25 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 		CachedAt:     cachedAt,
 	}
 	if store, ok := k.store.(spi.QuotaAwareArtifactStore); ok {
-		saved, projected, err := store.UpsertAssetWithQuota(ctx, asset, req.Repository.QuotaBytes)
+		var saved domain.Asset
+		var projected int64
+		if writer, ok := store.(interface {
+			WriteAsset(context.Context, domain.Asset, bool) (domain.Asset, int64, error)
+		}); ok {
+			var mutable bool
+			if k.formats != nil {
+				if driver, found := k.formats.Get(req.Repository.Format); found {
+					if classifier, ok := driver.(interface{ AllowsOverwrite(string) bool }); ok {
+						mutable = classifier.AllowsOverwrite(req.RelPath)
+					}
+				}
+			}
+			saved, projected, err = writer.WriteAsset(ctx, asset, mutable)
+		} else if req.Repository.WritePolicy == domain.WriteOnce {
+			return domain.Asset{}, domain.InvalidState("atomic write policy enforcement unavailable")
+		} else {
+			saved, projected, err = store.UpsertAssetWithQuota(ctx, asset, req.Repository.QuotaBytes)
+		}
 		detail := quotaAuditDetail{ProjectedBytes: projected, QuotaBytes: req.Repository.QuotaBytes}
 		actor := auth.PrincipalFrom(ctx)
 		if domain.IsCode(err, domain.ErrCodeQuotaExceeded) {
@@ -151,6 +181,9 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 		}
 		return saved, err
 	}
+	if req.Repository.WritePolicy == domain.WriteOnce {
+		return domain.Asset{}, domain.InvalidState("atomic write policy enforcement unavailable")
+	}
 	if req.Repository.QuotaBytes > 0 {
 		return domain.Asset{}, domain.Internal("atomic quota enforcement is unavailable", nil)
 	}
@@ -162,6 +195,13 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 }
 
 func (k *Kernel) publishAsset(ctx context.Context, req spi.PutAssetRequest, asset domain.Asset) {
+	if events, ok := ctx.Value(afterCommitKey{}).(*[]func()); ok {
+		*events = append(*events, func() { k.assetCommitted(ctx, req, asset) })
+		return
+	}
+	k.assetCommitted(ctx, req, asset)
+}
+func (k *Kernel) assetCommitted(ctx context.Context, req spi.PutAssetRequest, asset domain.Asset) {
 	updateMigrationInventory(ctx, asset.RepoID, asset.Path, &asset)
 	k.emit(ctx, auth.PrincipalFrom(ctx), "asset.published", "asset", asset.ID.String(), "success", spi.AssetPublishedDetail{
 		RepoID: asset.RepoID, AssetID: asset.ID, Path: asset.Path, SHA256: asset.SHA256, Format: req.Repository.Format, IsProxyCache: req.IsProxyCache,
@@ -381,7 +421,13 @@ func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relP
 }
 
 func (k *Kernel) Authorize(ctx context.Context, principal domain.Principal, repo domain.Repository, perm domain.Permission) error {
-	return k.auth.AuthorizeRepository(ctx, principal, repo, perm)
+	if err := k.auth.AuthorizeRepository(ctx, principal, repo, perm); err != nil {
+		return err
+	}
+	if perm == domain.PermWrite {
+		return repo.CheckWrite()
+	}
+	return nil
 }
 
 func (k *Kernel) PublishEvent(ctx context.Context, ev spi.Event) {
