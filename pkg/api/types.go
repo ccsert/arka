@@ -120,6 +120,7 @@ type ObservabilityStatus struct {
 }
 
 type Repository struct {
+	WritePolicy       string              `json:"writePolicy" enum:"allow,allow_once,deny" doc:"Hosted repository write policy (default allow)"`
 	ID                string              `json:"id"`
 	Name              string              `json:"name"`
 	Format            string              `json:"format"`
@@ -147,6 +148,7 @@ type RepositoryList struct {
 }
 
 type CreateRepositoryRequest struct {
+	WritePolicy      string               `json:"writePolicy,omitempty" enum:"allow,allow_once,deny" doc:"Hosted repository write policy (default allow)"`
 	Name             string               `json:"name" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"`
 	Format           string               `json:"format" required:"true" minLength:"1"`
 	Type             string               `json:"type" required:"true" enum:"hosted,proxy,group"`
@@ -160,6 +162,7 @@ type CreateRepositoryRequest struct {
 }
 
 type UpdateRepositoryRequest struct {
+	WritePolicy      *string              `json:"writePolicy,omitempty" enum:"allow,allow_once,deny" doc:"Hosted repository write policy (default allow)"`
 	Description      *string              `json:"description,omitempty" maxLength:"512"`
 	AnonymousRead    *bool                `json:"anonymousRead,omitempty"`
 	Online           *bool                `json:"online,omitempty"`

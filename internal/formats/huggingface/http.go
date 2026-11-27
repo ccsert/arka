@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
+	"github.com/ccsert/arka/internal/spi"
 	"net/http"
 	"time"
 
@@ -11,6 +12,9 @@ import (
 )
 
 func writeError(w http.ResponseWriter, err error) {
+	if spi.WritePolicyProblem(w, err) {
+		return
+	}
 	if de, ok := domain.AsError(err); ok {
 		http.Error(w, de.Message, de.Status)
 		return

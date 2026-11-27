@@ -20,6 +20,10 @@ type Driver struct{}
 var _ spi.FormatDriver = (*Driver)(nil)
 var _ spi.ReindexableFormat = (*Driver)(nil)
 
+func (*Driver) AllowsOverwrite(key string) bool {
+	return indexRoute(key) && !strings.HasPrefix(key, "quick/")
+}
+
 func New() *Driver { return &Driver{} }
 
 func (*Driver) Descriptor() spi.FormatDescriptor {

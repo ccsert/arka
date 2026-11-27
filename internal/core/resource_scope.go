@@ -42,6 +42,9 @@ func (k *Kernel) authorizeProtocolRead(ctx context.Context, repo domain.Reposito
 
 // WithRepositoryAssetLock serializes protocol metadata read-modify-write operations.
 func (k *Kernel) WithRepositoryAssetLock(ctx context.Context, repoID domain.RepoID, key string, mutate func(context.Context) error) error {
+	if _, ok := k.store.(domain.Publisher); ok {
+		return k.WithPublication(ctx, repoID, mutate)
+	}
 	leases, ok := k.store.(spi.LeaseStore)
 	if !ok {
 		return domain.InvalidState("repository asset locks are unavailable")

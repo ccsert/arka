@@ -32,6 +32,8 @@ type Driver struct{}
 
 var _ spi.FormatDriver = (*Driver)(nil)
 
+func (*Driver) AllowsOverwrite(key string) bool { return strings.HasPrefix(key, "index/") }
+
 func New() *Driver { return &Driver{} }
 
 func (d *Driver) Descriptor() spi.FormatDescriptor {
@@ -916,6 +918,9 @@ func writeCargoError(w http.ResponseWriter, status int, detail string) {
 }
 
 func writeError(w http.ResponseWriter, err error) {
+	if spi.WritePolicyProblem(w, err) {
+		return
+	}
 	if de, ok := domain.AsError(err); ok {
 		if de.Status == http.StatusUnauthorized {
 			w.Header().Set("WWW-Authenticate", `Basic realm="Arka"`)

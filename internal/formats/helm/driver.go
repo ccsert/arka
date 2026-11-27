@@ -27,6 +27,8 @@ type Driver struct{ cache spi.MetadataFileCache }
 
 var _ spi.FormatDriver = (*Driver)(nil)
 
+func (*Driver) AllowsOverwrite(key string) bool { return key == "index.yaml" }
+
 func New() *Driver { return &Driver{} }
 
 func (d *Driver) Descriptor() spi.FormatDescriptor {
@@ -720,6 +722,9 @@ func helmContentType(p string) string {
 }
 
 func writeError(w http.ResponseWriter, err error) {
+	if spi.WritePolicyProblem(w, err) {
+		return
+	}
 	if de, ok := domain.AsError(err); ok {
 		if de.Status == http.StatusUnauthorized {
 			w.Header().Set("WWW-Authenticate", `Basic realm="Arka"`)

@@ -17,6 +17,8 @@ type Driver struct{}
 var _ spi.FormatDriver = (*Driver)(nil)
 var _ spi.MigrationImportPlanner = (*Driver)(nil)
 
+func (*Driver) AllowsOverwrite(key string) bool { return strings.HasSuffix(key, "/packument.json") }
+
 func New() *Driver                                   { return &Driver{} }
 func (*Driver) ValidateConfig(json.RawMessage) error { return nil }
 func (*Driver) Descriptor() spi.FormatDescriptor {

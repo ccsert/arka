@@ -26,6 +26,10 @@ var (
 	_ spi.ReindexableFormat = (*Driver)(nil)
 )
 
+func (*Driver) AllowsOverwrite(key string) bool {
+	return key == repomdPath || isGeneratedPath(key) && !hashedMetadata(key)
+}
+
 func New() *Driver { return &Driver{} }
 
 func (*Driver) Descriptor() spi.FormatDescriptor {
@@ -191,6 +195,9 @@ func servePackage(w http.ResponseWriter, r *http.Request, req spi.ProtocolReques
 }
 
 func writeError(w http.ResponseWriter, err error) {
+	if spi.WritePolicyProblem(w, err) {
+		return
+	}
 	if err == nil {
 		return
 	}

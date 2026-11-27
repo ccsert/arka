@@ -18,6 +18,9 @@ type readQueries interface {
 }
 
 func (s *Store) readQueries(ctx context.Context) readQueries {
+	if p, ok := ctx.Value(publicationKey{}).(publication); ok && p.store == s {
+		return p.tx
+	}
 	if snap, ok := ctx.Value(snapshotKey{}).(readSnapshot); ok && snap.store == s {
 		return snap.tx
 	}

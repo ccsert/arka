@@ -22,6 +22,10 @@ var _ spi.ReindexableFormat = (*Driver)(nil)
 var packagePart = regexp.MustCompile(`^[a-z0-9]+(?:[_.-][a-z0-9]+)*$`)
 var versionPart = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+@~-]*$`)
 
+func (*Driver) AllowsOverwrite(key string) bool {
+	return key == "packages.json" || strings.HasPrefix(key, "p2/") && strings.HasSuffix(key, ".json")
+}
+
 func New() *Driver { return &Driver{} }
 
 func (*Driver) Descriptor() spi.FormatDescriptor {

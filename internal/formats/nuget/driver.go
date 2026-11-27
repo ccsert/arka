@@ -26,6 +26,11 @@ var (
 	_ spi.ReindexableFormat = (*Driver)(nil)
 )
 
+func (*Driver) AllowsOverwrite(key string) bool {
+	parts := strings.Split(key, "/")
+	return len(parts) == 3 && (parts[0] == "v3-flatcontainer" || parts[0] == "v3-registration") && parts[2] == "index.json"
+}
+
 func New() *Driver { return &Driver{} }
 
 func (*Driver) Descriptor() spi.FormatDescriptor {
@@ -340,6 +345,9 @@ func serveJSON(w http.ResponseWriter, r *http.Request, value any) error {
 }
 
 func writeError(w http.ResponseWriter, err error) {
+	if spi.WritePolicyProblem(w, err) {
+		return
+	}
 	if err == nil {
 		return
 	}

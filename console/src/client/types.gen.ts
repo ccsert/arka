@@ -381,6 +381,10 @@ export type CreateRepositoryRequest = {
     quotaWarnPercent?: number;
     type: 'hosted' | 'proxy' | 'group';
     upstream?: UpstreamConfigInput;
+    /**
+     * Hosted repository write policy (default allow)
+     */
+    writePolicy?: 'allow' | 'allow_once' | 'deny';
 };
 
 export type CreateStoragePoolRequest = {
@@ -977,6 +981,10 @@ export type Repository = {
     type: 'hosted' | 'proxy' | 'group';
     updatedAt: string;
     upstream?: UpstreamConfigView;
+    /**
+     * Hosted repository write policy (default allow)
+     */
+    writePolicy: 'allow' | 'allow_once' | 'deny';
 };
 
 export type RepositoryList = {
@@ -1252,6 +1260,10 @@ export type UpdateRepositoryRequest = {
     quotaBytes?: number;
     quotaWarnPercent?: number;
     upstream?: UpstreamConfigInput;
+    /**
+     * Hosted repository write policy (default allow)
+     */
+    writePolicy?: 'allow' | 'allow_once' | 'deny';
 };
 
 export type UpdateStoragePoolRequest = {
@@ -1627,6 +1639,10 @@ export type CreateRepositoryRequestWritable = {
     quotaWarnPercent?: number;
     type: 'hosted' | 'proxy' | 'group';
     upstream?: UpstreamConfigInput;
+    /**
+     * Hosted repository write policy (default allow)
+     */
+    writePolicy?: 'allow' | 'allow_once' | 'deny';
 };
 
 export type UpdateRepositoryRequestWritable = {
@@ -1637,6 +1653,10 @@ export type UpdateRepositoryRequestWritable = {
     quotaBytes?: number;
     quotaWarnPercent?: number;
     upstream?: UpstreamConfigInput;
+    /**
+     * Hosted repository write policy (default allow)
+     */
+    writePolicy?: 'allow' | 'allow_once' | 'deny';
 };
 
 export type UpdateUserRequestWritable = {

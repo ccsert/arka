@@ -29,6 +29,18 @@ var (
 	_ spi.ReindexableFormat = (*Driver)(nil)
 )
 
+func (*Driver) AllowsOverwrite(key string) bool {
+	if !strings.HasPrefix(key, "dists/") {
+		return false
+	}
+	i := strings.LastIndex(key, "/")
+	switch key[i+1:] {
+	case "Release", "InRelease", "Release.gpg", "Packages", "Packages.gz", "Sources", "Sources.gz":
+		return true
+	}
+	return false
+}
+
 func New() *Driver { return &Driver{} }
 
 func (*Driver) Descriptor() spi.FormatDescriptor {
@@ -234,6 +246,9 @@ func serveDeb(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, r
 }
 
 func writeError(w http.ResponseWriter, err error) {
+	if spi.WritePolicyProblem(w, err) {
+		return
+	}
 	if err == nil {
 		return
 	}

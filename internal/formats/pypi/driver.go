@@ -32,6 +32,10 @@ var _ spi.FormatDriver = (*Driver)(nil)
 
 func New() *Driver { return &Driver{} }
 
+func (*Driver) AllowsOverwrite(key string) bool {
+	return key == "simple" || strings.HasPrefix(key, "simple/")
+}
+
 func (d *Driver) Descriptor() spi.FormatDescriptor {
 	return spi.FormatDescriptor{
 		Name:        "pypi",
@@ -570,6 +574,9 @@ func pypiContentType(p string) string {
 }
 
 func writeError(w http.ResponseWriter, err error) {
+	if spi.WritePolicyProblem(w, err) {
+		return
+	}
 	if de, ok := domain.AsError(err); ok {
 		if de.Status == http.StatusUnauthorized {
 			w.Header().Set("WWW-Authenticate", `Basic realm="Arka"`)
