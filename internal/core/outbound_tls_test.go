@@ -122,7 +122,7 @@ func TestRedirectEgressUsesPinnedPublicTargetAndStripsSecrets(t *testing.T) {
 	if _, err := fetch(); err == nil {
 		t.Fatal("unlisted redirect accepted")
 	}
-	k.ConfigureEgress(func(*domain.UpstreamConfig) ProxyPolicy { return ProxyPolicy{AllowedRedirectHosts: []string{"*"}} }, nil)
+	k.ConfigureEgress(func(domain.Repository) ProxyPolicy { return ProxyPolicy{AllowedRedirectHosts: []string{"*"}} }, nil)
 	resp, err := fetch()
 	if err != nil {
 		t.Fatal(err)

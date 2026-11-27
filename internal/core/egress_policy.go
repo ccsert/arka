@@ -11,7 +11,7 @@ import (
 
 // ProxyPolicyProvider projects the persisted repository snapshot onto the data plane.
 // Install providers before the kernel starts serving.
-type ProxyPolicyProvider func(*domain.UpstreamConfig) ProxyPolicy
+type ProxyPolicyProvider func(domain.Repository) ProxyPolicy
 
 type ProxyPolicy struct {
 	OutboundBlocked          bool
@@ -34,18 +34,18 @@ func (k *Kernel) ConfigureEgress(policy ProxyPolicyProvider, system SystemProxyP
 	k.outboundProxies.system = system
 }
 
-func (p *outboundProxyPool) settings(u *domain.UpstreamConfig) ProxyPolicy {
-	if p.policy == nil || u == nil {
+func (p *outboundProxyPool) settings(repo domain.Repository) ProxyPolicy {
+	if p.policy == nil {
 		return ProxyPolicy{}
 	}
-	return p.policy(u)
+	return p.policy(repo)
 }
 
 func (k *Kernel) RepositoryProxyPolicy(repo domain.Repository) ProxyPolicy {
 	if repo.Type != domain.RepoTypeProxy {
 		return ProxyPolicy{}
 	}
-	return k.outboundProxies.settings(repo.Upstream)
+	return k.outboundProxies.settings(repo)
 }
 
 func (policy ProxyPolicy) Validate() error {

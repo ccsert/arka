@@ -3,8 +3,10 @@ package npm
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/ccsert/arka/internal/core"
 	"io"
 	"net/http"
 	"slices"
@@ -40,7 +42,7 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 	var sources []source
 	for _, m := range members {
 		rev.Repository(m.Repository)
-		asset, err := m.Lookup(ctx, rt, pkg+"/packument.json", spi.ProxyCacheOptions{Mutable: true, UpstreamPaths: []string{pkg}, ContentType: "application/json"})
+		asset, err := m.Lookup(ctx, rt, pkg+"/packument.json", packumentOptions(pkg))
 		if err != nil {
 			if domain.IsCode(err, domain.ErrCodeNotFound) || req.Repository.Type == domain.RepoTypeGroup && domain.IsCode(err, domain.ErrCodeForbidden) {
 				continue
@@ -56,6 +58,22 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 			if err != nil {
 				return spi.MetadataFile{}, err
 			}
+		}
+		if age := core.ReleaseWindow(rt, m.Repository); age.Minutes != 0 {
+			if src.raw == nil {
+				src.raw, err = spi.ReadMetadataInput(ctx, rt, m.Repository, asset, 64<<20)
+				if err != nil {
+					return spi.MetadataFile{}, err
+				}
+			}
+			src.raw, err = filterReleases(src.raw, pkg, age)
+			if err != nil {
+				if req.Repository.Type == domain.RepoTypeGroup && domain.IsCode(err, domain.ErrCodeQuarantined) {
+					continue
+				}
+				return spi.MetadataFile{}, err
+			}
+			rev.Add(fmt.Sprintf("%x", sha256.Sum256(src.raw)))
 		}
 		sources = append(sources, src)
 	}

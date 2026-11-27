@@ -37,7 +37,7 @@ func TestOfflineProxyRetainsStaleWithoutNegativeCaching(t *testing.T) {
 	defer upstream.Close()
 	repo.Upstream = &domain.UpstreamConfig{URL: upstream.URL, NegativeCacheTTLSec: 120}
 	offline := true
-	k.ConfigureEgress(func(*domain.UpstreamConfig) ProxyPolicy { return ProxyPolicy{OutboundBlocked: offline} }, nil)
+	k.ConfigureEgress(func(domain.Repository) ProxyPolicy { return ProxyPolicy{OutboundBlocked: offline} }, nil)
 	old := time.Now().Add(-48 * time.Hour)
 	store.assets["stale"] = domain.Asset{Path: "stale", CachedAt: &old}
 	ctx := context.Background()

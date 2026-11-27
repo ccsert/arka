@@ -5,6 +5,7 @@ import (
 	"crypto/md5"
 	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"encoding/xml"
 	"fmt"
@@ -377,6 +378,9 @@ func serveMetadataBytes(w http.ResponseWriter, r *http.Request, xmlBytes []byte,
 	if checksumAlgo != "" {
 		var digest string
 		switch checksumAlgo {
+		case "sha512":
+			sum := sha512.Sum512(xmlBytes)
+			digest = hex.EncodeToString(sum[:])
 		case "sha256":
 			digest = hex256
 		case "sha1":

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 )
@@ -379,13 +380,13 @@ func (d *Driver) resolveHostedMetadata(ctx context.Context, repo domain.Reposito
 
 func (d *Driver) resolveProxyMetadata(ctx context.Context, repo domain.Repository, metaPath string, rt spi.Runtime) ([]byte, *MavenMetadata, error) {
 	raw, err := spi.ReadProxyAsset(ctx, rt, repo, metaPath, spi.ProxyCacheOptions{
-		Mutable: true, ContentType: "application/xml",
+		Mutable: true, ContentType: "application/xml", MaxBytes: 16 << 20,
 	})
 	if err != nil {
 		return nil, nil, err
 	}
 	parsed, _ := ParseMavenMetadata(raw)
-	return raw, parsed, nil
+	return filteredMetadata(ctx, rt, repo, metaPath, raw, parsed, core.ReleaseWindow(rt, repo))
 }
 
 func (d *Driver) resolveGroupMetadata(ctx context.Context, group domain.Repository, principal domain.Principal, metaPath string, rt spi.Runtime) ([]byte, error) {
@@ -491,6 +492,14 @@ func (d *Driver) serveLocal(w http.ResponseWriter, r *http.Request, repo domain.
 
 func (d *Driver) tryProxy(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, coord *spi.Coordinate, rt spi.Runtime) bool {
 	ctx := r.Context()
+	if age := core.ReleaseWindow(rt, repo); age.Minutes != 0 {
+		dir := path.Dir(cleanPath)
+		if err := checkRelease(ctx, rt, repo, path.Dir(dir), path.Base(dir), cleanPath, age); err != nil {
+			core.NoStore(w)
+			writeError(w, err)
+			return true
+		}
+	}
 	if basePath, algo, ok := splitChecksumSuffix(cleanPath); ok {
 		if _, sidecarErr := rt.HeadAsset(ctx, repo, cleanPath); domain.IsCode(sidecarErr, domain.ErrCodeNotFound) {
 			if _, primaryErr := rt.HeadAsset(ctx, repo, basePath); primaryErr == nil {
@@ -571,7 +580,7 @@ func isChecksumFile(name string) bool {
 }
 
 func splitChecksumSuffix(p string) (basePath, algo string, ok bool) {
-	for _, suf := range []string{".sha256", ".sha1", ".md5"} {
+	for _, suf := range []string{".sha512", ".sha256", ".sha1", ".md5"} {
 		if strings.HasSuffix(p, suf) {
 			return strings.TrimSuffix(p, suf), strings.TrimPrefix(suf, "."), true
 		}
@@ -581,6 +590,8 @@ func splitChecksumSuffix(p string) (basePath, algo string, ok bool) {
 
 func checksumForAlgo(asset domain.Asset, algo string) string {
 	switch algo {
+	case "sha512":
+		return asset.SHA512
 	case "sha256":
 		return asset.SHA256
 	case "sha1":
@@ -614,6 +625,9 @@ func mavenContentType(p string) string {
 }
 
 func writeError(w http.ResponseWriter, err error) {
+	if domain.IsCode(err, domain.ErrCodeQuarantined) {
+		core.NoStore(w)
+	}
 	if spi.WritePolicyProblem(w, err) {
 		return
 	}

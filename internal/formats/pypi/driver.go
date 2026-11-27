@@ -15,6 +15,7 @@ import (
 
 	"strings"
 
+	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 )
@@ -260,8 +261,12 @@ type simpleSource struct {
 	repo  domain.Repository
 	local []domain.Asset
 	index *domain.Asset
+	gated []simpleLink
 }
-type simpleLink struct{ filename, href, sha256 string }
+type simpleLink struct {
+	filename, href, sha256, requiresPython string
+	yanked                                 json.RawMessage
+}
 
 func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, project string, rt spi.Runtime) {
 	ctx := r.Context()
@@ -277,6 +282,7 @@ func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.Pro
 	}
 	rev := spi.NewMetadataRevision(req.Repository, upstreamPath)
 	var sources []simpleSource
+	gatedProject := false
 	for _, m := range members {
 		rev.Repository(m.Repository)
 		assets, err := m.Inventory(ctx, rt, prefix, nil)
@@ -288,6 +294,45 @@ func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.Pro
 			rev.Asset(a)
 		}
 		src := simpleSource{repo: m.Repository, local: assets}
+		if age := core.ReleaseWindow(rt, m.Repository); project != "" && age.Minutes != 0 {
+			gatedProject = true
+			src.local = nil
+			key, opts := projectIndexOptions(project, m.Repository)
+			asset, err := m.Lookup(core.ReleaseEvidenceContext(ctx), rt, key, opts)
+			if domain.IsCode(err, domain.ErrCodeNotFound) {
+				continue
+			}
+			if err != nil {
+				core.NoStore(w)
+				writeError(w, err)
+				return
+			}
+			raw, err := spi.ReadMetadataInput(ctx, rt, m.Repository, asset, 16<<20)
+			if err != nil {
+				writeError(w, err)
+				return
+			}
+			links, err := matureLinks(raw, req.Repository.Name, project, age)
+			if err != nil {
+				core.NoStore(w)
+				writeError(w, err)
+				return
+			}
+			rev.Asset(asset)
+			for _, l := range links {
+				visible, err := m.ProxyEntryVisible(ctx, rt, filePath(project, l.filename))
+				if err != nil {
+					writeError(w, err)
+					return
+				}
+				if visible {
+					src.gated = append(src.gated, l)
+					rev.Add("mature", l.filename)
+				}
+			}
+			sources = append(sources, src)
+			continue
+		}
 		// Upstream HTML can advertise arbitrary paths. Scoped views use authorized local assets.
 		if m.Repository.Type == domain.RepoTypeProxy && m.Full {
 			a, err := m.Lookup(ctx, rt, upstreamPath, spi.ProxyCacheOptions{Mutable: true, ContentType: "text/html", MaxBytes: 16 << 20})
@@ -310,13 +355,16 @@ func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.Pro
 			}
 		}
 		for _, src := range sources {
+			for _, link := range src.gated {
+				add(link)
+			}
 			for _, a := range src.local {
 				if project == "" {
 					if p := extractProjectFromAssetPath(a.Path); p != "" {
 						projects[p] = struct{}{}
 					}
 				} else {
-					add(simpleLink{path.Base(a.Path), "/repository/" + req.Repository.Name + "/" + a.Path, a.SHA256})
+					add(simpleLink{filename: path.Base(a.Path), href: "/repository/" + req.Repository.Name + "/" + a.Path, sha256: a.SHA256})
 				}
 			}
 			if src.index == nil {
@@ -343,6 +391,9 @@ func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.Pro
 			return renderRoot(projects), nil
 		}
 		if len(links) == 0 {
+			if gatedProject {
+				return nil, &domain.Error{Code: domain.ErrCodeQuarantined, Status: 404, Message: "no mature files for this PyPI project"}
+			}
 			return nil, domain.NotFound("pypi project not found")
 		}
 		return renderProject(project, links), nil
@@ -386,7 +437,16 @@ func renderProject(normProject string, seen map[string]simpleLink) []byte {
 		if l.sha256 != "" && !strings.Contains(href, "#sha256=") {
 			href = href + "#sha256=" + l.sha256
 		}
-		fmt.Fprintf(&buf, "<a href=\"%s\">%s</a><br/>\n", html.EscapeString(href), html.EscapeString(l.filename))
+		fmt.Fprintf(&buf, "<a href=\"%s\"", html.EscapeString(href))
+		if l.requiresPython != "" {
+			fmt.Fprintf(&buf, " data-requires-python=\"%s\"", html.EscapeString(l.requiresPython))
+		}
+		if len(l.yanked) > 0 && string(l.yanked) != "false" && string(l.yanked) != "null" {
+			var reason string
+			_ = json.Unmarshal(l.yanked, &reason)
+			fmt.Fprintf(&buf, " data-yanked=\"%s\"", html.EscapeString(reason))
+		}
+		fmt.Fprintf(&buf, ">%s</a><br/>\n", html.EscapeString(l.filename))
 	}
 	buf.WriteString("</body>\n</html>\n")
 
@@ -425,10 +485,18 @@ func (d *Driver) servePackageFile(w http.ResponseWriter, r *http.Request, req sp
 }
 
 func (d *Driver) tryProxy(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, coord *spi.Coordinate, rt spi.Runtime) bool {
-	_, found, err := spi.ResolveProxyAsset(r.Context(), rt, repo, cleanPath, spi.ProxyCacheOptions{
-		Coordinate:  coord,
-		ContentType: pypiContentType(cleanPath),
-	})
+	opts := spi.ProxyCacheOptions{Coordinate: coord, ContentType: pypiContentType(cleanPath)}
+	if age := core.ReleaseWindow(rt, repo); age.Minutes != 0 {
+		f, err := releaseFile(r.Context(), rt, repo, cleanPath, age)
+		if err != nil {
+			core.NoStore(w)
+			writeError(w, err)
+			return true
+		}
+		opts.Fetch = fileFetch(rt, extractProjectFromAssetPath(cleanPath), f)
+		opts.ExpectedSHA256 = f.Hashes.SHA256
+	}
+	_, found, err := spi.ResolveProxyAsset(r.Context(), rt, repo, cleanPath, opts)
 	if err != nil {
 		writeError(w, err)
 		return true
@@ -578,6 +646,9 @@ func pypiContentType(p string) string {
 }
 
 func writeError(w http.ResponseWriter, err error) {
+	if domain.IsCode(err, domain.ErrCodeQuarantined) {
+		core.NoStore(w)
+	}
 	if spi.WritePolicyProblem(w, err) {
 		return
 	}

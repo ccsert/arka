@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 )
@@ -508,6 +509,12 @@ func (d *Driver) serveSearch(w http.ResponseWriter, r *http.Request, req spi.Pro
 			if err != nil || len(raw) == 0 {
 				continue
 			}
+			if age := core.ReleaseWindow(rt, target); age.Minutes != 0 {
+				raw, err = filterReleases(raw, pkgPath, age)
+				if err != nil {
+					continue
+				}
+			}
 			summary, ok := extractSearchPackage(pkgPath, raw)
 			if !ok {
 				continue
@@ -658,6 +665,19 @@ func (d *Driver) serveTarballRead(w http.ResponseWriter, r *http.Request, req sp
 }
 
 func (d *Driver) tryProxyTarball(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, coord *spi.Coordinate, rt spi.Runtime) bool {
+	age := core.ReleaseWindow(rt, repo)
+	if age.Minutes != 0 {
+		_, _, published, err := tarballManifest(r.Context(), rt, repo, cleanPath)
+		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+			core.NoStore(w)
+			writeDomainError(w, err)
+			return true
+		}
+		if err := age.Check(cleanPath, published, http.StatusNotFound); err != nil {
+			writeDomainError(w, err)
+			return true
+		}
+	}
 	_, found, err := spi.ResolveProxyAsset(r.Context(), rt, repo, cleanPath, spi.ProxyCacheOptions{
 		Coordinate:  coord,
 		ContentType: "application/gzip",
@@ -895,6 +915,9 @@ func writeJSONError(w http.ResponseWriter, status int, msg string) {
 }
 
 func writeDomainError(w http.ResponseWriter, err error) {
+	if domain.IsCode(err, domain.ErrCodeQuarantined) {
+		core.NoStore(w)
+	}
 	if spi.WritePolicyProblem(w, err) {
 		return
 	}
