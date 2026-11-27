@@ -57,7 +57,8 @@ func TestCachedSessionRotation(t *testing.T) {
 	})
 }
 
-func TestDefaultChainWebIdentityAndSessionSignatures(t *testing.T) {
+func mockWebIdentitySTS(t *testing.T) *atomic.Int32 {
+	t.Helper()
 	for _, k := range []string{"AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"} {
 		t.Setenv(k, "")
 	}
@@ -84,23 +85,33 @@ func TestDefaultChainWebIdentityAndSessionSignatures(t *testing.T) {
 		}
 		fmt.Fprintf(w, `<AssumeRoleWithWebIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><AssumeRoleWithWebIdentityResult><Credentials><AccessKeyId>test-%d</AccessKeyId><SecretAccessKey>test-secret</SecretAccessKey><SessionToken>test+/token=</SessionToken><Expiration>%s</Expiration></Credentials></AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>`, n, time.Now().UTC().Add(lifetime).Format(time.RFC3339))
 	}))
-	defer sts.Close()
+	t.Cleanup(sts.Close)
 	t.Setenv("AWS_ENDPOINT_URL_STS", sts.URL)
+	return &requests
+}
+
+func checkSessionSignature(t *testing.T, r *http.Request) {
+	t.Helper()
+	// Re-sign the exact selected headers with the independent AWS SDK implementation.
+	reference, _ := http.NewRequest(r.Method, "http://"+r.Host+r.URL.RequestURI(), nil)
+	date, err := time.Parse("20060102T150405Z", r.Header.Get("X-Amz-Date"))
+	if err != nil {
+		t.Error("missing signature date")
+	}
+	hash := r.Header.Get("X-Amz-Content-Sha256")
+	reference.Header.Set("X-Amz-Content-Sha256", hash)
+	creds := aws.Credentials{AccessKeyID: "test-2", SecretAccessKey: "test-secret", SessionToken: "test+/token="}
+	err = v4.NewSigner().SignHTTP(r.Context(), creds, reference, hash, "s3", "us-east-1", date)
+	if err != nil || reference.Header.Get("Authorization") != r.Header.Get("Authorization") || r.Header.Get("X-Amz-Security-Token") != creds.SessionToken {
+		t.Error("invalid session signature")
+	}
+}
+
+func TestDefaultChainWebIdentityAndSessionSignatures(t *testing.T) {
+	requests := mockWebIdentitySTS(t)
 	probe := new(multipartProbe)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Re-sign the exact selected headers with the independent AWS SDK implementation.
-		reference, _ := http.NewRequest(r.Method, "http://"+r.Host+r.URL.RequestURI(), nil)
-		date, err := time.Parse("20060102T150405Z", r.Header.Get("X-Amz-Date"))
-		if err != nil {
-			t.Error("missing signature date")
-		}
-		hash := r.Header.Get("X-Amz-Content-Sha256")
-		reference.Header.Set("X-Amz-Content-Sha256", hash)
-		creds := aws.Credentials{AccessKeyID: "test-2", SecretAccessKey: "test-secret", SessionToken: "test+/token="}
-		err = v4.NewSigner().SignHTTP(r.Context(), creds, reference, hash, "s3", "us-east-1", date)
-		if err != nil || reference.Header.Get("Authorization") != r.Header.Get("Authorization") || r.Header.Get("X-Amz-Security-Token") != creds.SessionToken {
-			t.Error("invalid session signature")
-		}
+		checkSessionSignature(t, r)
 		if r.Method == http.MethodDelete && !r.URL.Query().Has("uploadId") {
 			w.WriteHeader(http.StatusNoContent)
 			return
