@@ -1,21 +1,34 @@
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
+  Activity,
+  AlertTriangle,
   ArrowLeftRight,
   ArrowRight,
-  Compass,
-  HardDrive,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ListChecks,
   Plus,
-  Search,
+  ScrollText,
   Server,
+  ShieldAlert,
 } from 'lucide-react';
-import { getOverview, getReadiness, listFormats, listRepositories } from '../client/sdk.gen';
+import {
+  getOverview,
+  getReadiness,
+  listAuditEvents,
+  listFormats,
+  listJobs,
+  listRepositories,
+} from '../client/sdk.gen';
 import { Button } from '../components/ui/Button';
 import { CopyButton } from '../components/ui/CopyButton';
 import { ErrorState } from '../components/ui/ErrorState';
 import { AccessBadge, FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
-import { formatBytes, unwrap } from '../lib/api';
+import { StatusBadge } from '../components/ui/StatusBadge';
+import { formatBytes, formatDate, unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 
@@ -23,6 +36,7 @@ export function OverviewPage() {
   const { t } = useI18n();
   const { principal } = useAuth();
   const isAdmin = principal?.role === 'admin';
+  const [showAllFormats, setShowAllFormats] = useState(false);
 
   const overview = useQuery({
     queryKey: ['overview'],
@@ -46,6 +60,20 @@ export function OverviewPage() {
     queryFn: async () => unwrap(await getReadiness()),
   });
 
+  const jobsQuery = useQuery({
+    queryKey: ['overview', 'jobs'],
+    enabled: isAdmin,
+    staleTime: 15_000,
+    queryFn: async () => unwrap(await listJobs({ query: { limit: 200 } })),
+  });
+
+  const auditsQuery = useQuery({
+    queryKey: ['overview', 'audits'],
+    enabled: isAdmin,
+    staleTime: 15_000,
+    queryFn: async () => unwrap(await listAuditEvents({ query: { limit: 5 } })),
+  });
+
   const stats = overview.data;
   const formatList = formats.data?.items ?? [];
   const repoList = repos.data?.items ?? [];
@@ -56,14 +84,99 @@ export function OverviewPage() {
   const publicCount = repoList.filter((r) => r.anonymousRead).length;
   const privateCount = repoList.length - publicCount;
 
-  const repoCountByFormat = new Map<string, number>();
-  for (const r of repoList) {
-    repoCountByFormat.set(r.format, (repoCountByFormat.get(r.format) ?? 0) + 1);
-  }
+  const repoById = useMemo(() => new Map(repoList.map((r) => [r.id, r])), [repoList]);
 
-  const activeRepos = [...repoList]
-    .sort((a, b) => b.assetCount - a.assetCount || b.totalBytes - a.totalBytes || a.name.localeCompare(b.name))
-    .slice(0, 8);
+  const repoCountByFormat = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of repoList) {
+      m.set(r.format, (m.get(r.format) ?? 0) + 1);
+    }
+    return m;
+  }, [repoList]);
+
+  const activeFormats = useMemo(
+    () =>
+      formatList
+        .filter((f) => (repoCountByFormat.get(f.name) ?? 0) > 0)
+        .sort(
+          (a, b) =>
+            (repoCountByFormat.get(b.name) ?? 0) - (repoCountByFormat.get(a.name) ?? 0) ||
+            a.displayName.localeCompare(b.displayName),
+        ),
+    [formatList, repoCountByFormat],
+  );
+
+  const visibleFormats = showAllFormats ? formatList : activeFormats;
+
+  const activeRepos = useMemo(
+    () =>
+      [...repoList]
+        .sort((a, b) => b.assetCount - a.assetCount || b.totalBytes - a.totalBytes || a.name.localeCompare(b.name))
+        .slice(0, 8),
+    [repoList],
+  );
+
+  // Job queue metrics (admin-only)
+  const jobStats = useMemo(() => {
+    const items = jobsQuery.data?.items ?? [];
+    let running = 0;
+    let pending = 0;
+    let failed = 0;
+    let done = 0;
+    for (const j of items) {
+      if (j.status === 'running') running++;
+      else if (j.status === 'queued') pending++;
+      else if (j.status === 'failed' || j.status === 'dead_letter') failed++;
+      else if (j.status === 'succeeded') done++;
+    }
+    return { running, pending, failed, done, total: items.length };
+  }, [jobsQuery.data]);
+
+  // Quota & operational alerts
+  const repoAlerts = useMemo(() => {
+    const alerts: Array<{
+      id: string;
+      repoId: string;
+      repoName: string;
+      tone: 'danger' | 'warning';
+      badge: string;
+      detail: string;
+    }> = [];
+    for (const r of repoList) {
+      if (r.quotaBytes > 0 && r.quotaStatus === 'exceeded') {
+        alerts.push({
+          id: `${r.id}-exceeded`,
+          repoId: r.id,
+          repoName: r.name,
+          tone: 'danger',
+          badge: t('overview.alertQuotaExceeded'),
+          detail: `${formatBytes(r.totalBytes)} / ${formatBytes(r.quotaBytes)} (${Math.round(r.quotaUsagePercent)}%)`,
+        });
+      } else if (r.quotaBytes > 0 && r.quotaStatus === 'warning') {
+        alerts.push({
+          id: `${r.id}-warning`,
+          repoId: r.id,
+          repoName: r.name,
+          tone: 'warning',
+          badge: t('overview.alertQuotaWarning'),
+          detail: `${formatBytes(r.totalBytes)} / ${formatBytes(r.quotaBytes)} (${Math.round(r.quotaUsagePercent)}%)`,
+        });
+      }
+      if (!r.online) {
+        alerts.push({
+          id: `${r.id}-offline`,
+          repoId: r.id,
+          repoName: r.name,
+          tone: 'warning',
+          badge: t('overview.alertRepoOffline'),
+          detail: `${r.format} · ${r.type}`,
+        });
+      }
+    }
+    return alerts;
+  }, [repoList, t]);
+
+  const recentAudits = auditsQuery.data?.items ?? [];
 
   return (
     <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -115,7 +228,7 @@ export function OverviewPage() {
         <KpiCell
           label={t('overview.statArtifacts')}
           value={stats ? String(stats.artifacts) : '—'}
-          sub={`${formatList.length} ${t('public.statFormats')}`}
+          sub={`${activeFormats.length} / ${formatList.length} ${t('public.statFormats')}`}
         />
         <KpiCell
           label={t('overview.statAssets')}
@@ -129,90 +242,257 @@ export function OverviewPage() {
         />
       </div>
 
-      {/* Main 2-column Operational Workspace */}
+      {/* Compact Active Format Distribution Strip */}
+      <section className="px-6 py-3.5" style={{ borderColor: 'var(--border-subtle)' }}>
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+              {t('overview.activeFormatsTitle')}
+            </span>
+            <span
+              className="tabular-nums rounded border px-1.5 py-0.25 font-mono text-[10px]"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-subtle)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              {activeFormats.length} / {formatList.length}
+            </span>
+            <span className="hidden text-[11px] sm:inline" style={{ color: 'var(--text-muted)' }}>
+              · {t('overview.activeFormatsHint')}
+            </span>
+          </div>
+
+          {formatList.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowAllFormats((v) => !v)}
+              className="inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+              style={{ color: 'var(--accent-text)' }}
+            >
+              <span>
+                {showAllFormats
+                  ? t('overview.collapseFormats')
+                  : t('overview.expandAllFormats', { count: formatList.length })}
+              </span>
+              {showAllFormats ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+            </button>
+          )}
+        </div>
+
+        {visibleFormats.length === 0 ? (
+          <div className="py-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+            {t('overview.noActiveFormats')}
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-1.5">
+            {visibleFormats.map((fmt) => {
+              const count = repoCountByFormat.get(fmt.name) ?? 0;
+              return (
+                <Link
+                  key={fmt.name}
+                  to={`/repositories?format=${encodeURIComponent(fmt.name)}`}
+                  className="inline-flex items-center gap-2 rounded-md border py-1 pr-2 pl-1.5 text-xs transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: count > 0 ? 'var(--border-strong)' : 'var(--border-subtle)',
+                    opacity: count > 0 ? 1 : 0.72,
+                  }}
+                >
+                  <FormatIcon format={fmt.name} size="sm" framed />
+                  <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                    {fmt.displayName}
+                  </span>
+                  <span
+                    className="tabular-nums rounded px-1.5 py-0.25 font-mono text-[10px] font-medium"
+                    style={{
+                      backgroundColor: count > 0 ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                      color: count > 0 ? 'var(--accent-text)' : 'var(--text-muted)',
+                    }}
+                  >
+                    {count}
+                  </span>
+                </Link>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Main 2-column SRE Operations Workspace */}
       <div
         className="grid grid-cols-1 divide-y lg:grid-cols-12 lg:divide-x lg:divide-y-0"
         style={{ borderColor: 'var(--border-subtle)' }}
       >
-        {/* Left: Active Repositories */}
-        <section className="lg:col-span-8" style={{ borderColor: 'var(--border-subtle)' }}>
-          <div
-            className="flex items-center justify-between border-b px-6 py-2.5"
-            style={{
-              backgroundColor: 'var(--bg-subtle)',
-              borderColor: 'var(--border-subtle)',
-            }}
-          >
-            <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-              {t('overview.activeReposTitle')}
-            </span>
-            <Link
-              to="/repositories"
-              className="inline-flex items-center gap-1 text-xs font-medium transition-colors hover:underline"
-              style={{ color: 'var(--accent-text)' }}
+        {/* Left: Active Repositories & Recent Audits */}
+        <div className="divide-y lg:col-span-7" style={{ borderColor: 'var(--border-subtle)' }}>
+          <section style={{ borderColor: 'var(--border-subtle)' }}>
+            <div
+              className="flex items-center justify-between border-b px-6 py-2.5"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-subtle)',
+              }}
             >
-              <span>
-                {t('common.viewAll')} ({repoList.length})
+              <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                {t('overview.activeReposTitle')}
               </span>
-              <ArrowRight className="h-3 w-3" />
-            </Link>
-          </div>
-
-          {repos.isError ? (
-            <ErrorState compact error={repos.error} onRetry={() => void repos.refetch()} />
-          ) : activeRepos.length === 0 ? (
-            <div className="px-6 py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-              {repos.isLoading ? t('common.loading') : t('repos.empty')}
+              <Link
+                to="/repositories"
+                className="inline-flex items-center gap-1 text-xs font-medium transition-colors hover:underline"
+                style={{ color: 'var(--accent-text)' }}
+              >
+                <span>
+                  {t('common.viewAll')} ({repoList.length})
+                </span>
+                <ArrowRight className="h-3 w-3" />
+              </Link>
             </div>
-          ) : (
-            <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {activeRepos.map((repo) => {
-                const endpoint = `${window.location.origin}/repository/${repo.name}/`;
-                return (
-                  <div
-                    key={repo.id}
-                    className="lin-row flex flex-wrap items-center justify-between gap-3 px-6 py-2.5"
-                    style={{ borderColor: 'var(--border-subtle)' }}
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <FormatIcon format={repo.format} size="sm" />
-                      <Link
-                        to={`/repositories/${repo.id}`}
-                        className="truncate text-[13px] font-medium hover:underline"
-                        style={{ color: 'var(--text-primary)' }}
-                      >
-                        {repo.name}
-                      </Link>
-                      <RepoTypeBadge type={repo.type} />
-                      <AccessBadge anonymousRead={repo.anonymousRead} />
-                    </div>
 
-                    <div className="flex shrink-0 items-center gap-4 text-xs">
-                      <span
-                        className="hidden items-center gap-1 font-mono text-[11px] xl:inline-flex"
-                        style={{ color: 'var(--text-muted)' }}
-                      >
-                        <span>/repository/{repo.name}/</span>
-                        <CopyButton value={endpoint} />
-                      </span>
-                      <span className="tabular-nums w-12 text-right" style={{ color: 'var(--text-secondary)' }}>
-                        {repo.assetCount}
-                      </span>
-                      <span className="tabular-nums w-16 text-right" style={{ color: 'var(--text-muted)' }}>
-                        {formatBytes(repo.totalBytes)}
-                      </span>
+            {repos.isError ? (
+              <ErrorState compact error={repos.error} onRetry={() => void repos.refetch()} />
+            ) : activeRepos.length === 0 ? (
+              <div className="px-6 py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                {repos.isLoading ? t('common.loading') : t('repos.empty')}
+              </div>
+            ) : (
+              <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                {activeRepos.map((repo) => {
+                  const endpoint = `${window.location.origin}/repository/${repo.name}/`;
+                  return (
+                    <div
+                      key={repo.id}
+                      className="lin-row flex flex-wrap items-center justify-between gap-3 px-6 py-2.5"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <FormatIcon format={repo.format} size="sm" framed />
+                        <Link
+                          to={`/repositories/${repo.id}`}
+                          className="truncate text-[13px] font-medium hover:underline"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {repo.name}
+                        </Link>
+                        <RepoTypeBadge type={repo.type} />
+                        <AccessBadge anonymousRead={repo.anonymousRead} />
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-4 text-xs">
+                        <span
+                          className="hidden items-center gap-1 font-mono text-[11px] xl:inline-flex"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          <span>/repository/{repo.name}/</span>
+                          <CopyButton value={endpoint} />
+                        </span>
+                        <span className="tabular-nums w-12 text-right" style={{ color: 'var(--text-secondary)' }}>
+                          {repo.assetCount}
+                        </span>
+                        <span className="tabular-nums w-16 text-right" style={{ color: 'var(--text-muted)' }}>
+                          {formatBytes(repo.totalBytes)}
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Recent Key Audit Activity (Admin-only) */}
+          {isAdmin && (
+            <section style={{ borderColor: 'var(--border-subtle)' }}>
+              <div
+                className="flex items-center justify-between border-b px-6 py-2.5"
+                style={{
+                  backgroundColor: 'var(--bg-subtle)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  <ScrollText className="h-3.5 w-3.5" />
+                  {t('overview.recentAuditsTitle')}
+                </span>
+                <Link
+                  to="/audits"
+                  className="inline-flex items-center gap-1 text-xs font-medium transition-colors hover:underline"
+                  style={{ color: 'var(--accent-text)' }}
+                >
+                  <span>{t('common.viewAll')}</span>
+                  <ArrowRight className="h-3 w-3" />
+                </Link>
+              </div>
+
+              {auditsQuery.isError ? (
+                <ErrorState compact error={auditsQuery.error} onRetry={() => void auditsQuery.refetch()} />
+              ) : recentAudits.length === 0 ? (
+                <div className="px-6 py-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                  {auditsQuery.isLoading ? t('common.loading') : t('overview.recentAuditsEmpty')}
+                </div>
+              ) : (
+                <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                  {recentAudits.map((ev) => {
+                    const matchedRepo =
+                      ev.resourceType === 'repository'
+                        ? repoById.get(ev.resourceId)
+                        : ev.resourceId?.startsWith('repository:')
+                          ? repoById.get(ev.resourceId.slice('repository:'.length))
+                          : undefined;
+                    const rawTarget = [ev.resourceType, ev.resourceId].filter(Boolean).join(':');
+                    return (
+                      <div
+                        key={ev.id}
+                        className="lin-row flex flex-wrap items-center justify-between gap-2 px-6 py-2.5 text-xs"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <StatusBadge
+                            tone={ev.outcome === 'success' ? 'success' : 'danger'}
+                            dot={false}
+                          >
+                            {ev.outcome === 'success' ? t('audits.outcomeSuccess') : t('audits.outcomeFailed')}
+                          </StatusBadge>
+                          <span className="font-mono font-medium" style={{ color: 'var(--text-primary)' }}>
+                            {ev.action}
+                          </span>
+                          <span style={{ color: 'var(--text-muted)' }}>·</span>
+                          <span style={{ color: 'var(--text-secondary)' }}>{ev.actor}</span>
+                          {matchedRepo ? (
+                            <Link
+                              to={`/repositories/${matchedRepo.id}`}
+                              className="truncate font-mono text-[11px] hover:underline"
+                              style={{ color: 'var(--accent-text)' }}
+                            >
+                              {matchedRepo.name}
+                            </Link>
+                          ) : rawTarget ? (
+                            <span className="max-w-[200px] truncate font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              {rawTarget}
+                            </span>
+                          ) : null}
+                        </div>
+                        <span className="tabular-nums shrink-0 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          {formatDate(ev.createdAt)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
           )}
-        </section>
+        </div>
 
-        {/* Right: Cluster Health & Quick Actions */}
-        <aside className="divide-y lg:col-span-4" style={{ borderColor: 'var(--border-subtle)' }}>
-          {/* Cluster Health */}
-          <div style={{ borderColor: 'var(--border-subtle)' }}>
+        {/* Right: SRE Telemetry — Cluster Runtime, Job Queue, Alerts */}
+        <aside className="divide-y lg:col-span-5" style={{ borderColor: 'var(--border-subtle)' }}>
+          {/* 1. Cluster & Storage Runtime */}
+          <section style={{ borderColor: 'var(--border-subtle)' }}>
             <div
               className="flex items-center justify-between border-b px-5 py-2.5"
               style={{
@@ -227,14 +507,15 @@ export function OverviewPage() {
               {isAdmin && (
                 <Link
                   to="/platform"
-                  className="text-xs font-medium hover:underline"
+                  className="inline-flex items-center gap-1 text-xs font-medium hover:underline"
                   style={{ color: 'var(--accent-text)' }}
                 >
-                  {t('nav.platform')}
+                  <span>{t('nav.platform')}</span>
+                  <ArrowRight className="h-3 w-3" />
                 </Link>
               )}
             </div>
-            <div className="space-y-2.5 px-5 py-4 text-xs">
+            <div className="space-y-3 px-5 py-4 text-xs">
               {ready.isError ? (
                 <ErrorState
                   compact
@@ -244,43 +525,26 @@ export function OverviewPage() {
                 />
               ) : ready.data ? (
                 <>
-                  <div className="flex items-center justify-between">
-                    <span className="truncate font-mono text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                      {ready.data.replicaId}
-                    </span>
-                    <span
-                      className="inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 text-[10px] font-medium"
-                      style={
-                        ready.data.status === 'ready'
-                          ? {
-                              borderColor: 'var(--status-success-border)',
-                              backgroundColor: 'var(--status-success-bg)',
-                              color: 'var(--status-success-text)',
-                            }
-                          : {
-                              borderColor: 'var(--status-danger-border)',
-                              backgroundColor: 'var(--status-danger-bg)',
-                              color: 'var(--status-danger-text)',
-                            }
-                      }
-                    >
-                      <span
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{
-                          backgroundColor:
-                            ready.data.status === 'ready'
-                              ? 'var(--status-success-base)'
-                              : 'var(--status-danger-base)',
-                        }}
-                      />
-                      v{ready.data.version}
-                    </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate font-mono text-[12px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                        {ready.data.replicaId}
+                      </div>
+                      <div className="font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        Arka v{ready.data.version}
+                      </div>
+                    </div>
+                    <StatusBadge tone={ready.data.status === 'ready' ? 'success' : 'danger'}>
+                      {ready.data.status === 'ready'
+                        ? t('platform.readinessReady')
+                        : t('platform.readinessNotReady')}
+                    </StatusBadge>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     {(ready.data.checks ?? []).map((chk) => (
                       <div
                         key={chk.name}
-                        className="rounded-md border px-2.5 py-2"
+                        className="rounded-md border px-3 py-2"
                         style={{
                           backgroundColor: 'var(--bg-subtle)',
                           borderColor: 'var(--border-subtle)',
@@ -290,12 +554,12 @@ export function OverviewPage() {
                           <span className="font-mono text-[11px] font-medium" style={{ color: 'var(--text-primary)' }}>
                             {chk.name}
                           </span>
-                          <span className="tabular-nums text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                          <span className="tabular-nums font-mono text-[10px]" style={{ color: 'var(--text-muted)' }}>
                             {chk.latencyMs}ms
                           </span>
                         </div>
                         <div
-                          className="mt-0.5 flex items-center gap-1 text-[10px]"
+                          className="mt-1 flex items-center gap-1.5 text-[11px]"
                           style={{
                             color: chk.status === 'ok' ? 'var(--status-success-text)' : 'var(--status-danger-text)',
                           }}
@@ -307,7 +571,7 @@ export function OverviewPage() {
                                 chk.status === 'ok' ? 'var(--status-success-base)' : 'var(--status-danger-base)',
                             }}
                           />
-                          <span>{chk.status === 'ok' ? t('common.healthy') : chk.message}</span>
+                          <span className="truncate">{chk.status === 'ok' ? t('common.healthy') : chk.message}</span>
                         </div>
                       </div>
                     ))}
@@ -317,101 +581,149 @@ export function OverviewPage() {
                 <div style={{ color: 'var(--text-muted)' }}>{t('common.loading')}</div>
               )}
             </div>
-          </div>
+          </section>
 
-          {/* Quick Actions */}
-          <div style={{ borderColor: 'var(--border-subtle)' }}>
-            <div
-              className="border-b px-5 py-2.5 text-xs font-medium"
-              style={{
-                backgroundColor: 'var(--bg-subtle)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              {t('overview.quickActionsTitle')}
-            </div>
-            <div className="grid grid-cols-2 gap-2 p-4">
-              <QuickLink to="/search" icon={Search} label={t('nav.search')} />
-              {isAdmin && <QuickLink to="/jobs" icon={ListChecks} label={t('nav.jobs')} />}
-              {isAdmin && <QuickLink to="/storage-pools" icon={HardDrive} label={t('nav.storagePools')} />}
-              <QuickLink to="/public" icon={Compass} label={t('nav.publicBrowse')} />
-            </div>
-          </div>
-        </aside>
-      </div>
-
-      {/* Compact 26-Format Interactive Ecosystem Matrix */}
-      <section style={{ borderColor: 'var(--border-subtle)' }}>
-        <div
-          className="flex flex-wrap items-center justify-between gap-2 border-b px-6 py-2.5"
-          style={{
-            backgroundColor: 'var(--bg-subtle)',
-            borderColor: 'var(--border-subtle)',
-          }}
-        >
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-              {t('overview.formatsTitle')}
-            </span>
-            <span
-              className="rounded border px-1.5 py-0.5 font-mono text-[10px]"
-              style={{
-                borderColor: 'var(--border-subtle)',
-                backgroundColor: 'var(--bg-surface)',
-                color: 'var(--text-muted)',
-              }}
-            >
-              {formatList.length}
-            </span>
-          </div>
-          <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            {t('overview.formatsHint')}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2 p-5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-          {formatList.map((fmt) => {
-            const count = repoCountByFormat.get(fmt.name) ?? 0;
-            return (
-              <Link
-                key={fmt.name}
-                to={`/repositories?format=${encodeURIComponent(fmt.name)}`}
-                className="group flex items-center justify-between gap-2 rounded-md border px-3 py-2.5 transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
+          {/* 2. Async Job Queue Health (Admin-only) */}
+          {isAdmin && (
+            <section style={{ borderColor: 'var(--border-subtle)' }}>
+              <div
+                className="flex items-center justify-between border-b px-5 py-2.5"
                 style={{
-                  backgroundColor: 'var(--bg-surface)',
+                  backgroundColor: 'var(--bg-subtle)',
                   borderColor: 'var(--border-subtle)',
                 }}
               >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <FormatIcon format={fmt.name} size="md" />
-                  <div className="min-w-0">
-                    <div
-                      className="truncate text-xs font-medium"
-                      style={{ color: 'var(--text-primary)' }}
-                      title={fmt.displayName}
-                    >
-                      {fmt.displayName}
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  <ListChecks className="h-3.5 w-3.5" />
+                  {t('overview.jobsHealthTitle')}
+                </span>
+                <Link
+                  to="/jobs"
+                  className="inline-flex items-center gap-1 text-xs font-medium hover:underline"
+                  style={{ color: 'var(--accent-text)' }}
+                >
+                  <span>{t('nav.jobs')}</span>
+                  <ArrowRight className="h-3 w-3" />
+                </Link>
+              </div>
+              <div className="space-y-3 px-5 py-4 text-xs">
+                {jobsQuery.isError ? (
+                  <ErrorState compact error={jobsQuery.error} onRetry={() => void jobsQuery.refetch()} />
+                ) : (
+                  <>
+                    <div className="grid grid-cols-4 gap-2">
+                      <MiniMetric
+                        label={t('overview.jobsRunning')}
+                        value={jobStats.running}
+                        accent={jobStats.running > 0 ? 'var(--status-info-text)' : undefined}
+                      />
+                      <MiniMetric
+                        label={t('overview.jobsPending')}
+                        value={jobStats.pending}
+                        accent={jobStats.pending > 0 ? 'var(--status-warning-text)' : undefined}
+                      />
+                      <MiniMetric
+                        label={t('overview.jobsFailed')}
+                        value={jobStats.failed}
+                        accent={jobStats.failed > 0 ? 'var(--status-danger-text)' : undefined}
+                      />
+                      <MiniMetric
+                        label={t('overview.jobsDone')}
+                        value={jobStats.done}
+                        accent={jobStats.done > 0 ? 'var(--status-success-text)' : undefined}
+                      />
                     </div>
-                    <div className="truncate font-mono text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                      {fmt.name}
-                    </div>
-                  </div>
-                </div>
-                <span
-                  className="tabular-nums shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
+                    {jobStats.failed > 0 ? (
+                      <Link
+                        to="/jobs"
+                        className="flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs font-medium transition-colors"
+                        style={{
+                          backgroundColor: 'var(--status-danger-bg)',
+                          borderColor: 'var(--status-danger-border)',
+                          color: 'var(--status-danger-text)',
+                        }}
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                          {t('overview.jobsAlertBanner', { count: jobStats.failed })}
+                        </span>
+                        <ArrowRight className="h-3 w-3 shrink-0" />
+                      </Link>
+                    ) : (
+                      <div className="flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        <Activity className="h-3.5 w-3.5" style={{ color: 'var(--status-success-base)' }} />
+                        <span>{t('overview.jobsAllClear')}</span>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* 3. Security & Quota Alerts Summary */}
+          <section style={{ borderColor: 'var(--border-subtle)' }}>
+            <div
+              className="flex items-center justify-between border-b px-5 py-2.5"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                <ShieldAlert className="h-3.5 w-3.5" />
+                {t('overview.alertsTitle')}
+              </span>
+              {repoAlerts.length > 0 && (
+                <StatusBadge tone="danger" dot={false}>
+                  {repoAlerts.length}
+                </StatusBadge>
+              )}
+            </div>
+            <div className="px-5 py-4 text-xs">
+              {repoAlerts.length === 0 ? (
+                <div
+                  className="flex items-center gap-2 rounded-md border px-3 py-2.5"
                   style={{
-                    backgroundColor: count > 0 ? 'var(--accent-soft)' : 'var(--bg-subtle)',
-                    color: count > 0 ? 'var(--accent-text)' : 'var(--text-muted)',
+                    backgroundColor: 'var(--status-success-bg)',
+                    borderColor: 'var(--status-success-border)',
+                    color: 'var(--status-success-text)',
                   }}
                 >
-                  {count}
-                </span>
-              </Link>
-            );
-          })}
-        </div>
-      </section>
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span className="font-medium">{t('overview.alertsAllClear')}</span>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {repoAlerts.slice(0, 6).map((al) => (
+                    <Link
+                      key={al.id}
+                      to={`/repositories/${al.repoId}`}
+                      className="flex items-center justify-between gap-2 rounded-md border px-3 py-2 transition-colors hover:bg-[var(--bg-hover)]"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-medium" style={{ color: 'var(--text-primary)' }}>
+                          {al.repoName}
+                        </div>
+                        <div className="tabular-nums font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          {al.detail}
+                        </div>
+                      </div>
+                      <StatusBadge tone={al.tone} dot={false}>
+                        {al.badge}
+                      </StatusBadge>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        </aside>
+      </div>
     </div>
   );
 }
@@ -437,27 +749,29 @@ function KpiCell({ label, value, sub }: { label: string; value: string; sub?: st
   );
 }
 
-function QuickLink({
-  to,
-  icon: Icon,
+function MiniMetric({
   label,
+  value,
+  accent,
 }: {
-  to: string;
-  icon: typeof Search;
   label: string;
+  value: number;
+  accent?: string;
 }) {
   return (
-    <Link
-      to={to}
-      className="flex items-center gap-2 rounded-md border px-3 py-2 text-xs font-medium transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
-      style={{
-        backgroundColor: 'var(--bg-surface)',
-        borderColor: 'var(--border-subtle)',
-        color: 'var(--text-primary)',
-      }}
+    <div
+      className="rounded-md border px-2.5 py-2"
+      style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
     >
-      <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
-      <span className="truncate">{label}</span>
-    </Link>
+      <div className="truncate text-[10px]" style={{ color: 'var(--text-muted)' }}>
+        {label}
+      </div>
+      <div
+        className="tabular-nums mt-0.5 text-base font-semibold"
+        style={{ color: accent ?? 'var(--text-primary)' }}
+      >
+        {value}
+      </div>
+    </div>
   );
 }

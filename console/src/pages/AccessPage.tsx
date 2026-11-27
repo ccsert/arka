@@ -1,12 +1,16 @@
 import { useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ChevronDown,
+  ChevronRight,
   KeyRound,
   Lock,
   Mail,
   Pencil,
   Plus,
+  Terminal,
   Trash2,
   User as UserIcon,
   UserPlus,
@@ -21,7 +25,9 @@ import {
   createUser,
   deleteTeam,
   getTeam,
+  listLdapProviders,
   listMyTokens,
+  listOidcProviders,
   listTeams,
   listUsers,
   removeTeamMember,
@@ -30,6 +36,7 @@ import {
   updateUser,
 } from '../client/sdk.gen';
 import type { ApiToken, Team, User } from '../client/types.gen';
+import { SsoLdapTab } from '../components/SsoLdapTab';
 import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
@@ -61,7 +68,27 @@ export function AccessPage() {
   const { principal } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
   const isAdmin = principal?.role === 'admin';
+
+  const rawTab = searchParams.get('tab') ?? 'tokens';
+  const activeTab =
+    rawTab === 'teams' && isAdmin
+      ? 'teams'
+      : rawTab === 'users' && isAdmin
+        ? 'users'
+        : (rawTab === 'sso' || rawTab === 'identity') && isAdmin
+          ? 'sso'
+          : 'tokens';
+
+  const handleTabChange = (nextTab: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (nextTab === 'tokens') next.delete('tab');
+    else next.set('tab', nextTab);
+    setSearchParams(next, { replace: true });
+  };
+
+  const [guideOpen, setGuideOpen] = useState(false);
 
   const [tokenDialogOpen, setTokenDialogOpen] = useState(false);
   const [teamDialogOpen, setTeamDialogOpen] = useState(false);
@@ -128,6 +155,18 @@ export function AccessPage() {
     queryKey: ['teams', selectedTeamId],
     enabled: isAdmin && Boolean(selectedTeamId),
     queryFn: async () => unwrap(await getTeam({ path: { id: selectedTeamId } })),
+  });
+
+  const oidcCountQuery = useQuery({
+    queryKey: ['oidc', 'providers'],
+    enabled: isAdmin,
+    queryFn: async () => unwrap(await listOidcProviders()),
+  });
+
+  const ldapCountQuery = useQuery({
+    queryKey: ['ldap', 'providers'],
+    enabled: isAdmin,
+    queryFn: async () => unwrap(await listLdapProviders()),
   });
 
   const createTokMut = useMutation({
@@ -383,7 +422,7 @@ export function AccessPage() {
         </Button>
       </div>
 
-      <Tabs.Root defaultValue="tokens">
+      <Tabs.Root value={activeTab} onValueChange={handleTabChange}>
         <AppTabsList>
           <AppTabTrigger value="tokens">
             {t('access.myTokens')} ({tokens.length})
@@ -398,243 +437,270 @@ export function AccessPage() {
               {t('access.users')} ({users.length})
             </AppTabTrigger>
           )}
+          {isAdmin && (
+            <AppTabTrigger value="sso">
+              {t('access.tabSso')} ({(oidcCountQuery.data?.items?.length ?? 0) + (ldapCountQuery.data?.items?.length ?? 0)})
+            </AppTabTrigger>
+          )}
         </AppTabsList>
 
         {/* Tab 1: API Tokens */}
         <Tabs.Content value="tokens">
-          <div
-            className="flex items-center justify-between border-b px-6 py-2.5"
-            style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
-          >
-            <span className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-              <KeyRound className="h-3.5 w-3.5" />
-              {t('access.myTokens')} ({tokens.length})
-            </span>
-            <Button size="sm" variant="primary" onClick={() => setTokenDialogOpen(true)}>
-              <Plus className="h-3.5 w-3.5" />
-              {t('access.createToken')}
-            </Button>
-          </div>
-
-          {newPlaintext && (
+          <div className="max-w-5xl space-y-5 px-6 py-5">
             <div
-              className="flex flex-wrap items-center justify-between gap-2 border-b px-6 py-3 text-xs"
-              style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--border-subtle)' }}
+              className="overflow-hidden rounded-lg border"
+              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
             >
-              <div className="min-w-0 space-y-0.5">
-                <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
-                  {t('access.copyNotice')}
-                </div>
-                <div className="break-all font-mono font-semibold" style={{ color: 'var(--accent-text)' }}>
-                  {newPlaintext}
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <CopyButton value={newPlaintext} label={t('common.copy')} />
-                <button
-                  type="button"
-                  onClick={() => setNewPlaintext('')}
-                  aria-label={t('common.close')}
-                  title={t('common.close')}
-                  className="cursor-pointer rounded p-1 hover:bg-[var(--bg-hover)]"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          )}
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead
-                className="border-b text-[11px] font-medium uppercase tracking-wider"
-                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+              <div
+                className="flex items-center justify-between border-b px-5 py-2.5"
+                style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
               >
-                <tr>
-                  <th className="whitespace-nowrap px-6 py-2.5">{t('access.tokenColName')}</th>
-                  <th className="whitespace-nowrap px-4 py-2.5">{t('access.tokenColStatus')}</th>
-                  <th className="whitespace-nowrap px-4 py-2.5">{t('access.tokenColExpires')}</th>
-                  <th className="hidden whitespace-nowrap px-4 py-2.5 md:table-cell">{t('access.tokenColLastUsed')}</th>
-                  <th className="hidden whitespace-nowrap px-4 py-2.5 lg:table-cell">{t('access.colCreated')}</th>
-                  <th className="whitespace-nowrap px-6 py-2.5 text-right">{t('repos.colActions')}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                {tokensQuery.isLoading ? (
-                  <TableSkeleton rows={4} columns={6} />
-                ) : tokens.length === 0 ? (
-                  <tr>
-                    <td colSpan={6}>
-                      <EmptyState
-                        icon={<KeyRound className="h-4 w-4" />}
-                        title={t('access.tokenEmpty')}
-                        description={t('access.tokenEmptyDesc')}
-                        action={
-                          <Button size="sm" variant="primary" onClick={() => setTokenDialogOpen(true)}>
-                            <Plus className="h-3.5 w-3.5" />
-                            {t('access.createToken')}
-                          </Button>
-                        }
-                      />
-                    </td>
-                  </tr>
-                ) : (
-                  tokens.map((tok) => {
-                    const status = getTokenStatus(tok);
-                    return (
-                      <tr key={tok.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
-                        <td className="px-6 py-2.5">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
-                              {tok.name}
-                            </span>
-                            <span
-                              className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[11px]"
-                              style={{
-                                borderColor: 'var(--border-subtle)',
-                                backgroundColor: 'var(--bg-subtle)',
-                                color: 'var(--text-muted)',
-                              }}
-                            >
-                              {tok.tokenPrefix}…
-                              <CopyButton value={tok.tokenPrefix} />
-                            </span>
-                          </div>
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-2.5">
-                          <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
-                        </td>
-                        <td className="tabular-nums whitespace-nowrap px-4 py-2.5" style={{ color: 'var(--text-secondary)' }}>
-                          {tok.expiresAt ? formatDate(tok.expiresAt) : t('access.tokenNeverExpires')}
-                        </td>
-                        <td className="tabular-nums hidden whitespace-nowrap px-4 py-2.5 md:table-cell" style={{ color: 'var(--text-muted)' }}>
-                          {tok.lastUsedAt ? formatDate(tok.lastUsedAt) : t('access.tokenNeverUsed')}
-                        </td>
-                        <td className="tabular-nums hidden whitespace-nowrap px-4 py-2.5 lg:table-cell" style={{ color: 'var(--text-muted)' }}>
-                          {formatDate(tok.createdAt)}
-                        </td>
-                        <td className="whitespace-nowrap px-6 py-2.5 text-right">
-                          <button
-                            type="button"
-                            disabled={Boolean(tok.revokedAt)}
-                            onClick={() => setPendingRevokeToken({ id: tok.id, name: tok.name })}
-                            className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--status-danger-bg)] disabled:cursor-not-allowed disabled:opacity-35"
-                            style={{ color: 'var(--text-muted)' }}
-                            title={t('common.delete')}
-                            aria-label={t('common.delete')}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                <span className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  <KeyRound className="h-3.5 w-3.5" />
+                  {t('access.myTokens')} ({tokens.length})
+                </span>
+                <Button size="sm" variant="primary" onClick={() => setTokenDialogOpen(true)}>
+                  <Plus className="h-3.5 w-3.5" />
+                  {t('access.createToken')}
+                </Button>
+              </div>
+
+              {newPlaintext && (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3 text-xs"
+                  style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--border-subtle)' }}
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                      {t('access.copyNotice')}
+                    </div>
+                    <div className="break-all font-mono font-semibold" style={{ color: 'var(--accent-text)' }}>
+                      {newPlaintext}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <CopyButton value={newPlaintext} label={t('common.copy')} />
+                    <button
+                      type="button"
+                      onClick={() => setNewPlaintext('')}
+                      aria-label={t('common.close')}
+                      title={t('common.close')}
+                      className="cursor-pointer rounded p-1 hover:bg-[var(--bg-hover)]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead
+                    className="border-b text-[11px] font-medium uppercase tracking-wider"
+                    style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+                  >
+                    <tr>
+                      <th className="whitespace-nowrap px-5 py-2.5">{t('access.tokenColName')}</th>
+                      <th className="whitespace-nowrap px-4 py-2.5">{t('access.tokenColStatus')}</th>
+                      <th className="whitespace-nowrap px-4 py-2.5">{t('access.tokenColExpires')}</th>
+                      <th className="hidden whitespace-nowrap px-4 py-2.5 md:table-cell">{t('access.tokenColLastUsed')}</th>
+                      <th className="hidden whitespace-nowrap px-4 py-2.5 lg:table-cell">{t('access.colCreated')}</th>
+                      <th className="whitespace-nowrap px-5 py-2.5 text-right">{t('repos.colActions')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                    {tokensQuery.isLoading ? (
+                      <TableSkeleton rows={4} columns={6} />
+                    ) : tokens.length === 0 ? (
+                      <tr>
+                        <td colSpan={6}>
+                          <EmptyState
+                            icon={<KeyRound className="h-4 w-4" />}
+                            title={t('access.tokenEmpty')}
+                            description={t('access.tokenEmptyDesc')}
+                            action={
+                              <Button size="sm" variant="primary" onClick={() => setTokenDialogOpen(true)}>
+                                <Plus className="h-3.5 w-3.5" />
+                                {t('access.createToken')}
+                              </Button>
+                            }
+                          />
                         </td>
                       </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                    ) : (
+                      tokens.map((tok) => {
+                        const status = getTokenStatus(tok);
+                        return (
+                          <tr key={tok.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
+                            <td className="px-5 py-2.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                                  {tok.name}
+                                </span>
+                                <span
+                                  className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[11px]"
+                                  style={{
+                                    borderColor: 'var(--border-subtle)',
+                                    backgroundColor: 'var(--bg-subtle)',
+                                    color: 'var(--text-muted)',
+                                  }}
+                                >
+                                  {tok.tokenPrefix}…
+                                  <CopyButton value={tok.tokenPrefix} />
+                                </span>
+                              </div>
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-2.5">
+                              <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+                            </td>
+                            <td className="tabular-nums whitespace-nowrap px-4 py-2.5" style={{ color: 'var(--text-secondary)' }}>
+                              {tok.expiresAt ? formatDate(tok.expiresAt) : t('access.tokenNeverExpires')}
+                            </td>
+                            <td className="tabular-nums hidden whitespace-nowrap px-4 py-2.5 md:table-cell" style={{ color: 'var(--text-muted)' }}>
+                              {tok.lastUsedAt ? formatDate(tok.lastUsedAt) : t('access.tokenNeverUsed')}
+                            </td>
+                            <td className="tabular-nums hidden whitespace-nowrap px-4 py-2.5 lg:table-cell" style={{ color: 'var(--text-muted)' }}>
+                              {formatDate(tok.createdAt)}
+                            </td>
+                            <td className="whitespace-nowrap px-5 py-2.5 text-right">
+                              <button
+                                type="button"
+                                disabled={Boolean(tok.revokedAt)}
+                                onClick={() => setPendingRevokeToken({ id: tok.id, name: tok.name })}
+                                className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-text)] disabled:cursor-not-allowed disabled:opacity-35"
+                                style={{ color: 'var(--text-muted)' }}
+                                title={t('common.delete')}
+                                aria-label={t('common.delete')}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Collapsible CLI / Package Manager Token Quick Reference */}
+            <TokenUsageQuickRef
+              open={guideOpen}
+              onToggle={() => setGuideOpen((v) => !v)}
+              username={principal?.username ?? '<USERNAME>'}
+              tokenPlaceholder={newPlaintext || '<TOKEN>'}
+            />
           </div>
         </Tabs.Content>
 
         {/* Tab 2: Teams */}
         {isAdmin && (
           <Tabs.Content value="teams">
-            <div
-              className="flex items-center justify-between border-b px-6 py-2.5"
-              style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
-            >
-              <div>
-                <span className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                  <Users className="h-3.5 w-3.5" />
-                  {t('access.teams')} ({teams.length})
-                </span>
-                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  {t('access.teamsHint')}
-                </p>
-              </div>
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={() => {
-                  resetTeamForm();
-                  setTeamDialogOpen(true);
-                }}
+            <div className="max-w-5xl px-6 py-5">
+              <div
+                className="overflow-hidden rounded-lg border"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
               >
-                <Plus className="h-3.5 w-3.5" />
-                {t('access.createTeam')}
-              </Button>
-            </div>
-
-            <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {teams.length === 0 ? (
-                <EmptyState
-                  icon={<Users className="h-4 w-4" />}
-                  title={t('access.teamEmpty')}
-                  action={
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={() => {
-                        resetTeamForm();
-                        setTeamDialogOpen(true);
-                      }}
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      {t('access.createTeam')}
-                    </Button>
-                  }
-                />
-              ) : (
-                teams.map((tm) => (
-                  <div
-                    key={tm.id}
-                    className="lin-row flex flex-wrap items-center justify-between gap-3 px-6 py-3 text-xs"
-                    style={{ borderColor: 'var(--border-subtle)' }}
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                          {tm.name}
-                        </span>
-                        <StatusBadge tone={tm.role === 'admin' ? 'info' : 'neutral'} dot={false}>
-                          {tm.role === 'admin' ? t('access.roleAdmin') : t('access.roleMember')}
-                        </StatusBadge>
-                        <span className="tabular-nums text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                          {tm.memberCount} {t('access.teamColMembers')}
-                        </span>
-                      </div>
-                      {(tm.externalGroups ?? []).length > 0 && (
-                        <div className="truncate font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                          {(tm.externalGroups ?? []).join(', ')}
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <Button size="sm" variant="secondary" onClick={() => setSelectedTeamId(tm.id)}>
-                        <Users className="h-3 w-3" /> {t('access.teamMembers')}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => openEditTeam(tm)}
-                        aria-label={t('access.editTeam')}
-                        title={t('access.editTeam')}
-                      >
-                        <Pencil className="h-3 w-3" />
-                      </Button>
-                      <button
-                        type="button"
-                        onClick={() => setPendingDeleteTeam({ id: tm.id, name: tm.name })}
-                        className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--status-danger-bg)]"
-                        style={{ color: 'var(--text-muted)' }}
-                        title={t('common.delete')}
-                        aria-label={t('common.delete')}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                <div
+                  className="flex items-center justify-between border-b px-5 py-2.5"
+                  style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
+                >
+                  <div>
+                    <span className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                      <Users className="h-3.5 w-3.5" />
+                      {t('access.teams')} ({teams.length})
+                    </span>
+                    <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      {t('access.teamsHint')}
+                    </p>
                   </div>
-                ))
-              )}
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => {
+                      resetTeamForm();
+                      setTeamDialogOpen(true);
+                    }}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {t('access.createTeam')}
+                  </Button>
+                </div>
+
+                <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                  {teams.length === 0 ? (
+                    <EmptyState
+                      icon={<Users className="h-4 w-4" />}
+                      title={t('access.teamEmpty')}
+                      action={
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() => {
+                            resetTeamForm();
+                            setTeamDialogOpen(true);
+                          }}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          {t('access.createTeam')}
+                        </Button>
+                      }
+                    />
+                  ) : (
+                    teams.map((tm) => (
+                      <div
+                        key={tm.id}
+                        className="lin-row flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                              {tm.name}
+                            </span>
+                            <StatusBadge tone={tm.role === 'admin' ? 'info' : 'neutral'} dot={false}>
+                              {tm.role === 'admin' ? t('access.roleAdmin') : t('access.roleMember')}
+                            </StatusBadge>
+                            <span className="tabular-nums text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              {tm.memberCount} {t('access.teamColMembers')}
+                            </span>
+                          </div>
+                          {(tm.externalGroups ?? []).length > 0 && (
+                            <div className="truncate font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              {(tm.externalGroups ?? []).join(', ')}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <Button size="sm" variant="secondary" onClick={() => setSelectedTeamId(tm.id)}>
+                            <Users className="h-3 w-3" /> {t('access.teamMembers')}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => openEditTeam(tm)}
+                            aria-label={t('access.editTeam')}
+                            title={t('access.editTeam')}
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </Button>
+                          <button
+                            type="button"
+                            onClick={() => setPendingDeleteTeam({ id: tm.id, name: tm.name })}
+                            className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-text)]"
+                            style={{ color: 'var(--text-muted)' }}
+                            title={t('common.delete')}
+                            aria-label={t('common.delete')}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
             </div>
           </Tabs.Content>
         )}
@@ -722,6 +788,13 @@ export function AccessPage() {
                 </tbody>
               </table>
             </div>
+          </Tabs.Content>
+        )}
+
+        {/* Tab 4: SSO & LDAP (Admin-only) */}
+        {isAdmin && (
+          <Tabs.Content value="sso">
+            <SsoLdapTab />
           </Tabs.Content>
         )}
       </Tabs.Root>
@@ -1101,5 +1174,101 @@ export function AccessPage() {
         }}
       />
     </div>
+  );
+}
+
+function TokenUsageQuickRef({
+  open,
+  onToggle,
+  username,
+  tokenPlaceholder,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  username: string;
+  tokenPlaceholder: string;
+}) {
+  const { t } = useI18n();
+  const origin = window.location.origin;
+  const hostPath = origin.replace(/^https?:\/\//, '');
+
+  const snippets = [
+    {
+      title: t('access.tokenGuideCli'),
+      code: `arkactl --server ${origin} --token "${tokenPlaceholder}" repos list`,
+    },
+    {
+      title: t('access.tokenGuideBearer'),
+      code: `curl -H "Authorization: Bearer ${tokenPlaceholder}" ${origin}/api/v1/repositories`,
+    },
+    {
+      title: t('access.tokenGuideMaven'),
+      code: `<server>\n  <id>arka</id>\n  <username>${username}</username>\n  <password>${tokenPlaceholder}</password>\n</server>`,
+    },
+    {
+      title: t('access.tokenGuideNpm'),
+      code: `//${hostPath}/repository/npm-hosted/:_authToken=${tokenPlaceholder}`,
+    },
+  ];
+
+  return (
+    <section
+      className="overflow-hidden rounded-lg border"
+      style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+    >
+      <button
+        type="button"
+        onClick={onToggle}
+        className="flex w-full cursor-pointer items-center justify-between gap-2 px-5 py-3 text-left transition-colors hover:bg-[var(--bg-hover)]"
+        style={{ backgroundColor: 'var(--bg-subtle)' }}
+      >
+        <div className="flex items-center gap-2">
+          <Terminal className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+          <span className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+            {t('access.tokenGuideTitle')}
+          </span>
+          <span className="hidden text-[11px] sm:inline" style={{ color: 'var(--text-muted)' }}>
+            · {t('access.tokenGuideHint')}
+          </span>
+        </div>
+        {open ? (
+          <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+        ) : (
+          <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+        )}
+      </button>
+
+      {open && (
+        <div
+          className="grid grid-cols-1 gap-3 border-t p-5 md:grid-cols-2"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          {snippets.map((item) => (
+            <div
+              key={item.title}
+              className="rounded-md border p-3"
+              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+            >
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  {item.title}
+                </span>
+                <CopyButton value={item.code} label={t('common.copy')} />
+              </div>
+              <pre
+                className="overflow-x-auto rounded border px-2.5 py-2 font-mono text-[11px] leading-relaxed"
+                style={{
+                  backgroundColor: 'var(--bg-code)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-code)',
+                }}
+              >
+                {item.code}
+              </pre>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }

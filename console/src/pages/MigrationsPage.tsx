@@ -471,7 +471,7 @@ export function MigrationsPage() {
                 }
               />
             ) : (
-              <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div className="max-w-5xl divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
                 {sources.map((src) => {
                   const selected = selectedSourceId === src.id;
                   const testRes = testResults[src.id];

@@ -24,7 +24,6 @@ import {
   getRepositoryRetention,
   getRepositorySnippets,
   listAssetSignatures,
-  listRepositoryArtifacts,
   listRepositoryAssets,
   listRepositoryGrants,
   listRepositories,
@@ -119,12 +118,6 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
     queryKey: ['repository', id, 'assets'],
     enabled: Boolean(id),
     queryFn: async () => unwrap(await listRepositoryAssets({ path: { id } })),
-  });
-
-  const artifactsQuery = useQuery({
-    queryKey: ['repository', id, 'artifacts'],
-    enabled: Boolean(id),
-    queryFn: async () => unwrap(await listRepositoryArtifacts({ path: { id } })),
   });
 
   const snippetsQuery = useQuery({
@@ -444,77 +437,80 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
     <div className="flex h-full min-h-0 flex-col">
       {/* Compact single-strip repository header */}
       <div
-        className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b px-6 py-3"
+        className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b px-6 py-2.5"
         style={{ borderColor: 'var(--border-subtle)' }}
       >
-        <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <Link
-              to={publicMode ? '/public' : '/repositories'}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
-              style={{ color: 'var(--text-muted)' }}
-              title={publicMode ? t('nav.publicBrowse') : t('repos.title')}
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-            </Link>
-            <FormatIcon format={repo.format} size="md" />
-            <h1
-              className="text-[18px] font-semibold tracking-[-0.02em]"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              {repo.name}
-            </h1>
-            <span
-              className="rounded border px-1.5 py-0.25 font-mono text-[10px]"
-              style={{
-                borderColor: 'var(--border-subtle)',
-                backgroundColor: 'var(--bg-subtle)',
-                color: 'var(--text-muted)',
-              }}
-            >
-              {repo.format}
-            </span>
-            <RepoTypeBadge type={repo.type} />
-            <AccessBadge anonymousRead={repo.anonymousRead} />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 pl-7 text-xs">
-            <span
-              className="inline-flex items-center gap-1 font-mono text-[11px]"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              <span>{repo.endpointUrl}</span>
-              <CopyButton value={repo.endpointUrl} />
-            </span>
-
-            {repo.quotaBytes > 0 && (
-              <span className="inline-flex items-center gap-2" style={{ color: 'var(--text-secondary)' }}>
-                <span
-                  className="h-1.5 w-24 overflow-hidden rounded-full"
-                  style={{ backgroundColor: 'var(--bg-active)' }}
-                >
-                  <span
-                    className="block h-full rounded-full"
-                    style={{
-                      width: `${Math.min(100, Math.max(0, repo.quotaUsagePercent))}%`,
-                      backgroundColor:
-                        repo.quotaStatus === 'exceeded'
-                          ? 'var(--status-danger-base)'
-                          : repo.quotaStatus === 'warning'
-                            ? 'var(--status-warning-base)'
-                            : 'var(--accent)',
-                    }}
-                  />
-                </span>
-                <span className="tabular-nums text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  {t('repoDetail.quotaUsed', {
-                    used: formatBytes(repo.totalBytes),
-                    limit: formatBytes(repo.quotaBytes),
-                    pct: Math.round(repo.quotaUsagePercent),
-                  })}
-                </span>
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <Link
+            to={publicMode ? '/public' : '/repositories'}
+            className="inline-flex items-center gap-1 rounded p-1 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-muted)' }}
+            title={publicMode ? t('nav.publicBrowse') : t('repos.title')}
+            aria-label={publicMode ? t('nav.publicBrowse') : t('repos.title')}
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+          </Link>
+          <FormatIcon format={repo.format} size="md" framed />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1
+                className="text-[17px] font-semibold tracking-[-0.02em]"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                {repo.name}
+              </h1>
+              <span
+                className="rounded border px-1.5 py-0.25 font-mono text-[10px]"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-subtle)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                {repo.format}
               </span>
-            )}
+              <RepoTypeBadge type={repo.type} />
+              <AccessBadge anonymousRead={repo.anonymousRead} />
+            </div>
+
+            <div className="mt-0.5 flex flex-wrap items-center gap-3 text-xs">
+              <span
+                className="inline-flex items-center gap-1 font-mono text-[11px]"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <span>{repo.endpointUrl}</span>
+                <CopyButton value={repo.endpointUrl} />
+              </span>
+
+              {repo.quotaBytes > 0 && (
+                <span className="inline-flex items-center gap-2" style={{ color: 'var(--text-secondary)' }}>
+                  <span
+                    className="h-1.5 w-24 overflow-hidden rounded-full"
+                    style={{ backgroundColor: 'var(--bg-active)' }}
+                  >
+                    <span
+                      className="block h-full rounded-full"
+                      style={{
+                        width: `${Math.min(100, Math.max(0, repo.quotaUsagePercent))}%`,
+                        backgroundColor:
+                          repo.quotaStatus === 'exceeded'
+                            ? 'var(--status-danger-base)'
+                            : repo.quotaStatus === 'warning'
+                              ? 'var(--status-warning-base)'
+                              : 'var(--accent)',
+                      }}
+                    />
+                  </span>
+                  <span className="tabular-nums text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    {t('repoDetail.quotaUsed', {
+                      used: formatBytes(repo.totalBytes),
+                      limit: formatBytes(repo.quotaBytes),
+                      pct: Math.round(repo.quotaUsagePercent),
+                    })}
+                  </span>
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
@@ -535,9 +531,6 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
         <AppTabsList>
           <AppTabTrigger value="assets">
             {t('repoDetail.tabAssets')} ({assetsQuery.data?.total ?? 0})
-          </AppTabTrigger>
-          <AppTabTrigger value="artifacts">
-            {t('repoDetail.tabArtifacts')} ({artifactsQuery.data?.total ?? 0})
           </AppTabTrigger>
           <AppTabTrigger value="snippets">{t('repoDetail.tabSnippets')}</AppTabTrigger>
           {!publicMode && principal?.authenticated && (
@@ -566,86 +559,46 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
           />
         </Tabs.Content>
 
-        <Tabs.Content value="artifacts" className="min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden">
-          <table className="w-full text-left text-xs">
-            <thead
-              className="border-b text-[11px] font-medium uppercase tracking-wider"
-              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
-            >
-              <tr>
-                <th className="whitespace-nowrap px-6 py-2.5">{t('repoDetail.colNamespace')}</th>
-                <th className="whitespace-nowrap px-4 py-2.5">{t('repoDetail.colArtifactName')}</th>
-                <th className="whitespace-nowrap px-4 py-2.5">{t('repoDetail.colVersion')}</th>
-                <th className="whitespace-nowrap px-6 py-2.5">{t('repoDetail.colUpdated')}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {(artifactsQuery.data?.items ?? []).length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="px-6 py-12 text-center" style={{ color: 'var(--text-muted)' }}>
-                    {t('repoDetail.noArtifacts')}
-                  </td>
-                </tr>
-              ) : (
-                (artifactsQuery.data?.items ?? []).map((art) => (
-                  <tr key={art.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
-                    <td className="px-6 py-2.5 font-mono" style={{ color: 'var(--text-muted)' }}>
-                      {art.namespace || '—'}
-                    </td>
-                    <td className="px-4 py-2.5 font-medium" style={{ color: 'var(--text-primary)' }}>
-                      {art.name}
-                    </td>
-                    <td className="px-4 py-2.5 font-mono font-medium" style={{ color: 'var(--accent-text)' }}>
-                      {art.version}
-                    </td>
-                    <td className="tabular-nums px-6 py-2.5" style={{ color: 'var(--text-muted)' }}>
-                      {formatDate(art.updatedAt)}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </Tabs.Content>
-
-        <Tabs.Content value="snippets" className="min-h-0 flex-1 divide-y overflow-y-auto data-[state=inactive]:hidden" style={{ borderColor: 'var(--border-subtle)' }}>
-          {(snippetsQuery.data?.items ?? []).map((sn) => (
-            <div key={sn.title} className="px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-                    {sn.title}
+        <Tabs.Content value="snippets" className="min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden">
+          <div className="max-w-5xl divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            {(snippetsQuery.data?.items ?? []).map((sn) => (
+              <div key={sn.title} className="px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      {sn.title}
+                    </div>
+                    <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                      {sn.description}
+                    </p>
                   </div>
-                  <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-                    {sn.description}
-                  </p>
+                  <Button size="sm" variant="secondary" onClick={() => void copySnippet(sn.title, sn.content)}>
+                    {copiedTitle === sn.title ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" style={{ color: 'var(--status-success-text)' }} />
+                        {t('common.copied')}
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        {t('common.copy')}
+                      </>
+                    )}
+                  </Button>
                 </div>
-                <Button size="sm" variant="secondary" onClick={() => void copySnippet(sn.title, sn.content)}>
-                  {copiedTitle === sn.title ? (
-                    <>
-                      <Check className="h-3.5 w-3.5" style={{ color: 'var(--status-success-text)' }} />
-                      {t('common.copied')}
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5" />
-                      {t('common.copy')}
-                    </>
-                  )}
-                </Button>
+                <pre
+                  className="mt-3 overflow-x-auto rounded-md border p-3.5 font-mono text-xs leading-relaxed"
+                  style={{
+                    backgroundColor: 'var(--bg-code)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-code)',
+                  }}
+                >
+                  {sn.content}
+                </pre>
               </div>
-              <pre
-                className="mt-3 overflow-x-auto rounded-md border p-3.5 font-mono text-xs leading-relaxed"
-                style={{
-                  backgroundColor: 'var(--bg-code)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-code)',
-                }}
-              >
-                {sn.content}
-              </pre>
-            </div>
-          ))}
+            ))}
+          </div>
         </Tabs.Content>
 
         {!publicMode && principal?.authenticated && (

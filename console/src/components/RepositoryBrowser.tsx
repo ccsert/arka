@@ -322,6 +322,7 @@ export function RepositoryBrowser({
                         namespace={art.namespace}
                         name={art.name}
                         version={art.version}
+                        updatedAt={art.updatedAt}
                         artifactId={art.id}
                         selectedPath={selectedPath}
                         onSelectPath={selectAssetPath}
@@ -651,6 +652,7 @@ function LazyArtifactRow({
   namespace,
   name,
   version,
+  updatedAt,
   selectedPath,
   onSelectPath,
 }: {
@@ -659,6 +661,7 @@ function LazyArtifactRow({
   namespace: string;
   name: string;
   version: string;
+  updatedAt?: string;
   selectedPath: string;
   onSelectPath: (path: string) => void;
 }) {
@@ -688,10 +691,17 @@ function LazyArtifactRow({
             <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60" />
           )}
           <Layers className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
-          <span className="truncate font-mono">
-            {namespace && <span style={{ color: 'var(--text-muted)' }}>{namespace}/</span>}
-            <span className="font-medium" style={{ color: 'var(--text-primary)' }}>{name}</span>
-          </span>
+          <div className="min-w-0">
+            <div className="truncate font-mono">
+              {namespace && <span style={{ color: 'var(--text-muted)' }}>{namespace}/</span>}
+              <span className="font-medium" style={{ color: 'var(--text-primary)' }}>{name}</span>
+            </div>
+            {updatedAt && (
+              <div className="tabular-nums text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                {formatDate(updatedAt)}
+              </div>
+            )}
+          </div>
         </div>
         {version && (
           <span className="shrink-0 font-mono text-[11px] font-medium" style={{ color: 'var(--accent-text)' }}>
