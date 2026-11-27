@@ -25,6 +25,7 @@ type ReadinessResponse struct {
 
 // StoragePoolConfigView exposes non-secret pool configuration safely.
 type StoragePoolConfigView struct {
+	AuthMode         string `json:"authMode,omitempty" enum:"static,aws_default" doc:"S3 credential source, omitted for filesystem pools"`
 	RootDir          string `json:"rootDir,omitempty"`
 	Endpoint         string `json:"endpoint,omitempty"`
 	PublicEndpoint   string `json:"publicEndpoint,omitempty"`
@@ -32,11 +33,12 @@ type StoragePoolConfigView struct {
 	Bucket           string `json:"bucket,omitempty"`
 	PathStyle        bool   `json:"pathStyle,omitempty"`
 	AutoCreateBucket bool   `json:"autoCreateBucket,omitempty"`
-	HasAccessKey     bool   `json:"hasAccessKey,omitempty"`
-	HasSecretKey     bool   `json:"hasSecretKey,omitempty"`
+	HasAccessKey     bool   `json:"hasAccessKey"`
+	HasSecretKey     bool   `json:"hasSecretKey"`
 }
 
 type CreateStoragePoolRequest struct {
+	AuthMode         string `json:"authMode,omitempty" enum:"static,aws_default" doc:"S3 credential source (default static)"`
 	Name             string `json:"name" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"`
 	Driver           string `json:"driver" required:"true" enum:"fs,s3"`
 	IsDefault        bool   `json:"isDefault,omitempty"`
@@ -52,6 +54,7 @@ type CreateStoragePoolRequest struct {
 }
 
 type UpdateStoragePoolRequest struct {
+	AuthMode         *string `json:"authMode,omitempty" enum:"static,aws_default" doc:"S3 credential source; switching to aws_default removes stored static credentials"`
 	Name             *string `json:"name,omitempty" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"`
 	IsDefault        *bool   `json:"isDefault,omitempty"`
 	RootDir          *string `json:"rootDir,omitempty"`

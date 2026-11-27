@@ -12,11 +12,13 @@ import (
 )
 
 type StoragePoolConfigSummary struct {
+	AuthMode                                                string
 	RootDir, Endpoint, PublicEndpoint, Region, Bucket       string
 	PathStyle, AutoCreateBucket, HasAccessKey, HasSecretKey bool
 }
 
 type StoragePoolConfigPatch struct {
+	AuthMode                                                                *string
 	RootDir, Endpoint, PublicEndpoint, Region, Bucket, AccessKey, SecretKey *string
 	PathStyle, AutoCreateBucket                                             *bool
 }
@@ -43,17 +45,19 @@ type StoragePoolView struct {
 }
 
 type poolConfig struct {
-	RootDir            string `json:"rootDir,omitempty"`
-	Endpoint           string `json:"endpoint,omitempty"`
-	PublicEndpoint     string `json:"publicEndpoint,omitempty"`
-	Region             string `json:"region,omitempty"`
-	Bucket             string `json:"bucket,omitempty"`
-	AccessKey          string `json:"accessKey,omitempty"`
-	SecretKey          string `json:"secretKey,omitempty"`
-	PathStyle          *bool  `json:"pathStyle,omitempty"`
-	AutoCreateBucket   *bool  `json:"autoCreateBucket,omitempty"`
-	MultipartThreshold int64  `json:"multipartThreshold,omitempty"`
-	PartSize           int64  `json:"partSize,omitempty"`
+	AuthMode             string `json:"authMode,omitempty"`
+	RootDir              string `json:"rootDir,omitempty"`
+	Endpoint             string `json:"endpoint,omitempty"`
+	PublicEndpoint       string `json:"publicEndpoint,omitempty"`
+	Region               string `json:"region,omitempty"`
+	Bucket               string `json:"bucket,omitempty"`
+	AccessKey            string `json:"accessKey,omitempty"`
+	SecretKey            string `json:"secretKey,omitempty"`
+	PathStyle            *bool  `json:"pathStyle,omitempty"`
+	AutoCreateBucket     *bool  `json:"autoCreateBucket,omitempty"`
+	MultipartThreshold   int64  `json:"multipartThreshold,omitempty"`
+	PartSize             int64  `json:"partSize,omitempty"`
+	MultipartConcurrency int    `json:"multipartConcurrency,omitempty"`
 }
 
 func patchedValue[T any](old T, patch *T) T {
@@ -72,14 +76,18 @@ func mergePoolConfig(driver string, existing json.RawMessage, patch StoragePoolC
 	}
 	switch driver {
 	case "fs":
+		if patch.AuthMode != nil && *patch.AuthMode != "" {
+			return nil, domain.InvalidInput("authMode applies only to S3 pools")
+		}
 		c = poolConfig{RootDir: patchedValue(c.RootDir, patch.RootDir)}
 	case "s3":
 		c.Endpoint = patchedValue(c.Endpoint, patch.Endpoint)
 		c.PublicEndpoint = patchedValue(c.PublicEndpoint, patch.PublicEndpoint)
 		c.Region = patchedValue(c.Region, patch.Region)
 		c.Bucket = patchedValue(c.Bucket, patch.Bucket)
-		c.AccessKey = patchedValue(c.AccessKey, patch.AccessKey)
-		c.SecretKey = patchedValue(c.SecretKey, patch.SecretKey)
+		if err := c.patchS3Auth(patch); err != nil {
+			return nil, err
+		}
 		if patch.PathStyle != nil {
 			c.PathStyle = patch.PathStyle
 		} else if len(existing) == 0 {
@@ -98,6 +106,34 @@ func mergePoolConfig(driver string, existing json.RawMessage, patch StoragePoolC
 	return json.Marshal(c)
 }
 
+// Historical S3 configurations contain static keys without an authMode.
+func (c poolConfig) s3AuthMode() string {
+	if c.AuthMode == "" {
+		return "static"
+	}
+	return c.AuthMode
+}
+
+func (c *poolConfig) patchS3Auth(patch StoragePoolConfigPatch) error {
+	c.AuthMode = patchedValue(c.s3AuthMode(), patch.AuthMode)
+	switch c.AuthMode {
+	case "static":
+		c.AccessKey = patchedValue(c.AccessKey, patch.AccessKey)
+		c.SecretKey = patchedValue(c.SecretKey, patch.SecretKey)
+		if c.AccessKey == "" || c.SecretKey == "" {
+			return domain.InvalidInput("static S3 authentication requires accessKey and secretKey")
+		}
+	case "aws_default":
+		if patchedValue("", patch.AccessKey) != "" || patchedValue("", patch.SecretKey) != "" {
+			return domain.InvalidInput("aws_default cannot include static S3 credentials")
+		}
+		c.AccessKey, c.SecretKey = "", ""
+	default:
+		return domain.InvalidInput("unsupported S3 authMode")
+	}
+	return nil
+}
+
 func (k *Kernel) poolView(ctx context.Context, pool domain.StoragePool) (StoragePoolView, error) {
 	usage, err := k.store.StoragePoolUsageStats(ctx, pool.ID)
 	if err != nil {
@@ -114,6 +150,9 @@ func poolViewWithUsage(pool domain.StoragePool, usage domain.StoragePoolUsage) (
 		Region: c.Region, Bucket: c.Bucket, PathStyle: patchedValue(false, c.PathStyle),
 		AutoCreateBucket: pool.Driver == "s3" && patchedValue(true, c.AutoCreateBucket),
 		HasAccessKey:     c.AccessKey != "", HasSecretKey: c.SecretKey != ""}
+	if pool.Driver == "s3" {
+		config.AuthMode = c.s3AuthMode()
+	}
 	return StoragePoolView{ID: pool.ID, Name: pool.Name, Driver: pool.Driver, IsDefault: pool.IsDefault,
 		Config: config, Usage: usage, CreatedAt: pool.CreatedAt, UpdatedAt: pool.UpdatedAt}, nil
 }

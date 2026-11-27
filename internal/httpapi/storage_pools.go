@@ -46,9 +46,14 @@ func (s *Server) registerStoragePoolRoutes() {
 	huma.Register(s.humaAPI, op("createStoragePool", http.MethodPost, "", "Create a storage pool", http.StatusCreated),
 		func(ctx context.Context, input *struct{ Body api.CreateStoragePoolRequest }) (*poolOutput, error) {
 			b := input.Body
+			var authMode *string
+			if b.AuthMode != "" {
+				authMode = &b.AuthMode
+			}
 			pool, err := s.kernel.CreateStoragePool(ctx, auth.PrincipalFrom(ctx), core.StoragePoolInput{
 				Name: b.Name, Driver: b.Driver, IsDefault: b.IsDefault, Config: core.StoragePoolConfigPatch{
-					RootDir: &b.RootDir, Endpoint: &b.Endpoint, PublicEndpoint: &b.PublicEndpoint, Region: &b.Region,
+					AuthMode: authMode,
+					RootDir:  &b.RootDir, Endpoint: &b.Endpoint, PublicEndpoint: &b.PublicEndpoint, Region: &b.Region,
 					Bucket: &b.Bucket, AccessKey: &b.AccessKey, SecretKey: &b.SecretKey, PathStyle: b.PathStyle, AutoCreateBucket: b.AutoCreateBucket,
 				},
 			})
@@ -75,7 +80,8 @@ func (s *Server) registerStoragePoolRoutes() {
 			b := input.Body
 			pool, err := s.kernel.UpdateStoragePool(ctx, auth.PrincipalFrom(ctx), id, core.UpdateStoragePoolInput{
 				Name: b.Name, IsDefault: b.IsDefault, Config: core.StoragePoolConfigPatch{
-					RootDir: b.RootDir, Endpoint: b.Endpoint, PublicEndpoint: b.PublicEndpoint, Region: b.Region,
+					AuthMode: b.AuthMode,
+					RootDir:  b.RootDir, Endpoint: b.Endpoint, PublicEndpoint: b.PublicEndpoint, Region: b.Region,
 					Bucket: b.Bucket, AccessKey: b.AccessKey, SecretKey: b.SecretKey, PathStyle: b.PathStyle, AutoCreateBucket: b.AutoCreateBucket,
 				},
 			})

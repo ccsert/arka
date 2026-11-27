@@ -404,6 +404,10 @@ export const zCreateRepositoryRequest = z.object({
 export const zCreateStoragePoolRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
     accessKey: z.string().optional(),
+    authMode: z.enum([
+        'static',
+        'aws_default'
+    ]).optional(),
     autoCreateBucket: z.boolean().optional(),
     bucket: z.string().optional(),
     driver: z.enum([
@@ -1142,11 +1146,15 @@ export const zStartMigrationJobRequest = z.object({
 });
 
 export const zStoragePoolConfigView = z.object({
+    authMode: z.enum([
+        'static',
+        'aws_default'
+    ]).optional(),
     autoCreateBucket: z.boolean().optional(),
     bucket: z.string().optional(),
     endpoint: z.string().optional(),
-    hasAccessKey: z.boolean().optional(),
-    hasSecretKey: z.boolean().optional(),
+    hasAccessKey: z.boolean(),
+    hasSecretKey: z.boolean(),
     pathStyle: z.boolean().optional(),
     publicEndpoint: z.string().optional(),
     region: z.string().optional(),
@@ -1297,6 +1305,10 @@ export const zUpdateRepositoryRequest = z.object({
 export const zUpdateStoragePoolRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
     accessKey: z.string().optional(),
+    authMode: z.enum([
+        'static',
+        'aws_default'
+    ]).optional(),
     autoCreateBucket: z.boolean().optional(),
     bucket: z.string().optional(),
     endpoint: z.string().optional(),

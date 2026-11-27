@@ -114,6 +114,7 @@ func TestLivePostgresV03Operations(t *testing.T) {
 	t.Run("scheduler lease and advisory lock exclude other replicas", f.testDistributedLocks)
 	t.Run("storage pool CRUD hot reload and default persistence", f.testStoragePools)
 	t.Run("RustFS secret preservation and live connectivity", f.testRustFS)
+	t.Run("S3 pool authentication mode transitions", f.testS3AuthModes)
 	t.Run("quota concurrent writes replacement and audit", f.testQuota)
 	t.Run("readiness and structured 503", f.testReadiness)
 

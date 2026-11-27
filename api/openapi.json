@@ -1387,6 +1387,14 @@
             "description": "S3/RustFS access key ID",
             "type": "string"
           },
+          "authMode": {
+            "description": "S3 credential source (default static)",
+            "enum": [
+              "static",
+              "aws_default"
+            ],
+            "type": "string"
+          },
           "autoCreateBucket": {
             "description": "Automatically create bucket if missing (default true)",
             "type": "boolean"
@@ -4018,6 +4026,14 @@
       "StoragePoolConfigView": {
         "additionalProperties": false,
         "properties": {
+          "authMode": {
+            "description": "S3 credential source, omitted for filesystem pools",
+            "enum": [
+              "static",
+              "aws_default"
+            ],
+            "type": "string"
+          },
           "autoCreateBucket": {
             "type": "boolean"
           },
@@ -4046,6 +4062,10 @@
             "type": "string"
           }
         },
+        "required": [
+          "hasAccessKey",
+          "hasSecretKey"
+        ],
         "type": "object"
       },
       "StoragePoolList": {
@@ -4436,6 +4456,14 @@
             "type": "string"
           },
           "accessKey": {
+            "type": "string"
+          },
+          "authMode": {
+            "description": "S3 credential source; switching to aws_default removes stored static credentials",
+            "enum": [
+              "static",
+              "aws_default"
+            ],
             "type": "string"
           },
           "autoCreateBucket": {

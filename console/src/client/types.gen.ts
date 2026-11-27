@@ -397,6 +397,10 @@ export type CreateStoragePoolRequest = {
      */
     accessKey?: string;
     /**
+     * S3 credential source (default static)
+     */
+    authMode?: 'static' | 'aws_default';
+    /**
      * Automatically create bucket if missing (default true)
      */
     autoCreateBucket?: boolean;
@@ -1155,11 +1159,15 @@ export type StoragePool = {
 };
 
 export type StoragePoolConfigView = {
+    /**
+     * S3 credential source, omitted for filesystem pools
+     */
+    authMode?: 'static' | 'aws_default';
     autoCreateBucket?: boolean;
     bucket?: string;
     endpoint?: string;
-    hasAccessKey?: boolean;
-    hasSecretKey?: boolean;
+    hasAccessKey: boolean;
+    hasSecretKey: boolean;
     pathStyle?: boolean;
     publicEndpoint?: string;
     region?: string;
@@ -1272,6 +1280,10 @@ export type UpdateStoragePoolRequest = {
      */
     readonly $schema?: string;
     accessKey?: string;
+    /**
+     * S3 credential source; switching to aws_default removes stored static credentials
+     */
+    authMode?: 'static' | 'aws_default';
     autoCreateBucket?: boolean;
     bucket?: string;
     endpoint?: string;

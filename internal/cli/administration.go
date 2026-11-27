@@ -77,7 +77,7 @@ func (o *options) pools() *cobra.Command {
 		}
 		result := in
 		result.Name = args[0]
-		if result.Driver == "s3" {
+		if result.Driver == "s3" && result.AuthMode != "aws_default" {
 			result.AccessKey = os.Getenv("ARKA_S3_ACCESS_KEY")
 			result.SecretKey = os.Getenv("ARKA_S3_SECRET_KEY")
 		}
@@ -85,6 +85,7 @@ func (o *options) pools() *cobra.Command {
 		result.AutoCreateBucket = changedFlag(cmd, "auto-create-bucket", &autoCreate)
 		return result, nil
 	})
+	create.Flags().StringVar(&in.AuthMode, "auth-mode", "", "S3 credential source (static or aws_default)")
 	create.Flags().StringVar(&in.Driver, "driver", "fs", "Storage driver (fs or s3)")
 	bindPoolFlags(create, &in.RootDir, &in.Endpoint, &in.PublicEndpoint, &in.Region, &in.Bucket, &in.IsDefault, &pathStyle, &autoCreate)
 	return group("pools", "Manage blob storage pools", o.operation("list", "listStoragePools"), o.operation("get", "getStoragePool"),
@@ -92,11 +93,12 @@ func (o *options) pools() *cobra.Command {
 }
 
 func (o *options) poolUpdate() *cobra.Command {
-	var name, root, endpoint, publicEndpoint, region, bucket string
+	var name, root, endpoint, publicEndpoint, region, bucket, authMode string
 	var isDefault, pathStyle, autoCreate, replaceCredentials bool
 	cmd := o.operationWithBody("update", "updateStoragePool", "", func(cmd *cobra.Command, _ []string) (any, error) {
 		in := api.UpdateStoragePoolRequest{
-			Name: changedFlag(cmd, "name", &name), IsDefault: changedFlag(cmd, "default", &isDefault),
+			AuthMode: changedFlag(cmd, "auth-mode", &authMode),
+			Name:     changedFlag(cmd, "name", &name), IsDefault: changedFlag(cmd, "default", &isDefault),
 			RootDir: changedFlag(cmd, "root-dir", &root), Endpoint: changedFlag(cmd, "endpoint", &endpoint),
 			PublicEndpoint: changedFlag(cmd, "public-endpoint", &publicEndpoint), Region: changedFlag(cmd, "region", &region),
 			Bucket: changedFlag(cmd, "bucket", &bucket), PathStyle: changedFlag(cmd, "path-style", &pathStyle),
@@ -111,6 +113,7 @@ func (o *options) poolUpdate() *cobra.Command {
 		}
 		return in, nil
 	})
+	cmd.Flags().StringVar(&authMode, "auth-mode", "", "S3 credential source (static or aws_default)")
 	cmd.Flags().StringVar(&name, "name", "", "Storage pool name")
 	cmd.Flags().BoolVar(&replaceCredentials, "replace-credentials", false, "Replace S3 credentials using environment variables")
 	bindPoolFlags(cmd, &root, &endpoint, &publicEndpoint, &region, &bucket, &isDefault, &pathStyle, &autoCreate)

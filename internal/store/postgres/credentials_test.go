@@ -148,7 +148,7 @@ func TestLiveCredentialUpgradeAndRotation(t *testing.T) {
 	defer restored.Close()
 	must(restored.Migrate(ctx))
 	read(restored)
-	p, err := restored.CreatePool(ctx, domain.StoragePool{Name: "role", Driver: "s3", Config: json.RawMessage(`{"credentialMode":"aws_default","secretKey":""}`)})
+	p, err := restored.CreatePool(ctx, domain.StoragePool{Name: "role", Driver: "s3", Config: json.RawMessage(`{"authMode":"aws_default","secretKey":""}`)})
 	must(err)
 	if !strings.Contains(string(p.Config), "aws_default") {
 		t.Fatal("role-only pool failed round trip")
