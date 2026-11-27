@@ -267,6 +267,7 @@ func runServer() error {
 	}
 
 	apiServer := httpapi.NewServer(httpapi.ServerOptions{
+		Hardening:  cfg.Hardening,
 		Kernel:     kernel,
 		Enterprise: pgStore,
 		Security:   pgStore, SecurityService: securitySvc, SigningService: signingSvc,

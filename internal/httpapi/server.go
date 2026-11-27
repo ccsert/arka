@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ccsert/arka/internal/auth"
+	"github.com/ccsert/arka/internal/config"
 	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/observability"
@@ -24,7 +25,6 @@ import (
 	"github.com/ccsert/arka/pkg/api"
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-	"github.com/google/uuid"
 )
 
 const Version = "0.5.0"
@@ -128,6 +128,7 @@ type Server struct {
 }
 
 type ServerOptions struct {
+	Hardening        config.HTTPHardening
 	Kernel           *core.Kernel
 	Enterprise       spi.EnterpriseStore
 	Operations       spi.OperationsStore
@@ -210,7 +211,7 @@ func NewServer(opts ServerOptions) *Server {
 		mux.Handle("/", spaFileServer(opts.ConsoleDistDir))
 	}
 
-	s.handler = s.withMiddleware(mux)
+	s.handler = withHardening(opts.Hardening, s.withMiddleware(mux))
 	return s
 }
 
@@ -264,12 +265,8 @@ func (w *statusCaptureWriter) Unwrap() http.ResponseWriter {
 func (s *Server) withMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		reqID := strings.TrimSpace(r.Header.Get("X-Request-Id"))
-		if reqID == "" {
-			reqID = uuid.NewString()
-		}
-		w.Header().Set("X-Request-Id", reqID)
-		ctx := auth.WithClientIP(auth.WithRequestID(r.Context(), reqID), clientIP(r))
+		ctx := r.Context()
+		reqID := auth.RequestIDFrom(ctx)
 
 		var endSpan func(error)
 		if s.kernel != nil && s.kernel.Tracer() != nil {
@@ -304,11 +301,7 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 		// and on session-issuing login/OIDC endpoints so an expired Bearer header never locks out re-login.
 		isMetricsStaticAuth := r.URL.Path == "/metrics" && s.metricsAuthToken != "" &&
 			subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer ")), []byte(s.metricsAuthToken)) == 1
-		isAuthExchangeRoute := (r.Method == http.MethodPost && r.URL.Path == "/api/v1/auth/login") ||
-			(strings.HasPrefix(r.URL.Path, "/api/v1/auth/oidc/") &&
-				((r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/start")) ||
-					(r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/callback"))))
-		if s.kernel != nil && !isMetricsStaticAuth && !isAuthExchangeRoute {
+		if s.kernel != nil && !isMetricsStaticAuth && !loginExchange(r) {
 			principal, err := s.kernel.Auth().AuthenticateRequest(ctx, r)
 			if err != nil {
 				// Invalid explicit Authorization header fails closed immediately.

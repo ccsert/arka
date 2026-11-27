@@ -10,6 +10,7 @@ import (
 
 // Config holds all runtime settings for the Arka server.
 type Config struct {
+	Hardening              HTTPHardening
 	ListenAddr             string
 	BaseURL                string
 	DatabaseURL            string
@@ -85,7 +86,12 @@ func Load() (Config, error) {
 		defaultReplicaID = "arka-replica"
 	}
 
+	hardening, err := loadHTTPHardening()
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
+		Hardening:                 hardening,
 		ListenAddr:                envOr("ARKA_LISTEN_ADDR", ":8080"),
 		BaseURL:                   strings.TrimRight(envOr("ARKA_BASE_URL", "http://localhost:8080"), "/"),
 		DatabaseURL:               envOr("ARKA_DATABASE_URL", "postgres://arka:arka-dev-password@localhost:5439/arka?sslmode=disable"),
