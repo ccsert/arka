@@ -8,7 +8,6 @@ import (
 	"html"
 	"io"
 	"net/http"
-	"net/url"
 	"path"
 	"regexp"
 	"sort"
@@ -297,7 +296,11 @@ func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.Pro
 		if age := core.ReleaseWindow(rt, m.Repository); project != "" && age.Minutes != 0 {
 			gatedProject = true
 			src.local = nil
-			key, opts := projectIndexOptions(project, m.Repository)
+			key, opts, err := indexOptions(rt, m.Repository, project, true)
+			if err != nil {
+				writeError(w, err)
+				return
+			}
 			asset, err := m.Lookup(core.ReleaseEvidenceContext(ctx), rt, key, opts)
 			if domain.IsCode(err, domain.ErrCodeNotFound) {
 				continue
@@ -335,7 +338,12 @@ func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.Pro
 		}
 		// Upstream HTML can advertise arbitrary paths. Scoped views use authorized local assets.
 		if m.Repository.Type == domain.RepoTypeProxy && m.Full {
-			a, err := m.Lookup(ctx, rt, upstreamPath, spi.ProxyCacheOptions{Mutable: true, ContentType: "text/html", MaxBytes: 16 << 20})
+			key, opts, err := indexOptions(rt, m.Repository, project, false)
+			if err != nil {
+				writeError(w, err)
+				return
+			}
+			a, err := m.Lookup(ctx, rt, key, opts)
 			if err == nil {
 				rev.Asset(a)
 				src.index = &a
@@ -375,7 +383,11 @@ func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.Pro
 				return nil, err
 			}
 			if project != "" {
-				for _, l := range parseUpstreamSimpleLinks(string(raw), req.Repository.Name, project) {
+				upstreamLinks, err := matureLinks(raw, req.Repository.Name, project, core.ReleaseAge{})
+				if err != nil {
+					return nil, err
+				}
+				for _, l := range upstreamLinks {
 					add(l)
 				}
 				continue
@@ -486,17 +498,40 @@ func (d *Driver) servePackageFile(w http.ResponseWriter, r *http.Request, req sp
 
 func (d *Driver) tryProxy(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, coord *spi.Coordinate, rt spi.Runtime) bool {
 	opts := spi.ProxyCacheOptions{Coordinate: coord, ContentType: pypiContentType(cleanPath)}
-	if age := core.ReleaseWindow(rt, repo); age.Minutes != 0 {
-		f, err := releaseFile(r.Context(), rt, repo, cleanPath, age)
+	ctx := r.Context()
+	age := core.ReleaseWindow(rt, repo)
+	project := extractProjectFromAssetPath(cleanPath)
+	if age.Minutes != 0 {
+		f, err := releaseFile(ctx, rt, repo, cleanPath, age)
 		if err != nil {
 			core.NoStore(w)
 			writeError(w, err)
 			return true
 		}
-		opts.Fetch = fileFetch(rt, extractProjectFromAssetPath(cleanPath), f)
+		opts.Fetch = fileFetch(rt, project, f)
 		opts.ExpectedSHA256 = f.Hashes.SHA256
+	} else if cleanPath == filePath(project, path.Base(cleanPath)) || core.PolicyFor(rt, repo).RemoteIndexPath != "" {
+		opts.Fetch = func(ctx context.Context, repo domain.Repository, rel string) (*spi.UpstreamResponse, error) {
+			f, err := releaseFile(ctx, rt, repo, rel, age)
+			if err != nil {
+				return nil, err
+			}
+			up, err := fileFetch(rt, project, f)(ctx, repo, rel)
+			if err == nil {
+				up.ExpectedSHA256 = f.Hashes.SHA256
+			}
+			return up, err
+		}
 	}
-	_, found, err := spi.ResolveProxyAsset(r.Context(), rt, repo, cleanPath, opts)
+	if opts.Fetch != nil {
+		ctx = core.ReleaseEvidenceContext(ctx)
+	}
+	asset, found, err := spi.ResolveProxyAsset(ctx, rt, repo, cleanPath, opts)
+	if found && opts.ExpectedSHA256 != "" && !strings.EqualFold(opts.ExpectedSHA256, asset.SHA256) {
+		core.NoStore(w)
+		writeError(w, domain.ChecksumMismatch("cached wheel digest differs from project index"))
+		return true
+	}
 	if err != nil {
 		writeError(w, err)
 		return true
@@ -569,45 +604,6 @@ func extractProjectFromAssetPath(assetPath string) string {
 		return ""
 	}
 	return norm
-}
-
-func parseUpstreamSimpleLinks(body, targetRepoName, normProject string) []simpleLink {
-	matches := anchorRe.FindAllStringSubmatch(body, -1)
-	out := make([]simpleLink, 0, len(matches))
-	for _, m := range matches {
-		if len(m) < 3 {
-			continue
-		}
-		rawHref := html.UnescapeString(strings.TrimSpace(m[1]))
-		filename := html.UnescapeString(strings.TrimSpace(m[2]))
-		if filename == "" {
-			continue
-		}
-
-		u, err := url.Parse(rawHref)
-		if err != nil {
-			continue
-		}
-		var sha string
-		if strings.HasPrefix(u.Fragment, "sha256=") {
-			sha = strings.TrimPrefix(u.Fragment, "sha256=")
-		}
-
-		// Map upstream package path into /repository/{repo}/packages/...
-		var pkgRel string
-		if idx := strings.Index(u.Path, "packages/"); idx >= 0 {
-			pkgRel = u.Path[idx:]
-		} else {
-			pkgRel = fmt.Sprintf("packages/%s/upstream/%s", normProject, path.Base(filename))
-		}
-		href := fmt.Sprintf("/repository/%s/%s", targetRepoName, strings.TrimLeft(pkgRel, "/"))
-		out = append(out, simpleLink{
-			filename: filename,
-			href:     href,
-			sha256:   sha,
-		})
-	}
-	return out
 }
 
 func buildCoord(normName, version, filename, filetype, requiresPython string) *spi.Coordinate {

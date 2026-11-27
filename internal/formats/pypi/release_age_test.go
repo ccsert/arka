@@ -27,7 +27,10 @@ func ageRequest(d *Driver, rt spi.Runtime, repo domain.Repository, p string) *ht
 func TestPyPIReleaseAgeJSONAndHTML(t *testing.T) {
 	rt := &ageRuntime{newMockRuntime(), core.ProxyPolicy{MinimumReleaseAgeMinutes: 120}}
 	repo := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeProxy, Name: "pypi"}
-	key, _ := projectIndexOptions("pkg", repo)
+	key, _, err := indexOptions(rt, repo, "pkg", true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	seed := func(p, data string) {
 		_, err := rt.PutAsset(context.Background(), spi.PutAssetRequest{Repository: repo, RelPath: p, Body: strings.NewReader(data)})
 		if err != nil {

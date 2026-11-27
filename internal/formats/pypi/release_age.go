@@ -2,10 +2,7 @@ package pypi
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
-	"fmt"
-	"net/http"
 	"net/url"
 	"path"
 	"strings"
@@ -27,15 +24,6 @@ type projectFile struct {
 	Yanked         json.RawMessage `json:"yanked,omitempty"`
 }
 
-func projectIndexOptions(project string, repo domain.Repository) (string, spi.ProxyCacheOptions) {
-	remote := "simple/" + project + "/"
-	origin := ""
-	if repo.Upstream != nil {
-		origin = strings.TrimRight(repo.Upstream.URL, "/") + "/"
-	}
-	return fmt.Sprintf("simple/%s/.arka-pep691-%x", project, sha256.Sum256([]byte(origin+remote))), spi.ProxyCacheOptions{Mutable: true, MaxBytes: 16 << 20, ContentType: "application/json", UpstreamPaths: []string{remote}, Headers: http.Header{"Accept": {"application/vnd.pypi.simple.v1+json"}}}
-}
-
 func decodeProject(raw []byte) ([]projectFile, error) {
 	var catalog struct {
 		Files []projectFile `json:"files"`
@@ -54,18 +42,31 @@ func filePath(project, name string) string { return "packages/" + project + "/up
 func releaseFile(ctx context.Context, rt spi.Runtime, repo domain.Repository, cleanPath string, age core.ReleaseAge) (projectFile, error) {
 	project := extractProjectFromAssetPath(cleanPath)
 	var empty projectFile
-	if !isValidNormalizedName(project) {
-		return empty, age.Check(cleanPath, time.Time{}, 403)
+	missing := func() error {
+		if age.Minutes == 0 {
+			return domain.NotFound("file not advertised by PyPI project")
+		}
+		return age.Check(cleanPath, time.Time{}, 403)
 	}
-	key, opts := projectIndexOptions(project, repo)
+	if !isValidNormalizedName(project) {
+		return empty, missing()
+	}
+	key, opts, err := indexOptions(rt, repo, project, age.Minutes != 0)
+	if err != nil {
+		return empty, err
+	}
 	raw, err := spi.ReadProxyAsset(core.ReleaseEvidenceContext(ctx), rt, repo, key, opts)
 	if err != nil {
 		if domain.IsCode(err, domain.ErrCodeNotFound) {
-			return empty, age.Check(cleanPath, time.Time{}, 403)
+			return empty, missing()
 		}
 		return empty, err
 	}
-	files, err := decodeProject(raw)
+	base := ""
+	if repo.Upstream != nil {
+		base = strings.TrimRight(repo.Upstream.URL, "/") + "/" + opts.UpstreamPaths[0]
+	}
+	files, err := parseProjectIndex(raw, base, age.Minutes != 0)
 	if err != nil {
 		return empty, err
 	}
@@ -79,7 +80,7 @@ func releaseFile(ctx context.Context, rt spi.Runtime, repo domain.Repository, cl
 		}
 	}
 	if match == nil || match.URL == "" {
-		return empty, age.Check(cleanPath, time.Time{}, 403)
+		return empty, missing()
 	}
 	published, _ := time.Parse(time.RFC3339Nano, match.Uploaded)
 	return *match, age.Check(cleanPath, published, 403)
@@ -92,13 +93,16 @@ func fileFetch(rt spi.Runtime, project string, f projectFile) func(context.Conte
 			return nil, domain.UpstreamError("invalid upstream file reference", err)
 		}
 		ref.Fragment = ""
-		base := "simple/" + project + "/"
+		base, err := remoteIndexPath(core.PolicyFor(rt, repo).RemoteIndexPath, project)
+		if err != nil {
+			return nil, err
+		}
 		return spi.FetchPackageUpstream(ctx, rt, repo, base, spi.UpstreamFetchOptions{Reference: ref.String(), ResourcePath: resource})
 	}
 }
 
 func matureLinks(raw []byte, repoName, project string, age core.ReleaseAge) ([]simpleLink, error) {
-	files, err := decodeProject(raw)
+	files, err := parseProjectIndex(raw, "", age.Minutes != 0)
 	if err != nil {
 		return nil, err
 	}

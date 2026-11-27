@@ -45,6 +45,12 @@ func filterReleases(raw []byte, pkg string, age core.ReleaseAge) ([]byte, error)
 	}
 	var tags map[string]string
 	_ = json.Unmarshal(doc["dist-tags"], &tags)
+	if tags == nil {
+		tags = make(map[string]string)
+	}
+	if tags["latest"] == "" {
+		tags["latest"] = best
+	}
 	for tag, v := range tags {
 		if _, ok := catalog.Versions[v]; !ok {
 			tags[tag] = best
@@ -63,7 +69,7 @@ func tarballManifest(ctx context.Context, rt spi.Runtime, repo domain.Repository
 	if !ok {
 		return "", "", time.Time{}, domain.NotFound("invalid tarball path")
 	}
-	raw, err := spi.ReadProxyAsset(core.ReleaseEvidenceContext(ctx), rt, repo, pkg+"/packument.json", packumentOptions(pkg))
+	raw, err := spi.ReadProxyAsset(core.ReleaseEvidenceContext(ctx), rt, repo, packumentKey(rt, repo, pkg), proxyPackumentOptions(rt, pkg))
 	if err != nil {
 		return "", "", time.Time{}, err
 	}
@@ -74,6 +80,11 @@ func tarballManifest(ctx context.Context, rt spi.Runtime, repo domain.Repository
 	_, name := splitScopeAndName(pkg)
 	filename := path.Base(cleanPath)
 	var version, reference string
+	// A canonical lockfile URL identifies the exact version, including when
+	// several upstream signed URLs share one basename.
+	if v := strings.TrimSuffix(strings.TrimPrefix(filename, name+"-"), ".tgz"); filename == defaultTarballFilename(name, v) && catalog.Versions[v] != nil {
+		catalog.Versions = map[string]map[string]json.RawMessage{v: catalog.Versions[v]}
+	}
 	for v, manifest := range catalog.Versions {
 		if resolveTarballFilename(name, v, manifest) != filename && defaultTarballFilename(name, v) != filename {
 			continue

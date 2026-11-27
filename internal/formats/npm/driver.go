@@ -232,7 +232,7 @@ func (d *Driver) servePublish(w http.ResponseWriter, r *http.Request, req spi.Pr
 				if rawTB, ok := distMap["tarball"]; ok {
 					var tbURL string
 					if json.Unmarshal(rawTB, &tbURL) == nil && tbURL != "" {
-						if base := path.Base(tbURL); base != "" && base != "." && base != "/" {
+						if base := remoteFilename(tbURL); base != "" {
 							versionByFile[base] = ver
 						}
 					}
@@ -666,8 +666,11 @@ func (d *Driver) serveTarballRead(w http.ResponseWriter, r *http.Request, req sp
 
 func (d *Driver) tryProxyTarball(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, coord *spi.Coordinate, rt spi.Runtime) bool {
 	age := core.ReleaseWindow(rt, repo)
+	var reference string
 	if age.Minutes != 0 {
-		_, _, published, err := tarballManifest(r.Context(), rt, repo, cleanPath)
+		var published time.Time
+		var err error
+		_, reference, published, err = tarballManifest(r.Context(), rt, repo, cleanPath)
 		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
 			core.NoStore(w)
 			writeDomainError(w, err)
@@ -678,10 +681,19 @@ func (d *Driver) tryProxyTarball(w http.ResponseWriter, r *http.Request, repo do
 			return true
 		}
 	}
-	_, found, err := spi.ResolveProxyAsset(r.Context(), rt, repo, cleanPath, spi.ProxyCacheOptions{
-		Coordinate:  coord,
-		ContentType: "application/gzip",
-	})
+	opts := spi.ProxyCacheOptions{Coordinate: coord, ContentType: "application/gzip"}
+	opts.Fetch = func(ctx context.Context, repo domain.Repository, rel string) (*spi.UpstreamResponse, error) {
+		ref := reference
+		if age.Minutes == 0 {
+			var err error
+			_, ref, _, err = tarballManifest(ctx, rt, repo, rel)
+			if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+				return nil, err
+			}
+		}
+		return fetchTarball(rt, ctx, repo, rel, ref)
+	}
+	_, found, err := spi.ResolveProxyAsset(r.Context(), rt, repo, cleanPath, opts)
 	if err != nil {
 		writeDomainError(w, err)
 		return true
@@ -817,7 +829,7 @@ func resolveTarballFilename(pkgName, version string, vObj map[string]json.RawMes
 		if rawTB, ok := distMap["tarball"]; ok {
 			var tbURL string
 			if json.Unmarshal(rawTB, &tbURL) == nil && tbURL != "" {
-				if base := path.Base(tbURL); base != "" && base != "." && base != "/" {
+				if base := remoteFilename(tbURL); base != "" {
 					return base
 				}
 			}
@@ -828,7 +840,7 @@ func resolveTarballFilename(pkgName, version string, vObj map[string]json.RawMes
 
 func buildTarballURL(baseURL, repoName, pkg, filename string) string {
 	base := strings.TrimRight(baseURL, "/")
-	return fmt.Sprintf("%s/repository/%s/%s/-/%s", base, repoName, pkg, filename)
+	return fmt.Sprintf("%s/repository/%s/%s/-/%s", base, repoName, pkg, url.PathEscape(filename))
 }
 
 func splitScopeAndName(pkg string) (scope, name string) {
