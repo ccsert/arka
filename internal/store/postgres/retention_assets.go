@@ -20,7 +20,7 @@ func (s *Store) DeleteAssetsIfUnchanged(ctx context.Context, repo domain.RepoID,
 		ids[i], dates[i], blobs[i], sizes[i] = a.ID, a.UpdatedAt, a.BlobID, a.SizeBytes
 	}
 	var deleted []domain.AssetID
-	err := s.withRepositoryWrite(ctx, repo, func(tx pgx.Tx) error {
+	err := s.withRepositoryWrite(ctx, repo, func(tx pgx.Tx, _ lockedRepositoryUsage) error {
 		rows, err := tx.Query(ctx, `DELETE FROM assets a USING unnest($2::uuid[], $3::timestamptz[], $4::uuid[], $5::bigint[]) old(id,updated,blob,size)
 			WHERE a.repo_id=$1 AND a.id=old.id AND a.updated_at=old.updated AND a.blob_id=old.blob AND a.size_bytes=old.size
 			RETURNING a.id`, repo, ids, dates, blobs, sizes)

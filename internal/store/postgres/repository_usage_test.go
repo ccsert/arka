@@ -55,6 +55,29 @@ func usageFixture(t *testing.T) (*Store, domain.Repository, domain.Asset) {
 	})
 	return s, repo, domain.Asset{RepoID: id, BlobID: b.ID, SizeBytes: 10}
 }
+func TestOverQuotaWriteReturnsProjectedUsageBeforeBlobValidation(t *testing.T) {
+	s, repo, asset := usageFixture(t)
+	ctx := t.Context()
+	asset.Path = "existing"
+	if _, err := s.UpsertAsset(ctx, asset); err != nil {
+		t.Fatal(err)
+	}
+	asset.BlobID = domain.NewBlobID()
+	for _, test := range []struct {
+		path            string
+		size, projected int64
+	}{
+		{"new", 75, 85},
+		{"existing", 81, 81},
+	} {
+		asset.Path, asset.SizeBytes = test.path, test.size
+		_, projected, err := s.UpsertAssetWithQuota(ctx, asset, repo.QuotaBytes)
+		if !domain.IsCode(err, domain.ErrCodeQuotaExceeded) || projected != test.projected {
+			t.Fatalf("%s: projected %d, error %v", test.path, projected, err)
+		}
+	}
+}
+
 func TestConcurrentRepositoryAccounting(t *testing.T) {
 	s, repo, base := usageFixture(t)
 	ctx := t.Context()

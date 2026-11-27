@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 
 	"github.com/ccsert/arka/internal/domain"
@@ -116,7 +117,24 @@ func (s *Store) UpsertAssetWithQuota(ctx context.Context, asset domain.Asset, _ 
 }
 
 func (s *Store) upsertAccountedAsset(ctx context.Context, asset domain.Asset) (saved domain.Asset, projected int64, err error) {
-	err = s.withRepositoryWrite(ctx, asset.RepoID, func(tx pgx.Tx) error {
+	err = s.withRepositoryWrite(ctx, asset.RepoID, func(tx pgx.Tx, usage lockedRepositoryUsage) error {
+		// Reject doomed writes before inserting index entries or checking blob FKs.
+		// An overwrite can release space, so consult its old size under the repository lock.
+		if usage.quota > 0 && asset.SizeBytes > usage.quota-usage.bytes {
+			var previous int64
+			if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT size_bytes FROM assets
+				WHERE repo_id=$1 AND path=$2),0)`, asset.RepoID, asset.Path).Scan(&previous); err != nil {
+				return domain.Internal("read replaced asset size", err)
+			}
+			base := usage.bytes - previous
+			if asset.SizeBytes > usage.quota-base {
+				projected = math.MaxInt64
+				if asset.SizeBytes <= math.MaxInt64-base {
+					projected = base + asset.SizeBytes
+				}
+				return domain.QuotaExceeded("repository storage quota exceeded")
+			}
+		}
 		// ON CONFLICT locks the old asset before the accounting trigger applies its delta.
 		var err error
 		saved, err = upsertAsset(ctx, tx, asset)
@@ -136,19 +154,21 @@ func (s *Store) upsertAccountedAsset(ctx context.Context, asset domain.Asset) (s
 	return saved, projected, nil
 }
 
+type lockedRepositoryUsage struct{ quota, bytes int64 }
+
 // All managed asset mutations take the repository lock before touching asset rows.
 // The database triggers account for actual changes, including bulk or older writers.
-func (s *Store) withRepositoryWrite(ctx context.Context, id domain.RepoID, write func(pgx.Tx) error) error {
+func (s *Store) withRepositoryWrite(ctx context.Context, id domain.RepoID, write func(pgx.Tx, lockedRepositoryUsage) error) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var locked domain.RepoID
-		err := tx.QueryRow(ctx, "SELECT id FROM repositories WHERE id=$1 FOR NO KEY UPDATE", id).Scan(&locked)
+		var usage lockedRepositoryUsage
+		err := tx.QueryRow(ctx, "SELECT quota_bytes,used_bytes FROM repositories WHERE id=$1 FOR NO KEY UPDATE", id).Scan(&usage.quota, &usage.bytes)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.NotFound("repository not found")
 		}
 		if err != nil {
 			return domain.Internal("lock repository", err)
 		}
-		return write(tx)
+		return write(tx, usage)
 	})
 }
 
@@ -166,7 +186,7 @@ func (s *Store) GetAssetByPath(ctx context.Context, repoID domain.RepoID, path s
 }
 
 func (s *Store) DeleteAssetByPath(ctx context.Context, repoID domain.RepoID, path string) error {
-	return s.withRepositoryWrite(ctx, repoID, func(tx pgx.Tx) error {
+	return s.withRepositoryWrite(ctx, repoID, func(tx pgx.Tx, _ lockedRepositoryUsage) error {
 		tag, err := tx.Exec(ctx, "DELETE FROM assets WHERE repo_id = $1 AND path = $2", repoID, path)
 		if err != nil {
 			return domain.Internal("delete asset", err)

@@ -59,12 +59,8 @@ func (s *Store) bulkMigrationWrites(batch []*migrationWrite) (retry bool) {
 	var rowsByPath map[string]domain.Asset
 	// Only replay a definitely uncommitted statement. A transport failure during
 	// COMMIT has an unknown outcome and must reach the migration's normal retry.
-	err := s.withRepositoryWrite(ctx, repo, func(tx pgx.Tx) error {
-		var quota int64
-		if err := tx.QueryRow(ctx, "SELECT quota_bytes FROM repositories WHERE id=$1", repo).Scan(&quota); err != nil {
-			return err
-		}
-		if quota != 0 {
+	err := s.withRepositoryWrite(ctx, repo, func(tx pgx.Tx, usage lockedRepositoryUsage) error {
+		if usage.quota != 0 {
 			retry = true
 			return errors.New("per-item quota required")
 		}
