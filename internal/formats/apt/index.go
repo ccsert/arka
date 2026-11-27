@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"sort"
 	"strconv"
@@ -53,7 +54,14 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 	if len(parts) < 3 || parts[0] != "dists" || !slug.MatchString(parts[1]) {
 		return domain.NotFound("APT resource not found")
 	}
+	members, err := spi.MetadataMembers(r.Context(), rt, req)
+	if err != nil {
+		return err
+	}
 	if req.Repository.Type == domain.RepoTypeProxy {
+		if !members[0].Full {
+			return domain.Forbidden("unscoped read required for upstream APT metadata")
+		}
 		// A signed upstream Release may advertise xz indices, translations, and by-hash paths.
 		ct := "application/octet-stream"
 		switch {
@@ -66,19 +74,20 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 		case parts[len(parts)-1] == "Packages" || parts[len(parts)-1] == "Release" || parts[len(parts)-1] == "InRelease":
 			ct = "text/plain; charset=utf-8"
 		}
-		data, err := spi.ReadProxyDownload(r.Context(), rt, req.Repository, req.RelPath, spi.ProxyCacheOptions{Mutable: true, ContentType: ct, MaxBytes: maxIndex})
+		a, err := members[0].Lookup(r.Context(), rt, req.RelPath, spi.ProxyCacheOptions{Mutable: true, ContentType: ct, MaxBytes: maxIndex})
 		if err != nil {
 			return err
 		}
-		serveIndexBytes(w, r, ct, data)
-		return nil
+		return d.cache.ServeStored(w, r, rt, req.Repository, a, ct, maxIndex)
 	}
 	signedRelease := len(parts) == 3 && (parts[2] == "InRelease" || parts[2] == "Release.gpg")
+	var publicKey []byte
 	if signedRelease {
 		if signer == nil {
 			return domain.NotFound("APT signature not found")
 		}
-		_, ok, err := signer.PublicKeyArmored(r.Context(), req.Repository)
+		var ok bool
+		publicKey, ok, err = signer.PublicKeyArmored(r.Context(), req.Repository)
 		if err != nil {
 			return err
 		}
@@ -104,38 +113,109 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 	if len(cfg.Distributions) > 0 && !contains(cfg.Distributions, parts[1]) {
 		return domain.NotFound("APT distribution not found")
 	}
-	members, err := repositories(ctx, req, rt)
+	rev := spi.NewMetadataRevision(req.Repository, req.RelPath)
+	rev.Add(string(publicKey))
+	sources, hasProxy, err := d.sources(ctx, rt, members, rev, parts[1], isRelease)
 	if err != nil {
 		return err
 	}
-	catalog, err := collectCatalog(ctx, rt, members, parts[1], isRelease)
-	if err != nil {
-		return err
+	var parsed *catalog
+	catalogFor := func() (catalog, error) {
+		if parsed != nil {
+			return *parsed, nil
+		}
+		c, err := d.collectCatalog(ctx, rt, sources)
+		if err == nil {
+			parsed = &c
+		}
+		return c, err
 	}
-	var data []byte
+	var targets []indexTarget
 	if isPackages {
-		target := indexTarget{parts[2], strings.TrimPrefix(parts[3], "binary-")}
-		data, err = catalog.packages(ctx, rt, parts[1], target)
-		if err == nil && parts[4] == "Packages.gz" {
-			data = gzipBytes(data)
+		targets = []indexTarget{{parts[2], strings.TrimPrefix(parts[3], "binary-")}}
+	} else if hasProxy {
+		// Discover upstream package paths once for this combination of local
+		// archives and upstream Release documents, before checking their digests.
+		axes, err := d.axes.Get(ctx, rev.Key(), func() (releaseAxes, int, error) {
+			c, err := catalogFor()
+			if err != nil {
+				return releaseAxes{}, 0, err
+			}
+			axes := c.axes(cfg)
+			size := 0
+			for _, s := range axes.comps {
+				size += len(s) + 16
+			}
+			for _, s := range axes.arches {
+				size += len(s) + 16
+			}
+			return axes, size, nil
+		})
+		if err != nil {
+			return err
 		}
-	} else {
-		_, data, err = catalog.release(ctx, rt, cfg, parts[1])
+		for _, comp := range axes.comps {
+			for _, arch := range axes.arches {
+				targets = append(targets, indexTarget{comp, arch})
+			}
+		}
 	}
-	if err == nil && signedRelease {
-		var signed bool
+	for i := range sources {
+		src := &sources[i]
+		if src.repo.Type != domain.RepoTypeProxy {
+			continue
+		}
+		for _, target := range targets {
+			p := "dists/" + parts[1] + "/" + target.path()
+			a, err := aptLookup(ctx, rt, src.member, p, "text/plain")
+			if domain.IsCode(err, domain.ErrCodeNotFound) {
+				a, err = aptLookup(ctx, rt, src.member, p+".gz", "application/gzip")
+			}
+			if domain.IsCode(err, domain.ErrCodeNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			rev.Asset(a)
+			src.indices[target] = a
+		}
+	}
+	if parts[2] == "Release.gpg" {
+		ct = "application/pgp-signature"
+	}
+	file, err := d.cache.File(ctx, rev.Key(), func() ([]byte, error) {
+		c, err := catalogFor()
+		if err != nil {
+			return nil, err
+		}
+		if isPackages {
+			data, err := c.packages(ctx, rt, targets[0])
+			if err == nil && parts[4] == "Packages.gz" {
+				data = gzipBytes(data)
+			}
+			return data, err
+		}
+		_, data, err := c.release(ctx, rt, cfg, parts[1])
+		if err != nil || !signedRelease {
+			return data, err
+		}
+		var ok bool
 		if parts[2] == "InRelease" {
-			data, signed, err = signer.SignClearsign(ctx, req.Repository, data)
+			data, ok, err = signer.SignClearsign(ctx, req.Repository, data)
 		} else {
-			ct = "application/pgp-signature"
-			data, signed, err = signer.SignDetachedASCII(ctx, req.Repository, data)
+			data, ok, err = signer.SignDetachedASCII(ctx, req.Repository, data)
 		}
-		if err == nil && !signed {
-			return domain.NotFound("APT signature not found")
+		if err == nil && !ok {
+			return nil, domain.NotFound("APT signature not found")
 		}
-	}
+		if err != nil {
+			return nil, err
+		}
+		return data, spi.CheckMetadataSigningKey(ctx, signer, req.Repository, publicKey)
+	})
 	if err == nil {
-		serveIndexBytes(w, r, ct, data)
+		file.Serve(w, r, ct)
 	}
 	return err
 }
@@ -144,10 +224,6 @@ func serveIndexBytes(w http.ResponseWriter, r *http.Request, ct string, data []b
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(data)))
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
-}
-
-func readProxy(ctx context.Context, rt spi.Runtime, repo domain.Repository, p, ct string) ([]byte, error) {
-	return spi.ReadProxyAsset(ctx, rt, repo, p, spi.ProxyCacheOptions{Mutable: true, ContentType: ct, MaxBytes: maxIndex})
 }
 
 func gzipBytes(data []byte) []byte {
@@ -162,6 +238,7 @@ type catalogMember struct {
 	repo     domain.Repository
 	packages []control
 	release  control
+	indices  map[indexTarget]domain.Asset
 }
 
 type catalog struct {
@@ -170,64 +247,108 @@ type catalog struct {
 	count   int64
 }
 
-func collectCatalog(ctx context.Context, rt spi.Runtime, repos []domain.Repository, dist string, inventory bool) (catalog, error) {
-	var out catalog
-	for _, repo := range repos {
-		member := catalogMember{repo: repo}
-		switch repo.Type {
+type aptSource struct {
+	catalogMember
+	member   spi.MetadataMember
+	archives []domain.Asset
+}
+
+func aptLookup(ctx context.Context, rt spi.Runtime, m spi.MetadataMember, path, media string) (domain.Asset, error) {
+	return m.Lookup(ctx, rt, path, spi.ProxyCacheOptions{Mutable: true, ContentType: media, MaxBytes: maxIndex})
+}
+func (d *Driver) sources(ctx context.Context, rt spi.Runtime, members []spi.MetadataMember, rev *spi.MetadataRevision, dist string, inventory bool) ([]aptSource, bool, error) {
+	var sources []aptSource
+	hasProxy := false
+	for _, m := range members {
+		rev.Repository(m.Repository)
+		src := aptSource{member: m, catalogMember: catalogMember{repo: m.Repository}}
+		switch m.Repository.Type {
 		case domain.RepoTypeHosted:
-			err := spi.WalkRepositoryAssets(ctx, rt, repo.ID, "pool/", func(asset domain.Asset) error {
-				if !validPath(asset.Path) || !strings.HasPrefix(asset.Path, "pool/") || !strings.HasSuffix(asset.Path, ".deb") {
-					return nil
-				}
-				meta, body, err := rt.GetAsset(ctx, repo, asset.Path)
-				if domain.IsCode(err, domain.ErrCodeNotFound) {
-					return nil
-				}
-				if err != nil {
-					return err
-				}
-				c, err := readDeb(body, asset.Path)
-				_ = body.Close()
-				if err != nil {
-					return err
-				}
-				c["filename"] = asset.Path
-				c["size"] = strconv.FormatInt(meta.SizeBytes, 10)
-				c["md5sum"], c["sha1"], c["sha256"] = meta.MD5, meta.SHA1, meta.SHA256
-				member.packages = append(member.packages, c)
-				out.updated = maxTime(out.updated, meta.UpdatedAt)
-				out.count++
-				return nil
-			})
+			assets, err := m.Inventory(ctx, rt, "pool/", func(p string) bool { return validPath(p) && strings.HasSuffix(p, ".deb") })
 			if err != nil {
-				return out, err
+				return nil, false, err
 			}
+			for _, a := range assets {
+				rev.Asset(a)
+			}
+			src.archives = assets
 		case domain.RepoTypeProxy:
+			if !m.Full {
+				continue
+			}
+			hasProxy = true
+			src.indices = make(map[indexTarget]domain.Asset)
 			if inventory {
-				raw, err := readProxy(ctx, rt, repo, "dists/"+dist+"/Release", "text/plain")
+				prefix := "dists/" + dist + "/"
+				a, err := aptLookup(ctx, rt, m, prefix+"Release", "text/plain")
 				if domain.IsCode(err, domain.ErrCodeNotFound) {
-					raw, err = readProxy(ctx, rt, repo, "dists/"+dist+"/InRelease", "text/plain")
-					if err == nil {
-						// Only the cleartext body is needed to find component and architecture names.
-						if _, body, ok := strings.Cut(string(raw), "\n\n"); ok && bytes.HasPrefix(raw, []byte("-----BEGIN PGP SIGNED MESSAGE-----")) {
-							body, _, _ = strings.Cut(body, "\n-----BEGIN PGP SIGNATURE-----")
-							raw = []byte(body)
+					a, err = aptLookup(ctx, rt, m, prefix+"InRelease", "text/plain")
+				}
+				if err == nil {
+					rev.Asset(a)
+					sub := spi.NewMetadataRevision(m.Repository, "apt-release-fields")
+					sub.Asset(a)
+					src.release, err = d.controls.Get(ctx, sub.Key(), func() (control, int, error) {
+						raw, err := spi.ReadMetadataInput(ctx, rt, m.Repository, a, maxIndex)
+						if err != nil {
+							return nil, 0, err
 						}
-					}
+						if bytes.HasPrefix(raw, []byte("-----BEGIN PGP SIGNED MESSAGE-----")) {
+							_, body, _ := bytes.Cut(raw, []byte("\n\n"))
+							raw, _, _ = bytes.Cut(body, []byte("\n-----BEGIN PGP SIGNATURE-----"))
+						}
+						if stanzas := parseControl(raw); len(stanzas) > 0 {
+							return stanzas[0], len(raw), nil
+						}
+						return nil, 0, nil
+					})
 				}
 				if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
-					return out, err
-				}
-				if stanzas := parseControl(raw); len(stanzas) > 0 {
-					member.release = stanzas[0]
-					if date, err := time.Parse(time.RFC1123, member.release["date"]); err == nil {
-						out.updated = maxTime(out.updated, date)
-					}
+					return nil, false, err
 				}
 			}
 		default:
 			continue
+		}
+		sources = append(sources, src)
+	}
+	return sources, hasProxy, nil
+}
+func (d *Driver) collectCatalog(ctx context.Context, rt spi.Runtime, sources []aptSource) (catalog, error) {
+	var out catalog
+	for _, src := range sources {
+		member := src.catalogMember
+		for _, a := range src.archives {
+			key := spi.NewMetadataRevision(src.repo, "deb-control")
+			key.Asset(a)
+			c, err := d.controls.Get(ctx, key.Key(), func() (control, int, error) {
+				body, err := spi.OpenMetadataInput(ctx, rt, src.repo, a)
+				if err != nil {
+					return nil, 0, err
+				}
+				defer body.Close()
+				c, err := readDeb(body, a.Path)
+				if err != nil {
+					return nil, 0, err
+				}
+				c["filename"] = a.Path
+				c["size"] = strconv.FormatInt(a.SizeBytes, 10)
+				c["md5sum"], c["sha1"], c["sha256"] = a.MD5, a.SHA1, a.SHA256
+				size := 0
+				for k, v := range c {
+					size += len(k) + len(v) + 32
+				}
+				return c, size, nil
+			})
+			if err != nil {
+				return out, err
+			}
+			member.packages = append(member.packages, c)
+			out.count++
+			out.updated = maxTime(out.updated, a.UpdatedAt)
+		}
+		if date, err := time.Parse(time.RFC1123, member.release["date"]); err == nil {
+			out.updated = maxTime(out.updated, date)
 		}
 		out.members = append(out.members, member)
 	}
@@ -241,17 +362,16 @@ func maxTime(a, b time.Time) time.Time {
 	return a
 }
 
-func proxyPackages(ctx context.Context, rt spi.Runtime, repo domain.Repository, p string) ([]control, error) {
-	raw, err := readProxy(ctx, rt, repo, p, "text/plain")
-	if !domain.IsCode(err, domain.ErrCodeNotFound) {
-		return parseControl(raw), err
-	}
-	raw, err = readProxy(ctx, rt, repo, p+".gz", "application/gzip")
-	if domain.IsCode(err, domain.ErrCodeNotFound) {
+func proxyPackages(ctx context.Context, rt spi.Runtime, repo domain.Repository, a domain.Asset) ([]control, error) {
+	if a.Path == "" {
 		return nil, nil
 	}
+	raw, err := spi.ReadMetadataInput(ctx, rt, repo, a, maxIndex)
 	if err != nil {
 		return nil, err
+	}
+	if !strings.HasSuffix(a.Path, ".gz") {
+		return parseControl(raw), nil
 	}
 	z, err := gzip.NewReader(bytes.NewReader(raw))
 	if err != nil {
@@ -265,13 +385,13 @@ func proxyPackages(ctx context.Context, rt spi.Runtime, repo domain.Repository, 
 	return parseControl(data), nil
 }
 
-func (c catalog) packages(ctx context.Context, rt spi.Runtime, dist string, target indexTarget) ([]byte, error) {
+func (c catalog) packages(ctx context.Context, rt spi.Runtime, target indexTarget) ([]byte, error) {
 	byID, paths := map[[3]string]control{}, map[string]bool{}
 	for _, member := range c.members {
 		list := member.packages
 		if member.repo.Type == domain.RepoTypeProxy {
 			var err error
-			list, err = proxyPackages(ctx, rt, member.repo, "dists/"+dist+"/"+target.path())
+			list, err = proxyPackages(ctx, rt, member.repo, member.indices[target])
 			if err != nil {
 				return nil, err
 			}
@@ -287,7 +407,10 @@ func (c catalog) packages(ctx context.Context, rt spi.Runtime, dist string, targ
 			}
 			id := [3]string{p["package"], p["version"], p["architecture"]}
 			if byID[id] == nil && !paths[filename] {
-				p["filename"] = filename
+				if p["filename"] != filename {
+					p = maps.Clone(p)
+					p["filename"] = filename
+				}
 				byID[id], paths[filename] = p, true
 			}
 		}
@@ -335,7 +458,9 @@ func writeStanza(out *bytes.Buffer, c control) {
 	out.WriteByte('\n')
 }
 
-func (c catalog) release(ctx context.Context, rt spi.Runtime, cfg config, dist string) ([]indexFile, []byte, error) {
+type releaseAxes struct{ comps, arches []string }
+
+func (c catalog) axes(cfg config) releaseAxes {
 	components, architectures := map[string]bool{}, map[string]bool{}
 	add := func(set map[string]bool, values []string) {
 		for _, v := range values {
@@ -363,12 +488,16 @@ func (c catalog) release(ctx context.Context, rt spi.Runtime, cfg config, dist s
 	if len(architectures) == 0 {
 		architectures["amd64"] = true
 	}
-	comps, arches := sortedKeys(components), sortedKeys(architectures)
+	return releaseAxes{sortedKeys(components), sortedKeys(architectures)}
+}
+func (c catalog) release(ctx context.Context, rt spi.Runtime, cfg config, dist string) ([]indexFile, []byte, error) {
+	axes := c.axes(cfg)
+	comps, arches := axes.comps, axes.arches
 	var files []indexFile
 	for _, comp := range comps {
 		for _, arch := range arches {
 			target := indexTarget{comp, arch}
-			raw, err := c.packages(ctx, rt, dist, target)
+			raw, err := c.packages(ctx, rt, target)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -417,7 +546,7 @@ func contains(values []string, target string) bool {
 	return false
 }
 
-func (*Driver) ReindexRepository(ctx context.Context, rt spi.Runtime, repo domain.Repository) (spi.ReindexResult, error) {
+func (d *Driver) ReindexRepository(ctx context.Context, rt spi.Runtime, repo domain.Repository) (spi.ReindexResult, error) {
 	if repo.Type != domain.RepoTypeHosted {
 		return spi.ReindexResult{}, domain.InvalidState("APT reindex requires a hosted repository")
 	}
@@ -428,7 +557,11 @@ func (*Driver) ReindexRepository(ctx context.Context, rt spi.Runtime, repo domai
 	if len(cfg.Distributions) == 0 {
 		cfg.Distributions = []string{"stable"}
 	}
-	catalog, err := collectCatalog(ctx, rt, []domain.Repository{repo}, "", false)
+	sources, _, err := d.sources(ctx, rt, []spi.MetadataMember{spi.MaintenanceMetadataMember(repo)}, spi.NewMetadataRevision(repo, "apt-reindex"), "", false)
+	if err != nil {
+		return spi.ReindexResult{}, err
+	}
+	catalog, err := d.collectCatalog(ctx, rt, sources)
 	if err != nil {
 		return spi.ReindexResult{}, err
 	}

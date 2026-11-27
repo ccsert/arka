@@ -12,7 +12,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
-	"strconv"
+
 	"strings"
 
 	"github.com/ccsert/arka/internal/domain"
@@ -26,7 +26,7 @@ var (
 )
 
 // Driver implements spi.FormatDriver for PyPI (PEP 503 Simple Repository API + twine upload, Hosted/Proxy/Group, Nexus 3 compatible).
-type Driver struct{}
+type Driver struct{ cache spi.MetadataFileCache }
 
 var _ spi.FormatDriver = (*Driver)(nil)
 
@@ -155,12 +155,12 @@ func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 			return
 		}
 		if cleanPath == "simple" {
-			d.serveSimpleRoot(w, r, req, rt)
+			d.serveSimple(w, r, req, "", rt)
 			return
 		}
 		if strings.HasPrefix(cleanPath, "simple/") {
 			project := strings.TrimPrefix(cleanPath, "simple/")
-			d.serveSimpleProject(w, r, req, project, rt)
+			d.serveSimple(w, r, req, project, rt)
 			return
 		}
 		if strings.HasPrefix(cleanPath, "packages/") {
@@ -252,65 +252,105 @@ func (d *Driver) serveTwineUpload(w http.ResponseWriter, r *http.Request, repo d
 	_, _ = w.Write([]byte("OK"))
 }
 
-func (d *Driver) serveSimpleRoot(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, rt spi.Runtime) {
+type simpleSource struct {
+	repo  domain.Repository
+	local []domain.Asset
+	index *domain.Asset
+}
+type simpleLink struct{ filename, href, sha256 string }
+
+func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, project string, rt spi.Runtime) {
 	ctx := r.Context()
-	projectSet := make(map[string]struct{})
-
-	collectLocal := func(repo domain.Repository) error {
-		assets, err := rt.ListAssets(ctx, repo.ID, "packages/", 10000)
-		if err != nil {
-			return err
-		}
-		for _, a := range assets {
-			if proj := extractProjectFromAssetPath(a.Path); proj != "" {
-				projectSet[proj] = struct{}{}
-			}
-		}
-		return nil
+	members, err := spi.MetadataMembers(ctx, rt, req)
+	if err != nil {
+		writeError(w, err)
+		return
 	}
-
-	collectProxy := func(repo domain.Repository) {
-		_ = collectLocal(repo)
-		raw, err := spi.ReadProxyAsset(ctx, rt, repo, "simple/", spi.ProxyCacheOptions{
-			Mutable: true, ContentType: "text/html", MaxBytes: 16 << 20,
-		})
+	prefix, upstreamPath := "packages/", "simple/"
+	if project != "" {
+		prefix += project + "/"
+		upstreamPath += project + "/"
+	}
+	rev := spi.NewMetadataRevision(req.Repository, upstreamPath)
+	var sources []simpleSource
+	for _, m := range members {
+		rev.Repository(m.Repository)
+		assets, err := m.Inventory(ctx, rt, prefix, nil)
 		if err != nil {
+			writeError(w, err)
 			return
 		}
-		for _, match := range anchorRe.FindAllStringSubmatch(string(raw), -1) {
-			if len(match) >= 3 {
+		for _, a := range assets {
+			rev.Asset(a)
+		}
+		src := simpleSource{repo: m.Repository, local: assets}
+		// Upstream HTML can advertise arbitrary paths. Scoped views use authorized local assets.
+		if m.Repository.Type == domain.RepoTypeProxy && m.Full {
+			a, err := m.Lookup(ctx, rt, upstreamPath, spi.ProxyCacheOptions{Mutable: true, ContentType: "text/html", MaxBytes: 16 << 20})
+			if err == nil {
+				rev.Asset(a)
+				src.index = &a
+			} else if !domain.IsCode(err, domain.ErrCodeNotFound) {
+				writeError(w, err)
+				return
+			}
+		}
+		sources = append(sources, src)
+	}
+	file, err := d.cache.File(ctx, rev.Key(), func() ([]byte, error) {
+		projects := make(map[string]struct{})
+		links := make(map[string]simpleLink)
+		add := func(l simpleLink) {
+			if _, ok := links[l.filename]; !ok && l.filename != "" {
+				links[l.filename] = l
+			}
+		}
+		for _, src := range sources {
+			for _, a := range src.local {
+				if project == "" {
+					if p := extractProjectFromAssetPath(a.Path); p != "" {
+						projects[p] = struct{}{}
+					}
+				} else {
+					add(simpleLink{path.Base(a.Path), "/repository/" + req.Repository.Name + "/" + a.Path, a.SHA256})
+				}
+			}
+			if src.index == nil {
+				continue
+			}
+			raw, err := spi.ReadMetadataInput(ctx, rt, src.repo, *src.index, 16<<20)
+			if err != nil {
+				return nil, err
+			}
+			if project != "" {
+				for _, l := range parseUpstreamSimpleLinks(string(raw), req.Repository.Name, project) {
+					add(l)
+				}
+				continue
+			}
+			for _, match := range anchorRe.FindAllStringSubmatch(string(raw), -1) {
 				norm := NormalizeName(html.UnescapeString(strings.TrimSpace(match[2])))
 				if isValidNormalizedName(norm) {
-					projectSet[norm] = struct{}{}
+					projects[norm] = struct{}{}
 				}
 			}
 		}
+		if project == "" {
+			return renderRoot(projects), nil
+		}
+		if len(links) == 0 {
+			return nil, domain.NotFound("pypi project not found")
+		}
+		return renderProject(project, links), nil
+	})
+	if err != nil {
+		writeError(w, err)
+		return
 	}
+	file.Serve(w, r, "text/html; charset=utf-8")
+}
 
-	switch req.Repository.Type {
-	case domain.RepoTypeHosted:
-		if err := collectLocal(req.Repository); err != nil {
-			writeError(w, err)
-			return
-		}
-	case domain.RepoTypeProxy:
-		collectProxy(req.Repository)
-	case domain.RepoTypeGroup:
-		members, err := rt.ResolveGroupMembers(ctx, req.Repository, req.Principal)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		for _, m := range members {
-			switch m.Type {
-			case domain.RepoTypeHosted:
-				_ = collectLocal(m)
-			case domain.RepoTypeProxy:
-				collectProxy(m)
-			}
-		}
-	}
-
+func renderRoot(projectSet map[string]struct{}) []byte {
 	projects := make([]string, 0, len(projectSet))
 	for p := range projectSet {
 		projects = append(projects, p)
@@ -325,90 +365,9 @@ func (d *Driver) serveSimpleRoot(w http.ResponseWriter, r *http.Request, req spi
 	}
 	buf.WriteString("</body>\n</html>\n")
 
-	writeHTML(w, r, buf.Bytes())
+	return buf.Bytes()
 }
-
-type simpleLink struct {
-	filename string
-	href     string
-	sha256   string
-}
-
-func (d *Driver) serveSimpleProject(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, normProject string, rt spi.Runtime) {
-	ctx := r.Context()
-	prefix := fmt.Sprintf("packages/%s/", normProject)
-	seen := make(map[string]simpleLink)
-
-	addLink := func(link simpleLink) {
-		if link.filename == "" {
-			return
-		}
-		if _, exists := seen[link.filename]; !exists {
-			seen[link.filename] = link
-		}
-	}
-
-	collectLocal := func(repo domain.Repository) error {
-		assets, err := rt.ListAssets(ctx, repo.ID, prefix, 10000)
-		if err != nil {
-			return err
-		}
-		sort.Slice(assets, func(i, j int) bool { return assets[i].Path < assets[j].Path })
-		for _, a := range assets {
-			fname := path.Base(a.Path)
-			href := fmt.Sprintf("/repository/%s/%s", req.Repository.Name, a.Path)
-			addLink(simpleLink{
-				filename: fname,
-				href:     href,
-				sha256:   a.SHA256,
-			})
-		}
-		return nil
-	}
-
-	collectProxy := func(repo domain.Repository) {
-		// Always check local cached assets first, then supplement from upstream simple index.
-		_ = collectLocal(repo)
-		raw, err := spi.ReadProxyAsset(ctx, rt, repo, fmt.Sprintf("simple/%s/", normProject), spi.ProxyCacheOptions{
-			Mutable: true, ContentType: "text/html", MaxBytes: 16 << 20,
-		})
-		if err != nil {
-			return
-		}
-		for _, link := range parseUpstreamSimpleLinks(string(raw), req.Repository.Name, normProject) {
-			addLink(link)
-		}
-	}
-
-	switch req.Repository.Type {
-	case domain.RepoTypeHosted:
-		if err := collectLocal(req.Repository); err != nil {
-			writeError(w, err)
-			return
-		}
-	case domain.RepoTypeProxy:
-		collectProxy(req.Repository)
-	case domain.RepoTypeGroup:
-		members, err := rt.ResolveGroupMembers(ctx, req.Repository, req.Principal)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		for _, m := range members {
-			switch m.Type {
-			case domain.RepoTypeHosted:
-				_ = collectLocal(m)
-			case domain.RepoTypeProxy:
-				collectProxy(m)
-			}
-		}
-	}
-
-	if len(seen) == 0 {
-		http.Error(w, "pypi project not found", http.StatusNotFound)
-		return
-	}
-
+func renderProject(normProject string, seen map[string]simpleLink) []byte {
 	links := make([]simpleLink, 0, len(seen))
 	for _, l := range seen {
 		links = append(links, l)
@@ -427,7 +386,7 @@ func (d *Driver) serveSimpleProject(w http.ResponseWriter, r *http.Request, req 
 	}
 	buf.WriteString("</body>\n</html>\n")
 
-	writeHTML(w, r, buf.Bytes())
+	return buf.Bytes()
 }
 
 func (d *Driver) servePackageFile(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, cleanPath string, coord *spi.Coordinate, rt spi.Runtime) {
@@ -607,15 +566,6 @@ func pypiContentType(p string) string {
 		return "application/zip"
 	default:
 		return "application/octet-stream"
-	}
-}
-
-func writeHTML(w http.ResponseWriter, r *http.Request, body []byte) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	w.WriteHeader(http.StatusOK)
-	if r.Method != http.MethodHead {
-		_, _ = w.Write(body)
 	}
 }
 

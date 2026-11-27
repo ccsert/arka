@@ -15,7 +15,11 @@ import (
 
 const rpmType = "application/x-rpm"
 
-type Driver struct{}
+type Driver struct {
+	cache       spi.MetadataFileCache
+	generations spi.RevisionCache[metadataGeneration]
+	manifests   spi.RevisionCache[repoMD]
+}
 
 var (
 	_ spi.FormatDriver      = (*Driver)(nil)
@@ -134,7 +138,7 @@ func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 			writeError(w, servePackage(w, r, req, rt, coord))
 			return
 		}
-		writeError(w, serveMetadata(w, r, req, rt))
+		writeError(w, d.serveMetadata(w, r, req, rt))
 	default:
 		w.Header().Set("Allow", "GET, HEAD, PUT, DELETE")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

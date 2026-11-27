@@ -19,7 +19,7 @@ import (
 	"github.com/ccsert/arka/internal/spi"
 )
 
-func tarGzip(t *testing.T, name, text string) []byte {
+func tarGzip(t testing.TB, name, text string) []byte {
 	t.Helper()
 	var out bytes.Buffer
 	gz := gzip.NewWriter(&out)
@@ -39,7 +39,7 @@ func tarGzip(t *testing.T, name, text string) []byte {
 	return out.Bytes()
 }
 
-func debPackage(t *testing.T, name, ver, arch, description string) []byte {
+func debPackage(t testing.TB, name, ver, arch, description string) []byte {
 	t.Helper()
 	data := fmt.Sprintf("Package: %s\nVersion: %s\nArchitecture: %s\nSection: utils\nPriority: optional\nMaintainer: Ada <ada@example.org>\nDepends: libc6 (>= 2.10)\nInstalled-Size: 12\nHomepage: https://example.org\nDescription: %s\n a continuation\n .\n another paragraph\n", name, ver, arch, description)
 	var out bytes.Buffer

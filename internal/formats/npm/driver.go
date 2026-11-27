@@ -19,7 +19,10 @@ import (
 )
 
 // Driver implements spi.FormatDriver for npm registries (scoped & unscoped packages, Hosted/Proxy/Group, Nexus 3 compatible).
-type Driver struct{}
+type Driver struct {
+	cache      spi.MetadataFileCache
+	proxyPaths spi.RevisionCache[proxyTarballs]
+}
 
 var _ spi.FormatDriver = (*Driver)(nil)
 
