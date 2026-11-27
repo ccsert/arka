@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
 )
 
 const (
@@ -18,11 +20,13 @@ const (
 	unsignedPayload = "UNSIGNED-PAYLOAD"
 )
 
+// signV4 supplies the payload digest. The transport signs immediately before sending so
+// every caller, including multipart retries, observes credential refresh failures.
 func (s *Store) signV4(req *http.Request, payloadHash string) {
-	s.signV4At(req, payloadHash, time.Now().UTC())
+	req.Header.Set("X-Amz-Content-Sha256", payloadHash)
 }
 
-func (s *Store) signV4At(req *http.Request, payloadHash string, now time.Time) {
+func (s *Store) signV4At(req *http.Request, payloadHash string, now time.Time, creds aws.Credentials) {
 	amzDate := now.Format("20060102T150405Z")
 	dateStamp := now.Format("20060102")
 
@@ -41,6 +45,11 @@ func (s *Store) signV4At(req *http.Request, payloadHash string, now time.Time) {
 		host, payloadHash, amzDate,
 	)
 	signedHeaders := "host;x-amz-content-sha256;x-amz-date"
+	if creds.SessionToken != "" {
+		req.Header.Set("X-Amz-Security-Token", creds.SessionToken)
+		canonicalHeaders += "x-amz-security-token:" + creds.SessionToken + "\n"
+		signedHeaders += ";x-amz-security-token"
+	}
 
 	canonicalRequest := strings.Join([]string{
 		req.Method,
@@ -53,24 +62,21 @@ func (s *Store) signV4At(req *http.Request, payloadHash string, now time.Time) {
 
 	scope := fmt.Sprintf("%s/%s/s3/aws4_request", dateStamp, s.cfg.Region)
 	stringToSign := buildStringToSign(amzDate, scope, canonicalRequest)
-	signature := s.deriveSignature(dateStamp, stringToSign)
+	signature := s.deriveSignature(creds.SecretAccessKey, dateStamp, stringToSign)
 
 	authHeader := fmt.Sprintf(
 		"AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s",
-		s.cfg.AccessKey, scope, signedHeaders, signature,
+		creds.AccessKeyID, scope, signedHeaders, signature,
 	)
 	req.Header.Set("Authorization", authHeader)
 }
 
-func (s *Store) presignV4At(method string, target *url.URL, ttl time.Duration, now time.Time) string {
+func (s *Store) presignV4At(method string, target *url.URL, ttl time.Duration, now time.Time, creds aws.Credentials) string {
 	amzDate := now.Format("20060102T150405Z")
 	dateStamp := now.Format("20060102")
 	scope := fmt.Sprintf("%s/%s/s3/aws4_request", dateStamp, s.cfg.Region)
 
 	expiresSec := int64(ttl.Seconds())
-	if expiresSec < 1 {
-		expiresSec = 60
-	}
 	if expiresSec > 7*24*3600 {
 		expiresSec = 7 * 24 * 3600
 	}
@@ -78,10 +84,13 @@ func (s *Store) presignV4At(method string, target *url.URL, ttl time.Duration, n
 	u := *target
 	q := u.Query()
 	q.Set("X-Amz-Algorithm", "AWS4-HMAC-SHA256")
-	q.Set("X-Amz-Credential", s.cfg.AccessKey+"/"+scope)
+	q.Set("X-Amz-Credential", creds.AccessKeyID+"/"+scope)
 	q.Set("X-Amz-Date", amzDate)
 	q.Set("X-Amz-Expires", strconv.FormatInt(expiresSec, 10))
 	q.Set("X-Amz-SignedHeaders", "host")
+	if creds.SessionToken != "" {
+		q.Set("X-Amz-Security-Token", creds.SessionToken)
+	}
 
 	canonicalQuery := canonicalQueryFromValues(q)
 	canonicalURI := canonicalPath(u.Path)
@@ -96,7 +105,7 @@ func (s *Store) presignV4At(method string, target *url.URL, ttl time.Duration, n
 	}, "\n")
 
 	stringToSign := buildStringToSign(amzDate, scope, canonicalRequest)
-	signature := s.deriveSignature(dateStamp, stringToSign)
+	signature := s.deriveSignature(creds.SecretAccessKey, dateStamp, stringToSign)
 
 	u.RawQuery = canonicalQuery + "&X-Amz-Signature=" + signature
 	return u.String()
@@ -112,8 +121,8 @@ func buildStringToSign(amzDate, scope, canonicalRequest string) string {
 	}, "\n")
 }
 
-func (s *Store) deriveSignature(dateStamp, stringToSign string) string {
-	kDate := hmacSHA256([]byte("AWS4"+s.cfg.SecretKey), dateStamp)
+func (s *Store) deriveSignature(secret, dateStamp, stringToSign string) string {
+	kDate := hmacSHA256([]byte("AWS4"+secret), dateStamp)
 	kRegion := hmacSHA256(kDate, s.cfg.Region)
 	kService := hmacSHA256(kRegion, "s3")
 	kSigning := hmacSHA256(kService, "aws4_request")

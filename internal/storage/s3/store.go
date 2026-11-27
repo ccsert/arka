@@ -26,12 +26,13 @@ const (
 
 // Config configures an S3-compatible BlobStore (RustFS, AWS S3, MinIO, Ceph RGW).
 type Config struct {
+	AuthMode             string `json:"authMode,omitempty"`
 	Endpoint             string `json:"endpoint"`
 	PublicEndpoint       string `json:"publicEndpoint,omitempty"` // Optional external endpoint used for 302 presigned GET URLs
 	Region               string `json:"region"`
 	Bucket               string `json:"bucket"`
-	AccessKey            string `json:"accessKey"`
-	SecretKey            string `json:"secretKey"`
+	AccessKey            string `json:"accessKey,omitempty"`
+	SecretKey            string `json:"secretKey,omitempty"`
 	PathStyle            bool   `json:"pathStyle"`
 	AutoCreateBucket     *bool  `json:"autoCreateBucket,omitempty"`
 	MultipartThreshold   int64  `json:"multipartThreshold,omitempty"`
@@ -40,9 +41,10 @@ type Config struct {
 }
 
 // Store implements spi.BlobStore, spi.PresignableBlobStore, and spi.RangeBlobStore against any
-// S3-compatible API (primarily RustFS) using zero-dependency AWS SigV4 signing.
+// S3-compatible API (primarily RustFS) using AWS SigV4 signing.
 type Store struct {
 	cfg                Config
+	credentials        *signingCredentials
 	baseURL            *url.URL
 	publicBaseURL      *url.URL
 	client             *http.Client
@@ -64,7 +66,7 @@ func Factory(ctx context.Context, raw json.RawMessage) (spi.BlobStore, error) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return nil, fmt.Errorf("invalid s3 storage config: %w", err)
 	}
-	store, err := New(cfg)
+	store, err := newStore(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -77,8 +79,12 @@ func Factory(ctx context.Context, raw json.RawMessage) (spi.BlobStore, error) {
 }
 
 func New(cfg Config) (*Store, error) {
-	if cfg.Endpoint == "" || cfg.Bucket == "" || cfg.AccessKey == "" || cfg.SecretKey == "" {
-		return nil, fmt.Errorf("s3 config requires endpoint, bucket, accessKey, and secretKey")
+	return newStore(context.Background(), cfg)
+}
+
+func newStore(ctx context.Context, cfg Config) (*Store, error) {
+	if cfg.Endpoint == "" || cfg.Bucket == "" {
+		return nil, fmt.Errorf("s3 config requires endpoint and bucket")
 	}
 	if cfg.Region == "" {
 		cfg.Region = "us-east-1"
@@ -119,15 +125,23 @@ func New(cfg Config) (*Store, error) {
 		MaxIdleConnsPerHost: 32,
 		IdleConnTimeout:     90 * time.Second,
 	}
-	return &Store{
+	credentials, err := loadSigningCredentials(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	store := &Store{
+		credentials:        credentials,
 		cfg:                cfg,
 		baseURL:            parsed,
 		publicBaseURL:      publicBase,
-		client:             &http.Client{Transport: transport, Timeout: 10 * time.Minute},
 		multipartThreshold: threshold,
 		partSize:           partSize,
 		partSlots:          make(chan struct{}, concurrency),
-	}, nil
+	}
+	store.client = &http.Client{Transport: signedTransport{store, transport}, Timeout: 10 * time.Minute,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return store, nil
 }
 
 func (s *Store) Driver() string { return "s3" }
@@ -393,7 +407,7 @@ func (s *Store) Health(ctx context.Context) error {
 // PresignGet generates a SigV4 presigned GET URL valid for ttl so clients can download
 // directly from RustFS / S3 without proxying bytes through Arka. When PublicEndpoint is
 // configured, the URL is signed against that external host for split internal/external networks.
-func (s *Store) PresignGet(_ context.Context, sha256Hex string, ttl time.Duration) (string, error) {
+func (s *Store) PresignGet(ctx context.Context, sha256Hex string, ttl time.Duration) (string, error) {
 	if len(sha256Hex) < 4 {
 		return "", fmt.Errorf("invalid sha256 digest %q", sha256Hex)
 	}
@@ -401,5 +415,21 @@ func (s *Store) PresignGet(_ context.Context, sha256Hex string, ttl time.Duratio
 	if base == nil {
 		base = s.baseURL
 	}
-	return s.presignV4At(http.MethodGet, s.objectURLWithBase(base, blobKey(sha256Hex)), ttl, time.Now().UTC()), nil
+	creds, err := s.credentials.snapshot(ctx)
+	if err != nil {
+		return "", err
+	}
+	now := time.Now().UTC()
+	if ttl <= 0 {
+		ttl = time.Minute
+	}
+	if creds.CanExpire {
+		ttl = min(ttl, creds.Expires.Sub(now)-credentialMargin)
+	} else if creds.SessionToken != "" {
+		return "", fmt.Errorf("cannot presign with unknown session credential expiration")
+	}
+	if ttl < time.Second {
+		return "", fmt.Errorf("presign lifetime is less than one second")
+	}
+	return s.presignV4At(http.MethodGet, s.objectURLWithBase(base, blobKey(sha256Hex)), ttl, now, creds), nil
 }
