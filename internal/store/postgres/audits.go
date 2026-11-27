@@ -27,6 +27,13 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit int, offset int) ([]d
 }
 
 func (s *Store) QueryAuditEvents(ctx context.Context, filter domain.AuditEventFilter) ([]domain.AuditEvent, int64, error) {
+	return s.queryAuditEvents(ctx, filter, true)
+}
+func (s *Store) ExportAuditEvents(ctx context.Context, filter domain.AuditEventFilter) ([]domain.AuditEvent, error) {
+	items, _, err := s.queryAuditEvents(ctx, filter, false)
+	return items, err
+}
+func (s *Store) queryAuditEvents(ctx context.Context, filter domain.AuditEventFilter, count bool) ([]domain.AuditEvent, int64, error) {
 	limit := filter.Limit
 	if limit <= 0 {
 		limit = 50
@@ -77,10 +84,12 @@ func (s *Store) QueryAuditEvents(ctx context.Context, filter domain.AuditEventFi
 	}
 
 	var total int64
-	if err := s.pool.QueryRow(ctx, "SELECT COUNT(*) FROM audit_events"+where, args...).Scan(&total); err != nil {
-		return nil, 0, domain.Internal("count audit events", err)
-	}
+	if count {
+		if err := s.pool.QueryRow(ctx, "SELECT COUNT(*) FROM audit_events"+where, args...).Scan(&total); err != nil {
+			return nil, 0, domain.Internal("count audit events", err)
+		}
 
+	}
 	limitPlaceholder := addArg(limit)
 	offsetPlaceholder := addArg(offset)
 	rows, err := s.pool.Query(ctx, `

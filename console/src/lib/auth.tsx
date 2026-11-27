@@ -33,14 +33,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (isUnauthorized || isUnauthenticated) {
       setStoredToken(null);
       setTokenState('');
-      void qc.invalidateQueries();
+      qc.clear();
     }
   }, [token, meQuery.error, meQuery.isSuccess, meQuery.data, qc]);
 
   const setToken = (next: string) => {
     setStoredToken(next);
     setTokenState(next);
-    void qc.invalidateQueries();
+    qc.clear();
   };
 
   const logout = () => {

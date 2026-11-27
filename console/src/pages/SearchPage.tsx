@@ -1,8 +1,9 @@
+import { useRepositoryDirectory } from '../lib/repositoryQueries';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Download, Filter, Hash, Search, X } from 'lucide-react';
-import { listFormats, listRepositories, searchAssets } from '../client/sdk.gen';
+import { listFormats, searchAssets } from '../client/sdk.gen';
 import { Button } from '../components/ui/Button';
 import { CopyButton } from '../components/ui/CopyButton';
 import { EmptyState } from '../components/ui/EmptyState';
@@ -101,10 +102,7 @@ export function SearchPage() {
     queryFn: async () => unwrap(await listFormats()),
   });
 
-  const reposQuery = useQuery({
-    queryKey: ['repositories'],
-    queryFn: async () => unwrap(await listRepositories()),
-  });
+  const reposQuery = useRepositoryDirectory();
 
   const searchQuery = useQuery({
     queryKey: [

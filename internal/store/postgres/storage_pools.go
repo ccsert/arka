@@ -148,3 +148,23 @@ func (s *Store) StoragePoolUsageStats(ctx context.Context, id domain.PoolID) (do
 	}
 	return usage, nil
 }
+
+func (s *Store) ListPoolUsage(ctx context.Context) (map[domain.PoolID]domain.StoragePoolUsage, error) {
+	rows, err := s.pool.Query(ctx, `WITH r AS (SELECT pool_id,count(*) n FROM repositories GROUP BY pool_id),
+		b AS (SELECT pool_id,count(*) n,sum(size_bytes) bytes FROM blobs GROUP BY pool_id)
+		SELECT p.id,coalesce(r.n,0),coalesce(b.n,0),coalesce(b.bytes,0) FROM storage_pools p
+		LEFT JOIN r ON r.pool_id=p.id LEFT JOIN b ON b.pool_id=p.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	stats := make(map[domain.PoolID]domain.StoragePoolUsage)
+	for rows.Next() {
+		var u domain.StoragePoolUsage
+		if err := rows.Scan(&u.PoolID, &u.RepositoryCount, &u.BlobCount, &u.TotalBytes); err != nil {
+			return nil, err
+		}
+		stats[u.PoolID] = u
+	}
+	return stats, rows.Err()
+}

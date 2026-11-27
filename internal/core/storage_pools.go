@@ -99,13 +99,16 @@ func mergePoolConfig(driver string, existing json.RawMessage, patch StoragePoolC
 }
 
 func (k *Kernel) poolView(ctx context.Context, pool domain.StoragePool) (StoragePoolView, error) {
-	var c poolConfig
-	if err := json.Unmarshal(pool.Config, &c); err != nil {
-		return StoragePoolView{}, domain.Internal("decode storage pool config", err)
-	}
 	usage, err := k.store.StoragePoolUsageStats(ctx, pool.ID)
 	if err != nil {
 		return StoragePoolView{}, err
+	}
+	return poolViewWithUsage(pool, usage)
+}
+func poolViewWithUsage(pool domain.StoragePool, usage domain.StoragePoolUsage) (StoragePoolView, error) {
+	var c poolConfig
+	if err := json.Unmarshal(pool.Config, &c); err != nil {
+		return StoragePoolView{}, domain.Internal("decode storage pool config", err)
 	}
 	config := StoragePoolConfigSummary{RootDir: c.RootDir, Endpoint: c.Endpoint, PublicEndpoint: c.PublicEndpoint,
 		Region: c.Region, Bucket: c.Bucket, PathStyle: patchedValue(false, c.PathStyle),
@@ -202,9 +205,23 @@ func (k *Kernel) ListStoragePoolsWithUsage(ctx context.Context, actor domain.Pri
 	if err != nil {
 		return nil, err
 	}
+	var usage map[domain.PoolID]domain.StoragePoolUsage
+	if batch, ok := k.store.(interface {
+		ListPoolUsage(context.Context) (map[domain.PoolID]domain.StoragePoolUsage, error)
+	}); ok {
+		usage, err = batch.ListPoolUsage(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
 	items := make([]StoragePoolView, 0, len(pools))
 	for _, p := range pools {
-		item, err := k.poolView(ctx, p)
+		var item StoragePoolView
+		if usage != nil {
+			item, err = poolViewWithUsage(p, usage[p.ID])
+		} else {
+			item, err = k.poolView(ctx, p)
+		}
 		if err != nil {
 			return nil, err
 		}

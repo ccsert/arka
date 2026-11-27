@@ -1,3 +1,4 @@
+import { useRepositoryDirectory } from '../lib/repositoryQueries';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -21,7 +22,6 @@ import {
   listAuditEvents,
   listFormats,
   listJobs,
-  listRepositories,
 } from '../client/sdk.gen';
 import { Button } from '../components/ui/Button';
 import { CopyButton } from '../components/ui/CopyButton';
@@ -48,10 +48,7 @@ export function OverviewPage() {
     queryFn: async () => unwrap(await listFormats()),
   });
 
-  const repos = useQuery({
-    queryKey: ['repositories'],
-    queryFn: async () => unwrap(await listRepositories()),
-  });
+  const repos = useRepositoryDirectory();
 
   const ready = useQuery({
     queryKey: ['ready'],

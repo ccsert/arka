@@ -54,6 +54,11 @@ func (s *Store) ListGrantsByRepo(ctx context.Context, repoID domain.RepoID) ([]d
 }
 
 func (s *Store) ListEffectiveUserRepoGrants(ctx context.Context, userID domain.UserID, repoID domain.RepoID) ([]domain.Grant, error) {
+	if cache, ok := ctx.Value(grantsCacheKey{}).(*effectiveGrantCache); ok && cache.store == s && cache.user == userID {
+		if grants, found := cache.byRepository[repoID]; found {
+			return grants, nil
+		}
+	}
 	return s.listGrants(ctx, `repo_id = $1 AND (user_id = $2 OR team_id IN (
 		SELECT team_id FROM team_members WHERE user_id = $2))`, repoID, userID)
 }
@@ -112,4 +117,28 @@ func updateFederatedUser(ctx context.Context, q federatedUserQuerier, u domain.U
 		return domain.User{}, domain.Internal("update federated user", err)
 	}
 	return u, nil
+}
+
+type grantsCacheKey struct{}
+type effectiveGrantCache struct {
+	store        *Store
+	user         domain.UserID
+	byRepository map[domain.RepoID][]domain.Grant
+}
+
+// WithEffectiveRepoGrants gives this directory/search request a single authorization snapshot.
+func (s *Store) WithEffectiveRepoGrants(ctx context.Context, user domain.UserID, ids []domain.RepoID) (context.Context, error) {
+	grants, err := s.listGrants(ctx, `repo_id=ANY($1::uuid[]) AND (user_id=$2 OR team_id IN
+		(SELECT team_id FROM team_members WHERE user_id=$2))`, ids, user)
+	if err != nil {
+		return ctx, err
+	}
+	cache := &effectiveGrantCache{s, user, make(map[domain.RepoID][]domain.Grant, len(ids))}
+	for _, id := range ids {
+		cache.byRepository[id] = nil
+	}
+	for _, g := range grants {
+		cache.byRepository[g.RepoID] = append(cache.byRepository[g.RepoID], g)
+	}
+	return context.WithValue(ctx, grantsCacheKey{}, cache), nil
 }

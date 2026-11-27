@@ -1,3 +1,4 @@
+import { repositoryAssetPage } from '../lib/repositoryQueries';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
@@ -24,7 +25,6 @@ import {
   getRepositoryRetention,
   getRepositorySnippets,
   listAssetSignatures,
-  listRepositoryAssets,
   listRepositoryGrants,
   listRepositories,
   listRepositoryScans,
@@ -64,6 +64,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
   const toast = useToast();
   const qc = useQueryClient();
 
+  const [tab, setTab] = useState("assets");
   const canAdmin = !publicMode && principal?.authenticated && principal.role === 'admin';
 
   const [confirmPromoteOpen, setConfirmPromoteOpen] = useState(false);
@@ -113,45 +114,44 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
   useBreadcrumbDetail(repoQuery.data?.name);
 
   const assetsQuery = useQuery({
-    queryKey: ['repository', id, 'assets'],
-    enabled: Boolean(id),
-    queryFn: async () => unwrap(await listRepositoryAssets({ path: { id } })),
+    ...repositoryAssetPage(id),
+    enabled: Boolean(id) && (tab === 'assets' || tab === 'security'),
   });
 
   const snippetsQuery = useQuery({
     queryKey: ['repository', id, 'snippets'],
-    enabled: Boolean(id),
+    enabled: Boolean(id) && tab === 'snippets',
     queryFn: async () => unwrap(await getRepositorySnippets({ path: { id } })),
   });
 
   const retentionQuery = useQuery({
     queryKey: ['repository', id, 'retention'],
-    enabled: Boolean(id) && Boolean(canAdmin),
+    enabled: tab === 'retention' && Boolean(id) && Boolean(canAdmin),
     retry: false,
     queryFn: async () => unwrap(await getRepositoryRetention({ path: { id } })),
   });
 
   const grantsQuery = useQuery({
     queryKey: ['repository', id, 'grants'],
-    enabled: Boolean(id) && Boolean(canAdmin),
+    enabled: tab === 'settings' && Boolean(id) && Boolean(canAdmin),
     queryFn: async () => unwrap(await listRepositoryGrants({ path: { id } })),
   });
 
   const usersQuery = useQuery({
     queryKey: ['users'],
-    enabled: Boolean(canAdmin),
+    enabled: tab === 'settings' && Boolean(canAdmin),
     queryFn: async () => unwrap(await listUsers()),
   });
 
   const teamsQuery = useQuery({
     queryKey: ['teams'],
-    enabled: Boolean(canAdmin),
+    enabled: tab === 'settings' && Boolean(canAdmin),
     queryFn: async () => unwrap(await listTeams()),
   });
 
   const formatReposQuery = useQuery({
     queryKey: ['repositories', repoQuery.data?.format],
-    enabled: Boolean(canAdmin) && repoQuery.data?.type === 'group' && Boolean(repoQuery.data?.format),
+    enabled: tab === 'settings' && Boolean(canAdmin) && repoQuery.data?.type === 'group' && Boolean(repoQuery.data?.format),
     queryFn: async () =>
       unwrap(await listRepositories({ query: { format: repoQuery.data?.format } })),
   });
@@ -174,14 +174,14 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
 
   const scansOverviewQuery = useQuery({
     queryKey: ['repository', id, 'security', 'scans'],
-    enabled: Boolean(id) && !publicMode && Boolean(principal?.authenticated),
+    enabled: tab === 'assets' && Boolean(id) && !publicMode && Boolean(principal?.authenticated),
     retry: false,
     queryFn: async () => unwrap(await listRepositoryScans({ path: { id }, query: { limit: 200 } })),
   });
 
   const sigsOverviewQuery = useQuery({
     queryKey: ['repository', id, 'security', 'signatures'],
-    enabled: Boolean(id) && !publicMode && Boolean(principal?.authenticated),
+    enabled: tab === 'assets' && Boolean(id) && !publicMode && Boolean(principal?.authenticated),
     retry: false,
     queryFn: async () => unwrap(await listAssetSignatures({ path: { id } })),
   });
@@ -495,10 +495,10 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
         )}
       </div>
 
-      <Tabs.Root defaultValue="assets" className="flex min-h-0 flex-1 flex-col">
+      <Tabs.Root value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
         <AppTabsList>
           <AppTabTrigger value="assets">
-            {t('repoDetail.tabAssets')} ({assetsQuery.data?.total ?? 0})
+            {t('repoDetail.tabAssets')} ({assetsQuery.data?.total ?? repo.assetCount})
           </AppTabTrigger>
           <AppTabTrigger value="snippets">{t('repoDetail.tabSnippets')}</AppTabTrigger>
           {!publicMode && principal?.authenticated && (

@@ -70,7 +70,14 @@ func (s *Server) registerAuditRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		evs, _, err := s.kernel.Store().QueryAuditEvents(ctx, filter)
+		var evs []domain.AuditEvent
+		if exporter, ok := s.kernel.Store().(interface {
+			ExportAuditEvents(context.Context, domain.AuditEventFilter) ([]domain.AuditEvent, error)
+		}); ok {
+			evs, err = exporter.ExportAuditEvents(ctx, filter)
+		} else {
+			evs, _, err = s.kernel.Store().QueryAuditEvents(ctx, filter)
+		}
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}

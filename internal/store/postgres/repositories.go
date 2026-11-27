@@ -218,13 +218,30 @@ func (s *Store) ListRepositories(ctx context.Context, formatFilter string, typeF
 	if err := rows.Err(); err != nil {
 		return nil, domain.Internal("iterate repositories", err)
 	}
+	groupIDs := make([]domain.RepoID, 0)
+	groups := make(map[domain.RepoID]*domain.Repository)
 	for i := range repos {
 		if repos[i].Type == domain.RepoTypeGroup {
-			members, err := loadMembers(ctx, s.pool.Query, repos[i].ID)
-			if err != nil {
-				return nil, domain.Internal("load group members", err)
+			groupIDs = append(groupIDs, repos[i].ID)
+			groups[repos[i].ID] = &repos[i]
+		}
+	}
+	if len(groupIDs) > 0 {
+		members, err := s.pool.Query(ctx, `SELECT group_id,member_id FROM group_members
+			WHERE group_id=ANY($1::uuid[]) ORDER BY group_id,position`, groupIDs)
+		if err != nil {
+			return nil, domain.Internal("load group memberships", err)
+		}
+		defer members.Close()
+		for members.Next() {
+			var group, member domain.RepoID
+			if err := members.Scan(&group, &member); err != nil {
+				return nil, err
 			}
-			repos[i].MemberIDs = members
+			groups[group].MemberIDs = append(groups[group].MemberIDs, member)
+		}
+		if err := members.Err(); err != nil {
+			return nil, err
 		}
 	}
 	return repos, nil

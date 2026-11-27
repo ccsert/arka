@@ -267,8 +267,7 @@ func (s *Store) OverviewStats(ctx context.Context) (spi.OverviewStats, error) {
 			(SELECT COUNT(*) FROM repositories),
 			(SELECT COUNT(*) FROM artifacts),
 			(SELECT COUNT(*) FROM assets),
-			(SELECT COUNT(*) FROM blobs),
-			(SELECT COALESCE(SUM(size_bytes), 0) FROM blobs)
+			COUNT(*), COALESCE(SUM(size_bytes), 0) FROM blobs
 	`).Scan(&st.Repositories, &st.Artifacts, &st.Assets, &st.UniqueBlobs, &st.TotalBytes)
 	if err != nil {
 		return spi.OverviewStats{}, domain.Internal("overview stats", err)
@@ -346,4 +345,23 @@ func (s *Store) ListAssetsByArtifactPage(ctx context.Context, repoID domain.Repo
 		return nil, 0, domain.Internal("scan artifact assets page", err)
 	}
 	return items, total, nil
+}
+
+func (s *Store) RepositoryStatsBatch(ctx context.Context, ids []domain.RepoID) (map[domain.RepoID]spi.OverviewStats, error) {
+	rows, err := s.pool.Query(ctx, `SELECT repo_id,count(*),coalesce(sum(size_bytes),0)
+		FROM assets WHERE repo_id=ANY($1::uuid[]) GROUP BY repo_id`, ids)
+	if err != nil {
+		return nil, domain.Internal("list repository usage", err)
+	}
+	defer rows.Close()
+	result := make(map[domain.RepoID]spi.OverviewStats, len(ids))
+	for rows.Next() {
+		var id domain.RepoID
+		var st spi.OverviewStats
+		if err := rows.Scan(&id, &st.Assets, &st.TotalBytes); err != nil {
+			return nil, err
+		}
+		result[id] = st
+	}
+	return result, rows.Err()
 }

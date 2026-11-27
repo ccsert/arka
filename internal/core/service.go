@@ -118,15 +118,19 @@ func NewKernel(opts KernelOptions) *Kernel {
 				TotalBytes:   ov.TotalBytes,
 			}
 			if repos, err := k.store.ListRepositories(ctx, "", ""); err == nil {
+				stats, err := k.batchRepositoryStats(ctx, repositoryIDs(repos))
+				if err != nil {
+					return snap, err
+				}
 				snap.RepoStats = make([]observability.RepoStorageMetric, 0, len(repos))
 				for _, r := range repos {
-					cnt, bytes, _ := k.store.RepositoryStats(ctx, r.ID)
+					st := stats[r.ID]
 					snap.RepoStats = append(snap.RepoStats, observability.RepoStorageMetric{
 						Name:       r.Name,
 						Format:     r.Format,
 						Type:       string(r.Type),
-						AssetCount: cnt,
-						TotalBytes: bytes,
+						AssetCount: st.Assets,
+						TotalBytes: st.TotalBytes,
 					})
 				}
 			}
@@ -428,20 +432,8 @@ func (k *Kernel) DeleteRepository(ctx context.Context, actor domain.Principal, i
 }
 
 func (k *Kernel) ListRepositories(ctx context.Context, actor domain.Principal, formatFilter, typeFilter string) ([]domain.Repository, error) {
-	all, err := k.store.ListRepositories(ctx, formatFilter, typeFilter)
-	if err != nil {
-		return nil, err
-	}
-	if actor.Authenticated && actor.Role == domain.RoleAdmin {
-		return all, nil
-	}
-	visible := make([]domain.Repository, 0, len(all))
-	for _, r := range all {
-		if k.auth.AuthorizeRepositoryScope(ctx, actor, r, domain.PermRead, auth.ResourceScope{RepoDiscoveryOnly: true}) == nil {
-			visible = append(visible, r)
-		}
-	}
-	return visible, nil
+	repos, _, err := k.repositoryDirectory(ctx, actor, formatFilter, typeFilter, false)
+	return repos, err
 }
 
 func (k *Kernel) emit(ctx context.Context, actor domain.Principal, action, resourceType, resourceID, outcome string, detail any) {

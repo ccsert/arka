@@ -1,3 +1,4 @@
+import { useRepositoryDirectory } from '../lib/repositoryQueries';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -16,7 +17,6 @@ import {
   createRepository,
   deleteRepository,
   listFormats,
-  listRepositories,
   listStoragePools,
 } from '../client/sdk.gen';
 import { Button } from '../components/ui/Button';
@@ -104,10 +104,7 @@ export function RepositoriesPage() {
     queryFn: async () => unwrap(await listStoragePools()),
   });
 
-  const repos = useQuery({
-    queryKey: ['repositories'],
-    queryFn: async () => unwrap(await listRepositories()),
-  });
+  const repos = useRepositoryDirectory();
 
   const deleteMut = useMutation({
     mutationFn: async (id: string) => unwrapVoid(await deleteRepository({ path: { id } })),
@@ -164,6 +161,12 @@ export function RepositoriesPage() {
       }
     });
   }, [allRepos, formatFilter, typeFilter, accessFilter, search, sortField, sortDir]);
+
+  const [page, setPage] = useState(0);
+  const pageSize = 50;
+  const lastPage = Math.max(0, Math.ceil(repoList.length / pageSize) - 1);
+  const currentPage = Math.min(page, lastPage);
+  useEffect(() => setPage(0), [formatFilter, typeFilter, accessFilter, search, sortField, sortDir]);
 
   const hasActiveFilters =
     formatFilter !== '__all__' || typeFilter !== 'all' || accessFilter !== 'all' || search.trim() !== '';
@@ -389,7 +392,7 @@ export function RepositoriesPage() {
                   </td>
                 </tr>
               ) : (
-                repoList.map((repo) => {
+                repoList.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map((repo) => {
                   const fullEndpoint = `${window.location.origin}/repository/${repo.name}/`;
                   return (
                     <tr key={repo.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -493,6 +496,13 @@ export function RepositoriesPage() {
               )}
             </tbody>
           </table>
+          {lastPage > 0 && (
+            <div className="flex items-center justify-end gap-3 px-4 py-2 text-xs">
+              <Button size="sm" variant="secondary" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>{t('search.prev')}</Button>
+              <span aria-live="polite">{currentPage + 1} / {lastPage + 1}</span>
+              <Button size="sm" variant="secondary" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>{t('search.next')}</Button>
+            </div>
+          )}
         </div>
       )}
 

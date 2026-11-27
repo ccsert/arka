@@ -1,3 +1,4 @@
+import { useRepositoryDirectory } from '../lib/repositoryQueries';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -18,7 +19,7 @@ import {
   Sliders,
   Sun,
 } from 'lucide-react';
-import { listRepositories, searchAssets } from '../client/sdk.gen';
+import { searchAssets } from '../client/sdk.gen';
 import { unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { getCommandShortcutLabel, useDebouncedValue } from '../lib/hooks';
@@ -55,11 +56,7 @@ export function CommandPalette({
   const isAdmin = isAuth && principal?.role === 'admin';
   const shortcutLabel = getCommandShortcutLabel();
 
-  const reposQuery = useQuery({
-    queryKey: ['cmdk', 'repositories'],
-    enabled: open,
-    queryFn: async () => unwrap(await listRepositories()),
-  });
+  const reposQuery = useRepositoryDirectory(open);
 
   const artifactsSearchQuery = useQuery({
     queryKey: ['cmdk', 'artifacts', debouncedQuery],

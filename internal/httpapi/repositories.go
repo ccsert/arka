@@ -47,17 +47,14 @@ func (s *Server) registerRepositoryRoutes() {
 		Format string `query:"format" doc:"Filter by format name"`
 		Type   string `query:"type" enum:",hosted,proxy,group" doc:"Filter by repository type"`
 	}) (*struct{ Body api.RepositoryList }, error) {
-		repos, err := s.kernel.ListRepositories(ctx, auth.PrincipalFrom(ctx), input.Format, input.Type)
+		repos, stats, err := s.kernel.ListRepositoriesWithStats(ctx, auth.PrincipalFrom(ctx), input.Format, input.Type)
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
 		items := make([]api.Repository, 0, len(repos))
 		for _, r := range repos {
-			cnt, bytes, err := s.visibleRepositoryStats(ctx, r)
-			if err != nil {
-				return nil, toAPIError(ctx, err)
-			}
-			items = append(items, mapRepository(s.kernel.BaseURL(), r, cnt, bytes))
+			st := stats[r.ID]
+			items = append(items, mapRepository(s.kernel.BaseURL(), r, st.Assets, st.TotalBytes))
 		}
 		return &struct{ Body api.RepositoryList }{Body: api.RepositoryList{Items: items, Total: len(items)}}, nil
 	})

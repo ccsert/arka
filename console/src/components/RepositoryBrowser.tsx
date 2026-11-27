@@ -1,3 +1,4 @@
+import { repositoryAssetPage } from '../lib/repositoryQueries';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -104,19 +105,8 @@ export function RepositoryBrowser({
   // Server-side paginated assets query (used in List mode AND when prefix filter is typed in Tree mode).
   const isFiltered = filter.trim().length > 0;
   const pagedAssetsQuery = useQuery({
-    queryKey: ['repository', repo.id, 'assets-paged', filter.trim(), listOffset],
+    ...repositoryAssetPage(repo.id, filter.trim(), listOffset),
     enabled: Boolean(repo.id) && (viewMode === 'list' || isFiltered || !selectedPath),
-    queryFn: async () =>
-      unwrap(
-        await listRepositoryAssets({
-          path: { id: repo.id },
-          query: {
-            prefix: filter.trim() || undefined,
-            limit: LIST_PAGE_SIZE,
-            offset: listOffset,
-          },
-        }),
-      ),
   });
 
   // Server-side paginated logical artifacts query (used in Packages mode).
