@@ -159,7 +159,14 @@ export function GroupMemberOrderEditor({
           options={available.map((m) => ({
             value: m.id,
             label: m.name,
-            description: m.type,
+            description:
+              m.type === 'hosted'
+                ? t('common.hosted')
+                : m.type === 'proxy'
+                  ? t('common.proxy')
+                  : m.type === 'group'
+                    ? t('common.group')
+                    : m.type,
           }))}
         />
       )}

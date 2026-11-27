@@ -25,12 +25,15 @@ import {
   getObservabilityStatus,
   getReadiness,
   listRepositories,
+  listRoutingRules,
   listSigningKeys,
   listWebhookDeliveries,
   listWebhooks,
   replayWebhookDelivery,
   runBlobGc,
 } from '../client/sdk.gen';
+import { OutboundProxyTab } from '../components/OutboundProxyTab';
+import { RoutingRulesTab } from '../components/RoutingRulesTab';
 import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
@@ -44,7 +47,9 @@ import { AppSelect } from '../components/ui/Select';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { useToast } from '../components/ui/Toast';
 import { formatBytes, formatDate, unwrap, unwrapVoid } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
+import { hasCapability, isPlatformAdmin } from '../lib/m2Payloads';
 
 const WEBHOOK_EVENT_PRESETS = [
   'asset.upload',
@@ -57,11 +62,15 @@ const WEBHOOK_EVENT_PRESETS = [
 
 export function PlatformPage() {
   const { t } = useI18n();
+  const { principal } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const rawTab = searchParams.get('tab') ?? 'health';
+  const isAdmin = isPlatformAdmin(principal);
+  const canRouting = hasCapability(principal, 'routing:manage');
+  const defaultTab = isAdmin ? 'health' : 'routing';
+  const rawTab = searchParams.get('tab') ?? defaultTab;
 
   const [gcLimit, setGcLimit] = useState(500);
   const [confirmGcOpen, setConfirmGcOpen] = useState(false);
@@ -89,17 +98,21 @@ export function PlatformPage() {
   }
 
   const activeTab =
-    rawTab === 'gc' || rawTab === 'maintenance'
-      ? 'gc'
-      : rawTab === 'keys'
-        ? 'keys'
-        : rawTab === 'webhooks'
-          ? 'webhooks'
-          : 'health';
+    rawTab === 'routing' && canRouting
+      ? 'routing'
+      : rawTab === 'outbound-proxy' && isAdmin
+        ? 'outbound-proxy'
+        : (rawTab === 'gc' || rawTab === 'maintenance') && isAdmin
+          ? 'gc'
+          : rawTab === 'keys' && isAdmin
+            ? 'keys'
+            : rawTab === 'webhooks' && isAdmin
+              ? 'webhooks'
+              : defaultTab;
 
   const handleTabChange = (nextTab: string) => {
     const next = new URLSearchParams(searchParams);
-    if (nextTab === 'health') next.delete('tab');
+    if (nextTab === defaultTab) next.delete('tab');
     else next.set('tab', nextTab);
     setSearchParams(next, { replace: true });
   };
@@ -107,29 +120,39 @@ export function PlatformPage() {
   // Queries
   const readyQuery = useQuery({
     queryKey: ['ready'],
+    enabled: isAdmin,
     refetchInterval: 10000,
     queryFn: async () => unwrap(await getReadiness()),
   });
   const obsQuery = useQuery({
     queryKey: ['observability', 'status'],
+    enabled: isAdmin,
     refetchInterval: 8000,
     queryFn: async () => unwrap(await getObservabilityStatus()),
   });
+  const routingCountQuery = useQuery({
+    queryKey: ['routing-rules'],
+    enabled: canRouting,
+    queryFn: async () => unwrap(await listRoutingRules()),
+  });
   const reposQuery = useQuery({
     queryKey: ['repositories'],
+    enabled: isAdmin,
     queryFn: async () => unwrap(await listRepositories()),
   });
   const signingKeysQuery = useQuery({
     queryKey: ['security', 'signing-keys'],
+    enabled: isAdmin,
     queryFn: async () => unwrap(await listSigningKeys()),
   });
   const webhooksQuery = useQuery({
     queryKey: ['webhooks'],
+    enabled: isAdmin,
     queryFn: async () => unwrap(await listWebhooks()),
   });
   const deliveriesQuery = useQuery({
     queryKey: ['webhooks', selectedWhId, 'deliveries'],
-    enabled: Boolean(selectedWhId),
+    enabled: isAdmin && Boolean(selectedWhId),
     queryFn: async () => unwrap(await listWebhookDeliveries({ path: { id: selectedWhId } })),
   });
 
@@ -241,33 +264,59 @@ export function PlatformPage() {
             {t('platform.subtitle')}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Link to="/storage-pools">
-            <Button size="sm" variant="secondary">
-              <HardDrive className="h-3.5 w-3.5" />
-              {t('platform.openPools')}
-            </Button>
-          </Link>
-          <Link to="/jobs">
-            <Button size="sm" variant="secondary">
-              <ListChecks className="h-3.5 w-3.5" />
-              {t('platform.openJobs')}
-            </Button>
-          </Link>
-        </div>
+        {isAdmin && (
+          <div className="flex items-center gap-2">
+            <Link to="/storage-pools">
+              <Button size="sm" variant="secondary">
+                <HardDrive className="h-3.5 w-3.5" />
+                {t('platform.openPools')}
+              </Button>
+            </Link>
+            <Link to="/jobs">
+              <Button size="sm" variant="secondary">
+                <ListChecks className="h-3.5 w-3.5" />
+                {t('platform.openJobs')}
+              </Button>
+            </Link>
+          </div>
+        )}
       </div>
 
       <Tabs.Root value={activeTab} onValueChange={handleTabChange}>
         <AppTabsList>
-          <AppTabTrigger value="health">{t('platform.tabHealth')}</AppTabTrigger>
-          <AppTabTrigger value="gc">{t('platform.tabStorageGc')}</AppTabTrigger>
-          <AppTabTrigger value="keys">
-            {t('platform.tabSigningKeys')} ({signingKeys.length})
-          </AppTabTrigger>
-          <AppTabTrigger value="webhooks">
-            Webhooks ({webhooks.length})
-          </AppTabTrigger>
+          {isAdmin && <AppTabTrigger value="health">{t('platform.tabHealth')}</AppTabTrigger>}
+          {canRouting && (
+            <AppTabTrigger value="routing">
+              {t('platform.tabRouting')} ({routingCountQuery.data?.items?.length ?? 0})
+            </AppTabTrigger>
+          )}
+          {isAdmin && (
+            <AppTabTrigger value="outbound-proxy">{t('platform.tabOutboundProxy')}</AppTabTrigger>
+          )}
+          {isAdmin && <AppTabTrigger value="gc">{t('platform.tabStorageGc')}</AppTabTrigger>}
+          {isAdmin && (
+            <AppTabTrigger value="keys">
+              {t('platform.tabSigningKeys')} ({signingKeys.length})
+            </AppTabTrigger>
+          )}
+          {isAdmin && (
+            <AppTabTrigger value="webhooks">
+              Webhooks ({webhooks.length})
+            </AppTabTrigger>
+          )}
         </AppTabsList>
+
+        {canRouting && (
+          <Tabs.Content value="routing">
+            <RoutingRulesTab />
+          </Tabs.Content>
+        )}
+
+        {isAdmin && (
+          <Tabs.Content value="outbound-proxy">
+            <OutboundProxyTab />
+          </Tabs.Content>
+        )}
 
         {/* Tab 1: Health & Telemetry */}
         <Tabs.Content value="health" className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>

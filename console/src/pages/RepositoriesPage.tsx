@@ -10,7 +10,9 @@ import {
   Globe,
   Plus,
   Search,
+  Settings,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -30,6 +32,7 @@ import { TextInput } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
 import { NumberInput } from '../components/ui/NumberInput';
 import { AppSelect } from '../components/ui/Select';
+import { StatusBadge } from '../components/ui/StatusBadge';
 import { AppSwitch } from '../components/ui/Switch';
 import { TableSkeleton } from '../components/ui/TableSkeleton';
 import { useToast } from '../components/ui/Toast';
@@ -38,6 +41,7 @@ import { formatBytes, unwrap, unwrapVoid } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { buildCreateRepositoryWritePolicy, type WritePolicy } from '../lib/m1Payloads';
+import { hasRepoAction, isPlatformAdmin } from '../lib/m2Payloads';
 
 const MIB = 1024 * 1024;
 
@@ -51,7 +55,7 @@ export function RepositoriesPage() {
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const isAdmin = Boolean(principal?.authenticated && principal.role === 'admin');
+  const isAdmin = isPlatformAdmin(principal);
 
   const [formatFilter, setFormatFilter] = useState(() => searchParams.get('format') || '__all__');
   const [typeFilter, setTypeFilter] = useState<'all' | 'hosted' | 'proxy' | 'group'>('all');
@@ -425,6 +429,11 @@ export function RepositoriesPage() {
                         <div className="inline-flex items-center gap-1.5">
                           <RepoTypeBadge type={repo.type} />
                           {repo.type === 'hosted' && <WritePolicyBadge policy={repo.writePolicy} />}
+                          {repo.type === 'proxy' && repo.proxyPolicy?.outboundBlocked && (
+                            <StatusBadge tone="warning" dot={false}>
+                              {t('proxyPolicy.outboundBlockedShort')}
+                            </StatusBadge>
+                          )}
                         </div>
                       </td>
                       <td className="hidden whitespace-nowrap px-4 py-2.5 sm:table-cell">
@@ -481,6 +490,30 @@ export function RepositoriesPage() {
                           <span className="xl:hidden">
                             <CopyButton value={fullEndpoint} title={t('repos.colEndpoint')} />
                           </span>
+                          {repo.type === 'hosted' &&
+                            hasRepoAction(repo, 'write') &&
+                            repo.writePolicy !== 'deny' && (
+                              <Link
+                                to={`/repositories/${repo.id}?action=upload`}
+                                className="rounded p-1 transition-colors hover:bg-[var(--bg-hover)]"
+                                style={{ color: 'var(--text-muted)' }}
+                                title={t('repos.actionUpload')}
+                                aria-label={t('repos.actionUpload')}
+                              >
+                                <Upload className="h-3.5 w-3.5" />
+                              </Link>
+                            )}
+                          {hasRepoAction(repo, 'admin') && (
+                            <Link
+                              to={`/repositories/${repo.id}?tab=settings`}
+                              className="rounded p-1 transition-colors hover:bg-[var(--bg-hover)]"
+                              style={{ color: 'var(--text-muted)' }}
+                              title={t('repos.actionSettings')}
+                              aria-label={t('repos.actionSettings')}
+                            >
+                              <Settings className="h-3.5 w-3.5" />
+                            </Link>
+                          )}
                           {isAdmin && (
                             <button
                               type="button"
@@ -671,7 +704,7 @@ function CreateRepositoryModal({
     },
   });
 
-  const eligibleMembers = existingRepos.filter((r) => r.format === format && r.type !== 'group');
+  const eligibleMembers = existingRepos.filter((r) => r.format === format);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -835,10 +868,13 @@ function CreateRepositoryModal({
         )}
 
         {type === 'group' && (
-          <div>
-            <div className="mb-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+          <div className="space-y-1.5">
+            <div className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
               {t('repos.fieldMembers')}
             </div>
+            <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              {t('repos.nestedGroupHint')}
+            </p>
             <GroupMemberOrderEditor
               eligibleMembers={eligibleMembers}
               memberIds={memberIds}

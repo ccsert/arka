@@ -65,7 +65,8 @@ function formatAttrLabel(key: string): string {
 export function RepositoryBrowser({
   repo,
   totalAssetCount,
-  canAdmin,
+  canWrite,
+  initialUploadOpen = false,
   latestScanByPath,
   verifiedPaths,
   onDeleteAsset,
@@ -73,7 +74,8 @@ export function RepositoryBrowser({
 }: {
   repo: Repository;
   totalAssetCount: number;
-  canAdmin: boolean;
+  canWrite: boolean;
+  initialUploadOpen?: boolean;
   latestScanByPath: Map<string, VulnerabilityScan>;
   verifiedPaths: Set<string>;
   onDeleteAsset: (path: string) => void;
@@ -83,9 +85,15 @@ export function RepositoryBrowser({
   const [searchParams, setSearchParams] = useSearchParams();
   const [viewMode, setViewMode] = useState<ViewMode>('tree');
   const [filter, setFilter] = useState('');
-  const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [uploadModalOpen, setUploadModalOpen] = useState(initialUploadOpen);
   const [listOffset, setListOffset] = useState(0);
   const [pkgOffset, setPkgOffset] = useState(0);
+
+  useEffect(() => {
+    if (initialUploadOpen && canWrite && repo.type === 'hosted' && repo.writePolicy !== 'deny') {
+      setUploadModalOpen(true);
+    }
+  }, [initialUploadOpen, canWrite, repo.type, repo.writePolicy]);
 
   const queryPath = searchParams.get('path') ?? '';
   const [selectedPath, setSelectedPath] = useState(queryPath);
@@ -209,7 +217,7 @@ export function RepositoryBrowser({
             leftIcon={<Search className="h-3.5 w-3.5" />}
             className="w-56 sm:w-64"
           />
-          {canAdmin && repo.type === 'hosted' && (
+          {canWrite && repo.type === 'hosted' && (
             <span
               className="inline-flex"
               title={isReadOnlyHosted ? t('repoDetail.uploadReadOnlyTip') : undefined}
@@ -235,7 +243,7 @@ export function RepositoryBrowser({
         </div>
       </div>
 
-      {canAdmin && isReadOnlyHosted && (
+      {canWrite && isReadOnlyHosted && (
         <div
           role="status"
           className="flex shrink-0 items-center gap-2 border-b px-6 py-2 text-xs"
@@ -250,7 +258,7 @@ export function RepositoryBrowser({
         </div>
       )}
 
-      {canAdmin && repo.type === 'hosted' && !isReadOnlyHosted && (
+      {canWrite && repo.type === 'hosted' && !isReadOnlyHosted && (
         <MultiFileUploadModal
           open={uploadModalOpen}
           onOpenChange={setUploadModalOpen}
@@ -390,7 +398,7 @@ export function RepositoryBrowser({
             ) : detailQuery.data ? (
               <AssetInspectorPane
                 detail={detailQuery.data}
-                canDelete={canAdmin && repo.type === 'hosted'}
+                canDelete={canWrite && repo.type === 'hosted'}
                 deleting={deletingAsset}
                 onDelete={() => onDeleteAsset(detailQuery.data.asset.path)}
                 onSelectSibling={selectAssetPath}

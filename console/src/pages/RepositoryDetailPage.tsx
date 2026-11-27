@@ -1,6 +1,6 @@
 import { repositoryAssetPage } from '../lib/repositoryQueries';
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -8,9 +8,11 @@ import {
   ArrowUpRight,
   Check,
   Copy,
+  Filter,
   Gauge,
   Globe,
   HardDrive,
+  Info,
   Lock,
   RefreshCw,
   Shield,
@@ -27,6 +29,7 @@ import {
   getRepositoryRetention,
   getRepositorySnippets,
   listAssetSignatures,
+  listContentSelectors,
   listRepositoryGrants,
   listRepositories,
   listRepositoryScans,
@@ -38,7 +41,8 @@ import {
   upsertRepositoryGrant,
   upsertRepositoryRetention,
 } from '../client/sdk.gen';
-import type { Team, UpstreamConfigInput, User, VulnerabilityScan } from '../client/types.gen';
+import type { ContentSelector, Team, UpstreamConfigInput, User, VulnerabilityScan } from '../client/types.gen';
+import { ProxyGovernanceSection } from '../components/ProxyGovernanceSection';
 import { RepositoryBrowser } from '../components/RepositoryBrowser';
 import { RepositorySecurityTab } from '../components/RepositorySecurityTab';
 import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
@@ -52,6 +56,7 @@ import { GroupMemberOrderEditor } from '../components/ui/GroupMemberOrderEditor'
 import { TextInput } from '../components/ui/Input';
 import { NumberInput } from '../components/ui/NumberInput';
 import { AppSelect } from '../components/ui/Select';
+import { StatusBadge } from '../components/ui/StatusBadge';
 import { AppSwitch } from '../components/ui/Switch';
 import { useToast } from '../components/ui/Toast';
 import { WritePolicyBadge, WritePolicySelector } from '../components/ui/WritePolicyBadge';
@@ -67,16 +72,33 @@ import {
   type WritePolicy,
   type WritePolicyChangeRisk,
 } from '../lib/m1Payloads';
+import {
+  buildUpsertGrantBody,
+  hasCapability,
+  hasRepoAction,
+  isPlatformAdmin,
+} from '../lib/m2Payloads';
 
 export function RepositoryDetailPage({ publicMode = false }: { publicMode?: boolean }) {
   const { id = '' } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { t } = useI18n();
   const { principal } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
 
-  const [tab, setTab] = useState("assets");
-  const canAdmin = !publicMode && principal?.authenticated && principal.role === 'admin';
+  const initialTabParam = searchParams.get('tab');
+  const [tab, setTab] = useState(
+    initialTabParam && ['assets', 'snippets', 'security', 'retention', 'settings'].includes(initialTabParam)
+      ? initialTabParam
+      : 'assets',
+  );
+  const initialUploadOpen = searchParams.get('action') === 'upload';
+
+  const isAdmin = !publicMode && isPlatformAdmin(principal);
+  const canManageRouting = !publicMode && hasCapability(principal, 'routing:manage');
+  const canManageSelectors = !publicMode && hasCapability(principal, 'selector:manage');
+  const canManageWaivers = !publicMode && hasCapability(principal, 'security:waiver:manage');
 
   const [confirmPromoteOpen, setConfirmPromoteOpen] = useState(false);
   const [confirmExecRetentionOpen, setConfirmExecRetentionOpen] = useState(false);
@@ -97,6 +119,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
   const [grantTargetId, setGrantTargetId] = useState('');
   const [grantPermission, setGrantPermission] = useState<'read' | 'write' | 'admin'>('read');
   const [grantPathPrefix, setGrantPathPrefix] = useState('');
+  const [grantSelectorId, setGrantSelectorId] = useState('__none__');
 
   const [proxyUpstreamUrl, setProxyUpstreamUrl] = useState('');
   const [proxyOriginUser, setProxyOriginUser] = useState('');
@@ -125,6 +148,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
   const [reindexJobId, setReindexJobId] = useState('');
   const [groupMembers, setGroupMembers] = useState<string[]>([]);
   const [groupSaved, setGroupSaved] = useState(false);
+  const [groupError, setGroupError] = useState('');
 
   const repoQuery = useQuery({
     queryKey: ['repository', id],
@@ -133,6 +157,32 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
   });
 
   useBreadcrumbDetail(repoQuery.data?.name);
+
+  const canRepoAdmin = !publicMode && hasRepoAction(repoQuery.data, 'admin');
+  const canRepoWrite = !publicMode && hasRepoAction(repoQuery.data, 'write');
+  const canReadScans =
+    !publicMode &&
+    (hasRepoAction(repoQuery.data, 'read') || hasCapability(principal, 'security:scan:read'));
+  const canViewSecurity =
+    !publicMode &&
+    Boolean(principal?.authenticated) &&
+    (hasRepoAction(repoQuery.data, 'read') || canReadScans || canManageWaivers || canRepoAdmin);
+
+  useEffect(() => {
+    const qpTab = searchParams.get('tab');
+    if (qpTab && ['assets', 'snippets', 'security', 'retention', 'settings'].includes(qpTab)) {
+      setTab(qpTab);
+    }
+  }, [searchParams]);
+
+  const handleTabChange = (nextTab: string) => {
+    setTab(nextTab);
+    const next = new URLSearchParams(searchParams);
+    if (nextTab === 'assets') next.delete('tab');
+    else next.set('tab', nextTab);
+    next.delete('action');
+    setSearchParams(next, { replace: true });
+  };
 
   const assetsQuery = useQuery({
     ...repositoryAssetPage(id),
@@ -147,32 +197,43 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
 
   const retentionQuery = useQuery({
     queryKey: ['repository', id, 'retention'],
-    enabled: tab === 'retention' && Boolean(id) && Boolean(canAdmin),
+    enabled: tab === 'retention' && Boolean(id) && isAdmin,
     retry: false,
     queryFn: async () => unwrap(await getRepositoryRetention({ path: { id } })),
   });
 
   const grantsQuery = useQuery({
     queryKey: ['repository', id, 'grants'],
-    enabled: tab === 'settings' && Boolean(id) && Boolean(canAdmin),
+    enabled: tab === 'settings' && Boolean(id) && canRepoAdmin,
     queryFn: async () => unwrap(await listRepositoryGrants({ path: { id } })),
   });
 
   const usersQuery = useQuery({
     queryKey: ['users'],
-    enabled: tab === 'settings' && Boolean(canAdmin),
+    enabled: tab === 'settings' && isAdmin,
     queryFn: async () => unwrap(await listUsers()),
   });
 
   const teamsQuery = useQuery({
     queryKey: ['teams'],
-    enabled: tab === 'settings' && Boolean(canAdmin),
+    enabled: tab === 'settings' && isAdmin,
     queryFn: async () => unwrap(await listTeams()),
+  });
+
+  const contentSelectorsQuery = useQuery({
+    queryKey: ['security', 'content-selectors'],
+    enabled: tab === 'settings' && canRepoAdmin && canManageSelectors,
+    retry: false,
+    queryFn: async () => unwrap(await listContentSelectors()),
   });
 
   const formatReposQuery = useQuery({
     queryKey: ['repositories', repoQuery.data?.format],
-    enabled: tab === 'settings' && Boolean(canAdmin) && repoQuery.data?.type === 'group' && Boolean(repoQuery.data?.format),
+    enabled:
+      tab === 'settings' &&
+      canRepoAdmin &&
+      repoQuery.data?.type === 'group' &&
+      Boolean(repoQuery.data?.format),
     queryFn: async () =>
       unwrap(await listRepositories({ query: { format: repoQuery.data?.format } })),
   });
@@ -193,16 +254,24 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
     return map;
   }, [teamsQuery.data]);
 
+  const selectorById = useMemo(() => {
+    const map = new Map<string, ContentSelector>();
+    for (const sel of contentSelectorsQuery.data?.items ?? []) {
+      map.set(sel.id, sel);
+    }
+    return map;
+  }, [contentSelectorsQuery.data]);
+
   const scansOverviewQuery = useQuery({
     queryKey: ['repository', id, 'security', 'scans'],
-    enabled: tab === 'assets' && Boolean(id) && !publicMode && Boolean(principal?.authenticated),
+    enabled: tab === 'assets' && Boolean(id) && canReadScans,
     retry: false,
     queryFn: async () => unwrap(await listRepositoryScans({ path: { id }, query: { limit: 200 } })),
   });
 
   const sigsOverviewQuery = useQuery({
     queryKey: ['repository', id, 'security', 'signatures'],
-    enabled: tab === 'assets' && Boolean(id) && !publicMode && Boolean(principal?.authenticated),
+    enabled: tab === 'assets' && Boolean(id) && !publicMode && hasRepoAction(repoQuery.data, 'read'),
     retry: false,
     queryFn: async () => unwrap(await listAssetSignatures({ path: { id } })),
   });
@@ -351,27 +420,23 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
 
   const upsertGrantMut = useMutation({
     mutationFn: async () => {
-      const trimmedPrefix = grantPermission === 'admin' ? '' : grantPathPrefix.trim();
-      const body =
-        grantSubjectType === 'team'
-          ? {
-              teamId: grantTargetId,
-              permission: grantPermission,
-              ...(trimmedPrefix ? { pathPrefix: trimmedPrefix } : {}),
-            }
-          : {
-              userId: grantTargetId,
-              permission: grantPermission,
-              ...(trimmedPrefix ? { pathPrefix: trimmedPrefix } : {}),
-            };
+      const body = buildUpsertGrantBody({
+        subjectType: grantSubjectType,
+        targetId: grantTargetId,
+        permission: grantPermission,
+        pathPrefix: grantPathPrefix,
+        selectorId: grantSelectorId,
+      });
       return unwrap(await upsertRepositoryGrant({ path: { id }, body }));
     },
     onSuccess: () => {
       setGrantTargetId('');
       setGrantPermission('read');
       setGrantPathPrefix('');
+      setGrantSelectorId('__none__');
       toast.success(t('toast.saved'));
       void qc.invalidateQueries({ queryKey: ['repository', id, 'grants'] });
+      void qc.invalidateQueries({ queryKey: ['repository', id] });
     },
     onError: (err) => toast.apiError(err),
   });
@@ -456,6 +521,11 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
               <RepoTypeBadge type={repo.type} />
               <AccessBadge anonymousRead={repo.anonymousRead} />
               {repo.type === 'hosted' && <WritePolicyBadge policy={repo.writePolicy} />}
+              {repo.type === 'proxy' && repo.proxyPolicy?.outboundBlocked && (
+                <StatusBadge tone="warning">
+                  {t('proxyPolicy.outboundBlockedBadge')}
+                </StatusBadge>
+              )}
             </div>
 
             <div className="mt-0.5 flex flex-wrap items-center gap-3 text-xs">
@@ -499,7 +569,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
           </div>
         </div>
 
-        {canAdmin && repo.type === 'proxy' && (
+        {isAdmin && repo.type === 'proxy' && (
           <Button
             size="sm"
             variant="success"
@@ -512,24 +582,25 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
         )}
       </div>
 
-      <Tabs.Root value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
+      <Tabs.Root value={tab} onValueChange={handleTabChange} className="flex min-h-0 flex-1 flex-col">
         <AppTabsList>
           <AppTabTrigger value="assets">
             {t('repoDetail.tabAssets')} ({assetsQuery.data?.total ?? repo.assetCount})
           </AppTabTrigger>
           <AppTabTrigger value="snippets">{t('repoDetail.tabSnippets')}</AppTabTrigger>
-          {!publicMode && principal?.authenticated && (
+          {canViewSecurity && (
             <AppTabTrigger value="security">{t('repoDetail.tabSecurity')}</AppTabTrigger>
           )}
-          {canAdmin && <AppTabTrigger value="retention">{t('repoDetail.tabRetention')}</AppTabTrigger>}
-          {canAdmin && <AppTabTrigger value="settings">{t('repoDetail.tabSettings')}</AppTabTrigger>}
+          {isAdmin && <AppTabTrigger value="retention">{t('repoDetail.tabRetention')}</AppTabTrigger>}
+          {canRepoAdmin && <AppTabTrigger value="settings">{t('repoDetail.tabSettings')}</AppTabTrigger>}
         </AppTabsList>
 
         <Tabs.Content value="assets" className="min-h-0 flex-1 data-[state=inactive]:hidden">
           <RepositoryBrowser
             repo={repo}
             totalAssetCount={assetsQuery.data?.total ?? repo.assetCount}
-            canAdmin={Boolean(canAdmin)}
+            canWrite={canRepoWrite}
+            initialUploadOpen={initialUploadOpen}
             latestScanByPath={latestScanByPath}
             verifiedPaths={verifiedPaths}
             onDeleteAsset={(path) => setPendingDeleteAsset(path)}
@@ -579,18 +650,21 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
           </div>
         </Tabs.Content>
 
-        {!publicMode && principal?.authenticated && (
+        {canViewSecurity && (
           <Tabs.Content value="security" className="min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden">
             <RepositorySecurityTab
               repoId={id}
               repoType={repo.type}
-              canAdmin={Boolean(canAdmin)}
+              canAdmin={isAdmin}
+              canManageWaivers={canManageWaivers}
+              canAttachEvidence={canRepoWrite}
+              canReadScans={canReadScans}
               assets={assetsQuery.data?.items ?? []}
             />
           </Tabs.Content>
         )}
 
-        {canAdmin && (
+        {isAdmin && (
           <Tabs.Content value="retention" className="min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden">
             <div className="max-w-2xl space-y-5 px-6 py-5">
             <div>
@@ -693,7 +767,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
           </Tabs.Content>
         )}
 
-        {canAdmin && (
+        {canRepoAdmin && (
           <Tabs.Content value="settings" className="min-h-0 flex-1 divide-y overflow-y-auto data-[state=inactive]:hidden" style={{ borderColor: 'var(--border-subtle)' }}>
             <div className="max-w-xl divide-y px-6 py-2" style={{ borderColor: 'var(--border-subtle)' }}>
               <div className="py-4" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -776,7 +850,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
               </section>
             )}
 
-            {/* Group Member Resolution Priority */}
+            {/* Group Member Resolution Priority (Nested Groups Supported) */}
             {repo.type === 'group' && (
               <section className="max-w-2xl space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
                 <div>
@@ -786,15 +860,34 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                   <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
                     {t('repoDetail.groupOrderHint')}
                   </p>
+                  <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    {t('repos.nestedGroupHint')}
+                  </p>
                 </div>
                 <GroupMemberOrderEditor
                   eligibleMembers={(formatReposQuery.data?.items ?? []).filter(
-                    (r) => r.type !== 'group' && r.id !== repo.id,
+                    (r) => r.id !== repo.id,
                   )}
                   memberIds={groupMembers}
-                  onChange={setGroupMembers}
+                  onChange={(next) => {
+                    setGroupMembers(next);
+                    setGroupError('');
+                  }}
                   disabled={updateSettingsMut.isPending}
                 />
+                {groupError && (
+                  <div
+                    role="alert"
+                    className="rounded-md border px-3 py-2 text-xs"
+                    style={{
+                      backgroundColor: 'var(--status-danger-bg)',
+                      borderColor: 'var(--status-danger-border)',
+                      color: 'var(--status-danger-text)',
+                    }}
+                  >
+                    {groupError}
+                  </div>
+                )}
                 <div className="flex items-center gap-3">
                   <Button
                     type="button"
@@ -802,12 +895,16 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                     disabled={updateSettingsMut.isPending}
                     onClick={() => {
                       setGroupSaved(false);
+                      setGroupError('');
                       updateSettingsMut.mutate(
                         { memberIds: groupMembers },
                         {
                           onSuccess: () => {
                             setGroupSaved(true);
                             setTimeout(() => setGroupSaved(false), 2400);
+                          },
+                          onError: (err) => {
+                            setGroupError(err.message);
                           },
                         },
                       );
@@ -823,6 +920,11 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                   )}
                 </div>
               </section>
+            )}
+
+            {/* Proxy Governance & Anti-Poisoning Policy */}
+            {repo.type === 'proxy' && (
+              <ProxyGovernanceSection repo={repo} canManageRouting={canManageRouting} />
             )}
 
             {/* Proxy Cache Policy & Split TTL */}
@@ -1140,7 +1242,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
             )}
 
             {/* Metadata Index Maintenance */}
-            {repo.type === 'hosted' && (
+            {isAdmin && repo.type === 'hosted' && (
               <section className="max-w-3xl space-y-3 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
@@ -1197,87 +1299,153 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (!grantTargetId) return;
+                  if (!grantTargetId.trim()) return;
                   upsertGrantMut.mutate();
                 }}
-                className="grid grid-cols-1 items-end gap-2.5 sm:grid-cols-12"
+                className="space-y-2.5"
               >
-                <AppSelect
-                  label={t('repoDetail.grantsSubjectType')}
-                  value={grantSubjectType}
-                  onValueChange={(v) => {
-                    if (v === 'user' || v === 'team') {
-                      setGrantSubjectType(v);
-                      setGrantTargetId('');
+                <div className="grid grid-cols-1 items-end gap-2.5 sm:grid-cols-12">
+                  <AppSelect
+                    label={t('repoDetail.grantsSubjectType')}
+                    value={grantSubjectType}
+                    onValueChange={(v) => {
+                      if (v === 'user' || v === 'team') {
+                        setGrantSubjectType(v);
+                        setGrantTargetId('');
+                      }
+                    }}
+                    options={[
+                      { value: 'user', label: t('repoDetail.grantsTypeUser') },
+                      { value: 'team', label: t('repoDetail.grantsTypeTeam') },
+                    ]}
+                    className="sm:col-span-2"
+                  />
+                  {isAdmin ? (
+                    <AppSelect
+                      searchable
+                      label={grantSubjectType === 'team' ? t('repoDetail.grantsTeam') : t('repoDetail.grantsUser')}
+                      value={grantTargetId}
+                      onValueChange={setGrantTargetId}
+                      placeholder={
+                        grantSubjectType === 'team'
+                          ? t('repoDetail.grantsSelectTeam')
+                          : t('repoDetail.grantsSelectUser')
+                      }
+                      options={
+                        grantSubjectType === 'team'
+                          ? (teamsQuery.data?.items ?? []).map((team) => ({
+                              value: team.id,
+                              label: team.name,
+                              description: `${team.role.toUpperCase()} · ${team.memberCount}`,
+                            }))
+                          : (usersQuery.data?.items ?? []).map((u) => ({
+                              value: u.id,
+                              label: u.username,
+                              description: u.displayName || u.role,
+                            }))
+                      }
+                      className="sm:col-span-3"
+                    />
+                  ) : (
+                    <TextInput
+                      label={grantSubjectType === 'team' ? t('repoDetail.grantsTeam') : t('repoDetail.grantsUser')}
+                      value={grantTargetId}
+                      onChange={setGrantTargetId}
+                      placeholder={t('repoDetail.grantsTargetIdPlaceholder')}
+                      className="sm:col-span-3"
+                    />
+                  )}
+                  <AppSelect
+                    label={t('repoDetail.grantsPermission')}
+                    value={grantPermission}
+                    onValueChange={(v) => {
+                      if (v === 'read' || v === 'write' || v === 'admin') {
+                        setGrantPermission(v);
+                        if (v === 'admin') {
+                          setGrantPathPrefix('');
+                          setGrantSelectorId('__none__');
+                        }
+                      }
+                    }}
+                    options={[
+                      { value: 'read', label: t('repoDetail.grantsPermRead') },
+                      { value: 'write', label: t('repoDetail.grantsPermWrite') },
+                      { value: 'admin', label: t('repoDetail.grantsPermAdmin') },
+                    ]}
+                    className="sm:col-span-2"
+                  />
+                  <TextInput
+                    label={t('repoDetail.grantsScope')}
+                    value={grantPathPrefix}
+                    onChange={setGrantPathPrefix}
+                    disabled={grantPermission === 'admin'}
+                    placeholder={
+                      grantPermission === 'admin'
+                        ? t('repoDetail.grantsScopeAdminNote')
+                        : t('repoDetail.grantsScopePlaceholder')
                     }
-                  }}
-                  options={[
-                    { value: 'user', label: t('repoDetail.grantsTypeUser') },
-                    { value: 'team', label: t('repoDetail.grantsTypeTeam') },
-                  ]}
-                  className="sm:col-span-2"
-                />
-                <AppSelect
-                  label={grantSubjectType === 'team' ? t('repoDetail.grantsTeam') : t('repoDetail.grantsUser')}
-                  value={grantTargetId}
-                  onValueChange={setGrantTargetId}
-                  placeholder={
-                    grantSubjectType === 'team'
-                      ? t('repoDetail.grantsSelectTeam')
-                      : t('repoDetail.grantsSelectUser')
-                  }
-                  options={
-                    grantSubjectType === 'team'
-                      ? (teamsQuery.data?.items ?? []).map((team) => ({
-                          value: team.id,
-                          label: team.name,
-                          description: `${team.role.toUpperCase()} · ${team.memberCount}`,
-                        }))
-                      : (usersQuery.data?.items ?? []).map((u) => ({
-                          value: u.id,
-                          label: u.username,
-                          description: u.displayName || u.role,
-                        }))
-                  }
-                  className="sm:col-span-3"
-                />
-                <AppSelect
-                  label={t('repoDetail.grantsPermission')}
-                  value={grantPermission}
-                  onValueChange={(v) => {
-                    if (v === 'read' || v === 'write' || v === 'admin') {
-                      setGrantPermission(v);
-                      if (v === 'admin') setGrantPathPrefix('');
-                    }
-                  }}
-                  options={[
-                    { value: 'read', label: t('repoDetail.grantsPermRead') },
-                    { value: 'write', label: t('repoDetail.grantsPermWrite') },
-                    { value: 'admin', label: t('repoDetail.grantsPermAdmin') },
-                  ]}
-                  className="sm:col-span-2"
-                />
-                <TextInput
-                  label={t('repoDetail.grantsScope')}
-                  value={grantPathPrefix}
-                  onChange={setGrantPathPrefix}
-                  disabled={grantPermission === 'admin'}
-                  placeholder={
-                    grantPermission === 'admin'
-                      ? t('repoDetail.grantsScopeAdminNote')
-                      : t('repoDetail.grantsScopePlaceholder')
-                  }
-                  className="sm:col-span-3"
-                />
-                <div className="sm:col-span-2">
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    disabled={!grantTargetId || upsertGrantMut.isPending}
-                    className="w-full"
-                  >
-                    {upsertGrantMut.isPending ? t('common.saving') : t('repoDetail.grantsAdd')}
-                  </Button>
+                    className="sm:col-span-3"
+                  />
+                  <div className="sm:col-span-2">
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      disabled={!grantTargetId.trim() || upsertGrantMut.isPending}
+                      className="w-full"
+                    >
+                      {upsertGrantMut.isPending ? t('common.saving') : t('repoDetail.grantsAdd')}
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Optional Content Selector binding (read / write only) */}
+                <div className="grid grid-cols-1 items-center gap-2.5 sm:grid-cols-12">
+                  <div className="sm:col-span-5">
+                    {canManageSelectors && !contentSelectorsQuery.isError ? (
+                      <AppSelect
+                        searchable
+                        label={t('repoDetail.grantsSelector')}
+                        value={grantSelectorId}
+                        disabled={grantPermission === 'admin'}
+                        onValueChange={setGrantSelectorId}
+                        options={[
+                          { value: '__none__', label: t('repoDetail.grantsSelectorNone') },
+                          ...(contentSelectorsQuery.data?.items ?? []).map((sel) => ({
+                            value: sel.id,
+                            label: sel.name,
+                            description: sel.expression,
+                          })),
+                        ]}
+                      />
+                    ) : (
+                      <TextInput
+                        label={t('repoDetail.grantsSelector')}
+                        value={grantSelectorId === '__none__' ? '' : grantSelectorId}
+                        disabled={grantPermission === 'admin'}
+                        onChange={(val) => setGrantSelectorId(val.trim() || '__none__')}
+                        placeholder={
+                          grantPermission === 'admin'
+                            ? t('repoDetail.grantsScopeAdminNote')
+                            : t('repoDetail.grantsSelectorPlaceholder')
+                        }
+                      />
+                    )}
+                  </div>
+                  {grantPermission !== 'admin' &&
+                    grantPathPrefix.trim() !== '' &&
+                    grantSelectorId !== '__none__' && (
+                      <div
+                        className="flex items-start gap-1.5 rounded-md border px-2.5 py-2 text-[11px] sm:col-span-7 sm:mt-5"
+                        style={{
+                          backgroundColor: 'var(--status-info-bg)',
+                          borderColor: 'var(--status-info-border)',
+                          color: 'var(--status-info-text)',
+                        }}
+                      >
+                        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>{t('repoDetail.grantsBothScopeNote')}</span>
+                      </div>
+                    )}
                 </div>
               </form>
 
@@ -1305,11 +1473,11 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                     }}
                   >
                     <tr>
-                      <th className="px-4 py-2">{t('repoDetail.grantsColUser')}</th>
-                      <th className="px-4 py-2">{t('repoDetail.grantsColScope')}</th>
-                      <th className="px-4 py-2">{t('repoDetail.grantsColPermission')}</th>
-                      <th className="px-4 py-2">{t('repoDetail.grantsColGrantedAt')}</th>
-                      <th className="px-4 py-2 text-right">{t('repos.colActions')}</th>
+                      <th className="whitespace-nowrap px-4 py-2">{t('repoDetail.grantsColUser')}</th>
+                      <th className="whitespace-nowrap px-4 py-2">{t('repoDetail.grantsColScope')}</th>
+                      <th className="whitespace-nowrap px-4 py-2">{t('repoDetail.grantsColPermission')}</th>
+                      <th className="whitespace-nowrap px-4 py-2">{t('repoDetail.grantsColGrantedAt')}</th>
+                      <th className="whitespace-nowrap px-4 py-2 text-right">{t('repos.colActions')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -1335,7 +1503,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                             <td className="px-4 py-2.5">
                               <div className="flex items-center gap-2">
                                 <span
-                                  className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium uppercase"
+                                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-medium uppercase"
                                   style={{
                                     backgroundColor: 'var(--bg-subtle)',
                                     borderColor: 'var(--border-subtle)',
@@ -1371,17 +1539,38 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                               </div>
                             </td>
                             <td className="px-4 py-2.5">
-                              {g.pathPrefix ? (
-                                <code
-                                  className="rounded border px-1.5 py-0.5 font-mono text-[11px]"
-                                  style={{
-                                    backgroundColor: 'var(--bg-subtle)',
-                                    borderColor: 'var(--border-subtle)',
-                                    color: 'var(--text-primary)',
-                                  }}
-                                >
-                                  {g.pathPrefix}
-                                </code>
+                              {g.pathPrefix || g.selectorId ? (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {g.pathPrefix && (
+                                    <code
+                                      className="rounded border px-1.5 py-0.5 font-mono text-[11px]"
+                                      style={{
+                                        backgroundColor: 'var(--bg-subtle)',
+                                        borderColor: 'var(--border-subtle)',
+                                        color: 'var(--text-primary)',
+                                      }}
+                                    >
+                                      {g.pathPrefix}
+                                    </code>
+                                  )}
+                                  {g.selectorId && (
+                                    <span
+                                      title={selectorById.get(g.selectorId)?.expression ?? g.selectorId}
+                                      className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium"
+                                      style={{
+                                        backgroundColor: 'var(--status-info-bg)',
+                                        borderColor: 'var(--status-info-border)',
+                                        color: 'var(--status-info-text)',
+                                      }}
+                                    >
+                                      <Filter className="h-2.5 w-2.5 shrink-0" />
+                                      <span>
+                                        {selectorById.get(g.selectorId)?.name ??
+                                          `${t('repoDetail.grantsSelectorBadge')}:${g.selectorId.slice(0, 8)}`}
+                                      </span>
+                                    </span>
+                                  )}
+                                </div>
                               ) : (
                                 <span style={{ color: 'var(--text-muted)' }}>
                                   {t('repoDetail.grantsScopeWhole')}

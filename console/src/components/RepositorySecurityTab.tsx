@@ -50,6 +50,9 @@ interface RepositorySecurityTabProps {
   repoId: string;
   repoType: 'hosted' | 'proxy' | 'group';
   canAdmin: boolean;
+  canManageWaivers?: boolean;
+  canAttachEvidence?: boolean;
+  canReadScans?: boolean;
   assets: Asset[];
 }
 
@@ -68,7 +71,15 @@ const SCAN_STATUS_TONE: Record<VulnerabilityScan['status'], StatusTone> = {
   failed: 'danger',
 };
 
-export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: RepositorySecurityTabProps) {
+export function RepositorySecurityTab({
+  repoId,
+  repoType,
+  canAdmin,
+  canManageWaivers = canAdmin,
+  canAttachEvidence = canAdmin,
+  canReadScans = true,
+  assets,
+}: RepositorySecurityTabProps) {
   const { t } = useI18n();
   const toast = useToast();
   const qc = useQueryClient();
@@ -128,13 +139,14 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
 
   const scansQuery = useQuery({
     queryKey: ['repository', repoId, 'security', 'scans'],
-    enabled: Boolean(repoId),
+    enabled: Boolean(repoId) && canReadScans,
     queryFn: async () => unwrap(await listRepositoryScans({ path: { id: repoId }, query: { limit: 100 } })),
   });
 
   const allowlistsQuery = useQuery({
     queryKey: ['repository', repoId, 'security', 'allowlists'],
-    enabled: Boolean(repoId) && canAdmin,
+    enabled: Boolean(repoId) && canManageWaivers,
+    retry: false,
     queryFn: async () => unwrap(await listQuarantineAllowlists({ path: { id: repoId } })),
   });
 
@@ -397,7 +409,7 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
         <AppSubTabTrigger value="scans">
           {t('sec.subTabPolicyScans')} ({scans.length})
         </AppSubTabTrigger>
-        {canAdmin && (
+        {canManageWaivers && (
           <AppSubTabTrigger value="allowlists">
             {t('sec.subTabAllowlists')} ({allowlists.length})
           </AppSubTabTrigger>
@@ -710,7 +722,7 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
       </Tabs.Content>
 
       {/* Sub-tab 2: Break-Glass Allowlists */}
-      {canAdmin && (
+      {canManageWaivers && (
         <Tabs.Content value="allowlists">
           <div
             className="flex items-center justify-between border-b px-6 py-2.5"
@@ -844,7 +856,7 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
           <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
             {t('sec.sbomTitle')} ({sboms.length})
           </span>
-          {canAdmin && (
+          {canAttachEvidence && (
             <>
               <Button size="sm" variant="primary" disabled={assetOptions.length === 0} onClick={() => setSbomDialogOpen(true)}>
                 <Plus className="h-3.5 w-3.5" />
@@ -924,7 +936,7 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
                   <span className="tabular-nums text-[11px]" style={{ color: 'var(--text-muted)' }}>
                     {formatDate(sb.updatedAt)}
                   </span>
-                  {canAdmin && (
+                  {canAttachEvidence && (
                     <button
                       type="button"
                       onClick={() => setPendingDeleteSbom({ id: sb.id, label: sb.assetPath })}
@@ -952,7 +964,7 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
           <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
             {t('sec.sigTitle')} ({signatures.length})
           </span>
-          {canAdmin && (
+          {canAttachEvidence && (
             <>
               <Button size="sm" variant="primary" disabled={assetOptions.length === 0} onClick={() => setSigDialogOpen(true)}>
                 <Plus className="h-3.5 w-3.5" />
@@ -1058,7 +1070,7 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
                   <span className="font-mono">{sig.sha256.slice(0, 16)}…</span>
                   <CopyButton value={sig.sha256} />
                   <span className="tabular-nums">{formatDate(sig.createdAt)}</span>
-                  {canAdmin && (
+                  {canAttachEvidence && (
                     <button
                       type="button"
                       onClick={() => setPendingDeleteSig({ id: sig.id, label: `${sig.assetPath} (${sig.scheme})` })}

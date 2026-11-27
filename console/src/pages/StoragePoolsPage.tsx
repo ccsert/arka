@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  BarChart3,
   CheckCircle2,
   Cloud,
   Folder,
@@ -24,6 +25,7 @@ import {
   updateStoragePool,
 } from '../client/sdk.gen';
 import type { StoragePool, StoragePoolTestResponse } from '../client/types.gen';
+import { StoragePoolUsageModal } from '../components/StoragePoolUsageModal';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { CredentialStatusBadge } from '../components/ui/CredentialStatusBadge';
@@ -53,6 +55,7 @@ export function StoragePoolsPage() {
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<StoragePool | null>(null);
+  const [usagePool, setUsagePool] = useState<StoragePool | null>(null);
   const [pendingDelete, setPendingDelete] = useState<StoragePool | null>(null);
   const [testResults, setTestResults] = useState<Record<string, StoragePoolTestResponse>>({});
   const [testingId, setTestingId] = useState('');
@@ -316,6 +319,14 @@ export function StoragePoolsPage() {
                         <Button
                           size="sm"
                           variant="secondary"
+                          onClick={() => setUsagePool(pool)}
+                        >
+                          <BarChart3 className="h-3 w-3" />
+                          {t('pools.usageBtn')}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
                           disabled={testingId === pool.id}
                           onClick={() => testMut.mutate(pool.id)}
                         >
@@ -364,6 +375,11 @@ export function StoragePoolsPage() {
           toast.success(editing ? t('toast.saved') : t('toast.created'));
           void qc.invalidateQueries({ queryKey: ['storage-pools'] });
         }}
+      />
+
+      <StoragePoolUsageModal
+        pool={usagePool}
+        onClose={() => setUsagePool(null)}
       />
 
       <ConfirmDialog
