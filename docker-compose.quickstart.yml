@@ -100,6 +100,9 @@ services:
     ports:
       - "127.0.0.1:${ARKA_PORT:-18080}:8080"
     environment:
+      # A local random credential key lives on the identity volume across recreations.
+      ARKA_ENV: development
+      XDG_CONFIG_HOME: /data/config
       ARKA_BASE_URL: http://127.0.0.1:${ARKA_PORT:-18080}
       ARKA_DATABASE_URL: postgres://arka:arka-quickstart-db@postgres:5432/arka?sslmode=disable
       ARKA_STORAGE_DRIVER: s3

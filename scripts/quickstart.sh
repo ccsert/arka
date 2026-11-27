@@ -45,6 +45,8 @@ else
     exit 1
   fi
 fi
+# Compose persists the local development credential key under /data/config.
+# Production serve and migrate must receive the same 32-byte ARKA_CREDENTIAL_KEY.
 # Keep the selected image, including a just-built local tag.
 "${compose[@]}" up -d --no-build --pull missing
 base="http://127.0.0.1:${ARKA_PORT:-18080}"

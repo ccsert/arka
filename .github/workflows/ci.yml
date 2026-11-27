@@ -96,5 +96,6 @@ jobs:
 
       - name: Run E2E test suite
         env:
+          ARKA_ENV: development
           ARKA_E2E_DATABASE_URL: postgres://arka:arka-dev-password@localhost:5439/arka?sslmode=disable
         run: make test-e2e

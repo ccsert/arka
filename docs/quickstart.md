@@ -12,6 +12,12 @@
 
 打开 [管理台](http://127.0.0.1:18080/login) 或 [公开门户](http://127.0.0.1:18080/public)。本地首次登录使用 `admin` / `arka-admin-dev`。也可以在首次启动前导出 `ARKA_BOOTSTRAP_ADMIN_USER`、`ARKA_BOOTSTRAP_ADMIN_PASSWORD`。已有用户的密码存放在 PostgreSQL 中。验证创建的 `quickstart-raw` 默认仅登录后可读，因此空门户属于预期结果。
 
+### 凭据主密钥
+
+Quickstart 显式启用 `ARKA_ENV=development`。首次启动会生成随机的 32 字节凭据主密钥，存放在 `identity` 卷的 `/data/config/arka/credential.key`。该卷还保存独立的登录签名密钥。停止并重新创建容器会复用两把密钥，备份本地体验数据时应同时保管这个卷。
+
+生产环境使用 Secret 管理器，向每个 `arka serve` 副本和执行 `arka migrate` 的进程注入同一把稳定的 `ARKA_CREDENTIAL_KEY`。该值是 32 字节随机数据的标准 Base64 或 64 个十六进制字符。同一把密钥使用同一个 `ARKA_CREDENTIAL_KEY_ID`，缺省为 `primary`。备份数据库时单独保管对应解密密钥。
+
 ### 验证上传和持久化
 
 `--verify` 创建或复用 `quickstart-raw`，将固定文本写入 `hello.txt`，再下载并逐字节比较。要验证重启后的数据，先保留一份下载样本，再在重新启动后读取同一路径。
@@ -53,7 +59,7 @@ cmp before.txt after.txt
 | `ARKA_PORT` | 默认 18080。自定义时用同一端口启动、访问和验收。 |
 | `ARKA_QUICKSTART_PROJECT` | 默认为 `arka-quickstart`。独立实例使用不同项目名称和不同端口。后续启停保持同一项目名称。 |
 | `ARKA_IMAGE` | 默认拉取 `ghcr.io/ccsert/arka:latest`。升级时指定 Release 对应标签（例如 tag `vX.Y.Z` 对应镜像 `:X.Y.Z`），或固定 `@sha256:…`。 |
-| `--stop` | 移除本项目容器和网络，保留 PostgreSQL、RustFS、会话签名密钥卷。 |
+| `--stop` | 移除本项目容器和网络，保留 PostgreSQL、RustFS 和保存两把密钥的 identity 卷。 |
 | `--clean` | 永久删除本项目容器、网络和数据卷。用于丢弃体验数据。 |
 
 升级前按运维手册备份数据库和对象存储，并备份项目的 `identity` 卷。设置目标 `ARKA_IMAGE` 后再次执行 `./scripts/quickstart.sh --verify`。Arka 在启动时执行数据库迁移。随后检查已存在的样本及协议客户端；需要恢复旧版本时使用升级前配套的数据备份。[备份与恢复](OPERATIONS.md)

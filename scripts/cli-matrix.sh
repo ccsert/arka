@@ -218,6 +218,7 @@ PY
   s3_secret="${ARKA_S3_SECRET_KEY:-arka-rustfs-dev-password}"
   bucket="arka-$suffix"
   ARKA_DATABASE_URL="$matrix_db" ARKA_LISTEN_ADDR="127.0.0.1:$port" ARKA_BASE_URL="$url" \
+    ARKA_CREDENTIAL_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')" \
     ARKA_AUTH_SIGNING_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')" \
     ARKA_BOOTSTRAP_ADMIN_USER="$user" ARKA_BOOTSTRAP_ADMIN_PASSWORD="$password" \
     ARKA_STORAGE_DRIVER=s3 ARKA_STORAGE_PRESIGN_REDIRECT="$presign" ARKA_STORAGE_PRESIGN_MIN_BYTES=0 \
