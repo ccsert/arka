@@ -3035,6 +3035,44 @@
         ],
         "type": "object"
       },
+      "PoolRepositoryUsage": {
+        "additionalProperties": false,
+        "properties": {
+          "assetCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "quotaBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "quotaUsagePercent": {
+            "description": "Omitted for unlimited quota.",
+            "format": "double",
+            "type": "number"
+          },
+          "usedBytes": {
+            "description": "Logical asset bytes including duplicate references.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "assetCount",
+          "usedBytes",
+          "quotaBytes"
+        ],
+        "type": "object"
+      },
       "ProblemDetail": {
         "additionalProperties": false,
         "properties": {
@@ -3055,6 +3093,15 @@
           },
           "readiness": {
             "$ref": "#/components/schemas/ReadinessResponse"
+          },
+          "references": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "requestId": {
             "type": "string"
@@ -3279,9 +3326,39 @@
           "remoteIndexPath": {
             "maxLength": 2048,
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ProxyPolicyPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "allowedRedirectHosts": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
           },
-          "trustedCaPem": {
-            "maxLength": 65536,
+          "minimumReleaseAgeMinutes": {
+            "format": "int64",
+            "maximum": 5256000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "outboundBlocked": {
+            "type": "boolean"
+          },
+          "outboundProxyMode": {
+            "enum": [
+              "inherit",
+              "repo",
+              "direct"
+            ],
+            "type": "string"
+          },
+          "remoteIndexPath": {
+            "maxLength": 2048,
             "type": "string"
           }
         },
@@ -3894,6 +3971,34 @@
         ],
         "type": "object"
       },
+      "RoutingRuleDraft": {
+        "additionalProperties": false,
+        "properties": {
+          "matchers": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 128,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "mode": {
+            "enum": [
+              "allow",
+              "block"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "matchers"
+        ],
+        "type": "object"
+      },
       "RoutingRuleInput": {
         "additionalProperties": false,
         "properties": {
@@ -3986,7 +4091,7 @@
             "type": "string"
           },
           "draft": {
-            "$ref": "#/components/schemas/RoutingRuleInput"
+            "$ref": "#/components/schemas/RoutingRuleDraft"
           },
           "path": {
             "maxLength": 8192,
@@ -4673,6 +4778,70 @@
         ],
         "type": "object"
       },
+      "StoragePoolUsage": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/StoragePoolUsage.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "blobCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PoolRepositoryUsage"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "measuredAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "physicalBytes": {
+            "description": "Physical size of registered blobs, counted once per pool.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "poolId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "reclaimableBlobCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reclaimableBytes": {
+            "description": "Bytes of registered blobs currently unreferenced by any asset.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "poolId",
+          "measuredAt",
+          "physicalBytes",
+          "blobCount",
+          "reclaimableBytes",
+          "reclaimableBlobCount",
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
       "Team": {
         "additionalProperties": false,
         "properties": {
@@ -5019,7 +5188,7 @@
             "type": "boolean"
           },
           "proxyPolicy": {
-            "$ref": "#/components/schemas/ProxyPolicy"
+            "$ref": "#/components/schemas/ProxyPolicyPatch"
           },
           "quotaBytes": {
             "format": "int64",
@@ -5127,10 +5296,7 @@
               "type": "string"
             },
             "maxItems": 6,
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "description": {
             "maxLength": 2048,
@@ -10614,6 +10780,48 @@
           }
         },
         "summary": "Test storage pool connectivity",
+        "tags": [
+          "Storage"
+        ]
+      }
+    },
+    "/api/v1/storage-pools/{id}/usage": {
+      "get": {
+        "operationId": "getStoragePoolUsage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoragePoolUsage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Inspect physical pool and logical repository usage",
         "tags": [
           "Storage"
         ]

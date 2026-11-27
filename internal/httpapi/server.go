@@ -31,13 +31,14 @@ const Version = "0.5.0"
 
 // problemDetail implements huma.StatusError so all errors emit a single canonical RFC 9457 envelope.
 type problemDetail struct {
-	Type      string                 `json:"type"`
-	Title     string                 `json:"title"`
-	Status    int                    `json:"status"`
-	Code      string                 `json:"code"`
-	Detail    string                 `json:"detail"`
-	RequestID string                 `json:"requestId"`
-	Readiness *api.ReadinessResponse `json:"readiness,omitempty"`
+	References []string               `json:"references,omitempty"`
+	Type       string                 `json:"type"`
+	Title      string                 `json:"title"`
+	Status     int                    `json:"status"`
+	Code       string                 `json:"code"`
+	Detail     string                 `json:"detail"`
+	RequestID  string                 `json:"requestId"`
+	Readiness  *api.ReadinessResponse `json:"readiness,omitempty"`
 }
 
 func (p *problemDetail) Error() string  { return p.Detail }
@@ -87,12 +88,13 @@ func toAPIError(ctx context.Context, err error) error {
 	reqID := auth.RequestIDFrom(ctx)
 	if de, ok := domain.AsError(err); ok {
 		return &problemDetail{
-			Type:      "https://arka.dev/problems/" + string(de.Code),
-			Title:     http.StatusText(de.Status),
-			Status:    de.Status,
-			Code:      string(de.Code),
-			Detail:    de.Message,
-			RequestID: reqID,
+			Type:       "https://arka.dev/problems/" + string(de.Code),
+			Title:      http.StatusText(de.Status),
+			Status:     de.Status,
+			Code:       string(de.Code),
+			Detail:     de.Message,
+			References: de.References,
+			RequestID:  reqID,
 		}
 	}
 	var se huma.StatusError

@@ -125,3 +125,15 @@ type ReadinessStatus struct {
 	ReplicaID string
 	Checks    []ReadinessCheck
 }
+
+type PoolRepositoryUsage struct {
+	ID                                RepoID
+	Name                              string
+	AssetCount, UsedBytes, QuotaBytes int64
+}
+type PoolUsageDetail struct {
+	PoolID                                                           PoolID
+	MeasuredAt                                                       time.Time
+	BlobCount, PhysicalBytes, ReclaimableBlobCount, ReclaimableBytes int64
+	Repositories                                                     []PoolRepositoryUsage
+}

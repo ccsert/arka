@@ -44,11 +44,11 @@ type CreateTeamRequest struct {
 }
 
 type UpdateTeamRequest struct {
-	Capabilities   []string `json:"capabilities,omitempty" maxItems:"6"`
-	Name           *string  `json:"name,omitempty" minLength:"1" maxLength:"128"`
-	Description    *string  `json:"description,omitempty" maxLength:"2048"`
-	Role           *string  `json:"role,omitempty" enum:"member,admin"`
-	ExternalGroups []string `json:"externalGroups,omitempty" maxItems:"256"`
+	Capabilities   *[]string `json:"capabilities,omitempty" maxItems:"6"`
+	Name           *string   `json:"name,omitempty" minLength:"1" maxLength:"128"`
+	Description    *string   `json:"description,omitempty" maxLength:"2048"`
+	Role           *string   `json:"role,omitempty" enum:"member,admin"`
+	ExternalGroups []string  `json:"externalGroups,omitempty" maxItems:"256"`
 }
 
 type LDAPProvider struct {

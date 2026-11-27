@@ -18,9 +18,14 @@ type RoutingRuleList struct {
 	Items []RoutingRule `json:"items"`
 	Total int           `json:"total"`
 }
+type RoutingRuleDraft struct {
+	Mode     string   `json:"mode" enum:"allow,block"`
+	Matchers []string `json:"matchers" minItems:"1" maxItems:"128"`
+}
+
 type RoutingRuleTestRequest struct {
 	RuleID string            `json:"ruleId,omitempty" format:"uuid"`
-	Draft  *RoutingRuleInput `json:"draft,omitempty"`
+	Draft  *RoutingRuleDraft `json:"draft,omitempty"`
 	Path   string            `json:"path" maxLength:"8192"`
 }
 type RoutingRuleTestResult struct {
@@ -35,7 +40,15 @@ type ProxyPolicy struct {
 	AllowedRedirectHosts     []string `json:"allowedRedirectHosts,omitempty" maxItems:"64"`
 	MinimumReleaseAgeMinutes int      `json:"minimumReleaseAgeMinutes,omitempty" minimum:"0" maximum:"5256000"`
 	RemoteIndexPath          string   `json:"remoteIndexPath,omitempty" maxLength:"2048"`
-	TrustedCAPEM             string   `json:"trustedCaPem,omitempty" maxLength:"65536"`
+}
+
+// Omitted fields preserve their current value when patching a repository.
+type ProxyPolicyPatch struct {
+	OutboundBlocked          *bool     `json:"outboundBlocked,omitempty"`
+	OutboundProxyMode        *string   `json:"outboundProxyMode,omitempty" enum:"inherit,repo,direct"`
+	AllowedRedirectHosts     *[]string `json:"allowedRedirectHosts,omitempty" maxItems:"64"`
+	MinimumReleaseAgeMinutes *int      `json:"minimumReleaseAgeMinutes,omitempty" minimum:"0" maximum:"5256000"`
+	RemoteIndexPath          *string   `json:"remoteIndexPath,omitempty" maxLength:"2048"`
 }
 type OutboundProxyConfig struct {
 	URL         string   `json:"url" maxLength:"2048"`

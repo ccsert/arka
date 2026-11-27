@@ -59,7 +59,9 @@ func (s *Store) DeleteRoutingRule(ctx context.Context, id domain.RoutingRuleID) 
 			return err
 		}
 		if len(names) > 0 {
-			return domain.Conflict("routing rule is used by repositories: " + strings.Join(names, ", "))
+			problem := domain.Conflict("routing rule is used by repositories: " + strings.Join(names, ", "))
+			problem.References = names
+			return problem
 		}
 		_, err = tx.Exec(ctx, "DELETE FROM routing_rules WHERE id=$1", id)
 		return err

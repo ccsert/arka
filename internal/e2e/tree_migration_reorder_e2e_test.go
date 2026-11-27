@@ -385,7 +385,8 @@ func TestLiveSelectorSearchTreeDownloadAndDelegation(t *testing.T) {
 	expectArkaStatus(t, err, http.StatusForbidden)
 	_, err = member.UpsertRepositoryGrant(ctx, other.ID, api.UpsertGrantRequest{UserID: user.ID, Permission: "admin"})
 	expectArkaStatus(t, err, http.StatusForbidden)
-	mustV10(t, admin.RemoveTeamMember(ctx, team.ID, user.ID))
+	_, err = admin.UpdateTeam(ctx, team.ID, api.UpdateTeamRequest{Capabilities: new([]string{})})
+	mustV10(t, err)
 	_, err = member.ListAuditEvents(ctx, nil)
 	expectArkaStatus(t, err, http.StatusForbidden)
 }
@@ -423,7 +424,9 @@ func TestLiveRoutingRulesColdWarmGroupAndQuery(t *testing.T) {
 	mustV10(t, err)
 	_, err = admin.UpdateRepository(ctx, proxy.ID, api.UpdateRepositoryRequest{RoutingRuleID: &rule.ID})
 	mustV10(t, err)
-	_, err = admin.UpdateRepository(ctx, proxy.ID, api.UpdateRepositoryRequest{ProxyPolicy: &api.ProxyPolicy{OutboundProxyMode: "inherit", AllowedRedirectHosts: []string{"*.example.org"}, MinimumReleaseAgeMinutes: 30, RemoteIndexPath: "index/root"}})
+	_, err = admin.UpdateRepository(ctx, proxy.ID, api.UpdateRepositoryRequest{ProxyPolicy: &api.ProxyPolicyPatch{OutboundProxyMode: new("inherit"), AllowedRedirectHosts: new([]string{"*.example.org"}), MinimumReleaseAgeMinutes: new(30)}})
+	mustV10(t, err)
+	_, err = admin.UpdateRepository(ctx, proxy.ID, api.UpdateRepositoryRequest{ProxyPolicy: &api.ProxyPolicyPatch{RemoteIndexPath: new("index/root")}})
 	mustV10(t, err)
 	readBack, err := admin.GetRepository(ctx, proxy.ID)
 	mustV10(t, err)
@@ -447,6 +450,15 @@ func TestLiveRoutingRulesColdWarmGroupAndQuery(t *testing.T) {
 	mustV10(t, err)
 	if !saved.HasPassword {
 		t.Fatal("lost unchanged credential")
+	}
+	var referenced *client.APIError
+	if err := admin.DeleteRoutingRule(ctx, rule.ID); !errors.As(err, &referenced) || referenced.Status != 409 || !slices.Equal(referenced.References, []string{proxy.Name}) {
+		t.Fatalf("bound rule: %v", err)
+	}
+	trial, err := admin.TestRoutingRule(ctx, api.RoutingRuleTestRequest{Draft: &api.RoutingRuleDraft{Mode: "block", Matchers: rule.Matchers}, Path: "query?denied=1"})
+	mustV10(t, err)
+	if trial.Allowed || !trial.Matched || trial.Path != "/query?denied=1" {
+		t.Fatal(trial)
 	}
 	before := requests.Load()
 	read(proxy.Name, "cold", 403, nil)

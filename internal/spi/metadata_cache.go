@@ -267,6 +267,11 @@ func (m MetadataMember) ProxyEntryVisible(ctx context.Context, rt Runtime, path 
 	if domain.IsCode(err, domain.ErrCodeNotFound) {
 		return true, nil
 	}
+	if domain.IsCode(err, domain.ErrCodeQuarantined) && len(m.Repository.GroupAncestors) > 0 {
+		// A definite guard denial must terminate an aggregate rather than
+		// rediscovering the same content through a less restrictive branch.
+		return false, err
+	}
 	if domain.IsCode(err, domain.ErrCodeForbidden) || domain.IsCode(err, domain.ErrCodeQuarantined) {
 		return false, nil
 	}

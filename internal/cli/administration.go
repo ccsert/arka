@@ -88,7 +88,7 @@ func (o *options) pools() *cobra.Command {
 	create.Flags().StringVar(&in.AuthMode, "auth-mode", "", "S3 credential source (static or aws_default)")
 	create.Flags().StringVar(&in.Driver, "driver", "fs", "Storage driver (fs or s3)")
 	bindPoolFlags(create, &in.RootDir, &in.Endpoint, &in.PublicEndpoint, &in.Region, &in.Bucket, &in.IsDefault, &pathStyle, &autoCreate)
-	return group("pools", "Manage blob storage pools", o.operation("list", "listStoragePools"), o.operation("get", "getStoragePool"),
+	return group("pools", "Manage blob storage pools", o.operation("list", "listStoragePools"), o.operation("get", "getStoragePool"), o.operation("usage", "getStoragePoolUsage"),
 		create, o.poolUpdate(), o.operation("delete", "deleteStoragePool"), o.operation("test", "testStoragePool"))
 }
 

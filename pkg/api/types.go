@@ -10,13 +10,14 @@ import (
 // and arkactl imports this package directly.
 
 type ProblemError struct {
-	Type      string             `json:"type"`
-	Title     string             `json:"title"`
-	Status    int                `json:"status"`
-	Code      string             `json:"code"`
-	Detail    string             `json:"detail"`
-	RequestID string             `json:"requestId"`
-	Readiness *ReadinessResponse `json:"readiness,omitempty"`
+	References []string           `json:"references,omitempty"`
+	Type       string             `json:"type"`
+	Title      string             `json:"title"`
+	Status     int                `json:"status"`
+	Code       string             `json:"code"`
+	Detail     string             `json:"detail"`
+	RequestID  string             `json:"requestId"`
+	Readiness  *ReadinessResponse `json:"readiness,omitempty"`
 }
 
 type HealthResponse struct {
@@ -168,7 +169,7 @@ type CreateRepositoryRequest struct {
 
 type UpdateRepositoryRequest struct {
 	RoutingRuleID    *string              `json:"routingRuleId,omitempty" doc:"Routing rule UUID. An empty string removes a binding."`
-	ProxyPolicy      *ProxyPolicy         `json:"proxyPolicy,omitempty"`
+	ProxyPolicy      *ProxyPolicyPatch    `json:"proxyPolicy,omitempty"`
 	WritePolicy      *string              `json:"writePolicy,omitempty" enum:"allow,allow_once,deny" doc:"Hosted repository write policy (default allow)"`
 	Description      *string              `json:"description,omitempty" maxLength:"512"`
 	AnonymousRead    *bool                `json:"anonymousRead,omitempty"`

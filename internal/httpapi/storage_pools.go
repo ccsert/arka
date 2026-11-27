@@ -31,6 +31,26 @@ func (s *Server) registerStoragePoolRoutes() {
 		return huma.Operation{OperationID: id, Method: method, Path: path + suffix, Summary: summary,
 			Tags: []string{"Storage"}, DefaultStatus: status}
 	}
+	huma.Register(s.humaAPI, op("getStoragePoolUsage", http.MethodGet, "/{id}/usage", "Inspect physical pool and logical repository usage", 200),
+		func(ctx context.Context, in *poolPath) (*securityBody[api.StoragePoolUsage], error) {
+			id, err := in.parse()
+			if err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+			v, err := s.kernel.StoragePoolUsage(ctx, auth.PrincipalFrom(ctx), id)
+			if err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+			items := mapSecurityItems(v.Repositories, func(r domain.PoolRepositoryUsage) api.PoolRepositoryUsage {
+				item := api.PoolRepositoryUsage{ID: r.ID.String(), Name: r.Name, AssetCount: r.AssetCount, UsedBytes: r.UsedBytes, QuotaBytes: r.QuotaBytes}
+				if r.QuotaBytes > 0 {
+					percent := 100 * float64(r.UsedBytes) / float64(r.QuotaBytes)
+					item.QuotaUsagePercent = &percent
+				}
+				return item
+			})
+			return &securityBody[api.StoragePoolUsage]{Body: api.StoragePoolUsage{PoolID: id.String(), MeasuredAt: v.MeasuredAt, BlobCount: v.BlobCount, PhysicalBytes: v.PhysicalBytes, ReclaimableBytes: v.ReclaimableBytes, ReclaimableBlobCount: v.ReclaimableBlobCount, Items: items, Total: len(items)}}, nil
+		})
 	huma.Register(s.humaAPI, op("listStoragePools", http.MethodGet, "", "List configured blob storage pools", http.StatusOK),
 		func(ctx context.Context, _ *struct{}) (*struct{ Body api.StoragePoolList }, error) {
 			pools, err := s.kernel.ListStoragePoolsWithUsage(ctx, auth.PrincipalFrom(ctx))

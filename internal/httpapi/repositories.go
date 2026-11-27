@@ -168,7 +168,7 @@ func (s *Server) registerRepositoryRoutes() {
 			return nil, toAPIError(ctx, err)
 		}
 		repo, err := s.kernel.UpdateRepository(ctx, auth.PrincipalFrom(ctx), core.UpdateRepositoryInput{
-			RoutingRuleID: rule, ProxyPolicy: (*domain.ProxyPolicy)(input.Body.ProxyPolicy),
+			RoutingRuleID: rule, ProxyPolicy: (*domain.ProxyPolicyPatch)(input.Body.ProxyPolicy),
 			ID:                    id,
 			PreserveProxyURL:      input.Body.Upstream != nil && input.Body.Upstream.ProxyURL == nil,
 			PreserveProxyUsername: input.Body.Upstream != nil && input.Body.Upstream.ProxyUsername == nil,

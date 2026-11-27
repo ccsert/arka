@@ -169,3 +169,33 @@ func (s *Store) ListPoolUsage(ctx context.Context) (map[domain.PoolID]domain.Sto
 	}
 	return stats, rows.Err()
 }
+
+func (s *Store) PoolUsageDetail(ctx context.Context, id domain.PoolID) (domain.PoolUsageDetail, error) {
+	var out domain.PoolUsageDetail
+	err := s.WithReadSnapshot(ctx, func(ctx context.Context) error {
+		q := s.readQueries(ctx)
+		err := q.QueryRow(ctx, `SELECT id,transaction_timestamp() FROM storage_pools WHERE id=$1`, id).Scan(&out.PoolID, &out.MeasuredAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.NotFound("storage pool not found")
+		}
+		if err != nil {
+			return err
+		}
+		// Count each registered blob once. GC uses the same absence-of-asset
+		// predicate even when many repositories reference the same digest.
+		err = q.QueryRow(ctx, `SELECT count(*),coalesce(sum(size_bytes),0),
+		count(*) FILTER(WHERE orphan),coalesce(sum(size_bytes) FILTER(WHERE orphan),0)
+		FROM (SELECT b.size_bytes,NOT EXISTS(SELECT FROM assets a WHERE a.blob_id=b.id) AS orphan
+		FROM blobs b WHERE b.pool_id=$1) inventory`, id).Scan(&out.BlobCount, &out.PhysicalBytes, &out.ReclaimableBlobCount, &out.ReclaimableBytes)
+		if err != nil {
+			return err
+		}
+		rows, err := q.Query(ctx, "SELECT id,name,asset_count,used_bytes,quota_bytes FROM repositories WHERE pool_id=$1 ORDER BY name,id", id)
+		if err != nil {
+			return err
+		}
+		out.Repositories, err = pgx.CollectRows(rows, pgx.RowToStructByPos[domain.PoolRepositoryUsage])
+		return err
+	})
+	return out, err
+}

@@ -27,10 +27,11 @@ const (
 
 // Error represents a structured domain error mapped deterministically to RFC 9457 Problem Details.
 type Error struct {
-	Code    ErrorCode
-	Status  int
-	Message string
-	Cause   error
+	References []string // Names of resources preventing the operation.
+	Code       ErrorCode
+	Status     int
+	Message    string
+	Cause      error
 }
 
 func (e *Error) Error() string {

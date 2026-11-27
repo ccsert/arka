@@ -109,7 +109,7 @@ func (s *Server) registerGovernanceRoutes() {
 		}
 		var r domain.RoutingRule
 		if b.Draft != nil {
-			r = ruleInput(*b.Draft)
+			r = domain.RoutingRule{Mode: b.Draft.Mode, Matchers: b.Draft.Matchers}
 		} else {
 			var err error
 			r, err = s.readRule(ctx, b.RuleID)

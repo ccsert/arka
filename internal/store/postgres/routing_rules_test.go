@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestLiveRoutingReplicaRevokeAndProxySecrets(t *testing.T) {
+func TestLiveRoutingReplicaRevoke(t *testing.T) {
 	store, r, _ := usageFixture(t)
 	ctx := t.Context()
 	rule, err := store.SaveRoutingRule(ctx, domain.RoutingRule{Name: r.Name, Mode: "allow", Matchers: []string{"/private"}})
@@ -61,6 +61,10 @@ func TestLiveRoutingReplicaRevokeAndProxySecrets(t *testing.T) {
 	}
 	if err = k.EvaluateProxyPath(ctx, id, "private"); !domain.IsCode(err, domain.ErrCodeForbidden) {
 		t.Fatal(err)
+	}
+	reader.Close()
+	if err = k.EvaluateProxyPath(ctx, id, "public"); err == nil {
+		t.Fatal("served cached policy without a primary connection")
 	}
 	if err = store.DeleteRoutingRule(ctx, rule.ID); !domain.IsCode(err, domain.ErrCodeConflict) {
 		t.Fatal(err)

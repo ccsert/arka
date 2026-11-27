@@ -879,6 +879,21 @@ export type OverviewStats = {
     uniqueBlobs: number;
 };
 
+export type PoolRepositoryUsage = {
+    assetCount: number;
+    id: string;
+    name: string;
+    quotaBytes: number;
+    /**
+     * Omitted for unlimited quota.
+     */
+    quotaUsagePercent?: number;
+    /**
+     * Logical asset bytes including duplicate references.
+     */
+    usedBytes: number;
+};
+
 export type ProblemDetail = {
     /**
      * A URL to the JSON Schema for this object.
@@ -887,6 +902,7 @@ export type ProblemDetail = {
     code: string;
     detail: string;
     readiness?: ReadinessResponse;
+    references?: Array<string> | null;
     requestId: string;
     status: number;
     title: string;
@@ -947,7 +963,14 @@ export type ProxyPolicy = {
     outboundBlocked?: boolean;
     outboundProxyMode?: 'inherit' | 'repo' | 'direct';
     remoteIndexPath?: string;
-    trustedCaPem?: string;
+};
+
+export type ProxyPolicyPatch = {
+    allowedRedirectHosts?: Array<string>;
+    minimumReleaseAgeMinutes?: number;
+    outboundBlocked?: boolean;
+    outboundProxyMode?: 'inherit' | 'repo' | 'direct';
+    remoteIndexPath?: string;
 };
 
 export type QuarantineAllowlist = {
@@ -1121,6 +1144,11 @@ export type RoutingRule = {
     updatedAt: string;
 };
 
+export type RoutingRuleDraft = {
+    matchers: Array<string> | null;
+    mode: 'allow' | 'block';
+};
+
 export type RoutingRuleInput = {
     /**
      * A URL to the JSON Schema for this object.
@@ -1146,7 +1174,7 @@ export type RoutingRuleTestRequest = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
-    draft?: RoutingRuleInput;
+    draft?: RoutingRuleDraft;
     path: string;
     ruleId?: string;
 };
@@ -1343,6 +1371,27 @@ export type StoragePoolTestResponse = {
     ok: boolean;
 };
 
+export type StoragePoolUsage = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    blobCount: number;
+    items: Array<PoolRepositoryUsage> | null;
+    measuredAt: string;
+    /**
+     * Physical size of registered blobs, counted once per pool.
+     */
+    physicalBytes: number;
+    poolId: string;
+    reclaimableBlobCount: number;
+    /**
+     * Bytes of registered blobs currently unreferenced by any asset.
+     */
+    reclaimableBytes: number;
+    total: number;
+};
+
 export type Team = {
     /**
      * A URL to the JSON Schema for this object.
@@ -1426,7 +1475,7 @@ export type UpdateRepositoryRequest = {
     description?: string;
     memberIds?: Array<string> | null;
     online?: boolean;
-    proxyPolicy?: ProxyPolicy;
+    proxyPolicy?: ProxyPolicyPatch;
     quotaBytes?: number;
     quotaWarnPercent?: number;
     /**
@@ -1467,7 +1516,7 @@ export type UpdateTeamRequest = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
-    capabilities?: Array<string> | null;
+    capabilities?: Array<string>;
     description?: string;
     externalGroups?: Array<string> | null;
     name?: string;
@@ -1845,7 +1894,7 @@ export type UpdateRepositoryRequestWritable = {
     description?: string;
     memberIds?: Array<string> | null;
     online?: boolean;
-    proxyPolicy?: ProxyPolicy;
+    proxyPolicy?: ProxyPolicyPatch;
     quotaBytes?: number;
     quotaWarnPercent?: number;
     /**
@@ -4473,6 +4522,33 @@ export type TestStoragePoolResponses = {
 };
 
 export type TestStoragePoolResponse = TestStoragePoolResponses[keyof TestStoragePoolResponses];
+
+export type GetStoragePoolUsageData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/storage-pools/{id}/usage';
+};
+
+export type GetStoragePoolUsageErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetStoragePoolUsageError = GetStoragePoolUsageErrors[keyof GetStoragePoolUsageErrors];
+
+export type GetStoragePoolUsageResponses = {
+    /**
+     * OK
+     */
+    200: StoragePoolUsage;
+};
+
+export type GetStoragePoolUsageResponse = GetStoragePoolUsageResponses[keyof GetStoragePoolUsageResponses];
 
 export type RunBlobGcData = {
     body: BlobGcRequest;

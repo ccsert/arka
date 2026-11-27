@@ -366,3 +366,16 @@ func (k *Kernel) blobStoreForPool(ctx context.Context, id domain.PoolID) (spi.Bl
 	k.poolMu.Unlock()
 	return entry.store, nil
 }
+
+func (k *Kernel) StoragePoolUsage(ctx context.Context, p domain.Principal, id domain.PoolID) (domain.PoolUsageDetail, error) {
+	if err := auth.RequireAdmin(p); err != nil {
+		return domain.PoolUsageDetail{}, err
+	}
+	s, ok := k.store.(interface {
+		PoolUsageDetail(context.Context, domain.PoolID) (domain.PoolUsageDetail, error)
+	})
+	if !ok {
+		return domain.PoolUsageDetail{}, domain.StorageError("storage pool inventory unavailable", nil)
+	}
+	return s.PoolUsageDetail(ctx, id)
+}

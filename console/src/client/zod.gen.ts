@@ -398,8 +398,7 @@ export const zProxyPolicy = z.object({
         'repo',
         'direct'
     ]).optional(),
-    remoteIndexPath: z.string().max(2048).optional(),
-    trustedCaPem: z.string().max(65536).optional()
+    remoteIndexPath: z.string().max(2048).optional()
 });
 
 export const zUpstreamConfigInput = z.object({
@@ -877,6 +876,15 @@ export const zOverviewStats = z.object({
     uniqueBlobs: z.coerce.bigint()
 });
 
+export const zPoolRepositoryUsage = z.object({
+    assetCount: z.coerce.bigint(),
+    id: z.string().uuid(),
+    name: z.string(),
+    quotaBytes: z.coerce.bigint(),
+    quotaUsagePercent: z.number().optional(),
+    usedBytes: z.coerce.bigint()
+});
+
 export const zReadinessCheck = z.object({
     latencyMs: z.coerce.bigint(),
     message: z.string().optional(),
@@ -906,6 +914,10 @@ export const zProblemDetail = z.object({
     code: z.string(),
     detail: z.string(),
     readiness: zReadinessResponse.optional(),
+    references: z.union([
+        z.array(z.string()),
+        z.null()
+    ]).optional(),
     requestId: z.string(),
     status: z.coerce.bigint(),
     title: z.string(),
@@ -963,6 +975,18 @@ export const zProvisionFromSourceResponse = z.object({
     sourceId: z.string(),
     sourceName: z.string(),
     unsupported: z.coerce.bigint()
+});
+
+export const zProxyPolicyPatch = z.object({
+    allowedRedirectHosts: z.array(z.string()).max(64).optional(),
+    minimumReleaseAgeMinutes: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(5256000)).optional(),
+    outboundBlocked: z.boolean().optional(),
+    outboundProxyMode: z.enum([
+        'inherit',
+        'repo',
+        'direct'
+    ]).optional(),
+    remoteIndexPath: z.string().max(2048).optional()
 });
 
 export const zQuarantineAllowlist = z.object({
@@ -1127,6 +1151,17 @@ export const zRoutingRule = z.object({
     updatedAt: z.string().datetime()
 });
 
+export const zRoutingRuleDraft = z.object({
+    matchers: z.union([
+        z.array(z.string()).min(1).max(128),
+        z.null()
+    ]),
+    mode: z.enum([
+        'allow',
+        'block'
+    ])
+});
+
 export const zRoutingRuleInput = z.object({
     '$schema': z.string().url().readonly().optional(),
     description: z.string().max(1024).optional(),
@@ -1152,7 +1187,7 @@ export const zRoutingRuleList = z.object({
 
 export const zRoutingRuleTestRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
-    draft: zRoutingRuleInput.optional(),
+    draft: zRoutingRuleDraft.optional(),
     path: z.string().max(8192),
     ruleId: z.string().uuid().optional()
 });
@@ -1342,6 +1377,21 @@ export const zStoragePoolTestResponse = z.object({
     ok: z.boolean()
 });
 
+export const zStoragePoolUsage = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    blobCount: z.coerce.bigint(),
+    items: z.union([
+        z.array(zPoolRepositoryUsage),
+        z.null()
+    ]),
+    measuredAt: z.string().datetime(),
+    physicalBytes: z.coerce.bigint(),
+    poolId: z.string().uuid(),
+    reclaimableBlobCount: z.coerce.bigint(),
+    reclaimableBytes: z.coerce.bigint(),
+    total: z.coerce.bigint()
+});
+
 export const zTeam = z.object({
     '$schema': z.string().url().readonly().optional(),
     capabilities: z.union([
@@ -1460,7 +1510,7 @@ export const zUpdateRepositoryRequest = z.object({
         z.null()
     ]).optional(),
     online: z.boolean().optional(),
-    proxyPolicy: zProxyPolicy.optional(),
+    proxyPolicy: zProxyPolicyPatch.optional(),
     quotaBytes: z.coerce.bigint().gte(BigInt(0)).optional(),
     quotaWarnPercent: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(100)).optional(),
     routingRuleId: z.string().optional(),
@@ -1493,10 +1543,7 @@ export const zUpdateStoragePoolRequest = z.object({
 
 export const zUpdateTeamRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
-    capabilities: z.union([
-        z.array(z.string()).max(6),
-        z.null()
-    ]).optional(),
+    capabilities: z.array(z.string()).max(6).optional(),
     description: z.string().max(2048).optional(),
     externalGroups: z.union([
         z.array(z.string()).max(256),
@@ -1815,7 +1862,7 @@ export const zUpdateRepositoryRequestWritable = z.object({
         z.null()
     ]).optional(),
     online: z.boolean().optional(),
-    proxyPolicy: zProxyPolicy.optional(),
+    proxyPolicy: zProxyPolicyPatch.optional(),
     quotaBytes: z.coerce.bigint().gte(BigInt(0)).optional(),
     quotaWarnPercent: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(100)).optional(),
     routingRuleId: z.string().optional(),
@@ -3082,6 +3129,19 @@ export const zTestStoragePoolData = z.object({
  * OK
  */
 export const zTestStoragePoolResponse = zStoragePoolTestResponse;
+
+export const zGetStoragePoolUsageData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zGetStoragePoolUsageResponse = zStoragePoolUsage;
 
 export const zRunBlobGcData = z.object({
     body: zBlobGcRequest,

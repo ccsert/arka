@@ -110,3 +110,22 @@ type EnqueueJobRequest struct {
 	Limit       int    `json:"limit,omitempty" minimum:"0" maximum:"5000" doc:"Optional batch size for blob_gc"`
 	MaxAttempts int    `json:"maxAttempts,omitempty" minimum:"1" maximum:"10"`
 }
+
+type PoolRepositoryUsage struct {
+	ID                string   `json:"id" format:"uuid"`
+	Name              string   `json:"name"`
+	AssetCount        int64    `json:"assetCount"`
+	UsedBytes         int64    `json:"usedBytes" doc:"Logical asset bytes including duplicate references."`
+	QuotaBytes        int64    `json:"quotaBytes"`
+	QuotaUsagePercent *float64 `json:"quotaUsagePercent,omitempty" doc:"Omitted for unlimited quota."`
+}
+type StoragePoolUsage struct {
+	PoolID               string                `json:"poolId" format:"uuid"`
+	MeasuredAt           time.Time             `json:"measuredAt"`
+	PhysicalBytes        int64                 `json:"physicalBytes" doc:"Physical size of registered blobs, counted once per pool."`
+	BlobCount            int64                 `json:"blobCount"`
+	ReclaimableBytes     int64                 `json:"reclaimableBytes" doc:"Bytes of registered blobs currently unreferenced by any asset."`
+	ReclaimableBlobCount int64                 `json:"reclaimableBlobCount"`
+	Items                []PoolRepositoryUsage `json:"items"`
+	Total                int                   `json:"total"`
+}

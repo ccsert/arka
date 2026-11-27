@@ -189,10 +189,10 @@ func updateTeam(ctx context.Context, store spi.TeamStore, input *struct {
 		t.ExternalGroups = input.Body.ExternalGroups
 	}
 	if input.Body.Capabilities != nil {
-		if err := validateCapabilities(input.Body.Capabilities); err != nil {
+		if err := validateCapabilities(*input.Body.Capabilities); err != nil {
 			return nil, err
 		}
-		t.Capabilities = input.Body.Capabilities
+		t.Capabilities = *input.Body.Capabilities
 	}
 	t, err = store.UpdateTeam(ctx, t)
 	if err != nil {

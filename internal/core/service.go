@@ -376,7 +376,7 @@ func (k *Kernel) validateGroupMembers(ctx context.Context, format string, selfID
 
 type UpdateRepositoryInput struct {
 	RoutingRuleID         *domain.RoutingRuleID // A zero ID clears the binding.
-	ProxyPolicy           *domain.ProxyPolicy
+	ProxyPolicy           *domain.ProxyPolicyPatch
 	WritePolicy           *string
 	ClearProxyAuth        bool
 	PreserveProxyURL      bool
@@ -407,7 +407,7 @@ func (k *Kernel) UpdateRepository(ctx context.Context, actor domain.Principal, i
 		}
 	}
 	if in.ProxyPolicy != nil {
-		existing.ProxyPolicy = *in.ProxyPolicy
+		in.ProxyPolicy.Apply(&existing.ProxyPolicy)
 	}
 	if err := validateProxyPolicy(existing.Type, existing.RoutingRuleID, existing.ProxyPolicy); err != nil {
 		return domain.Repository{}, err
