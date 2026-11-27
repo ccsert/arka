@@ -44,11 +44,13 @@ import {
 } from '../client/sdk.gen';
 import type { LdapProvider } from '../client/types.gen';
 import { Button } from '../components/ui/Button';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { CopyButton } from '../components/ui/CopyButton';
 import { TextInput } from '../components/ui/Input';
 import { NumberInput } from '../components/ui/NumberInput';
 import { AppSelect } from '../components/ui/Select';
 import { AppSwitch } from '../components/ui/Switch';
+import { useToast } from '../components/ui/Toast';
 import { formatBytes, formatDate, unwrap, unwrapVoid } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 
@@ -70,9 +72,15 @@ function parseCommaList(raw: string): string[] {
 
 export function PlatformPage() {
   const { t } = useI18n();
+  const toast = useToast();
   const qc = useQueryClient();
 
   const [gcLimit, setGcLimit] = useState(500);
+  const [confirmGcOpen, setConfirmGcOpen] = useState(false);
+  const [pendingDeleteKey, setPendingDeleteKey] = useState<{ id: string; name: string } | null>(null);
+  const [pendingDeleteWh, setPendingDeleteWh] = useState<{ id: string; name: string } | null>(null);
+  const [pendingDeleteOidc, setPendingDeleteOidc] = useState<{ id: string; name: string } | null>(null);
+  const [pendingDeleteLdap, setPendingDeleteLdap] = useState<{ id: string; name: string } | null>(null);
 
   // Dialog states
   const [keyDialogOpen, setKeyDialogOpen] = useState(false);
@@ -165,6 +173,11 @@ export function PlatformPage() {
   const gcMut = useMutation({
     mutationFn: async (dryRun: boolean) =>
       unwrap(await runBlobGc({ body: { dryRun, limit: gcLimit } })),
+    onSuccess: (res) => {
+      setConfirmGcOpen(false);
+      toast.success(res.dryRun ? t('platform.gcDryRun') : t('toast.gcDone'));
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const generateKeyMut = useMutation({
@@ -183,13 +196,20 @@ export function PlatformPage() {
       setKeyRepoId('__platform__');
       setKeyAlgo('rsa-2048');
       setKeyDialogOpen(false);
+      toast.success(t('toast.created'));
       void qc.invalidateQueries({ queryKey: ['security', 'signing-keys'] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const deleteKeyMut = useMutation({
     mutationFn: async (id: string) => unwrapVoid(await deleteSigningKey({ path: { id } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['security', 'signing-keys'] }),
+    onSuccess: () => {
+      setPendingDeleteKey(null);
+      toast.success(t('toast.deleted'));
+      void qc.invalidateQueries({ queryKey: ['security', 'signing-keys'] });
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const createWhMut = useMutation({
@@ -210,18 +230,29 @@ export function PlatformPage() {
       setWhUrl('');
       setWhSecret('');
       setWhDialogOpen(false);
+      toast.success(t('toast.created'));
       void qc.invalidateQueries({ queryKey: ['webhooks'] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const deleteWhMut = useMutation({
     mutationFn: async (id: string) => unwrapVoid(await deleteWebhook({ path: { id } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['webhooks'] }),
+    onSuccess: () => {
+      setPendingDeleteWh(null);
+      toast.success(t('toast.deleted'));
+      void qc.invalidateQueries({ queryKey: ['webhooks'] });
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const replayMut = useMutation({
     mutationFn: async (id: string) => unwrap(await replayWebhookDelivery({ path: { id } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['webhooks', selectedWhId, 'deliveries'] }),
+    onSuccess: () => {
+      toast.success(t('toast.replayed'));
+      void qc.invalidateQueries({ queryKey: ['webhooks', selectedWhId, 'deliveries'] });
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const upsertOidcMut = useMutation({
@@ -243,13 +274,20 @@ export function PlatformPage() {
       setOidcIssuer('');
       setOidcClientId('');
       setOidcDialogOpen(false);
+      toast.success(t('toast.saved'));
       void qc.invalidateQueries({ queryKey: ['oidc', 'providers'] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const deleteOidcMut = useMutation({
     mutationFn: async (id: string) => unwrapVoid(await deleteOidcProvider({ path: { id } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['oidc', 'providers'] }),
+    onSuccess: () => {
+      setPendingDeleteOidc(null);
+      toast.success(t('toast.deleted'));
+      void qc.invalidateQueries({ queryKey: ['oidc', 'providers'] });
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const resetLdapForm = () => {
@@ -324,13 +362,20 @@ export function PlatformPage() {
     onSuccess: () => {
       resetLdapForm();
       setLdapDialogOpen(false);
+      toast.success(t('toast.saved'));
       void qc.invalidateQueries({ queryKey: ['ldap', 'providers'] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const deleteLdapMut = useMutation({
     mutationFn: async (id: string) => unwrapVoid(await deleteLdapProvider({ path: { id } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['ldap', 'providers'] }),
+    onSuccess: () => {
+      setPendingDeleteLdap(null);
+      toast.success(t('toast.deleted'));
+      void qc.invalidateQueries({ queryKey: ['ldap', 'providers'] });
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const testLdapMut = useMutation({
@@ -343,12 +388,14 @@ export function PlatformPage() {
         ...prev,
         [id]: { ok: res.success, latencyMs: res.latencyMs },
       }));
+      toast.success(t('platform.ldapTestOk', { ms: res.latencyMs }));
     },
     onError: (err, id) => {
       setLdapTestResults((prev) => ({
         ...prev,
         [id]: { ok: false, error: err.message },
       }));
+      toast.apiError(err);
     },
     onSettled: () => setTestingLdapId(''),
   });
@@ -534,7 +581,7 @@ export function PlatformPage() {
               <Button variant="secondary" disabled={gcMut.isPending} onClick={() => gcMut.mutate(true)}>
                 {t('platform.gcDryRun')}
               </Button>
-              <Button variant="danger" disabled={gcMut.isPending} onClick={() => gcMut.mutate(false)}>
+              <Button variant="danger" disabled={gcMut.isPending} onClick={() => setConfirmGcOpen(true)}>
                 {t('platform.gcRun')}
               </Button>
             </div>
@@ -636,9 +683,11 @@ export function PlatformPage() {
                       <CopyButton value={k.publicKeyArmored} label={t('sec.keyCopyPub')} />
                       <button
                         type="button"
-                        onClick={() => deleteKeyMut.mutate(k.id)}
+                        onClick={() => setPendingDeleteKey({ id: k.id, name: k.name })}
                         className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
                         style={{ color: 'var(--text-muted)' }}
+                        title={t('common.delete')}
+                        aria-label={t('common.delete')}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -738,9 +787,11 @@ export function PlatformPage() {
                     </Button>
                     <button
                       type="button"
-                      onClick={() => deleteWhMut.mutate(wh.id)}
+                      onClick={() => setPendingDeleteWh({ id: wh.id, name: wh.name })}
                       className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
                       style={{ color: 'var(--text-muted)' }}
+                      title={t('common.delete')}
+                      aria-label={t('common.delete')}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -855,9 +906,11 @@ export function PlatformPage() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => deleteOidcMut.mutate(p.id)}
+                      onClick={() => setPendingDeleteOidc({ id: p.id, name: p.name })}
                       className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
                       style={{ color: 'var(--text-muted)' }}
+                      title={t('common.delete')}
+                      aria-label={t('common.delete')}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -1001,9 +1054,11 @@ export function PlatformPage() {
                         </Button>
                         <button
                           type="button"
-                          onClick={() => deleteLdapMut.mutate(p.id)}
+                          onClick={() => setPendingDeleteLdap({ id: p.id, name: p.name })}
                           className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
                           style={{ color: 'var(--text-muted)' }}
+                          title={t('common.delete')}
+                          aria-label={t('common.delete')}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -1016,6 +1071,80 @@ export function PlatformPage() {
           </section>
         </Tabs.Content>
       </Tabs.Root>
+
+      <ConfirmDialog
+        open={confirmGcOpen}
+        onOpenChange={setConfirmGcOpen}
+        title={t('confirm.runBlobGcTitle')}
+        description={t('confirm.runBlobGcDesc')}
+        impact={t('confirm.runBlobGcImpact')}
+        confirmCheckboxLabel={t('confirm.irreversibleAck')}
+        confirmLabel={t('platform.gcRun')}
+        loading={gcMut.isPending}
+        onConfirm={() => gcMut.mutate(false)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteKey)}
+        onOpenChange={(open) => {
+          if (!open) setPendingDeleteKey(null);
+        }}
+        title={t('confirm.deleteSigningKeyTitle')}
+        description={t('confirm.deleteSigningKeyDesc')}
+        impact={t('confirm.deleteSigningKeyImpact')}
+        targetName={pendingDeleteKey?.name}
+        confirmText={pendingDeleteKey?.name}
+        confirmLabel={t('common.delete')}
+        loading={deleteKeyMut.isPending}
+        onConfirm={() => {
+          if (pendingDeleteKey) deleteKeyMut.mutate(pendingDeleteKey.id);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteWh)}
+        onOpenChange={(open) => {
+          if (!open) setPendingDeleteWh(null);
+        }}
+        title={t('confirm.deleteWebhookTitle')}
+        description={t('confirm.deleteWebhookDesc')}
+        targetName={pendingDeleteWh?.name}
+        confirmLabel={t('common.delete')}
+        loading={deleteWhMut.isPending}
+        onConfirm={() => {
+          if (pendingDeleteWh) deleteWhMut.mutate(pendingDeleteWh.id);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteOidc)}
+        onOpenChange={(open) => {
+          if (!open) setPendingDeleteOidc(null);
+        }}
+        title={t('confirm.deleteOidcTitle')}
+        description={t('confirm.deleteOidcDesc')}
+        targetName={pendingDeleteOidc?.name}
+        confirmLabel={t('common.delete')}
+        loading={deleteOidcMut.isPending}
+        onConfirm={() => {
+          if (pendingDeleteOidc) deleteOidcMut.mutate(pendingDeleteOidc.id);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteLdap)}
+        onOpenChange={(open) => {
+          if (!open) setPendingDeleteLdap(null);
+        }}
+        title={t('confirm.deleteLdapTitle')}
+        description={t('confirm.deleteLdapDesc')}
+        targetName={pendingDeleteLdap?.name}
+        confirmLabel={t('common.delete')}
+        loading={deleteLdapMut.isPending}
+        onConfirm={() => {
+          if (pendingDeleteLdap) deleteLdapMut.mutate(pendingDeleteLdap.id);
+        }}
+      />
     </div>
   );
 }

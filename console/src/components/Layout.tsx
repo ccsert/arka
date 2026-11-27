@@ -44,6 +44,7 @@ export function Layout() {
   const [cmdOpen, setCmdOpen] = useState(false);
 
   const isAuthenticated = Boolean(principal?.authenticated);
+  const isAdmin = isAuthenticated && principal?.role === 'admin';
 
   const readyQuery = useQuery({
     queryKey: ['ready'],
@@ -62,20 +63,24 @@ export function Layout() {
         { to: '/search', label: t('nav.search'), icon: Search, end: false },
       ],
     },
-    {
-      label: t('nav.groupOperations'),
-      items: [
-        { to: '/storage-pools', label: t('nav.storagePools'), icon: HardDrive, end: false },
-        { to: '/jobs', label: t('nav.jobs'), icon: ListChecks, end: false },
-        { to: '/migrations', label: t('nav.migrations'), icon: ArrowLeftRight, end: false },
-      ],
-    },
+    ...(isAdmin
+      ? [
+          {
+            label: t('nav.groupOperations'),
+            items: [
+              { to: '/storage-pools', label: t('nav.storagePools'), icon: HardDrive, end: false },
+              { to: '/jobs', label: t('nav.jobs'), icon: ListChecks, end: false },
+              { to: '/migrations', label: t('nav.migrations'), icon: ArrowLeftRight, end: false },
+            ],
+          },
+        ]
+      : []),
     {
       label: t('nav.groupGovernance'),
       items: [
-        { to: '/platform', label: t('nav.platform'), icon: Sliders, end: false },
+        ...(isAdmin ? [{ to: '/platform', label: t('nav.platform'), icon: Sliders, end: false }] : []),
         { to: '/access', label: t('nav.access'), icon: KeyRound, end: false },
-        { to: '/audits', label: t('nav.audits'), icon: FileClock, end: false },
+        ...(isAdmin ? [{ to: '/audits', label: t('nav.audits'), icon: FileClock, end: false }] : []),
       ],
     },
   ];

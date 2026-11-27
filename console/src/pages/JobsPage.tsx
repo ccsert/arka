@@ -21,10 +21,12 @@ import {
 } from '../client/sdk.gen';
 import type { AsyncJob } from '../client/types.gen';
 import { Button } from '../components/ui/Button';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { CopyButton } from '../components/ui/CopyButton';
 import { NumberInput } from '../components/ui/NumberInput';
 import { AppSelect } from '../components/ui/Select';
 import { AppSwitch } from '../components/ui/Switch';
+import { useToast } from '../components/ui/Toast';
 import { formatDate, unwrap } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 
@@ -68,12 +70,15 @@ function statusColor(status: AsyncJob['status']): string {
 
 export function JobsPage() {
   const { t } = useI18n();
+  const toast = useToast();
   const qc = useQueryClient();
 
   const [kindFilter, setKindFilter] = useState<'__all__' | JobKind>('__all__');
   const [statusFilter, setStatusFilter] = useState<'' | JobStatus>('');
   const [expandedId, setExpandedId] = useState('');
   const [dispatchOpen, setDispatchOpen] = useState(false);
+  const [pendingCancelJob, setPendingCancelJob] = useState<AsyncJob | null>(null);
+  const [confirmLiveEnqueue, setConfirmLiveEnqueue] = useState(false);
 
   // Dispatch modal form state
   const [enqueueKind, setEnqueueKind] = useState<'blob_gc' | 'metadata_reindex' | 'retention_run'>('blob_gc');
@@ -119,18 +124,30 @@ export function JobsPage() {
     onSuccess: (created) => {
       setExpandedId(created.id);
       setDispatchOpen(false);
+      setConfirmLiveEnqueue(false);
+      toast.success(t('toast.jobEnqueued'));
       void qc.invalidateQueries({ queryKey: ['jobs'] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const retryMut = useMutation({
     mutationFn: async (id: string) => unwrap(await retryJob({ path: { id } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['jobs'] }),
+    onSuccess: () => {
+      toast.success(t('toast.jobRetried'));
+      void qc.invalidateQueries({ queryKey: ['jobs'] });
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const cancelMut = useMutation({
     mutationFn: async (id: string) => unwrap(await cancelJob({ path: { id } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['jobs'] }),
+    onSuccess: () => {
+      setPendingCancelJob(null);
+      toast.success(t('toast.jobCanceled'));
+      void qc.invalidateQueries({ queryKey: ['jobs'] });
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const jobs = jobsQuery.data?.items ?? [];
@@ -179,6 +196,10 @@ export function JobsPage() {
   const handleDispatch = (e: FormEvent) => {
     e.preventDefault();
     if (enqueueKind !== 'blob_gc' && !targetRepoId) return;
+    if (enqueueKind !== 'metadata_reindex' && !dryRun) {
+      setConfirmLiveEnqueue(true);
+      return;
+    }
     enqueueMut.mutate();
   };
 
@@ -504,7 +525,7 @@ export function JobsPage() {
                               size="sm"
                               variant="danger"
                               disabled={cancelMut.isPending}
-                              onClick={() => cancelMut.mutate(job.id)}
+                              onClick={() => setPendingCancelJob(job)}
                             >
                               <XCircle className="h-3 w-3" />
                               {t('jobs.cancel')}
@@ -579,6 +600,33 @@ export function JobsPage() {
           </tbody>
         </table>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingCancelJob)}
+        onOpenChange={(open) => {
+          if (!open) setPendingCancelJob(null);
+        }}
+        title={t('confirm.cancelJobTitle')}
+        description={t('confirm.cancelJobDesc')}
+        targetName={pendingCancelJob ? `${kindLabel(pendingCancelJob.kind)} (${pendingCancelJob.id.slice(0, 8)})` : undefined}
+        confirmLabel={t('jobs.cancel')}
+        loading={cancelMut.isPending}
+        onConfirm={() => {
+          if (pendingCancelJob) cancelMut.mutate(pendingCancelJob.id);
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmLiveEnqueue}
+        onOpenChange={setConfirmLiveEnqueue}
+        title={t('confirm.enqueueLiveJobTitle')}
+        description={t('confirm.enqueueLiveJobDesc')}
+        impact={t('confirm.runBlobGcImpact')}
+        confirmCheckboxLabel={t('confirm.irreversibleAck')}
+        confirmLabel={t('jobs.enqueueBtn')}
+        loading={enqueueMut.isPending}
+        onConfirm={() => enqueueMut.mutate()}
+      />
     </div>
   );
 }

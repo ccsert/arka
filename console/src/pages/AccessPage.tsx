@@ -19,10 +19,12 @@ import {
 } from '../client/sdk.gen';
 import type { Team } from '../client/types.gen';
 import { Button } from '../components/ui/Button';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { CopyButton } from '../components/ui/CopyButton';
 import { TextInput } from '../components/ui/Input';
 import { NumberInput } from '../components/ui/NumberInput';
 import { AppSelect } from '../components/ui/Select';
+import { useToast } from '../components/ui/Toast';
 import { formatDate, unwrap, unwrapVoid } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
@@ -37,12 +39,16 @@ function parseCommaList(raw: string): string[] {
 export function AccessPage() {
   const { t } = useI18n();
   const { principal } = useAuth();
+  const toast = useToast();
   const qc = useQueryClient();
   const isAdmin = principal?.role === 'admin';
 
   const [tokenDialogOpen, setTokenDialogOpen] = useState(false);
   const [teamDialogOpen, setTeamDialogOpen] = useState(false);
   const [userDialogOpen, setUserDialogOpen] = useState(false);
+  const [pendingRevokeToken, setPendingRevokeToken] = useState<{ id: string; name: string } | null>(null);
+  const [pendingDeleteTeam, setPendingDeleteTeam] = useState<{ id: string; name: string } | null>(null);
+  const [pendingRemoveMember, setPendingRemoveMember] = useState<{ userId: string; username: string } | null>(null);
 
   const [tokenName, setTokenName] = useState('');
   const [expiresInDays, setExpiresInDays] = useState(90);
@@ -91,13 +97,20 @@ export function AccessPage() {
       setTokenName('');
       setNewPlaintext(res.plaintext);
       setTokenDialogOpen(false);
+      toast.success(t('toast.created'));
       void qc.invalidateQueries({ queryKey: ['tokens'] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const revokeMut = useMutation({
     mutationFn: async (id: string) => unwrapVoid(await revokeToken({ path: { id } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['tokens'] }),
+    onSuccess: () => {
+      setPendingRevokeToken(null);
+      toast.success(t('toast.revoked'));
+      void qc.invalidateQueries({ queryKey: ['tokens'] });
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const resetTeamForm = () => {
@@ -145,18 +158,24 @@ export function AccessPage() {
       );
     },
     onSuccess: () => {
+      const wasEdit = Boolean(editingTeamId);
       resetTeamForm();
       setTeamDialogOpen(false);
+      toast.success(wasEdit ? t('toast.saved') : t('toast.created'));
       void qc.invalidateQueries({ queryKey: ['teams'] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const deleteTeamMut = useMutation({
     mutationFn: async (id: string) => unwrapVoid(await deleteTeam({ path: { id } })),
     onSuccess: (_, id) => {
+      setPendingDeleteTeam(null);
       if (selectedTeamId === id) setSelectedTeamId('');
+      toast.success(t('toast.deleted'));
       void qc.invalidateQueries({ queryKey: ['teams'] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const addMemberMut = useMutation({
@@ -164,18 +183,23 @@ export function AccessPage() {
       unwrapVoid(await addTeamMember({ path: { id: selectedTeamId, userId: addMemberUserId } })),
     onSuccess: () => {
       setAddMemberUserId('');
+      toast.success(t('toast.saved'));
       void qc.invalidateQueries({ queryKey: ['teams'] });
       void qc.invalidateQueries({ queryKey: ['teams', selectedTeamId] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const removeMemberMut = useMutation({
     mutationFn: async (userId: string) =>
       unwrapVoid(await removeTeamMember({ path: { id: selectedTeamId, userId } })),
     onSuccess: () => {
+      setPendingRemoveMember(null);
+      toast.success(t('toast.deleted'));
       void qc.invalidateQueries({ queryKey: ['teams'] });
       void qc.invalidateQueries({ queryKey: ['teams', selectedTeamId] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const createUserMut = useMutation({
@@ -196,8 +220,10 @@ export function AccessPage() {
       setNewPassword('');
       setNewRole('member');
       setUserDialogOpen(false);
+      toast.success(t('toast.created'));
       void qc.invalidateQueries({ queryKey: ['users'] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const tokens = tokensQuery.data?.items ?? [];
@@ -314,8 +340,10 @@ export function AccessPage() {
                     <span className="tabular-nums">{formatDate(tok.createdAt)}</span>
                     <button
                       type="button"
-                      onClick={() => revokeMut.mutate(tok.id)}
+                      onClick={() => setPendingRevokeToken({ id: tok.id, name: tok.name })}
                       className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
+                      title={t('common.delete')}
+                      aria-label={t('common.delete')}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -422,9 +450,11 @@ export function AccessPage() {
                       </Button>
                       <button
                         type="button"
-                        onClick={() => deleteTeamMut.mutate(tm.id)}
+                        onClick={() => setPendingDeleteTeam({ id: tm.id, name: tm.name })}
                         className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
                         style={{ color: 'var(--text-muted)' }}
+                        title={t('common.delete')}
+                        aria-label={t('common.delete')}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -471,9 +501,11 @@ export function AccessPage() {
                           </div>
                           <button
                             type="button"
-                            onClick={() => removeMemberMut.mutate(m.userId)}
+                            onClick={() => setPendingRemoveMember({ userId: m.userId, username: m.username })}
                             className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
                             style={{ color: 'var(--text-muted)' }}
+                            title={t('common.delete')}
+                            aria-label={t('common.delete')}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -560,6 +592,51 @@ export function AccessPage() {
           </Tabs.Content>
         )}
       </Tabs.Root>
+
+      <ConfirmDialog
+        open={Boolean(pendingRevokeToken)}
+        onOpenChange={(open) => {
+          if (!open) setPendingRevokeToken(null);
+        }}
+        title={t('confirm.revokeTokenTitle')}
+        description={t('confirm.revokeTokenDesc')}
+        targetName={pendingRevokeToken?.name}
+        confirmLabel={t('common.confirm')}
+        loading={revokeMut.isPending}
+        onConfirm={() => {
+          if (pendingRevokeToken) revokeMut.mutate(pendingRevokeToken.id);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteTeam)}
+        onOpenChange={(open) => {
+          if (!open) setPendingDeleteTeam(null);
+        }}
+        title={t('confirm.deleteTeamTitle')}
+        description={t('confirm.deleteTeamDesc')}
+        targetName={pendingDeleteTeam?.name}
+        confirmLabel={t('common.delete')}
+        loading={deleteTeamMut.isPending}
+        onConfirm={() => {
+          if (pendingDeleteTeam) deleteTeamMut.mutate(pendingDeleteTeam.id);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingRemoveMember)}
+        onOpenChange={(open) => {
+          if (!open) setPendingRemoveMember(null);
+        }}
+        title={t('confirm.removeMemberTitle')}
+        description={t('confirm.removeMemberDesc')}
+        targetName={pendingRemoveMember?.username}
+        confirmLabel={t('common.confirm')}
+        loading={removeMemberMut.isPending}
+        onConfirm={() => {
+          if (pendingRemoveMember) removeMemberMut.mutate(pendingRemoveMember.userId);
+        }}
+      />
     </div>
   );
 }

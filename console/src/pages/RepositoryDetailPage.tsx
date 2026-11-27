@@ -41,24 +41,34 @@ import type { Team, User, VulnerabilityScan } from '../client/types.gen';
 import { RepositoryBrowser } from '../components/RepositoryBrowser';
 import { RepositorySecurityTab } from '../components/RepositorySecurityTab';
 import { Button } from '../components/ui/Button';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { CopyButton } from '../components/ui/CopyButton';
+import { ErrorState } from '../components/ui/ErrorState';
 import { AccessBadge, FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
 import { GroupMemberOrderEditor } from '../components/ui/GroupMemberOrderEditor';
 import { TextInput } from '../components/ui/Input';
 import { NumberInput } from '../components/ui/NumberInput';
 import { AppSelect } from '../components/ui/Select';
 import { AppSwitch } from '../components/ui/Switch';
+import { useToast } from '../components/ui/Toast';
 import { formatBytes, formatDate, getStoredToken, unwrap, unwrapVoid } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { copyToClipboard } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
 
 export function RepositoryDetailPage({ publicMode = false }: { publicMode?: boolean }) {
   const { id = '' } = useParams();
   const { t } = useI18n();
   const { principal } = useAuth();
+  const toast = useToast();
   const qc = useQueryClient();
 
   const canAdmin = !publicMode && principal?.authenticated && principal.role === 'admin';
+
+  const [confirmPromoteOpen, setConfirmPromoteOpen] = useState(false);
+  const [confirmExecRetentionOpen, setConfirmExecRetentionOpen] = useState(false);
+  const [pendingDeleteAsset, setPendingDeleteAsset] = useState<string | null>(null);
+  const [pendingDeleteGrant, setPendingDeleteGrant] = useState<{ id: string; label: string } | null>(null);
 
   const [uploadPath, setUploadPath] = useState('');
   const [uploadFile, setUploadFile] = useState<File | null>(null);
@@ -239,13 +249,21 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
       unwrap(await enqueueJob({ body: { kind: 'metadata_reindex', repoId: id } })),
     onSuccess: (job) => {
       setReindexJobId(job.id);
+      toast.success(t('toast.jobEnqueued'));
       void qc.invalidateQueries({ queryKey: ['jobs'] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const promoteMut = useMutation({
     mutationFn: async () => unwrap(await promoteRepository({ path: { id } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repository', id] }),
+    onSuccess: () => {
+      setConfirmPromoteOpen(false);
+      toast.success(t('toast.promoted'));
+      void qc.invalidateQueries({ queryKey: ['repository', id] });
+      void qc.invalidateQueries({ queryKey: ['repositories'] });
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const updateSettingsMut = useMutation({
@@ -268,9 +286,11 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
       };
     }) => unwrap(await updateRepository({ path: { id }, body: patch })),
     onSuccess: () => {
+      toast.success(t('toast.saved'));
       void qc.invalidateQueries({ queryKey: ['repository', id] });
       void qc.invalidateQueries({ queryKey: ['repositories'] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const saveRetentionMut = useMutation({
@@ -289,19 +309,33 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
           },
         }),
       ),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repository', id, 'retention'] }),
+    onSuccess: () => {
+      toast.success(t('toast.saved'));
+      void qc.invalidateQueries({ queryKey: ['repository', id, 'retention'] });
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const runRetentionMut = useMutation({
     mutationFn: async (dryRun: boolean) =>
       unwrap(await runRepositoryRetention({ path: { id }, body: { dryRun } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repository', id] }),
+    onSuccess: (res) => {
+      setConfirmExecRetentionOpen(false);
+      toast.success(res.dryRun ? t('repoDetail.dryRun') : t('toast.retentionDone'));
+      void qc.invalidateQueries({ queryKey: ['repository', id] });
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const deleteAssetMut = useMutation({
     mutationFn: async (assetPath: string) =>
       unwrapVoid(await deleteRepositoryAsset({ path: { id }, query: { path: assetPath } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repository', id] }),
+    onSuccess: () => {
+      setPendingDeleteAsset(null);
+      toast.success(t('toast.deleted'));
+      void qc.invalidateQueries({ queryKey: ['repository', id] });
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const upsertGrantMut = useMutation({
@@ -325,14 +359,21 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
       setGrantTargetId('');
       setGrantPermission('read');
       setGrantPathPrefix('');
+      toast.success(t('toast.saved'));
       void qc.invalidateQueries({ queryKey: ['repository', id, 'grants'] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const deleteGrantMut = useMutation({
     mutationFn: async (grantId: string) =>
       unwrapVoid(await deleteRepositoryGrant({ path: { id, grantId } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repository', id, 'grants'] }),
+    onSuccess: () => {
+      setPendingDeleteGrant(null);
+      toast.success(t('toast.deleted'));
+      void qc.invalidateQueries({ queryKey: ['repository', id, 'grants'] });
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const uploadMut = useMutation({
@@ -354,11 +395,23 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
     onSuccess: () => {
       setUploadPath('');
       setUploadFile(null);
+      toast.success(t('toast.uploaded'));
       void qc.invalidateQueries({ queryKey: ['repository', id] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const repo = repoQuery.data;
+  if (repoQuery.isError) {
+    return (
+      <ErrorState
+        error={repoQuery.error}
+        onRetry={() => void repoQuery.refetch()}
+        backTo={publicMode ? '/public' : '/repositories'}
+        backLabel={publicMode ? t('nav.publicBrowse') : t('repos.title')}
+      />
+    );
+  }
   if (!repo) {
     return (
       <div className="px-6 py-8 text-xs" style={{ color: 'var(--text-muted)' }}>
@@ -372,10 +425,15 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
     uploadMut.mutate();
   };
 
-  const copySnippet = (title: string, content: string) => {
-    void navigator.clipboard.writeText(content);
-    setCopiedTitle(title);
-    setTimeout(() => setCopiedTitle(''), 1500);
+  const copySnippet = async (title: string, content: string) => {
+    const ok = await copyToClipboard(content);
+    if (ok) {
+      setCopiedTitle(title);
+      toast.success(t('common.copied'), { durationMs: 2000 });
+      window.setTimeout(() => setCopiedTitle(''), 1500);
+    } else {
+      toast.error(t('toast.copyFailed'));
+    }
   };
 
   return (
@@ -458,7 +516,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
             size="sm"
             variant="emerald"
             disabled={promoteMut.isPending}
-            onClick={() => promoteMut.mutate()}
+            onClick={() => setConfirmPromoteOpen(true)}
           >
             <ArrowUpRight className="h-3.5 w-3.5" />
             {t('repoDetail.promote')}
@@ -502,7 +560,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
             uploading={uploadMut.isPending}
             uploadError={uploadMut.isError ? uploadMut.error.message : null}
             onUploadSubmit={handleUpload}
-            onDeleteAsset={(path) => deleteAssetMut.mutate(path)}
+            onDeleteAsset={(path) => setPendingDeleteAsset(path)}
             deletingAsset={deleteAssetMut.isPending}
           />
         </Tabs.Content>
@@ -561,7 +619,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                     {sn.description}
                   </p>
                 </div>
-                <Button size="sm" variant="secondary" onClick={() => copySnippet(sn.title, sn.content)}>
+                <Button size="sm" variant="secondary" onClick={() => void copySnippet(sn.title, sn.content)}>
                   {copiedTitle === sn.title ? (
                     <>
                       <Check className="h-3.5 w-3.5 text-emerald-500" />
@@ -675,7 +733,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
               <Button variant="secondary" onClick={() => runRetentionMut.mutate(true)}>
                 {t('repoDetail.dryRun')}
               </Button>
-              <Button variant="danger" onClick={() => runRetentionMut.mutate(false)}>
+              <Button variant="danger" onClick={() => setConfirmExecRetentionOpen(true)}>
                 {t('repoDetail.execCleanup')}
               </Button>
             </div>
@@ -1255,10 +1313,18 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                               <button
                                 type="button"
                                 disabled={deleteGrantMut.isPending}
-                                onClick={() => deleteGrantMut.mutate(g.id)}
+                                onClick={() =>
+                                  setPendingDeleteGrant({
+                                    id: g.id,
+                                    label: isTeamGrant
+                                      ? (team?.name ?? g.teamId ?? g.id)
+                                      : (user?.username ?? g.userId ?? g.id),
+                                  })
+                                }
                                 className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500 disabled:opacity-45"
                                 style={{ color: 'var(--text-muted)' }}
                                 title={t('common.delete')}
+                                aria-label={t('common.delete')}
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
@@ -1274,6 +1340,63 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
           </Tabs.Content>
         )}
       </Tabs.Root>
+
+      <ConfirmDialog
+        open={confirmPromoteOpen}
+        onOpenChange={setConfirmPromoteOpen}
+        title={t('confirm.promoteRepoTitle')}
+        description={t('confirm.promoteRepoDesc')}
+        impact={t('confirm.promoteRepoImpact')}
+        targetName={repo.name}
+        confirmCheckboxLabel={t('confirm.irreversibleAck')}
+        confirmLabel={t('repoDetail.promote')}
+        variant="warning"
+        loading={promoteMut.isPending}
+        onConfirm={() => promoteMut.mutate()}
+      />
+
+      <ConfirmDialog
+        open={confirmExecRetentionOpen}
+        onOpenChange={setConfirmExecRetentionOpen}
+        title={t('confirm.execRetentionTitle')}
+        description={t('confirm.execRetentionDesc')}
+        impact={t('confirm.execRetentionImpact')}
+        targetName={repo.name}
+        confirmCheckboxLabel={t('confirm.irreversibleAck')}
+        confirmLabel={t('repoDetail.execCleanup')}
+        loading={runRetentionMut.isPending}
+        onConfirm={() => runRetentionMut.mutate(false)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteAsset)}
+        onOpenChange={(open) => {
+          if (!open) setPendingDeleteAsset(null);
+        }}
+        title={t('confirm.deleteAssetTitle')}
+        description={t('confirm.deleteAssetDesc')}
+        targetName={pendingDeleteAsset ?? undefined}
+        confirmLabel={t('common.delete')}
+        loading={deleteAssetMut.isPending}
+        onConfirm={() => {
+          if (pendingDeleteAsset) deleteAssetMut.mutate(pendingDeleteAsset);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteGrant)}
+        onOpenChange={(open) => {
+          if (!open) setPendingDeleteGrant(null);
+        }}
+        title={t('confirm.deleteGrantTitle')}
+        description={t('confirm.deleteGrantDesc')}
+        targetName={pendingDeleteGrant?.label}
+        confirmLabel={t('common.delete')}
+        loading={deleteGrantMut.isPending}
+        onConfirm={() => {
+          if (pendingDeleteGrant) deleteGrantMut.mutate(pendingDeleteGrant.id);
+        }}
+      />
     </div>
   );
 }
@@ -1282,8 +1405,7 @@ function TabTrigger({ value, children }: { value: string; children: React.ReactN
   return (
     <Tabs.Trigger
       value={value}
-      className="cursor-pointer border-b-2 border-transparent px-3 py-2.5 text-xs font-medium transition-colors data-[state=active]:border-[var(--accent)] data-[state=active]:text-[var(--text-primary)]"
-      style={{ color: 'var(--text-muted)' }}
+      className="cursor-pointer border-b-2 border-transparent px-3 py-2.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] data-[state=active]:border-[var(--accent)] data-[state=active]:text-[var(--text-primary)]"
     >
       {children}
     </Tabs.Trigger>

@@ -33,11 +33,13 @@ import {
 } from '../client/sdk.gen';
 import type { Asset, VulnerabilityFinding, VulnerabilityScan } from '../client/types.gen';
 import { Button } from './ui/Button';
+import { ConfirmDialog } from './ui/ConfirmDialog';
 import { CopyButton } from './ui/CopyButton';
 import { FileDropzone } from './ui/FileDropzone';
 import { TextInput } from './ui/Input';
 import { AppSelect } from './ui/Select';
 import { AppSwitch } from './ui/Switch';
+import { useToast } from './ui/Toast';
 import { formatDate, unwrap, unwrapVoid } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 
@@ -65,6 +67,7 @@ const SCAN_STATUS_DOT: Record<VulnerabilityScan['status'], string> = {
 
 export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: RepositorySecurityTabProps) {
   const { t } = useI18n();
+  const toast = useToast();
   const qc = useQueryClient();
   const isGroup = repoType === 'group';
   const canEditPolicy = canAdmin && !isGroup;
@@ -74,6 +77,9 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
   const [allowDialogOpen, setAllowDialogOpen] = useState(false);
   const [sbomDialogOpen, setSbomDialogOpen] = useState(false);
   const [sigDialogOpen, setSigDialogOpen] = useState(false);
+  const [pendingDeleteAllow, setPendingDeleteAllow] = useState<{ id: string; label: string } | null>(null);
+  const [pendingDeleteSbom, setPendingDeleteSbom] = useState<{ id: string; label: string } | null>(null);
+  const [pendingDeleteSig, setPendingDeleteSig] = useState<{ id: string; label: string } | null>(null);
 
   // Policy form state
   const [scanOnPublish, setScanOnPublish] = useState(false);
@@ -198,9 +204,11 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
       ),
     onSuccess: () => {
       setPolicySaved(true);
+      toast.success(t('sec.policySaved'));
       setTimeout(() => setPolicySaved(false), 2400);
       void qc.invalidateQueries({ queryKey: ['repository', repoId, 'security', 'policy'] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const triggerScanMut = useMutation({
@@ -214,9 +222,11 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
     onSuccess: () => {
       setScanPath('');
       setScanDialogOpen(false);
+      toast.success(t('toast.triggered'));
       void qc.invalidateQueries({ queryKey: ['repository', repoId, 'security', 'scans'] });
       void qc.invalidateQueries({ queryKey: ['jobs'] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const createAllowMut = useMutation({
@@ -238,14 +248,21 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
       setAllowSha('');
       setAllowReason('');
       setAllowDialogOpen(false);
+      toast.success(t('toast.created'));
       void qc.invalidateQueries({ queryKey: ['repository', repoId, 'security', 'allowlists'] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const deleteAllowMut = useMutation({
     mutationFn: async (allowlistId: string) =>
       unwrapVoid(await deleteQuarantineAllowlist({ path: { id: repoId, allowlistId } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repository', repoId, 'security', 'allowlists'] }),
+    onSuccess: () => {
+      setPendingDeleteAllow(null);
+      toast.success(t('toast.deleted'));
+      void qc.invalidateQueries({ queryKey: ['repository', repoId, 'security', 'allowlists'] });
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const upsertSbomMut = useMutation({
@@ -262,14 +279,21 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
       setSbomFile(null);
       setSbomParseErr('');
       setSbomDialogOpen(false);
+      toast.success(t('toast.saved'));
       void qc.invalidateQueries({ queryKey: ['repository', repoId, 'security', 'sboms'] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const deleteSbomMut = useMutation({
     mutationFn: async (sbomId: string) =>
       unwrapVoid(await deleteAssetSbom({ path: { id: repoId, sbomId } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repository', repoId, 'security', 'sboms'] }),
+    onSuccess: () => {
+      setPendingDeleteSbom(null);
+      toast.success(t('toast.deleted'));
+      void qc.invalidateQueries({ queryKey: ['repository', repoId, 'security', 'sboms'] });
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const attachSigMut = useMutation({
@@ -295,14 +319,21 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
       setSigPayloadJson('');
       setSigParseErr('');
       setSigDialogOpen(false);
+      toast.success(t('toast.saved'));
       void qc.invalidateQueries({ queryKey: ['repository', repoId, 'security', 'signatures'] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const deleteSigMut = useMutation({
     mutationFn: async (signatureId: string) =>
       unwrapVoid(await deleteAssetSignature({ path: { id: repoId, signatureId } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repository', repoId, 'security', 'signatures'] }),
+    onSuccess: () => {
+      setPendingDeleteSig(null);
+      toast.success(t('toast.deleted'));
+      void qc.invalidateQueries({ queryKey: ['repository', repoId, 'security', 'signatures'] });
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const handleSbomFileChange = async (file: File | null) => {
@@ -769,9 +800,15 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
                     <span className="tabular-nums">{formatDate(al.createdAt)}</span>
                     <button
                       type="button"
-                      onClick={() => deleteAllowMut.mutate(al.id)}
+                      onClick={() =>
+                        setPendingDeleteAllow({
+                          id: al.id,
+                          label: al.cveId || al.assetPath || al.reason,
+                        })
+                      }
                       className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
                       title={t('common.delete')}
+                      aria-label={t('common.delete')}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -883,9 +920,11 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
                   {canAdmin && (
                     <button
                       type="button"
-                      onClick={() => deleteSbomMut.mutate(sb.id)}
+                      onClick={() => setPendingDeleteSbom({ id: sb.id, label: sb.assetPath })}
                       className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
                       style={{ color: 'var(--text-muted)' }}
+                      title={t('common.delete')}
+                      aria-label={t('common.delete')}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -1026,8 +1065,10 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
                   {canAdmin && (
                     <button
                       type="button"
-                      onClick={() => deleteSigMut.mutate(sig.id)}
+                      onClick={() => setPendingDeleteSig({ id: sig.id, label: `${sig.assetPath} (${sig.scheme})` })}
                       className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
+                      title={t('common.delete')}
+                      aria-label={t('common.delete')}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -1038,6 +1079,51 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
           )}
         </div>
       </Tabs.Content>
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteAllow)}
+        onOpenChange={(open) => {
+          if (!open) setPendingDeleteAllow(null);
+        }}
+        title={t('confirm.deleteAllowlistTitle')}
+        description={t('confirm.deleteAllowlistDesc')}
+        targetName={pendingDeleteAllow?.label}
+        confirmLabel={t('common.delete')}
+        loading={deleteAllowMut.isPending}
+        onConfirm={() => {
+          if (pendingDeleteAllow) deleteAllowMut.mutate(pendingDeleteAllow.id);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteSbom)}
+        onOpenChange={(open) => {
+          if (!open) setPendingDeleteSbom(null);
+        }}
+        title={t('confirm.deleteSbomTitle')}
+        description={t('confirm.deleteSbomDesc')}
+        targetName={pendingDeleteSbom?.label}
+        confirmLabel={t('common.delete')}
+        loading={deleteSbomMut.isPending}
+        onConfirm={() => {
+          if (pendingDeleteSbom) deleteSbomMut.mutate(pendingDeleteSbom.id);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteSig)}
+        onOpenChange={(open) => {
+          if (!open) setPendingDeleteSig(null);
+        }}
+        title={t('confirm.deleteSigTitle')}
+        description={t('confirm.deleteSigDesc')}
+        targetName={pendingDeleteSig?.label}
+        confirmLabel={t('common.delete')}
+        loading={deleteSigMut.isPending}
+        onConfirm={() => {
+          if (pendingDeleteSig) deleteSigMut.mutate(pendingDeleteSig.id);
+        }}
+      />
     </Tabs.Root>
   );
 }

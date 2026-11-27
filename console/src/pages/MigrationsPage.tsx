@@ -33,18 +33,26 @@ import {
 } from '../client/sdk.gen';
 import type { MigrationPreflightResponse, VerifyMigrationResponse } from '../client/types.gen';
 import { Button } from '../components/ui/Button';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { CopyButton } from '../components/ui/CopyButton';
 import { FormatIcon } from '../components/ui/FormatIcon';
 import { TextInput } from '../components/ui/Input';
 import { AppSelect } from '../components/ui/Select';
+import { AppSwitch } from '../components/ui/Switch';
+import { useToast } from '../components/ui/Toast';
 import { formatBytes, formatDate, unwrap, unwrapVoid } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 
 export function MigrationsPage() {
   const { t } = useI18n();
+  const toast = useToast();
   const qc = useQueryClient();
 
+  const [activeTab, setActiveTab] = useState<'sources' | 'jobs'>('sources');
   const [addDialogOpen, setAddDialogOpen] = useState(false);
+  const [pendingDeleteSource, setPendingDeleteSource] = useState<{ id: string; name: string } | null>(null);
+  const [pendingProvisionMode, setPendingProvisionMode] = useState<'hosted' | 'pull_through_proxy' | 'preserve_topology' | null>(null);
+  const [provisionAnonRead, setProvisionAnonRead] = useState(false);
   const [name, setName] = useState('');
   const [driver, setDriver] = useState<'nexus3' | 'arka'>('nexus3');
   const [baseUrl, setBaseUrl] = useState('');
@@ -102,8 +110,10 @@ export function MigrationsPage() {
       setPassword('');
       setAddDialogOpen(false);
       setSelectedSourceId(created.id);
+      toast.success(t('toast.created'));
       void qc.invalidateQueries({ queryKey: ['migrations', 'sources'] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const testSrcMut = useMutation({
@@ -116,12 +126,18 @@ export function MigrationsPage() {
         ...prev,
         [id]: { ok: res.ok, message: res.message || 'OK' },
       }));
+      if (res.ok) {
+        toast.success(res.message || 'OK');
+      } else {
+        toast.error(res.message || t('toast.errorTitle'));
+      }
     },
     onError: (err, id) => {
       setTestResults((prev) => ({
         ...prev,
         [id]: { ok: false, message: err.message },
       }));
+      toast.apiError(err);
     },
     onSettled: () => setTestingId(''),
   });
@@ -131,26 +147,42 @@ export function MigrationsPage() {
       setPreflightSourceName(args.name);
       return unwrap(await preflightMigrationSource({ path: { id: args.id } }));
     },
-    onSuccess: (report) => setPreflightReport(report),
+    onSuccess: (report) => {
+      setPreflightReport(report);
+      toast.info(t('mig.preflightTitle'));
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const deleteSrcMut = useMutation({
     mutationFn: async (id: string) => unwrapVoid(await deleteMigrationSource({ path: { id } })),
     onSuccess: (_, id) => {
+      setPendingDeleteSource(null);
       if (selectedSourceId === id) setSelectedSourceId('');
+      toast.success(t('toast.deleted'));
       void qc.invalidateQueries({ queryKey: ['migrations', 'sources'] });
     },
+    onError: (err) => toast.apiError(err),
   });
 
   const provisionMut = useMutation({
-    mutationFn: async (mode: 'hosted' | 'pull_through_proxy' | 'preserve_topology') =>
+    mutationFn: async (args: {
+      mode: 'hosted' | 'pull_through_proxy' | 'preserve_topology';
+      anonymousRead: boolean;
+    }) =>
       unwrap(
         await provisionFromMigrationSource({
           path: { id: selectedSourceId },
-          body: { mode, anonymousRead: true },
+          body: { mode: args.mode, anonymousRead: args.anonymousRead },
         }),
       ),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repositories'] }),
+    onSuccess: () => {
+      setPendingProvisionMode(null);
+      setProvisionAnonRead(false);
+      toast.success(t('toast.provisionDone'));
+      void qc.invalidateQueries({ queryKey: ['repositories'] });
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const startJobMut = useMutation({
@@ -165,12 +197,25 @@ export function MigrationsPage() {
           },
         }),
       ),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['migrations', 'jobs'] }),
+    onSuccess: () => {
+      toast.success(t('toast.migStarted'), {
+        action: {
+          label: t('toast.migViewJobs'),
+          onClick: () => setActiveTab('jobs'),
+        },
+      });
+      void qc.invalidateQueries({ queryKey: ['migrations', 'jobs'] });
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const resumeJobMut = useMutation({
     mutationFn: async (jobId: string) => unwrap(await resumeMigrationJob({ path: { id: jobId } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['migrations', 'jobs'] }),
+    onSuccess: () => {
+      toast.success(t('toast.jobRetried'));
+      void qc.invalidateQueries({ queryKey: ['migrations', 'jobs'] });
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const verifyParityMut = useMutation({
@@ -189,7 +234,15 @@ export function MigrationsPage() {
         }),
       );
     },
-    onSuccess: (report) => setParityReport(report),
+    onSuccess: (report) => {
+      setParityReport(report);
+      if (report.readyForCutover) {
+        toast.success(t('mig.verifyReady'));
+      } else {
+        toast.error(t('mig.verifyNotReady'));
+      }
+    },
+    onError: (err) => toast.apiError(err),
     onSettled: () => setVerifyingRepo(''),
   });
 
@@ -305,7 +358,7 @@ export function MigrationsPage() {
       </div>
 
       {/* Clean 2-tab workspace */}
-      <Tabs.Root defaultValue="sources">
+      <Tabs.Root value={activeTab} onValueChange={(v) => { if (v === 'sources' || v === 'jobs') setActiveTab(v); }}>
         <Tabs.List
           className="flex gap-1 border-b px-6"
           style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
@@ -405,10 +458,11 @@ export function MigrationsPage() {
                         </Button>
                         <button
                           type="button"
-                          onClick={() => deleteSrcMut.mutate(src.id)}
+                          onClick={() => setPendingDeleteSource({ id: src.id, name: src.name })}
                           className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
                           style={{ color: 'var(--text-muted)' }}
                           title={t('common.delete')}
+                          aria-label={t('common.delete')}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -518,7 +572,10 @@ export function MigrationsPage() {
                     size="sm"
                     variant="primary"
                     disabled={provisionMut.isPending}
-                    onClick={() => provisionMut.mutate('hosted')}
+                    onClick={() => {
+                      setProvisionAnonRead(false);
+                      setPendingProvisionMode('hosted');
+                    }}
                   >
                     {t('mig.provisionHosted')}
                   </Button>
@@ -526,7 +583,10 @@ export function MigrationsPage() {
                     size="sm"
                     variant="secondary"
                     disabled={provisionMut.isPending}
-                    onClick={() => provisionMut.mutate('pull_through_proxy')}
+                    onClick={() => {
+                      setProvisionAnonRead(false);
+                      setPendingProvisionMode('pull_through_proxy');
+                    }}
                   >
                     {t('mig.provisionProxy')}
                   </Button>
@@ -534,7 +594,10 @@ export function MigrationsPage() {
                     size="sm"
                     variant="secondary"
                     disabled={provisionMut.isPending}
-                    onClick={() => provisionMut.mutate('preserve_topology')}
+                    onClick={() => {
+                      setProvisionAnonRead(false);
+                      setPendingProvisionMode('preserve_topology');
+                    }}
                   >
                     {t('mig.provisionTopology')}
                   </Button>
@@ -811,6 +874,63 @@ export function MigrationsPage() {
           </div>
         </Tabs.Content>
       </Tabs.Root>
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteSource)}
+        onOpenChange={(open) => {
+          if (!open) setPendingDeleteSource(null);
+        }}
+        title={t('confirm.deleteSourceTitle')}
+        description={t('confirm.deleteSourceDesc')}
+        targetName={pendingDeleteSource?.name}
+        confirmLabel={t('common.delete')}
+        loading={deleteSrcMut.isPending}
+        onConfirm={() => {
+          if (pendingDeleteSource) deleteSrcMut.mutate(pendingDeleteSource.id);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingProvisionMode)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingProvisionMode(null);
+            setProvisionAnonRead(false);
+          }
+        }}
+        title={t('confirm.provisionTitle')}
+        description={t('confirm.provisionDesc', {
+          mode:
+            pendingProvisionMode === 'hosted'
+              ? t('mig.provisionHosted')
+              : pendingProvisionMode === 'pull_through_proxy'
+                ? t('mig.provisionProxy')
+                : t('mig.provisionTopology'),
+        })}
+        variant="primary"
+        confirmLabel={t('common.confirm')}
+        loading={provisionMut.isPending}
+        onConfirm={() => {
+          if (pendingProvisionMode) {
+            provisionMut.mutate({
+              mode: pendingProvisionMode,
+              anonymousRead: provisionAnonRead,
+            });
+          }
+        }}
+      >
+        <div
+          className="rounded-md border px-3 py-2.5"
+          style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
+        >
+          <AppSwitch
+            checked={provisionAnonRead}
+            onCheckedChange={setProvisionAnonRead}
+            label={t('confirm.provisionAnonLabel')}
+            description={t('confirm.provisionAnonHint')}
+          />
+        </div>
+      </ConfirmDialog>
     </div>
   );
 }

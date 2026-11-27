@@ -11,6 +11,7 @@ import {
   listStoragePools,
 } from '../client/sdk.gen';
 import { Button } from '../components/ui/Button';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { CopyButton } from '../components/ui/CopyButton';
 import { AccessBadge, FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
 import { GroupMemberOrderEditor } from '../components/ui/GroupMemberOrderEditor';
@@ -18,6 +19,7 @@ import { TextInput } from '../components/ui/Input';
 import { NumberInput } from '../components/ui/NumberInput';
 import { AppSelect } from '../components/ui/Select';
 import { AppSwitch } from '../components/ui/Switch';
+import { useToast } from '../components/ui/Toast';
 import { formatBytes, unwrap, unwrapVoid } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
@@ -27,14 +29,18 @@ const MIB = 1024 * 1024;
 export function RepositoriesPage() {
   const { t } = useI18n();
   const { principal } = useAuth();
+  const toast = useToast();
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
+
+  const isAdmin = Boolean(principal?.authenticated && principal.role === 'admin');
 
   const [formatFilter, setFormatFilter] = useState(() => searchParams.get('format') || '__all__');
   const [typeFilter, setTypeFilter] = useState<'all' | 'hosted' | 'proxy' | 'group'>('all');
   const [accessFilter, setAccessFilter] = useState<'all' | 'public' | 'private'>('all');
   const [search, setSearch] = useState('');
-  const [dialogOpen, setDialogOpen] = useState(() => searchParams.get('create') === '1');
+  const [dialogOpen, setDialogOpen] = useState(() => isAdmin && searchParams.get('create') === '1');
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
 
   useEffect(() => {
     const qpFormat = searchParams.get('format');
@@ -42,12 +48,12 @@ export function RepositoriesPage() {
       setFormatFilter(qpFormat);
     }
     if (searchParams.get('create') === '1') {
-      setDialogOpen(true);
+      if (isAdmin) setDialogOpen(true);
       const next = new URLSearchParams(searchParams);
       next.delete('create');
       setSearchParams(next, { replace: true });
     }
-  }, [searchParams]);
+  }, [searchParams, isAdmin]);
 
   const handleFormatChange = (val: string) => {
     setFormatFilter(val);
@@ -60,8 +66,6 @@ export function RepositoriesPage() {
     setSearchParams(next, { replace: true });
   };
 
-  const isAdmin = principal?.authenticated && principal.role === 'admin';
-
   const formats = useQuery({
     queryKey: ['formats'],
     queryFn: async () => unwrap(await listFormats()),
@@ -69,7 +73,7 @@ export function RepositoriesPage() {
 
   const poolsQuery = useQuery({
     queryKey: ['storage-pools'],
-    enabled: Boolean(isAdmin),
+    enabled: isAdmin,
     queryFn: async () => unwrap(await listStoragePools()),
   });
 
@@ -80,7 +84,12 @@ export function RepositoriesPage() {
 
   const deleteMut = useMutation({
     mutationFn: async (id: string) => unwrapVoid(await deleteRepository({ path: { id } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repositories'] }),
+    onSuccess: () => {
+      setPendingDelete(null);
+      toast.success(t('toast.deleted'));
+      void qc.invalidateQueries({ queryKey: ['repositories'] });
+    },
+    onError: (err) => toast.apiError(err),
   });
 
   const allRepos = repos.data?.items ?? [];
@@ -137,29 +146,32 @@ export function RepositoriesPage() {
           </p>
         </div>
 
-        <Dialog.Root open={dialogOpen} onOpenChange={setDialogOpen}>
-          <Dialog.Trigger asChild>
-            <Button variant="primary" size="sm">
-              <Plus className="h-3.5 w-3.5" />
-              {t('repos.new')}
-            </Button>
-          </Dialog.Trigger>
-          <CreateRepositoryDialog
-            formats={formatList.map((f) => ({ name: f.name, displayName: f.displayName }))}
-            pools={(poolsQuery.data?.items ?? []).map((p) => ({
-              id: p.id,
-              name: p.name,
-              driver: p.driver,
-              isDefault: p.isDefault,
-            }))}
-            existingRepos={allRepos}
-            initialFormat={formatFilter !== '__all__' ? formatFilter : undefined}
-            onCreated={() => {
-              setDialogOpen(false);
-              void qc.invalidateQueries({ queryKey: ['repositories'] });
-            }}
-          />
-        </Dialog.Root>
+        {isAdmin && (
+          <Dialog.Root open={dialogOpen} onOpenChange={setDialogOpen}>
+            <Dialog.Trigger asChild>
+              <Button variant="primary" size="sm">
+                <Plus className="h-3.5 w-3.5" />
+                {t('repos.new')}
+              </Button>
+            </Dialog.Trigger>
+            <CreateRepositoryDialog
+              formats={formatList.map((f) => ({ name: f.name, displayName: f.displayName }))}
+              pools={(poolsQuery.data?.items ?? []).map((p) => ({
+                id: p.id,
+                name: p.name,
+                driver: p.driver,
+                isDefault: p.isDefault,
+              }))}
+              existingRepos={allRepos}
+              initialFormat={formatFilter !== '__all__' ? formatFilter : undefined}
+              onCreated={() => {
+                setDialogOpen(false);
+                toast.success(t('toast.created'));
+                void qc.invalidateQueries({ queryKey: ['repositories'] });
+              }}
+            />
+          </Dialog.Root>
+        )}
       </div>
 
       {/* Clean Single-Row Linear Filter Bar */}
@@ -286,13 +298,13 @@ export function RepositoriesPage() {
               <th className="px-4 py-2.5 text-right">{t('repos.colAssets')}</th>
               <th className="px-4 py-2.5">{t('repos.colSize')}</th>
               <th className="px-4 py-2.5">{t('repos.colEndpoint')}</th>
-              <th className="px-6 py-2.5 text-right">{t('repos.colActions')}</th>
+              {isAdmin && <th className="px-6 py-2.5 text-right">{t('repos.colActions')}</th>}
             </tr>
           </thead>
           <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
             {repoList.length === 0 ? (
               <tr>
-                <td colSpan={7} className="px-6 py-12 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                <td colSpan={isAdmin ? 7 : 6} className="px-6 py-12 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                   {t('repos.empty')}
                 </td>
               </tr>
@@ -375,17 +387,20 @@ export function RepositoriesPage() {
                         <CopyButton value={fullEndpoint} />
                       </span>
                     </td>
-                    <td className="whitespace-nowrap px-6 py-2.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => deleteMut.mutate(repo.id)}
-                        className="cursor-pointer rounded p-1 transition-colors hover:bg-rose-500/12 hover:text-rose-500"
-                        style={{ color: 'var(--text-muted)' }}
-                        title={t('common.delete')}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </td>
+                    {isAdmin && (
+                      <td className="whitespace-nowrap px-6 py-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => setPendingDelete({ id: repo.id, name: repo.name })}
+                          className="cursor-pointer rounded p-1 transition-colors hover:bg-rose-500/12 hover:text-rose-500"
+                          style={{ color: 'var(--text-muted)' }}
+                          title={t('common.delete')}
+                          aria-label={t('common.delete')}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 );
               })
@@ -393,6 +408,23 @@ export function RepositoriesPage() {
           </tbody>
         </table>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        onOpenChange={(open) => {
+          if (!open) setPendingDelete(null);
+        }}
+        title={t('confirm.deleteRepoTitle')}
+        description={t('confirm.deleteRepoDesc')}
+        impact={t('confirm.deleteRepoImpact')}
+        targetName={pendingDelete?.name}
+        confirmText={pendingDelete?.name}
+        confirmLabel={t('common.delete')}
+        loading={deleteMut.isPending}
+        onConfirm={() => {
+          if (pendingDelete) deleteMut.mutate(pendingDelete.id);
+        }}
+      />
     </div>
   );
 }

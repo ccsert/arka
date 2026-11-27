@@ -13,12 +13,16 @@ import {
 import { getOverview, getReadiness, listFormats, listRepositories } from '../client/sdk.gen';
 import { Button } from '../components/ui/Button';
 import { CopyButton } from '../components/ui/CopyButton';
+import { ErrorState } from '../components/ui/ErrorState';
 import { AccessBadge, FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
 import { formatBytes, unwrap } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 
 export function OverviewPage() {
   const { t } = useI18n();
+  const { principal } = useAuth();
+  const isAdmin = principal?.role === 'admin';
 
   const overview = useQuery({
     queryKey: ['overview'],
@@ -77,20 +81,22 @@ export function OverviewPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <Link to="/migrations">
-            <Button variant="secondary" size="sm">
-              <ArrowLeftRight className="h-3.5 w-3.5" />
-              {t('overview.ctaMigrate')}
-            </Button>
-          </Link>
-          <Link to="/repositories?create=1">
-            <Button variant="primary" size="sm">
-              <Plus className="h-3.5 w-3.5" />
-              {t('repos.new')}
-            </Button>
-          </Link>
-        </div>
+        {isAdmin && (
+          <div className="flex items-center gap-2">
+            <Link to="/migrations">
+              <Button variant="secondary" size="sm">
+                <ArrowLeftRight className="h-3.5 w-3.5" />
+                {t('overview.ctaMigrate')}
+              </Button>
+            </Link>
+            <Link to="/repositories?create=1">
+              <Button variant="primary" size="sm">
+                <Plus className="h-3.5 w-3.5" />
+                {t('repos.new')}
+              </Button>
+            </Link>
+          </div>
+        )}
       </div>
 
       {/* 4-KPI Hairline Strip */}
@@ -149,9 +155,11 @@ export function OverviewPage() {
             </Link>
           </div>
 
-          {activeRepos.length === 0 ? (
+          {repos.isError ? (
+            <ErrorState compact error={repos.error} onRetry={() => void repos.refetch()} />
+          ) : activeRepos.length === 0 ? (
             <div className="px-6 py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-              {t('repos.empty')}
+              {repos.isLoading ? t('common.loading') : t('repos.empty')}
             </div>
           ) : (
             <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -213,31 +221,54 @@ export function OverviewPage() {
                 <Server className="h-3.5 w-3.5" />
                 {t('overview.clusterStatusTitle')}
               </span>
-              <Link
-                to="/platform"
-                className="text-xs font-medium hover:underline"
-                style={{ color: 'var(--accent-text)' }}
-              >
-                {t('nav.platform')}
-              </Link>
+              {isAdmin && (
+                <Link
+                  to="/platform"
+                  className="text-xs font-medium hover:underline"
+                  style={{ color: 'var(--accent-text)' }}
+                >
+                  {t('nav.platform')}
+                </Link>
+              )}
             </div>
             <div className="space-y-2.5 px-5 py-4 text-xs">
-              {ready.data ? (
+              {ready.isError ? (
+                <ErrorState
+                  compact
+                  error={ready.error}
+                  title={t('platform.readinessNotReady')}
+                  onRetry={() => void ready.refetch()}
+                />
+              ) : ready.data ? (
                 <>
                   <div className="flex items-center justify-between">
                     <span className="truncate font-mono text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                       {ready.data.replicaId}
                     </span>
                     <span
-                      className={`inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                      className="inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                      style={
                         ready.data.status === 'ready'
-                          ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
-                          : 'border-rose-500/35 bg-rose-500/12 text-rose-600 dark:text-rose-400'
-                      }`}
+                          ? {
+                              borderColor: 'var(--status-success-border)',
+                              backgroundColor: 'var(--status-success-bg)',
+                              color: 'var(--status-success-text)',
+                            }
+                          : {
+                              borderColor: 'var(--status-danger-border)',
+                              backgroundColor: 'var(--status-danger-bg)',
+                              color: 'var(--status-danger-text)',
+                            }
+                      }
                     >
                       <span
                         className="h-1.5 w-1.5 rounded-full"
-                        style={{ backgroundColor: ready.data.status === 'ready' ? '#10b981' : '#f43f5e' }}
+                        style={{
+                          backgroundColor:
+                            ready.data.status === 'ready'
+                              ? 'var(--status-success-base)'
+                              : 'var(--status-danger-base)',
+                        }}
                       />
                       v{ready.data.version}
                     </span>
@@ -262,13 +293,18 @@ export function OverviewPage() {
                         </div>
                         <div
                           className="mt-0.5 flex items-center gap-1 text-[10px]"
-                          style={{ color: chk.status === 'ok' ? '#10b981' : '#f43f5e' }}
+                          style={{
+                            color: chk.status === 'ok' ? 'var(--status-success-text)' : 'var(--status-danger-text)',
+                          }}
                         >
                           <span
                             className="h-1.5 w-1.5 rounded-full"
-                            style={{ backgroundColor: chk.status === 'ok' ? '#10b981' : '#f43f5e' }}
+                            style={{
+                              backgroundColor:
+                                chk.status === 'ok' ? 'var(--status-success-base)' : 'var(--status-danger-base)',
+                            }}
                           />
-                          <span>{chk.status === 'ok' ? 'healthy' : chk.message}</span>
+                          <span>{chk.status === 'ok' ? t('common.healthy') : chk.message}</span>
                         </div>
                       </div>
                     ))}
@@ -294,8 +330,8 @@ export function OverviewPage() {
             </div>
             <div className="grid grid-cols-2 gap-2 p-4">
               <QuickLink to="/search" icon={Search} label={t('nav.search')} />
-              <QuickLink to="/jobs" icon={ListChecks} label={t('nav.jobs')} />
-              <QuickLink to="/storage-pools" icon={HardDrive} label={t('nav.storagePools')} />
+              {isAdmin && <QuickLink to="/jobs" icon={ListChecks} label={t('nav.jobs')} />}
+              {isAdmin && <QuickLink to="/storage-pools" icon={HardDrive} label={t('nav.storagePools')} />}
               <QuickLink to="/public" icon={Compass} label={t('nav.publicBrowse')} />
             </div>
           </div>

@@ -23,18 +23,22 @@ import {
 } from '../client/sdk.gen';
 import type { StoragePool, StoragePoolTestResponse } from '../client/types.gen';
 import { Button } from '../components/ui/Button';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { TextInput } from '../components/ui/Input';
 import { AppSelect } from '../components/ui/Select';
 import { AppSwitch } from '../components/ui/Switch';
+import { useToast } from '../components/ui/Toast';
 import { formatBytes, unwrap, unwrapVoid } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 
 export function StoragePoolsPage() {
   const { t } = useI18n();
+  const toast = useToast();
   const qc = useQueryClient();
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<StoragePool | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<StoragePool | null>(null);
   const [testResults, setTestResults] = useState<Record<string, StoragePoolTestResponse>>({});
   const [testingId, setTestingId] = useState('');
   const [deleteError, setDeleteError] = useState('');
@@ -51,6 +55,11 @@ export function StoragePoolsPage() {
     },
     onSuccess: ({ id, res }) => {
       setTestResults((prev) => ({ ...prev, [id]: res }));
+      if (res.ok) {
+        toast.success(t('pools.testOk', { ms: res.latencyMs }));
+      } else {
+        toast.error(t('pools.testFail', { msg: res.message }));
+      }
       setTestingId('');
     },
     onError: (err, id) => {
@@ -58,6 +67,7 @@ export function StoragePoolsPage() {
         ...prev,
         [id]: { ok: false, driver: '', latencyMs: 0, message: err.message },
       }));
+      toast.apiError(err);
       setTestingId('');
     },
   });
@@ -67,8 +77,16 @@ export function StoragePoolsPage() {
       setDeleteError('');
       await unwrapVoid(await deleteStoragePool({ path: { id } }));
     },
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['storage-pools'] }),
-    onError: (err) => setDeleteError(err.message),
+    onSuccess: () => {
+      setPendingDelete(null);
+      toast.success(t('toast.deleted'));
+      void qc.invalidateQueries({ queryKey: ['storage-pools'] });
+    },
+    onError: (err) => {
+      setPendingDelete(null);
+      setDeleteError(err.message);
+      toast.apiError(err);
+    },
   });
 
   const pools = poolsQuery.data?.items ?? [];
@@ -249,10 +267,11 @@ export function StoragePoolsPage() {
                         <button
                           type="button"
                           disabled={pool.isDefault || deleteMut.isPending}
-                          onClick={() => deleteMut.mutate(pool.id)}
+                          onClick={() => setPendingDelete(pool)}
                           className="cursor-pointer rounded p-1.5 transition-colors hover:bg-rose-500/12 hover:text-rose-500 disabled:cursor-not-allowed disabled:opacity-35"
                           style={{ color: 'var(--text-muted)' }}
                           title={t('common.delete')}
+                          aria-label={t('common.delete')}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -272,10 +291,26 @@ export function StoragePoolsPage() {
           initial={editing}
           onSaved={() => {
             setDialogOpen(false);
+            toast.success(editing ? t('toast.saved') : t('toast.created'));
             void qc.invalidateQueries({ queryKey: ['storage-pools'] });
           }}
         />
       </Dialog.Root>
+
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        onOpenChange={(open) => {
+          if (!open) setPendingDelete(null);
+        }}
+        title={t('confirm.deletePoolTitle')}
+        description={t('confirm.deletePoolDesc')}
+        targetName={pendingDelete?.name}
+        confirmLabel={t('common.delete')}
+        loading={deleteMut.isPending}
+        onConfirm={() => {
+          if (pendingDelete) deleteMut.mutate(pendingDelete.id);
+        }}
+      />
     </div>
   );
 }

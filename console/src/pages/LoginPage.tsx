@@ -14,7 +14,7 @@ export function LoginPage() {
   const { setToken } = useAuth();
   const { t } = useI18n();
   const navigate = useNavigate();
-  const [username, setUsername] = useState('admin');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [pendingProvider, setPendingProvider] = useState('');
 
@@ -100,6 +100,7 @@ export function LoginPage() {
             value={username}
             onChange={setUsername}
             required
+            placeholder={t('login.usernamePlaceholder')}
             leftIcon={<User className="h-3.5 w-3.5" />}
           />
           <TextInput
@@ -108,7 +109,7 @@ export function LoginPage() {
             value={password}
             onChange={setPassword}
             required
-            placeholder="arka-admin-dev"
+            placeholder={t('login.passwordPlaceholder')}
             leftIcon={<Lock className="h-3.5 w-3.5" />}
           />
 

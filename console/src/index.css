@@ -24,6 +24,26 @@
   --accent-soft: rgba(94, 106, 210, 0.1);
   --accent-text: #4c57bc;
 
+  --status-success-base: #10b981;
+  --status-success-text: #047857;
+  --status-success-bg: rgba(16, 185, 129, 0.10);
+  --status-success-border: rgba(5, 150, 105, 0.28);
+
+  --status-warning-base: #d97706;
+  --status-warning-text: #92400e;
+  --status-warning-bg: rgba(245, 158, 11, 0.12);
+  --status-warning-border: rgba(217, 119, 6, 0.32);
+
+  --status-danger-base: #e11d48;
+  --status-danger-text: #be123c;
+  --status-danger-bg: rgba(244, 63, 94, 0.10);
+  --status-danger-border: rgba(225, 29, 72, 0.28);
+
+  --status-info-base: #2563eb;
+  --status-info-text: #1d4ed8;
+  --status-info-bg: rgba(59, 130, 246, 0.10);
+  --status-info-border: rgba(37, 99, 235, 0.28);
+
   --shadow-canvas: 0 1px 2px rgba(15, 23, 42, 0.04);
   --shadow-popover: 0 12px 32px -4px rgba(15, 23, 42, 0.12), 0 2px 6px -1px rgba(15, 23, 42, 0.06);
   --shadow-dialog: 0 24px 60px -12px rgba(15, 23, 42, 0.22), 0 4px 16px -2px rgba(15, 23, 42, 0.08);
@@ -41,17 +61,37 @@
   --bg-code: #0b0c0f;
   --text-code: #d8dbe2;
 
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.15);
+  --border-subtle: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.16);
 
   --text-primary: #f2f4f7;
-  --text-secondary: #a2a8b5;
-  --text-muted: #6e7584;
+  --text-secondary: #b4bac7;
+  --text-muted: #8b93a4;
 
   --accent: #6875e3;
   --accent-hover: #7682eb;
   --accent-soft: rgba(104, 117, 227, 0.18);
   --accent-text: #a2abfa;
+
+  --status-success-base: #34d399;
+  --status-success-text: #34d399;
+  --status-success-bg: rgba(16, 185, 129, 0.14);
+  --status-success-border: rgba(52, 211, 153, 0.30);
+
+  --status-warning-base: #fbbf24;
+  --status-warning-text: #fbbf24;
+  --status-warning-bg: rgba(245, 158, 11, 0.15);
+  --status-warning-border: rgba(251, 191, 36, 0.30);
+
+  --status-danger-base: #fb7185;
+  --status-danger-text: #fda4af;
+  --status-danger-bg: rgba(244, 63, 94, 0.16);
+  --status-danger-border: rgba(251, 113, 133, 0.32);
+
+  --status-info-base: #60a5fa;
+  --status-info-text: #93c5fd;
+  --status-info-bg: rgba(59, 130, 246, 0.16);
+  --status-info-border: rgba(96, 165, 250, 0.32);
 
   --shadow-canvas: 0 1px 2px rgba(0, 0, 0, 0.35);
   --shadow-popover: 0 14px 36px -4px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);

@@ -43,8 +43,10 @@ import { FileDropzone } from './ui/FileDropzone';
 import { FormatIcon } from './ui/FormatIcon';
 import { TextInput } from './ui/Input';
 import { AppSelect } from './ui/Select';
+import { copyToClipboard } from '../lib/clipboard';
 import { formatBytes, formatDate, unwrap } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import { useToast } from './ui/Toast';
 
 type ViewMode = 'tree' | 'packages' | 'list';
 
@@ -772,6 +774,7 @@ function AssetInspectorPane({
   onSelectSibling: (path: string) => void;
 }) {
   const { t } = useI18n();
+  const toast = useToast();
   const [copiedUsage, setCopiedUsage] = useState(false);
   const snippets = detail.usageSnippets ?? [];
   const [selectedSnippetIdx, setSelectedSnippetIdx] = useState(0);
@@ -789,9 +792,14 @@ function AssetInspectorPane({
       : '';
 
   const copyUsage = async (content: string) => {
-    await navigator.clipboard.writeText(content);
-    setCopiedUsage(true);
-    setTimeout(() => setCopiedUsage(false), 1500);
+    const ok = await copyToClipboard(content);
+    if (ok) {
+      setCopiedUsage(true);
+      toast.success(t('common.copied'), { durationMs: 2000 });
+      window.setTimeout(() => setCopiedUsage(false), 1500);
+    } else {
+      toast.error(t('toast.copyFailed'));
+    }
   };
 
   const originLabel =
