@@ -3,11 +3,11 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"github.com/jackc/pgx/v5"
 	"strings"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
+	"github.com/jackc/pgx/v5"
 )
 
 const searchDetails = `
@@ -29,11 +29,18 @@ func searchPredicate(repositories []domain.RepoID, f spi.AssetSearchFilters) (st
 	// with prepared plans as well as on the first request.
 	if f.Query != "" {
 		conditions.WriteString(`
-		  AND (strpos(lower(a.path), lower($2)) > 0 OR strpos(lower(r.name), lower($2)) > 0
-		    OR strpos(lower(c.namespace), lower($2)) > 0 OR strpos(lower(c.name), lower($2)) > 0
-		    OR strpos(lower(c.version), lower($2)) > 0)
+		  AND a.id IN (
+		    SELECT id FROM assets WHERE repo_id=ANY($1::uuid[]) AND lower(path) LIKE lower($2)
+		    UNION ALL
+		    SELECT ra.id FROM repositories rr JOIN assets ra ON ra.repo_id=rr.id
+		    WHERE rr.id=ANY($1::uuid[]) AND lower(rr.name) LIKE lower($2)
+		    UNION ALL
+		    SELECT ca.id FROM artifacts cc JOIN assets ca ON ca.artifact_id=cc.id AND ca.repo_id=cc.repo_id
+		    WHERE cc.repo_id=ANY($1::uuid[]) AND (lower(cc.namespace) LIKE lower($2)
+		      OR lower(cc.name) LIKE lower($2) OR lower(cc.version) LIKE lower($2))
+		  )
 		`)
-		args = append(args, f.Query)
+		args = append(args, "%"+treeLikeEscape.Replace(f.Query)+"%")
 	}
 	for _, filter := range []struct{ column, value string }{
 		{"c.namespace", f.Namespace}, {"c.name", f.Name}, {"c.version", f.Version},
@@ -46,6 +53,7 @@ func searchPredicate(repositories []domain.RepoID, f spi.AssetSearchFilters) (st
 	}
 	return conditions.String(), args
 }
+
 func scanSearchMatch(row pgx.CollectableRow) (spi.AssetSearchMatch, error) {
 	var m spi.AssetSearchMatch
 	a := &m.Asset
@@ -79,11 +87,17 @@ func (s *Store) SearchAssetsPage(ctx context.Context, repos []domain.RepoID, f s
 	if len(repos) == 0 {
 		return nil, 0, nil
 	}
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return nil, 0, err
-	}
-	defer tx.Rollback(ctx)
+	var matches []spi.AssetSearchMatch
+	var total int64
+	err := s.WithReadSnapshot(ctx, func(ctx context.Context) error {
+		var err error
+		matches, total, err = searchAssetPage(ctx, s.readQueries(ctx), repos, f, limit, offset, allowed)
+		return err
+	})
+	return matches, total, err
+}
+
+func searchAssetPage(ctx context.Context, tx readQueries, repos []domain.RepoID, f spi.AssetSearchFilters, limit, offset int, allowed func(domain.RepoID, string) bool) ([]spi.AssetSearchMatch, int64, error) {
 	where, args := searchPredicate(repos, f)
 	var total int64
 	query := "SELECT a.id,a.repo_id,a.path" + where + searchOrder
@@ -134,5 +148,5 @@ func (s *Store) SearchAssetsPage(ctx context.Context, repos []domain.RepoID, f s
 			return nil, 0, err
 		}
 	}
-	return matches, total, tx.Commit(ctx)
+	return matches, total, nil
 }

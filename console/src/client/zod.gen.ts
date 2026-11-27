@@ -1623,6 +1623,7 @@ export const zListAuditEventsData = z.object({
         from: z.string().optional(),
         to: z.string().optional(),
         limit: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(200)).optional().default(BigInt(50)),
+        cursor: z.string().max(160).optional(),
         offset: z.coerce.bigint().gte(BigInt(0)).optional().default(BigInt(0))
     }).optional()
 });

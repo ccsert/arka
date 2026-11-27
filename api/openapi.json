@@ -5693,6 +5693,17 @@
             }
           },
           {
+            "description": "Continue from the X-Next-Cursor response header",
+            "explode": false,
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "description": "Continue from the X-Next-Cursor response header",
+              "maxLength": 160,
+              "type": "string"
+            }
+          },
+          {
             "explode": false,
             "in": "query",
             "name": "offset",
@@ -5713,7 +5724,15 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "X-Next-Cursor": {
+                "schema": {
+                  "description": "Cursor for the next older page, when available",
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {

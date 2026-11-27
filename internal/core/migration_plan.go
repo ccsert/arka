@@ -1,12 +1,14 @@
 package core
 
 import (
+	"context"
 	"crypto/md5"
 	"crypto/sha1"
 	"fmt"
 	"hash"
 	"io"
 	"strings"
+	"sync"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -84,4 +86,58 @@ func (r *migrationBodyReader) Read(p []byte) (int, error) {
 		return 0, domain.ChecksumMismatch("source asset " + r.expected.algorithm + " checksum mismatch")
 	}
 	return 0, io.EOF
+}
+
+type plannedImport struct {
+	plan spi.MigrationAssetPlan
+	err  error
+}
+
+func (k *Kernel) planMigrationPage(ctx context.Context, driver spi.FormatDriver, repo domain.RepoID, remote []spi.RemoteAsset) ([]plannedImport, map[string]domain.Asset, error) {
+	plans := make([]plannedImport, len(remote))
+	paths := make([]string, 0, len(remote))
+	for i, r := range remote {
+		p, err := planMigrationAsset(driver, r)
+		plans[i] = plannedImport{p, err}
+		if err == nil && !p.SkipGenerated && p.TargetPath != "" && remoteChecksumKey(r).value != "" {
+			paths = append(paths, p.TargetPath)
+		}
+	}
+	store, ok := k.store.(interface {
+		AssetDigestsByPath(context.Context, domain.RepoID, []string) (map[string]domain.Asset, error)
+	})
+	if !ok || len(paths) == 0 {
+		return plans, nil, nil
+	}
+	digests, err := store.AssetDigestsByPath(ctx, repo, paths)
+	return plans, digests, err
+}
+
+// Importers may also write companion files that occur later in the source page.
+type migrationInventoryKey struct{}
+type migrationPageInventory struct {
+	mu     sync.Mutex
+	repo   domain.RepoID
+	assets map[string]domain.Asset
+}
+
+func (p *migrationPageInventory) lookup(path string) (domain.Asset, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	a, ok := p.assets[path]
+	return a, ok
+}
+
+func updateMigrationInventory(ctx context.Context, id domain.RepoID, path string, asset *domain.Asset) {
+	p, ok := ctx.Value(migrationInventoryKey{}).(*migrationPageInventory)
+	if !ok || p.repo != id {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if asset == nil {
+		delete(p.assets, path)
+	} else {
+		p.assets[path] = *asset
+	}
 }

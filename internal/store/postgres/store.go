@@ -15,8 +15,10 @@ import (
 
 // Store implements spi.Store backed by a single shared pgxpool.Pool.
 type Store struct {
-	pool          *pgxpool.Pool
-	advisorySlots chan struct{}
+	pool            *pgxpool.Pool
+	downloads       writeGroups[domain.AssetID, *downloadWrite]
+	migrationWrites writeGroups[domain.RepoID, *migrationWrite]
+	advisorySlots   chan struct{}
 }
 
 var _ spi.Store = (*Store)(nil)
@@ -34,7 +36,9 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 		pool.Close()
 		return nil, fmt.Errorf("ping postgres: %w", err)
 	}
-	return &Store{pool: pool, advisorySlots: make(chan struct{}, max(0, int(cfg.MaxConns)-1))}, nil
+	// Keep a quarter of query connections (at least one) available for normal
+	// requests and heartbeats while callbacks hold session-level advisory locks.
+	return &Store{pool: pool, advisorySlots: make(chan struct{}, max(0, int(cfg.MaxConns)-max(1, int(cfg.MaxConns)/4)))}, nil
 }
 
 func (s *Store) Pool() *pgxpool.Pool { return s.pool }

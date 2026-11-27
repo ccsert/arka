@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/pkg/api"
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/google/uuid"
 )
 
 type AuditQueryParams struct {
@@ -24,6 +26,26 @@ type AuditQueryParams struct {
 	To      string `query:"to" doc:"Inclusive upper timestamp bound (RFC3339 or YYYY-MM-DD)"`
 }
 
+type auditListOutput struct {
+	NextCursor string `header:"X-Next-Cursor" doc:"Cursor for the next older page, when available"`
+	Body       api.AuditEventList
+}
+
+func auditCursor(event domain.AuditEvent) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(event.CreatedAt.UTC().Format(time.RFC3339Nano) + "|" + event.ID.String()))
+}
+
+func parseAuditCursor(cursor string) (time.Time, domain.AuditEventID, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	stamp, key, ok := strings.Cut(string(raw), "|")
+	t, timeErr := time.Parse(time.RFC3339Nano, stamp)
+	id, idErr := uuid.Parse(key)
+	if err != nil || !ok || timeErr != nil || t.IsZero() || idErr != nil {
+		return time.Time{}, domain.AuditEventID{}, domain.InvalidInput("invalid audit cursor")
+	}
+	return t, domain.AuditEventID{UUID: id}, nil
+}
+
 func (s *Server) registerAuditRoutes() {
 	huma.Register(s.humaAPI, huma.Operation{
 		OperationID: "listAuditEvents",
@@ -33,9 +55,10 @@ func (s *Server) registerAuditRoutes() {
 		Tags:        []string{"System"},
 	}, func(ctx context.Context, input *struct {
 		AuditQueryParams
-		Limit  int `query:"limit" default:"50" minimum:"1" maximum:"200"`
-		Offset int `query:"offset" default:"0" minimum:"0"`
-	}) (*struct{ Body api.AuditEventList }, error) {
+		Limit  int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
+		Cursor string `query:"cursor" maxLength:"160" doc:"Continue from the X-Next-Cursor response header"`
+		Offset int    `query:"offset" default:"0" minimum:"0"`
+	}) (*auditListOutput, error) {
 		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
 			return nil, toAPIError(ctx, err)
 		}
@@ -43,11 +66,36 @@ func (s *Server) registerAuditRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		evs, total, err := s.kernel.Store().QueryAuditEvents(ctx, filter)
+		var evs []domain.AuditEvent
+		var total int64
+		filter.Limit++ // One lookahead row determines whether another page exists.
+		if input.Cursor == "" {
+			evs, total, err = s.kernel.Store().QueryAuditEvents(ctx, filter)
+		} else {
+			if input.Offset != 0 {
+				return nil, toAPIError(ctx, domain.InvalidInput("cursor and offset cannot be combined"))
+			}
+			before, id, errParse := parseAuditCursor(input.Cursor)
+			if errParse != nil {
+				return nil, toAPIError(ctx, errParse)
+			}
+			pager, ok := s.kernel.Store().(interface {
+				AuditEventsBefore(context.Context, domain.AuditEventFilter, time.Time, domain.AuditEventID) ([]domain.AuditEvent, int64, error)
+			})
+			if !ok {
+				return nil, toAPIError(ctx, domain.InvalidState("audit cursor unavailable"))
+			}
+			evs, total, err = pager.AuditEventsBefore(ctx, filter, before, id)
+		}
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		return &struct{ Body api.AuditEventList }{
+		var next string
+		if len(evs) > input.Limit {
+			evs = evs[:input.Limit]
+			next = auditCursor(evs[len(evs)-1])
+		}
+		return &auditListOutput{NextCursor: next,
 			Body: api.AuditEventList{Items: mapAuditEvents(evs), Total: total},
 		}, nil
 	})

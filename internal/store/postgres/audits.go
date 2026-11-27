@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/ccsert/arka/internal/domain"
 )
@@ -27,13 +28,19 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit int, offset int) ([]d
 }
 
 func (s *Store) QueryAuditEvents(ctx context.Context, filter domain.AuditEventFilter) ([]domain.AuditEvent, int64, error) {
-	return s.queryAuditEvents(ctx, filter, true)
+	return s.queryAuditEvents(ctx, filter, true, time.Time{}, domain.AuditEventID{})
 }
+
 func (s *Store) ExportAuditEvents(ctx context.Context, filter domain.AuditEventFilter) ([]domain.AuditEvent, error) {
-	items, _, err := s.queryAuditEvents(ctx, filter, false)
+	items, _, err := s.queryAuditEvents(ctx, filter, false, time.Time{}, domain.AuditEventID{})
 	return items, err
 }
-func (s *Store) queryAuditEvents(ctx context.Context, filter domain.AuditEventFilter, count bool) ([]domain.AuditEvent, int64, error) {
+
+func (s *Store) AuditEventsBefore(ctx context.Context, f domain.AuditEventFilter, before time.Time, id domain.AuditEventID) ([]domain.AuditEvent, int64, error) {
+	return s.queryAuditEvents(ctx, f, true, before, id)
+}
+
+func (s *Store) queryAuditEvents(ctx context.Context, filter domain.AuditEventFilter, count bool, before time.Time, id domain.AuditEventID) ([]domain.AuditEvent, int64, error) {
 	limit := filter.Limit
 	if limit <= 0 {
 		limit = 50
@@ -54,7 +61,8 @@ func (s *Store) queryAuditEvents(ctx context.Context, filter domain.AuditEventFi
 	}
 
 	if q := strings.TrimSpace(filter.Query); q != "" {
-		p := addArg("%" + q + "%")
+		p := addArg("%" + treeLikeEscape.Replace(q) + "%")
+		clauses = append(clauses, "(actor || chr(31) || action || chr(31) || resource_type || chr(31) || resource_id || chr(31) || request_id) ILIKE "+p)
 		clauses = append(clauses, fmt.Sprintf("(actor ILIKE %s OR action ILIKE %s OR resource_type ILIKE %s OR resource_id ILIKE %s OR request_id ILIKE %s)", p, p, p, p, p))
 	}
 	if outcome := strings.TrimSpace(filter.Outcome); outcome != "" {
@@ -62,11 +70,11 @@ func (s *Store) queryAuditEvents(ctx context.Context, filter domain.AuditEventFi
 		clauses = append(clauses, fmt.Sprintf("LOWER(outcome) = %s", p))
 	}
 	if actor := strings.TrimSpace(filter.Actor); actor != "" {
-		p := addArg("%" + actor + "%")
+		p := addArg("%" + treeLikeEscape.Replace(actor) + "%")
 		clauses = append(clauses, fmt.Sprintf("actor ILIKE %s", p))
 	}
 	if action := strings.TrimSpace(filter.Action); action != "" {
-		p := addArg("%" + action + "%")
+		p := addArg("%" + treeLikeEscape.Replace(action) + "%")
 		clauses = append(clauses, fmt.Sprintf("action ILIKE %s", p))
 	}
 	if filter.From != nil {
@@ -88,7 +96,10 @@ func (s *Store) queryAuditEvents(ctx context.Context, filter domain.AuditEventFi
 		if err := s.pool.QueryRow(ctx, "SELECT COUNT(*) FROM audit_events"+where, args...).Scan(&total); err != nil {
 			return nil, 0, domain.Internal("count audit events", err)
 		}
-
+	}
+	if !before.IsZero() {
+		clauses = append(clauses, "(created_at,id) < ("+addArg(before)+","+addArg(id)+")")
+		where = " WHERE " + strings.Join(clauses, " AND ")
 	}
 	limitPlaceholder := addArg(limit)
 	offsetPlaceholder := addArg(offset)

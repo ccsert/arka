@@ -144,8 +144,16 @@ func (d *Dispatcher) dispatchEvent(ctx context.Context, ev spi.Event) {
 		defer d.wg.Done()
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
+		var deliveries []json.RawMessage
+		batch, canBatch := enqueuer.(interface {
+			EnqueueWebhookDeliveries(context.Context, string, []json.RawMessage) error
+		})
 		d.dispatchMatching(ctx, ev, func(wh domain.Webhook, payload []byte) {
 			raw, err := json.Marshal(spi.WebhookJobPayload{WebhookID: wh.ID, EventAction: ev.Action, Payload: payload})
+			if err == nil && canBatch {
+				deliveries = append(deliveries, raw)
+				return
+			}
 			if err == nil {
 				_, err = enqueuer.EnqueueAsyncJob(ctx, domain.AsyncJob{Kind: domain.JobKindWebhookDelivery, Payload: raw, CreatedBy: ev.Actor})
 			}
@@ -153,6 +161,11 @@ func (d *Dispatcher) dispatchEvent(ctx context.Context, ev spi.Event) {
 				slog.Error("enqueue webhook delivery", "webhookId", wh.ID, "action", ev.Action)
 			}
 		})
+		if len(deliveries) > 0 {
+			if err := batch.EnqueueWebhookDeliveries(ctx, ev.Actor, deliveries); err != nil {
+				slog.Error("enqueue webhook deliveries", "action", ev.Action, "error", err)
+			}
+		}
 		return
 	}
 
@@ -171,7 +184,15 @@ func (d *Dispatcher) dispatchEvent(ctx context.Context, ev spi.Event) {
 }
 
 func (d *Dispatcher) dispatchMatching(ctx context.Context, ev spi.Event, send func(domain.Webhook, []byte)) {
-	hooks, err := d.store.ListWebhooks(ctx)
+	var hooks []domain.Webhook
+	var err error
+	if enabled, ok := d.store.(interface {
+		ListEnabledWebhooks(context.Context) ([]domain.Webhook, error)
+	}); ok {
+		hooks, err = enabled.ListEnabledWebhooks(ctx)
+	} else {
+		hooks, err = d.store.ListWebhooks(ctx)
+	}
 	if err != nil {
 		slog.Error("list webhooks for event", "action", ev.Action)
 		return

@@ -64,7 +64,7 @@ func (s *Store) ListEffectiveUserRepoGrants(ctx context.Context, userID domain.U
 }
 
 func (s *Store) listGrants(ctx context.Context, predicate string, args ...any) ([]domain.Grant, error) {
-	rows, err := s.pool.Query(ctx, "SELECT "+grantColumns+" FROM repository_grants WHERE "+predicate+" ORDER BY created_at, id", args...)
+	rows, err := s.readQueries(ctx).Query(ctx, "SELECT "+grantColumns+" FROM repository_grants WHERE "+predicate+" ORDER BY created_at, id", args...)
 	if err != nil {
 		return nil, domain.Internal("list grants", err)
 	}

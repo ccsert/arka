@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ccsert/arka/internal/auth"
@@ -220,12 +221,43 @@ func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, sr
 			return
 		}
 
-		for _, remote := range page.Items {
+		plans, existing, err := k.planMigrationPage(ctx, fmtDrv, target.ID, page.Items)
+		if err != nil {
+			k.failMigrationJob(ctx, &job, err.Error())
+			return
+		}
+		importCtx := auth.WithAssetOrigin(auth.WithPrincipal(ctx, actor), "migration")
+		inventory := &migrationPageInventory{repo: target.ID, assets: existing}
+		if existing != nil {
+			importCtx = context.WithValue(importCtx, migrationInventoryKey{}, inventory)
+		}
+		for i := 0; i < len(page.Items); i++ {
+			remote := page.Items[i]
 			if ctx.Err() != nil {
 				break
 			}
+			if hasPlanner && existing != nil && !job.DryRun && target.QuotaBytes == 0 {
+				n := contentAddressedWindow(page.Items[i:], plans[i:], inventory)
+				if n > 1 {
+					group := page.Items[i : i+n]
+					results := make([]migrationImportResult, n)
+					var wg sync.WaitGroup
+					for j, r := range group {
+						wg.Go(func() {
+							results[j] = k.importMigrationAsset(importCtx, drv, fmtDrv, src, target, r, plans[i+j].plan.TargetPath)
+						})
+					}
+					wg.Wait()
+					for _, result := range results {
+						result.record(&job, checksumIndex)
+					}
+					job.TotalDiscovered += int64(n)
+					i += n - 1
+					continue
+				}
+			}
 			job.TotalDiscovered++
-			plan, pathErr := planMigrationAsset(fmtDrv, remote)
+			plan, pathErr := plans[i].plan, plans[i].err
 			if pathErr != nil {
 				if hasPlanner {
 					job.FailedCount++
@@ -270,16 +302,22 @@ func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, sr
 					continue
 				}
 			} else if checksum.value != "" {
-				existing, err := k.store.GetAssetByPath(ctx, target.ID, targetPath)
-				if err == nil {
-					_, want, got := migrationChecksum(remote, existing)
+				asset, found := inventory.lookup(targetPath)
+				if existing == nil {
+					var lookupErr error
+					asset, lookupErr = k.store.GetAssetByPath(ctx, target.ID, targetPath)
+					if lookupErr != nil && !domain.IsCode(lookupErr, domain.ErrCodeNotFound) {
+						k.failMigrationJob(ctx, &job, lookupErr.Error())
+						return
+					}
+					found = lookupErr == nil
+				}
+				if found {
+					_, want, got := migrationChecksum(remote, asset)
 					if strings.EqualFold(want, got) {
 						job.SkippedCount++
 						continue
 					}
-				} else if !domain.IsCode(err, domain.ErrCodeNotFound) {
-					k.failMigrationJob(ctx, &job, err.Error())
-					return
 				}
 			}
 
@@ -289,25 +327,8 @@ func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, sr
 				continue
 			}
 
-			body, contentType, dlErr := drv.DownloadAsset(ctx, src, remote)
-			if dlErr != nil {
-				job.FailedCount++
-				job.LastError = fmt.Sprintf("download %s: %v", remote.Path, dlErr)
-				continue
-			}
-			if contentType == "" {
-				contentType = remote.ContentType
-			}
-			importCtx := auth.WithAssetOrigin(auth.WithPrincipal(ctx, actor), "migration")
-			asset, impErr := fmtDrv.ImportAsset(importCtx, k, target, targetPath, contentType, checkedMigrationBody(body, checksum), remote.SHA256)
-			_ = body.Close()
-			if impErr != nil {
-				job.FailedCount++
-				job.LastError = fmt.Sprintf("import %s: %v", remote.Path, impErr)
-				continue
-			}
-			job.ImportedCount++
-			job.BytesTransferred += asset.SizeBytes
+			result := k.importMigrationAsset(importCtx, drv, fmtDrv, src, target, remote, targetPath)
+			result.record(&job, checksumIndex)
 		}
 
 		if ctx.Err() != nil {

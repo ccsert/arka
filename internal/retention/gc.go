@@ -167,19 +167,41 @@ func (s *Service) runRepositoryRetention(ctx context.Context, actor domain.Princ
 		DeletedPaths:   make([]string, 0, len(matched)),
 	}
 
-	for _, a := range matched {
-		if !dryRun {
-			deleted, err := s.artifacts.DeleteAssetIfUnchanged(ctx, a)
+	batch, canBatch := s.artifacts.(interface {
+		DeleteAssetsIfUnchanged(context.Context, domain.RepoID, []domain.Asset) ([]domain.AssetID, error)
+	})
+	for group := range slices.Chunk(matched, 256) {
+		var removed map[domain.AssetID]bool
+		if !dryRun && canBatch {
+			ids, err := batch.DeleteAssetsIfUnchanged(ctx, repoID, group)
 			if err != nil {
 				return res, err
 			}
-			if !deleted {
-				continue
+			removed = make(map[domain.AssetID]bool, len(ids))
+			for _, id := range ids {
+				removed[id] = true
 			}
 		}
-		res.DeletedAssets++
-		res.ReclaimedBytes += a.SizeBytes
-		res.DeletedPaths = append(res.DeletedPaths, a.Path)
+		for _, a := range group {
+			if !dryRun {
+				if canBatch {
+					if !removed[a.ID] {
+						continue
+					}
+				} else {
+					ok, err := s.artifacts.DeleteAssetIfUnchanged(ctx, a)
+					if err != nil {
+						return res, err
+					}
+					if !ok {
+						continue
+					}
+				}
+			}
+			res.DeletedAssets++
+			res.ReclaimedBytes += a.SizeBytes
+			res.DeletedPaths = append(res.DeletedPaths, a.Path)
+		}
 	}
 
 	if !dryRun {

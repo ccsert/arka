@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -14,6 +15,7 @@ func repositoryIDs(repos []domain.Repository) []domain.RepoID {
 	}
 	return ids
 }
+
 func (k *Kernel) directoryContext(ctx context.Context, actor domain.Principal, repos []domain.Repository) (context.Context, error) {
 	if !actor.Authenticated || actor.Role == domain.RoleAdmin || actor.UserID.IsZero() || len(repos) == 0 {
 		return ctx, nil
@@ -25,6 +27,7 @@ func (k *Kernel) directoryContext(ctx context.Context, actor domain.Principal, r
 	}
 	return ctx, nil
 }
+
 func (k *Kernel) batchRepositoryStats(ctx context.Context, ids []domain.RepoID) (map[domain.RepoID]spi.OverviewStats, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -44,9 +47,18 @@ func (k *Kernel) batchRepositoryStats(ctx context.Context, ids []domain.RepoID) 
 	}
 	return stats, nil
 }
+
 func (k *Kernel) ListRepositoriesWithStats(ctx context.Context, actor domain.Principal, format, kind string) ([]domain.Repository, map[domain.RepoID]spi.OverviewStats, error) {
-	return k.repositoryDirectory(ctx, actor, format, kind, true)
+	var repos []domain.Repository
+	var stats map[domain.RepoID]spi.OverviewStats
+	err := k.withReadSnapshot(ctx, func(ctx context.Context) error {
+		var err error
+		repos, stats, err = k.repositoryDirectory(ctx, actor, format, kind, true)
+		return err
+	})
+	return repos, stats, err
 }
+
 func (k *Kernel) repositoryDirectory(ctx context.Context, actor domain.Principal, format, kind string, withStats bool) ([]domain.Repository, map[domain.RepoID]spi.OverviewStats, error) {
 	all, err := k.store.ListRepositories(ctx, format, kind)
 	if err != nil {
@@ -80,4 +92,13 @@ func (k *Kernel) repositoryDirectory(ctx context.Context, actor domain.Principal
 	}
 	stats, err := k.batchRepositoryStats(ctx, full)
 	return visible, stats, err
+}
+
+func (k *Kernel) withReadSnapshot(ctx context.Context, read func(context.Context) error) error {
+	if snapshots, ok := k.store.(interface {
+		WithReadSnapshot(context.Context, func(context.Context) error) error
+	}); ok {
+		return snapshots.WithReadSnapshot(ctx, read)
+	}
+	return read(ctx)
 }

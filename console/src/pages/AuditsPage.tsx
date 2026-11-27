@@ -36,7 +36,9 @@ export function AuditsPage() {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [showMoreFilters, setShowMoreFilters] = useState(false);
-  const [offset, setOffset] = useState(0);
+  const [cursors, setCursors] = useState<string[]>([]);
+  const cursor = cursors[cursors.length - 1];
+  const offset = cursors.length * PAGE_SIZE;
   const [expandedId, setExpandedId] = useState('');
 
   const debouncedSearch = useDebouncedValue(search.trim(), 300);
@@ -53,17 +55,11 @@ export function AuditsPage() {
   };
 
   const audits = useQuery({
-    queryKey: ['audits', queryParams, offset],
-    queryFn: async () =>
-      unwrap(
-        await listAuditEvents({
-          query: {
-            ...queryParams,
-            limit: PAGE_SIZE,
-            offset,
-          },
-        }),
-      ),
+    queryKey: ['audits', queryParams, cursor],
+    queryFn: async () => {
+      const result = await listAuditEvents({ query: { ...queryParams, limit: PAGE_SIZE, cursor } });
+      return { ...unwrap(result), nextCursor: result.response.headers.get('X-Next-Cursor') };
+    },
   });
 
   const reposQuery = useQuery({
@@ -131,7 +127,7 @@ export function AuditsPage() {
     setActionFilter('');
     setFromDate('');
     setToDate('');
-    setOffset(0);
+    setCursors([]);
   };
 
   return (
@@ -193,7 +189,7 @@ export function AuditsPage() {
               value={search}
               onChange={(val) => {
                 setSearch(val);
-                setOffset(0);
+                setCursors([]);
               }}
               clearable
               placeholder={t('audits.searchPlaceholder')}
@@ -220,7 +216,7 @@ export function AuditsPage() {
                     type="button"
                     onClick={() => {
                       setOutcomeFilter(opt.value);
-                      setOffset(0);
+                      setCursors([]);
                     }}
                     className="inline-flex h-6.5 cursor-pointer items-center gap-1.5 rounded px-2 text-xs font-medium transition-colors"
                     style={{
@@ -270,23 +266,23 @@ export function AuditsPage() {
 
           <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
             <span className="tabular-nums">
-              {total > 0 ? `${offset + 1}–${Math.min(offset + PAGE_SIZE, total)} / ${total}` : '0'}
+              {total > 0 ? `${offset + 1}–${offset + items.length} / ${total}` : '0'}
             </span>
-            {total > PAGE_SIZE && (
+            {(offset > 0 || audits.data?.nextCursor) && (
               <>
                 <Button
                   size="sm"
                   variant="secondary"
                   disabled={offset === 0}
-                  onClick={() => setOffset((o) => Math.max(0, o - PAGE_SIZE))}
+                  onClick={() => setCursors((previous) => previous.slice(0, -1))}
                 >
                   {t('search.prev')}
                 </Button>
                 <Button
                   size="sm"
                   variant="secondary"
-                  disabled={offset + PAGE_SIZE >= total}
-                  onClick={() => setOffset((o) => o + PAGE_SIZE)}
+                  disabled={!audits.data?.nextCursor}
+                  onClick={() => { const next = audits.data?.nextCursor; if (next) setCursors([...cursors, next]); }}
                 >
                   {t('search.next')}
                 </Button>
@@ -302,7 +298,7 @@ export function AuditsPage() {
               value={actorFilter}
               onChange={(val) => {
                 setActorFilter(val);
-                setOffset(0);
+                setCursors([]);
               }}
               clearable
               placeholder="admin"
@@ -312,7 +308,7 @@ export function AuditsPage() {
               value={actionFilter}
               onChange={(val) => {
                 setActionFilter(val);
-                setOffset(0);
+                setCursors([]);
               }}
               clearable
               placeholder="repository.create"
@@ -323,7 +319,7 @@ export function AuditsPage() {
               value={fromDate}
               onChange={(val) => {
                 setFromDate(val);
-                setOffset(0);
+                setCursors([]);
               }}
             />
             <TextInput
@@ -332,7 +328,7 @@ export function AuditsPage() {
               value={toDate}
               onChange={(val) => {
                 setToDate(val);
-                setOffset(0);
+                setCursors([]);
               }}
             />
           </div>

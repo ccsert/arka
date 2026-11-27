@@ -11,8 +11,7 @@ import (
 )
 
 func (w *Worker) schedule(key string, interval time.Duration, enqueue func(context.Context) error) {
-	ticker := time.NewTicker(min(interval, w.opts.PollInterval))
-	defer ticker.Stop()
+	backoff := min(interval, w.opts.PollInterval)
 	for {
 		// Each acquisition uses a unique holder so even the same replica must wait for expiry.
 		holder := w.id + ":" + uuid.NewString()
@@ -23,8 +22,15 @@ func (w *Worker) schedule(key string, interval time.Duration, enqueue func(conte
 		if err != nil && w.ctx.Err() == nil {
 			slog.Error("schedule cluster maintenance", "key", key, "error", err)
 		}
+		delay := backoff
+		if ok {
+			delay = interval
+			backoff = min(interval, w.opts.PollInterval)
+		} else {
+			backoff = min(backoff*2, interval, time.Minute)
+		}
 		select {
-		case <-ticker.C:
+		case <-time.After(delay):
 		case <-w.ctx.Done():
 			return
 		}

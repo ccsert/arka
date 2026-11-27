@@ -162,6 +162,7 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 }
 
 func (k *Kernel) publishAsset(ctx context.Context, req spi.PutAssetRequest, asset domain.Asset) {
+	updateMigrationInventory(ctx, asset.RepoID, asset.Path, &asset)
 	k.emit(ctx, auth.PrincipalFrom(ctx), "asset.published", "asset", asset.ID.String(), "success", spi.AssetPublishedDetail{
 		RepoID: asset.RepoID, AssetID: asset.ID, Path: asset.Path, SHA256: asset.SHA256, Format: req.Repository.Format, IsProxyCache: req.IsProxyCache,
 	})
@@ -240,7 +241,11 @@ func (k *Kernel) DeleteAsset(ctx context.Context, repo domain.Repository, relPat
 	if err := k.authorizeAssetMutation(ctx, repo, relPath, nil); err != nil {
 		return err
 	}
-	return k.store.DeleteAssetByPath(ctx, repo.ID, relPath)
+	err := k.store.DeleteAssetByPath(ctx, repo.ID, relPath)
+	if err == nil {
+		updateMigrationInventory(ctx, repo.ID, relPath, nil)
+	}
+	return err
 }
 
 func (k *Kernel) ListAssets(ctx context.Context, repoID domain.RepoID, prefix string, limit int) ([]domain.Asset, error) {

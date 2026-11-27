@@ -1676,6 +1676,10 @@ export type ListAuditEventsData = {
          */
         to?: string;
         limit?: number;
+        /**
+         * Continue from the X-Next-Cursor response header
+         */
+        cursor?: string;
         offset?: number;
     };
     url: '/api/v1/audits';

@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/jackc/pgx/v5/pgconn"
 	"strconv"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func (s *Store) UpsertBlob(ctx context.Context, blob domain.Blob) (domain.Blob, error) {
@@ -67,7 +67,16 @@ func upsertAsset(ctx context.Context, db rowQuerier, asset domain.Asset) (domain
 	}
 	out, err := scanAsset(db.QueryRow(ctx, `
 		INSERT INTO assets (id, repo_id, artifact_id, blob_id, path, content_type, size_bytes, sha256, sha1, md5, upstream_etag, cached_at, sha512, uploader, uploader_ip, origin)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, COALESCE(NULLIF($16, ''), 'upload'))
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, COALESCE(NULLIF($16, ''), 'upload'))`+assetConflictReturning, asset.ID, asset.RepoID, asset.ArtifactID, asset.BlobID, asset.Path, asset.ContentType,
+		asset.SizeBytes, asset.SHA256, asset.SHA1, asset.MD5, asset.UpstreamETag, asset.CachedAt,
+		asset.SHA512, asset.Uploader, asset.UploaderIP, asset.Origin))
+	if err != nil {
+		return domain.Asset{}, domain.Internal("upsert asset", err)
+	}
+	return out, nil
+}
+
+const assetConflictReturning = `
 		ON CONFLICT (repo_id, path) DO UPDATE SET
 			artifact_id = EXCLUDED.artifact_id,
 			blob_id = EXCLUDED.blob_id,
@@ -83,14 +92,7 @@ func upsertAsset(ctx context.Context, db rowQuerier, asset domain.Asset) (domain
 			uploader_ip = EXCLUDED.uploader_ip,
 			origin = EXCLUDED.origin,
 			updated_at = NOW()
-		RETURNING `+assetColumns, asset.ID, asset.RepoID, asset.ArtifactID, asset.BlobID, asset.Path, asset.ContentType,
-		asset.SizeBytes, asset.SHA256, asset.SHA1, asset.MD5, asset.UpstreamETag, asset.CachedAt,
-		asset.SHA512, asset.Uploader, asset.UploaderIP, asset.Origin))
-	if err != nil {
-		return domain.Asset{}, domain.Internal("upsert asset", err)
-	}
-	return out, nil
-}
+		RETURNING ` + assetColumns
 
 const assetColumns = "id, repo_id, artifact_id, blob_id, path, content_type, size_bytes, sha256, sha1, md5, upstream_etag, cached_at, created_at, updated_at" +
 	", sha512, uploader, uploader_ip, origin, download_count, last_downloaded_at"
@@ -104,7 +106,16 @@ func scanAsset(row pgx.Row) (a domain.Asset, err error) {
 
 var _ spi.QuotaAwareArtifactStore = (*Store)(nil)
 
-func (s *Store) UpsertAssetWithQuota(ctx context.Context, asset domain.Asset, _ int64) (saved domain.Asset, projected int64, err error) {
+func (s *Store) UpsertAssetWithQuota(ctx context.Context, asset domain.Asset, _ int64) (domain.Asset, int64, error) {
+	if asset.Origin == "migration" {
+		write := &migrationWrite{ctx: ctx, asset: asset}
+		s.migrationWrites.run(asset.RepoID, write, s.flushMigrationWrites)
+		return write.saved, write.bytes, write.err
+	}
+	return s.upsertAccountedAsset(ctx, asset)
+}
+
+func (s *Store) upsertAccountedAsset(ctx context.Context, asset domain.Asset) (saved domain.Asset, projected int64, err error) {
 	err = s.withRepositoryWrite(ctx, asset.RepoID, func(tx pgx.Tx) error {
 		// ON CONFLICT locks the old asset before the accounting trigger applies its delta.
 		var err error
@@ -169,18 +180,8 @@ func (s *Store) DeleteAssetByPath(ctx context.Context, repoID domain.RepoID, pat
 
 // DeleteAssetIfUnchanged skips assets replaced after the retention scan.
 func (s *Store) DeleteAssetIfUnchanged(ctx context.Context, a domain.Asset) (bool, error) {
-	var deleted bool
-	err := s.withRepositoryWrite(ctx, a.RepoID, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `
-		DELETE FROM assets WHERE id = $1 AND repo_id = $2 AND updated_at = $3 AND blob_id = $4 AND size_bytes = $5
-	`, a.ID, a.RepoID, a.UpdatedAt, a.BlobID, a.SizeBytes)
-		if err != nil {
-			return domain.Internal("delete retention asset", err)
-		}
-		deleted = tag.RowsAffected() > 0
-		return nil
-	})
-	return deleted, err
+	ids, err := s.DeleteAssetsIfUnchanged(ctx, a.RepoID, []domain.Asset{a})
+	return len(ids) > 0, err
 }
 
 func (s *Store) ListAssets(ctx context.Context, repoID domain.RepoID, prefix string, limit int, offset int) ([]domain.Asset, int64, error) {
@@ -271,25 +272,14 @@ func (s *Store) OverviewStats(ctx context.Context) (spi.OverviewStats, error) {
 	var st spi.OverviewStats
 	err := s.pool.QueryRow(ctx, `
 		SELECT
-			(SELECT COUNT(*) FROM repositories),
-			(SELECT COUNT(*) FROM artifacts),
-			(SELECT COUNT(*) FROM assets),
-			COUNT(*), COALESCE(SUM(size_bytes), 0) FROM blobs
+			r.n, (SELECT COUNT(*) FROM artifacts), r.assets, b.n, b.bytes
+		FROM (SELECT count(*) n,coalesce(sum(asset_count),0) assets FROM repositories) r
+		CROSS JOIN (SELECT count(*) n,coalesce(sum(size_bytes),0) bytes FROM blobs) b
 	`).Scan(&st.Repositories, &st.Artifacts, &st.Assets, &st.UniqueBlobs, &st.TotalBytes)
 	if err != nil {
 		return spi.OverviewStats{}, domain.Internal("overview stats", err)
 	}
 	return st, nil
-}
-
-func (s *Store) RecordAssetDownload(ctx context.Context, id domain.AssetID) error {
-	_, err := s.pool.Exec(ctx, `UPDATE assets
-  SET download_count = download_count + 1, last_downloaded_at = GREATEST(last_downloaded_at, clock_timestamp())
-  WHERE id = $1`, id)
-	if err != nil {
-		return domain.Internal("record asset download", err)
-	}
-	return nil
 }
 
 func (s *Store) GetArtifactByID(ctx context.Context, repoID domain.RepoID, id domain.ArtifactID) (domain.Artifact, error) {
@@ -355,7 +345,7 @@ func (s *Store) ListAssetsByArtifactPage(ctx context.Context, repoID domain.Repo
 }
 
 func (s *Store) RepositoryStatsBatch(ctx context.Context, ids []domain.RepoID) (map[domain.RepoID]spi.OverviewStats, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id,asset_count,used_bytes FROM repositories WHERE id=ANY($1::uuid[])`, ids)
+	rows, err := s.readQueries(ctx).Query(ctx, `SELECT id,asset_count,used_bytes FROM repositories WHERE id=ANY($1::uuid[])`, ids)
 	if err != nil {
 		return nil, domain.Internal("list repository usage", err)
 	}

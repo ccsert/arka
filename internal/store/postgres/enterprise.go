@@ -64,10 +64,17 @@ func (s *Store) GetWebhook(ctx context.Context, id domain.WebhookID) (domain.Web
 }
 
 func (s *Store) ListWebhooks(ctx context.Context) ([]domain.Webhook, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT id, name, url, secret, events, enabled, created_at, updated_at
-		FROM webhooks ORDER BY name ASC
-	`)
+	return s.listWebhooks(ctx, false)
+}
+func (s *Store) ListEnabledWebhooks(ctx context.Context) ([]domain.Webhook, error) {
+	return s.listWebhooks(ctx, true)
+}
+func (s *Store) listWebhooks(ctx context.Context, enabledOnly bool) ([]domain.Webhook, error) {
+	query := "SELECT id,name,url,secret,events,enabled,created_at,updated_at FROM webhooks"
+	if enabledOnly {
+		query += " WHERE enabled"
+	}
+	rows, err := s.pool.Query(ctx, query+" ORDER BY name")
 	if err != nil {
 		return nil, domain.Internal("list webhooks", err)
 	}

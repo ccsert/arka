@@ -27,6 +27,17 @@ func (k *Kernel) SearchAssets(ctx context.Context, actor domain.Principal, q Sea
 	if q.Limit < 1 || q.Limit > 200 || q.Offset < 0 {
 		return nil, 0, domain.InvalidInput("limit must be between 1 and 200 and offset must be non-negative")
 	}
+	var result []SearchAssetResult
+	var total int64
+	err := k.withReadSnapshot(ctx, func(ctx context.Context) error {
+		var err error
+		result, total, err = k.searchAssets(ctx, actor, q)
+		return err
+	})
+	return result, total, err
+}
+
+func (k *Kernel) searchAssets(ctx context.Context, actor domain.Principal, q SearchAssetsQuery) ([]SearchAssetResult, int64, error) {
 	repos, err := k.searchRepositories(ctx, q)
 	if err != nil {
 		return nil, 0, err

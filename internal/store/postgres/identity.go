@@ -176,7 +176,7 @@ func (s *Store) FindActiveAPITokenByHash(ctx context.Context, hash string) (doma
 }
 
 func (s *Store) TouchAPIToken(ctx context.Context, id domain.TokenID) error {
-	_, err := s.pool.Exec(ctx, "UPDATE api_tokens SET last_used_at = NOW() WHERE id = $1", id)
+	_, err := s.pool.Exec(ctx, "UPDATE api_tokens SET last_used_at = NOW() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at <= NOW() - INTERVAL '1 minute')", id)
 	return err
 }
 

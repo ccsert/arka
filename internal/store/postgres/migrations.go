@@ -228,3 +228,21 @@ func (s *Store) QueueMigrationJob(ctx context.Context, migration domain.Migratio
 	}
 	return migration, nil
 }
+
+// AssetDigestsByPath reads only the fields needed to decide whether an import can be skipped.
+func (s *Store) AssetDigestsByPath(ctx context.Context, repo domain.RepoID, paths []string) (map[string]domain.Asset, error) {
+	rows, err := s.pool.Query(ctx, `SELECT path,size_bytes,sha256,sha1,md5 FROM assets WHERE repo_id=$1 AND path=ANY($2::text[])`, repo, paths)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make(map[string]domain.Asset)
+	for rows.Next() {
+		var a domain.Asset
+		if err := rows.Scan(&a.Path, &a.SizeBytes, &a.SHA256, &a.SHA1, &a.MD5); err != nil {
+			return nil, err
+		}
+		result[a.Path] = a
+	}
+	return result, rows.Err()
+}

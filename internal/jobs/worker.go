@@ -50,15 +50,21 @@ type Options struct {
 	RetentionInterval, GCInterval time.Duration
 }
 
+type jobNotifications interface {
+	ListenForJobs(context.Context, func()) error
+	NextJobDelay(context.Context, time.Duration) (time.Duration, error)
+}
+
 type Worker struct {
-	opts    Options
-	id      string
-	ctx     context.Context
-	cancel  context.CancelFunc
-	mu      sync.Mutex
-	wg      sync.WaitGroup
-	done    chan struct{}
-	started bool
+	notifications jobNotifications
+	opts          Options
+	id            string
+	ctx           context.Context
+	cancel        context.CancelFunc
+	mu            sync.Mutex
+	wg            sync.WaitGroup
+	done          chan struct{}
+	started       bool
 }
 
 func NewWorker(opts Options) *Worker {
@@ -70,7 +76,8 @@ func NewWorker(opts Options) *Worker {
 	}
 	opts.Concurrency = max(1, opts.Concurrency)
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Worker{opts: opts, id: opts.ReplicaID + ":" + uuid.NewString(), ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	notify, _ := opts.Store.(jobNotifications)
+	return &Worker{notifications: notify, opts: opts, id: opts.ReplicaID + ":" + uuid.NewString(), ctx: ctx, cancel: cancel, done: make(chan struct{})}
 }
 
 func (w *Worker) Start() {
@@ -80,9 +87,15 @@ func (w *Worker) Start() {
 		return
 	}
 	w.started = true
+	wakes := make([]chan struct{}, w.opts.Concurrency)
 	for i := range w.opts.Concurrency {
 		id := fmt.Sprintf("%s:%d", w.id, i)
-		w.wg.Go(func() { w.work(id) })
+		wake := make(chan struct{}, 1)
+		wakes[i] = wake
+		w.wg.Go(func() { w.work(id, wake) })
+	}
+	if w.notifications != nil {
+		w.wg.Go(func() { w.listen(wakes) })
 	}
 	if w.opts.RetentionInterval > 0 {
 		w.wg.Go(func() { w.schedule("schedule:retention", w.opts.RetentionInterval, w.enqueueRetention) })
@@ -114,7 +127,32 @@ func (w *Worker) Shutdown(ctx context.Context) error {
 	}
 }
 
-func (w *Worker) work(id string) {
+func (w *Worker) listen(wakes []chan struct{}) {
+	backoff := time.Second
+	for w.ctx.Err() == nil {
+		err := w.notifications.ListenForJobs(w.ctx, func() {
+			backoff = time.Second
+			for _, wake := range wakes {
+				select {
+				case wake <- struct{}{}:
+				default:
+				}
+			}
+		})
+		if w.ctx.Err() != nil {
+			return
+		}
+		slog.Warn("reconnecting job listener", "error", err)
+		select {
+		case <-w.ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, 30*time.Second)
+	}
+}
+
+func (w *Worker) work(id string, wake <-chan struct{}) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for w.ctx.Err() == nil {
@@ -122,6 +160,7 @@ func (w *Worker) work(id string) {
 		case <-w.ctx.Done():
 			return
 		case <-timer.C:
+		case <-wake:
 		}
 		job, ok, err := w.opts.Store.ClaimNextAsyncJob(w.ctx, id, w.opts.LeaseTTL)
 		if err != nil && w.ctx.Err() == nil {
@@ -131,7 +170,14 @@ func (w *Worker) work(id string) {
 			w.run(job)
 			timer.Reset(0)
 		} else {
-			timer.Reset(w.opts.PollInterval)
+			delay := w.opts.PollInterval
+			if w.notifications != nil && err == nil {
+				fallback := max(30*time.Second, w.opts.PollInterval)
+				if next, e := w.notifications.NextJobDelay(w.ctx, fallback); e == nil {
+					delay = next
+				}
+			}
+			timer.Reset(delay)
 		}
 	}
 }

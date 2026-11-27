@@ -160,7 +160,7 @@ func (s *Store) scanRepository(ctx context.Context, row pgx.Row) (domain.Reposit
 		return domain.Repository{}, domain.Internal("decode upstream", err)
 	}
 	if out.Type == domain.RepoTypeGroup {
-		out.MemberIDs, err = loadMembers(ctx, s.pool.Query, out.ID)
+		out.MemberIDs, err = loadMembers(ctx, s.readQueries(ctx).Query, out.ID)
 		if err != nil {
 			return domain.Repository{}, domain.Internal("load group members", err)
 		}
@@ -169,7 +169,7 @@ func (s *Store) scanRepository(ctx context.Context, row pgx.Row) (domain.Reposit
 }
 
 func (s *Store) GetRepository(ctx context.Context, id domain.RepoID) (domain.Repository, error) {
-	row := s.pool.QueryRow(ctx, `
+	row := s.readQueries(ctx).QueryRow(ctx, `
 		SELECT id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, quota_bytes, quota_warn_percent, created_at, updated_at
 		FROM repositories WHERE id = $1
 	`, id)
@@ -177,7 +177,7 @@ func (s *Store) GetRepository(ctx context.Context, id domain.RepoID) (domain.Rep
 }
 
 func (s *Store) GetRepositoryByName(ctx context.Context, name string) (domain.Repository, error) {
-	row := s.pool.QueryRow(ctx, `
+	row := s.readQueries(ctx).QueryRow(ctx, `
 		SELECT id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, quota_bytes, quota_warn_percent, created_at, updated_at
 		FROM repositories WHERE name = $1
 	`, name)
@@ -185,7 +185,7 @@ func (s *Store) GetRepositoryByName(ctx context.Context, name string) (domain.Re
 }
 
 func (s *Store) ListRepositories(ctx context.Context, formatFilter string, typeFilter string) ([]domain.Repository, error) {
-	rows, err := s.pool.Query(ctx, `
+	rows, err := s.readQueries(ctx).Query(ctx, `
 		SELECT id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, quota_bytes, quota_warn_percent, created_at, updated_at
 		FROM repositories
 		WHERE ($1 = '' OR format = $1)
@@ -227,7 +227,7 @@ func (s *Store) ListRepositories(ctx context.Context, formatFilter string, typeF
 		}
 	}
 	if len(groupIDs) > 0 {
-		members, err := s.pool.Query(ctx, `SELECT group_id,member_id FROM group_members
+		members, err := s.readQueries(ctx).Query(ctx, `SELECT group_id,member_id FROM group_members
 			WHERE group_id=ANY($1::uuid[]) ORDER BY group_id,position`, groupIDs)
 		if err != nil {
 			return nil, domain.Internal("load group memberships", err)
