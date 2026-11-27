@@ -64,6 +64,7 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 		ID:        domain.NewBlobID(),
 		PoolID:    req.Repository.PoolID,
 		SHA256:    digest.SHA256,
+		SHA512:    digest.SHA512,
 		SHA1:      digest.SHA1,
 		MD5:       digest.MD5,
 		SizeBytes: digest.SizeBytes,
@@ -98,6 +99,24 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 		cachedAt = &now
 	}
 
+	principal := auth.PrincipalFrom(ctx)
+	origin, uploader := auth.AssetOriginFrom(ctx), principal.Username
+	if req.IsProxyCache {
+		origin = "proxy_cache"
+	} else if origin == "" {
+		origin = "upload"
+	}
+	if uploader == "" || !principal.Authenticated && uploader == domain.AnonymousPrincipal().Username {
+		switch origin {
+		case "proxy_cache":
+			uploader = "proxy"
+		case "migration":
+			uploader = "migration"
+		default:
+			uploader = "anonymous"
+		}
+	}
+
 	asset := domain.Asset{
 		ID:           domain.NewAssetID(),
 		RepoID:       req.Repository.ID,
@@ -107,6 +126,10 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 		ContentType:  contentType,
 		SizeBytes:    blob.SizeBytes,
 		SHA256:       blob.SHA256,
+		SHA512:       blob.SHA512,
+		Uploader:     uploader,
+		UploaderIP:   auth.ClientIPFrom(ctx),
+		Origin:       origin,
 		SHA1:         blob.SHA1,
 		MD5:          blob.MD5,
 		UpstreamETag: req.UpstreamETag,
@@ -163,6 +186,14 @@ func (k *Kernel) PublicKeyArmored(ctx context.Context, repo domain.Repository) (
 		return nil, false, nil
 	}
 	return k.metadataSigner.PublicKeyArmored(ctx, repo)
+}
+
+// CheckDownload implements spi.DownloadGuard for metadata-only protocol responses.
+func (k *Kernel) CheckDownload(ctx context.Context, repo domain.Repository, asset domain.Asset) error {
+	if k.downloadGuard != nil {
+		return k.downloadGuard.CheckDownload(ctx, repo, asset)
+	}
+	return nil
 }
 
 func (k *Kernel) GetDownloadAsset(ctx context.Context, repo domain.Repository, relPath string) (domain.Asset, io.ReadCloser, error) {
@@ -278,7 +309,11 @@ func (k *Kernel) FetchUpstream(ctx context.Context, repo domain.Repository, relP
 }
 
 func (k *Kernel) FetchUpstreamWithOptions(ctx context.Context, repo domain.Repository, relPath string, opts spi.UpstreamFetchOptions) (*spi.UpstreamResponse, error) {
-	if err := k.authorizeProtocolRead(ctx, repo, relPath, nil); err != nil {
+	resource := opts.ResourcePath
+	if resource == "" {
+		resource = relPath
+	}
+	if err := k.authorizeProtocolRead(ctx, repo, resource, nil); err != nil {
 		return nil, err
 	}
 	return k.fetchUpstream(ctx, repo, relPath, opts)
@@ -296,10 +331,30 @@ func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relP
 	defer func() { end(spanErr) }()
 
 	targetURL := strings.TrimRight(repo.Upstream.URL, "/") + "/" + strings.TrimLeft(relPath, "/")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	client := k.httpClient
+	credentials := true
+	if opts.Reference != "" {
+		var referenceErr error
+		targetURL, client, credentials, referenceErr = referenceUpstream(client, targetURL, opts.Reference)
+		if referenceErr != nil {
+			spanErr = referenceErr
+			return nil, spanErr
+		}
+	}
+	client, err := k.outboundProxies.client(client, repo.Upstream, !credentials)
+	if err != nil {
+		spanErr = err
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, opts.Method, targetURL, opts.Body)
 	if err != nil {
 		spanErr = domain.UpstreamError("build upstream request", err)
 		return nil, spanErr
+	}
+	for key, values := range opts.Headers {
+		if !strings.EqualFold(key, "Proxy-Authorization") {
+			req.Header[key] = append([]string(nil), values...)
+		}
 	}
 	if opts.IfNoneMatch != "" {
 		req.Header.Set("If-None-Match", opts.IfNoneMatch)
@@ -307,13 +362,13 @@ func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relP
 	if tp := observability.TraceparentFrom(ctx); tp != "" {
 		req.Header.Set("Traceparent", tp)
 	}
-	if repo.Upstream.BearerToken != "" {
+	if credentials && req.Header.Get("Authorization") == "" && repo.Upstream.BearerToken != "" {
 		req.Header.Set("Authorization", "Bearer "+repo.Upstream.BearerToken)
-	} else if repo.Upstream.Username != "" {
+	} else if credentials && req.Header.Get("Authorization") == "" && repo.Upstream.Username != "" {
 		req.SetBasicAuth(repo.Upstream.Username, repo.Upstream.Password)
 	}
 	start := time.Now()
-	resp, err := k.httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		k.metrics.ObserveProxyUpstream(repo.Format, 599, time.Since(start))
 		spanErr = domain.UpstreamError("upstream request failed", err)
@@ -322,6 +377,8 @@ func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relP
 	k.metrics.ObserveProxyUpstream(repo.Format, resp.StatusCode, time.Since(start))
 	return &spi.UpstreamResponse{
 		StatusCode:  resp.StatusCode,
+		Header:      resp.Header.Clone(),
+		URL:         resp.Request.URL.String(),
 		ContentType: resp.Header.Get("Content-Type"),
 		ETag:        resp.Header.Get("ETag"),
 		Body:        resp.Body,

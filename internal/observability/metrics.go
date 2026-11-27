@@ -86,6 +86,8 @@ type Metrics struct {
 	blobOps       map[string]uint64
 	blobDurations map[string]*histogram
 	presignRedir  map[string]uint64
+	jobDurations  map[string]*histogram
+	jobQueueFn    func(context.Context) (int64, int64, error)
 
 	totalHTTPRequests atomic.Uint64
 	proxyHits         atomic.Uint64
@@ -111,6 +113,7 @@ func NewMetrics() *Metrics {
 		blobOps:       make(map[string]uint64),
 		blobDurations: make(map[string]*histogram),
 		presignRedir:  make(map[string]uint64),
+		jobDurations:  make(map[string]*histogram),
 	}
 }
 
@@ -276,6 +279,8 @@ func (m *Metrics) writePrometheus(b *strings.Builder, ctx context.Context) {
 	blobDurs := copyHistMap(m.blobDurations)
 	presigns := copyCounterMap(m.presignRedir)
 	storageFn := m.storageFn
+	jobQueueFn := m.jobQueueFn
+	jobDurs := copyHistMap(m.jobDurations)
 	m.mu.Unlock()
 
 	writeCounterSection(b, "arka_http_requests_total", "Total HTTP requests processed by Arka.", httpReqs)
@@ -301,6 +306,17 @@ func (m *Metrics) writePrometheus(b *strings.Builder, ctx context.Context) {
 	fmt.Fprintf(b, "# HELP arka_gc_reclaimed_bytes_total Total physical bytes reclaimed by Blob GC.\n")
 	fmt.Fprintf(b, "# TYPE arka_gc_reclaimed_bytes_total counter\n")
 	fmt.Fprintf(b, "arka_gc_reclaimed_bytes_total %d\n", m.gcReclaimedBytes.Load())
+
+	writeHistSection(b, "arka_async_job_attempt_duration_seconds", "Async worker execution time by job kind and attempt outcome.", jobDurs)
+	fmt.Fprintln(b, "# HELP arka_async_job_queue_depth Current number of durable jobs by active status.")
+	fmt.Fprintln(b, "# TYPE arka_async_job_queue_depth gauge")
+	if jobQueueFn != nil {
+		if queued, running, err := jobQueueFn(ctx); err == nil {
+			fmt.Fprintf(b, "arka_async_job_queue_depth{status=\"queued\"} %d\n", queued)
+			fmt.Fprintf(b, "arka_async_job_queue_depth{status=\"running\"} %d\n", running)
+		}
+	}
+	writeRuntimeMetrics(b)
 
 	if storageFn != nil {
 		if snap, err := storageFn(ctx); err == nil {

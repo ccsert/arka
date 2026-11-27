@@ -17,23 +17,35 @@ import (
 	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/events"
+	"github.com/ccsert/arka/internal/formats/alpine"
+	"github.com/ccsert/arka/internal/formats/ansible"
 	"github.com/ccsert/arka/internal/formats/apt"
 	"github.com/ccsert/arka/internal/formats/cargo"
+	"github.com/ccsert/arka/internal/formats/cocoapods"
 	"github.com/ccsert/arka/internal/formats/composer"
 	"github.com/ccsert/arka/internal/formats/conan"
+	"github.com/ccsert/arka/internal/formats/conda"
+	"github.com/ccsert/arka/internal/formats/cran"
+	"github.com/ccsert/arka/internal/formats/gitlfs"
 	"github.com/ccsert/arka/internal/formats/golang"
 	"github.com/ccsert/arka/internal/formats/helm"
+	"github.com/ccsert/arka/internal/formats/hex"
 	"github.com/ccsert/arka/internal/formats/huggingface"
 	"github.com/ccsert/arka/internal/formats/maven"
 	"github.com/ccsert/arka/internal/formats/npm"
 	"github.com/ccsert/arka/internal/formats/nuget"
 	"github.com/ccsert/arka/internal/formats/oci"
+	"github.com/ccsert/arka/internal/formats/ohpm"
+	"github.com/ccsert/arka/internal/formats/pub"
 	"github.com/ccsert/arka/internal/formats/pypi"
 	"github.com/ccsert/arka/internal/formats/raw"
 	"github.com/ccsert/arka/internal/formats/rpm"
 	"github.com/ccsert/arka/internal/formats/rubygems"
+	"github.com/ccsert/arka/internal/formats/swift"
+	"github.com/ccsert/arka/internal/formats/terraform"
 	"github.com/ccsert/arka/internal/httpapi"
 	"github.com/ccsert/arka/internal/jobs"
+	arkamigration "github.com/ccsert/arka/internal/migration/arka"
 	"github.com/ccsert/arka/internal/migration/nexus3"
 	"github.com/ccsert/arka/internal/observability"
 	"github.com/ccsert/arka/internal/retention"
@@ -186,13 +198,26 @@ func runServer() error {
 	formatRegistry.MustRegister(composer.New())
 	formatRegistry.MustRegister(rubygems.New())
 	formatRegistry.MustRegister(huggingface.New())
+	formatRegistry.MustRegister(pub.New())
+	formatRegistry.MustRegister(gitlfs.New())
+	formatRegistry.MustRegister(ohpm.New())
+	formatRegistry.MustRegister(terraform.New())
+	formatRegistry.MustRegister(conda.New())
+	formatRegistry.MustRegister(alpine.New())
+	formatRegistry.MustRegister(ansible.New())
+	formatRegistry.MustRegister(cocoapods.New())
+	formatRegistry.MustRegister(cran.New())
+	formatRegistry.MustRegister(hex.New())
+	formatRegistry.MustRegister(swift.New())
 
 	// 4. Pluggable MigrationSource registry (Nexus 3 first-class driver).
 	migrationRegistry := spi.NewMigrationSourceRegistry()
 	migrationRegistry.MustRegister(nexus3.New())
+	migrationRegistry.MustRegister(arkamigration.New())
 
 	// 5. Micro-kernel + Enterprise + Observability composition root.
 	metrics := observability.NewMetrics()
+	metrics.SetJobQueueScraper(pgStore.AsyncJobQueueDepth)
 	tracer := observability.NewTracer(cfg.OTELServiceName, cfg.OTLPEndpoint)
 
 	authSvc := auth.NewService(pgStore, cfg.AuthSigningKey, cfg.TokenTTL)
@@ -256,6 +281,7 @@ func runServer() error {
 	})
 
 	worker := jobs.NewWorker(jobs.Options{
+		ObserveAttempt:  metrics.ObserveJobAttempt,
 		SecurityScanner: securitySvc, Store: pgStore, Maintenance: retentionSvc, Repositories: kernel, Webhooks: webhookDispatcher, Policies: pgStore,
 		ReplicaID: cfg.ReplicaID, Concurrency: cfg.JobConcurrency, PollInterval: cfg.JobPollInterval, LeaseTTL: cfg.JobLeaseTTL,
 		RetentionInterval: cfg.RetentionScheduleInterval, GCInterval: cfg.GCScheduleInterval,

@@ -318,7 +318,7 @@ func (d *Driver) servePublish(w http.ResponseWriter, r *http.Request, req spi.Pr
 			RelPath:      relTarballPath,
 			ContentType:  ct,
 			Body:         bytes.NewReader(tarballBytes),
-			Coordinate:   buildCoord(scope, pkgName, ver),
+			Coordinate:   publishCoordinate(scope, pkgName, ver, incomingVersions[ver], incoming),
 			ExpectedSHA1: expectedSHA1,
 		})
 		if err != nil {
@@ -854,20 +854,29 @@ func parseDistMap(vObj map[string]json.RawMessage) (map[string]json.RawMessage, 
 }
 
 func buildCoord(scope, pkgName, version string) *spi.Coordinate {
-	attrs, _ := json.Marshal(struct {
-		Scope   string `json:"scope,omitempty"`
-		Name    string `json:"name"`
-		Version string `json:"version"`
-	}{
-		Scope:   scope,
-		Name:    pkgName,
-		Version: version,
-	})
+	return publishCoordinate(scope, pkgName, version, nil, nil)
+}
+
+func publishCoordinate(scope, pkgName, version string, manifest, packument map[string]json.RawMessage) *spi.Coordinate {
+	attrs := map[string]json.RawMessage{
+		"name": mustMarshalRaw(pkgName), "version": mustMarshalRaw(version),
+	}
+	if scope != "" {
+		attrs["scope"] = mustMarshalRaw(scope)
+	}
+	for _, key := range []string{"description", "license", "author", "keywords", "homepage"} {
+		if value := manifest[key]; len(value) > 0 {
+			attrs[key] = value
+		} else if value := packument[key]; len(value) > 0 {
+			attrs[key] = value
+		}
+	}
+	encoded, _ := json.Marshal(attrs)
 	return &spi.Coordinate{
 		Namespace:  scope,
 		Name:       pkgName,
 		Version:    version,
-		Attributes: attrs,
+		Attributes: encoded,
 	}
 }
 

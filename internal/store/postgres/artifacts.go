@@ -15,12 +15,12 @@ func (s *Store) UpsertBlob(ctx context.Context, blob domain.Blob) (domain.Blob, 
 	}
 	var out domain.Blob
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO blobs (id, pool_id, sha256, sha1, md5, size_bytes)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		ON CONFLICT (pool_id, sha256) DO UPDATE SET sha256 = EXCLUDED.sha256
-		RETURNING id, pool_id, sha256, sha1, md5, size_bytes, created_at
-	`, blob.ID, blob.PoolID, blob.SHA256, blob.SHA1, blob.MD5, blob.SizeBytes).Scan(
-		&out.ID, &out.PoolID, &out.SHA256, &out.SHA1, &out.MD5, &out.SizeBytes, &out.CreatedAt,
+		INSERT INTO blobs (id, pool_id, sha256, sha1, md5, size_bytes, sha512)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT (pool_id, sha256) DO UPDATE SET sha512 = COALESCE(NULLIF(blobs.sha512, ''), EXCLUDED.sha512)
+		RETURNING id, pool_id, sha256, sha1, md5, size_bytes, created_at, sha512
+	`, blob.ID, blob.PoolID, blob.SHA256, blob.SHA1, blob.MD5, blob.SizeBytes, blob.SHA512).Scan(
+		&out.ID, &out.PoolID, &out.SHA256, &out.SHA1, &out.MD5, &out.SizeBytes, &out.CreatedAt, &out.SHA512,
 	)
 	if err != nil {
 		return domain.Blob{}, domain.Internal("upsert blob", err)
@@ -37,7 +37,7 @@ func (s *Store) UpsertArtifact(ctx context.Context, art domain.Artifact) (domain
 		INSERT INTO artifacts (id, repo_id, namespace, name, version, attributes)
 		VALUES ($1, $2, $3, $4, $5, $6::jsonb)
 		ON CONFLICT (repo_id, namespace, name, version) DO UPDATE SET
-			attributes = EXCLUDED.attributes,
+			attributes = artifacts.attributes || EXCLUDED.attributes,
 			updated_at = NOW()
 		RETURNING id, repo_id, namespace, name, version, attributes, created_at, updated_at
 	`, art.ID, art.RepoID, art.Namespace, art.Name, art.Version, ensureJSON(art.Attributes)).Scan(
@@ -61,10 +61,9 @@ func upsertAsset(ctx context.Context, db rowQuerier, asset domain.Asset) (domain
 	if asset.ID.IsZero() {
 		asset.ID = domain.NewAssetID()
 	}
-	var out domain.Asset
-	err := db.QueryRow(ctx, `
-		INSERT INTO assets (id, repo_id, artifact_id, blob_id, path, content_type, size_bytes, sha256, sha1, md5, upstream_etag, cached_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+	out, err := scanAsset(db.QueryRow(ctx, `
+		INSERT INTO assets (id, repo_id, artifact_id, blob_id, path, content_type, size_bytes, sha256, sha1, md5, upstream_etag, cached_at, sha512, uploader, uploader_ip, origin)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, COALESCE(NULLIF($16, ''), 'upload'))
 		ON CONFLICT (repo_id, path) DO UPDATE SET
 			artifact_id = EXCLUDED.artifact_id,
 			blob_id = EXCLUDED.blob_id,
@@ -75,18 +74,28 @@ func upsertAsset(ctx context.Context, db rowQuerier, asset domain.Asset) (domain
 			md5 = EXCLUDED.md5,
 			upstream_etag = EXCLUDED.upstream_etag,
 			cached_at = EXCLUDED.cached_at,
+			sha512 = EXCLUDED.sha512,
+			uploader = EXCLUDED.uploader,
+			uploader_ip = EXCLUDED.uploader_ip,
+			origin = EXCLUDED.origin,
 			updated_at = NOW()
-		RETURNING id, repo_id, artifact_id, blob_id, path, content_type, size_bytes, sha256, sha1, md5, upstream_etag, cached_at, created_at, updated_at
-	`, asset.ID, asset.RepoID, asset.ArtifactID, asset.BlobID, asset.Path, asset.ContentType,
-		asset.SizeBytes, asset.SHA256, asset.SHA1, asset.MD5, asset.UpstreamETag, asset.CachedAt).Scan(
-		&out.ID, &out.RepoID, &out.ArtifactID, &out.BlobID, &out.Path, &out.ContentType,
-		&out.SizeBytes, &out.SHA256, &out.SHA1, &out.MD5, &out.UpstreamETag, &out.CachedAt,
-		&out.CreatedAt, &out.UpdatedAt,
-	)
+		RETURNING `+assetColumns, asset.ID, asset.RepoID, asset.ArtifactID, asset.BlobID, asset.Path, asset.ContentType,
+		asset.SizeBytes, asset.SHA256, asset.SHA1, asset.MD5, asset.UpstreamETag, asset.CachedAt,
+		asset.SHA512, asset.Uploader, asset.UploaderIP, asset.Origin))
 	if err != nil {
 		return domain.Asset{}, domain.Internal("upsert asset", err)
 	}
 	return out, nil
+}
+
+const assetColumns = "id, repo_id, artifact_id, blob_id, path, content_type, size_bytes, sha256, sha1, md5, upstream_etag, cached_at, created_at, updated_at" +
+	", sha512, uploader, uploader_ip, origin, download_count, last_downloaded_at"
+
+func scanAsset(row pgx.Row) (a domain.Asset, err error) {
+	err = row.Scan(&a.ID, &a.RepoID, &a.ArtifactID, &a.BlobID, &a.Path, &a.ContentType,
+		&a.SizeBytes, &a.SHA256, &a.SHA1, &a.MD5, &a.UpstreamETag, &a.CachedAt, &a.CreatedAt, &a.UpdatedAt,
+		&a.SHA512, &a.Uploader, &a.UploaderIP, &a.Origin, &a.DownloadCount, &a.LastDownloadedAt)
+	return a, err
 }
 
 var _ spi.QuotaAwareArtifactStore = (*Store)(nil)
@@ -133,15 +142,9 @@ func (s *Store) UpsertAssetWithQuota(ctx context.Context, asset domain.Asset, qu
 }
 
 func (s *Store) GetAssetByPath(ctx context.Context, repoID domain.RepoID, path string) (domain.Asset, error) {
-	var out domain.Asset
-	err := s.pool.QueryRow(ctx, `
-		SELECT id, repo_id, artifact_id, blob_id, path, content_type, size_bytes, sha256, sha1, md5, upstream_etag, cached_at, created_at, updated_at
-		FROM assets WHERE repo_id = $1 AND path = $2
-	`, repoID, path).Scan(
-		&out.ID, &out.RepoID, &out.ArtifactID, &out.BlobID, &out.Path, &out.ContentType,
-		&out.SizeBytes, &out.SHA256, &out.SHA1, &out.MD5, &out.UpstreamETag, &out.CachedAt,
-		&out.CreatedAt, &out.UpdatedAt,
-	)
+	out, err := scanAsset(s.pool.QueryRow(ctx, `SELECT `+assetColumns+`
+  FROM assets WHERE repo_id = $1 AND path = $2
+ `, repoID, path))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Asset{}, domain.NotFound("asset not found")
 	}
@@ -162,6 +165,17 @@ func (s *Store) DeleteAssetByPath(ctx context.Context, repoID domain.RepoID, pat
 	return nil
 }
 
+// DeleteAssetIfUnchanged skips assets replaced after the retention scan.
+func (s *Store) DeleteAssetIfUnchanged(ctx context.Context, a domain.Asset) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		DELETE FROM assets WHERE id = $1 AND repo_id = $2 AND updated_at = $3 AND blob_id = $4 AND size_bytes = $5
+	`, a.ID, a.RepoID, a.UpdatedAt, a.BlobID, a.SizeBytes)
+	if err != nil {
+		return false, domain.Internal("delete retention asset", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 func (s *Store) ListAssets(ctx context.Context, repoID domain.RepoID, prefix string, limit int, offset int) ([]domain.Asset, int64, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
@@ -179,7 +193,7 @@ func (s *Store) ListAssets(ctx context.Context, repoID domain.RepoID, prefix str
 	}
 
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, repo_id, artifact_id, blob_id, path, content_type, size_bytes, sha256, sha1, md5, upstream_etag, cached_at, created_at, updated_at
+		SELECT `+assetColumns+`
 		FROM assets
 		WHERE repo_id = $1 AND ($2 = '' OR path LIKE $3)
 		ORDER BY path ASC
@@ -188,21 +202,11 @@ func (s *Store) ListAssets(ctx context.Context, repoID domain.RepoID, prefix str
 	if err != nil {
 		return nil, 0, domain.Internal("list assets", err)
 	}
-	defer rows.Close()
-
-	var items []domain.Asset
-	for rows.Next() {
-		var a domain.Asset
-		if err := rows.Scan(
-			&a.ID, &a.RepoID, &a.ArtifactID, &a.BlobID, &a.Path, &a.ContentType,
-			&a.SizeBytes, &a.SHA256, &a.SHA1, &a.MD5, &a.UpstreamETag, &a.CachedAt,
-			&a.CreatedAt, &a.UpdatedAt,
-		); err != nil {
-			return nil, 0, domain.Internal("scan asset", err)
-		}
-		items = append(items, a)
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Asset, error) { return scanAsset(row) })
+	if err != nil {
+		return nil, 0, domain.Internal("scan assets", err)
 	}
-	return items, total, rows.Err()
+	return items, total, nil
 }
 
 func (s *Store) ListArtifacts(ctx context.Context, repoID domain.RepoID, query string, limit int, offset int) ([]domain.Artifact, int64, error) {
@@ -226,7 +230,7 @@ func (s *Store) ListArtifacts(ctx context.Context, repoID domain.RepoID, query s
 		SELECT id, repo_id, namespace, name, version, attributes, created_at, updated_at
 		FROM artifacts
 		WHERE repo_id = $1 AND ($2 = '' OR name ILIKE $3 OR namespace ILIKE $3 OR version ILIKE $3)
-		ORDER BY updated_at DESC, name ASC
+		ORDER BY updated_at DESC, name ASC, id ASC
 		LIMIT $4 OFFSET $5
 	`, repoID, query, pattern, limit, offset)
 	if err != nil {
@@ -270,4 +274,43 @@ func (s *Store) OverviewStats(ctx context.Context) (spi.OverviewStats, error) {
 		return spi.OverviewStats{}, domain.Internal("overview stats", err)
 	}
 	return st, nil
+}
+
+func (s *Store) RecordAssetDownload(ctx context.Context, id domain.AssetID) error {
+	_, err := s.pool.Exec(ctx, `UPDATE assets
+  SET download_count = download_count + 1, last_downloaded_at = GREATEST(last_downloaded_at, clock_timestamp())
+  WHERE id = $1`, id)
+	if err != nil {
+		return domain.Internal("record asset download", err)
+	}
+	return nil
+}
+
+func (s *Store) GetArtifactByID(ctx context.Context, repoID domain.RepoID, id domain.ArtifactID) (domain.Artifact, error) {
+	var a domain.Artifact
+	err := s.pool.QueryRow(ctx, `
+  SELECT id, repo_id, namespace, name, version, attributes, created_at, updated_at
+  FROM artifacts WHERE repo_id = $1 AND id = $2
+ `, repoID, id).Scan(&a.ID, &a.RepoID, &a.Namespace, &a.Name, &a.Version, &a.Attributes, &a.CreatedAt, &a.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Artifact{}, domain.NotFound("artifact not found")
+	}
+	if err != nil {
+		return domain.Artifact{}, domain.Internal("get artifact", err)
+	}
+	return a, nil
+}
+
+func (s *Store) ListAssetsByArtifact(ctx context.Context, repoID domain.RepoID, id domain.ArtifactID) ([]domain.Asset, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+assetColumns+`
+  FROM assets WHERE repo_id = $1 AND artifact_id = $2 ORDER BY path
+ `, repoID, id)
+	if err != nil {
+		return nil, domain.Internal("list artifact assets", err)
+	}
+	assets, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Asset, error) { return scanAsset(row) })
+	if err != nil {
+		return nil, domain.Internal("scan artifact assets", err)
+	}
+	return assets, nil
 }

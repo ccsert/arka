@@ -3,7 +3,7 @@ replicaCount: 2
 image:
   repository: ghcr.io/ccsert/arka
   # Empty uses Chart.appVersion. A digest takes precedence over the tag.
-  tag: ""
+  tag: "0.5.0"
   digest: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []

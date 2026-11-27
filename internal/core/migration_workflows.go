@@ -1,23 +1,27 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
 )
 
 const (
 	ProvisionModeHosted           = "hosted"
 	ProvisionModePullThroughProxy = "pull_through_proxy"
+	ProvisionModePreserveTopology = "preserve_topology"
 )
 
 // ProvisionFromSourceInput configures batch repository provisioning from a discovered migration source.
 type ProvisionFromSourceInput struct {
 	SourceID        domain.MigrationSourceID
-	Mode            string // "hosted" (default) or "pull_through_proxy"
+	Mode            string
 	RepoNames       []string
 	NamePrefix      string
 	PoolID          domain.PoolID
@@ -92,14 +96,15 @@ func (k *Kernel) ProvisionFromMigrationSource(ctx context.Context, actor domain.
 	if mode == "" {
 		mode = ProvisionModeHosted
 	}
-	var targetType domain.RepoType
+	var defaultType domain.RepoType
 	switch mode {
 	case ProvisionModeHosted:
-		targetType = domain.RepoTypeHosted
+		defaultType = domain.RepoTypeHosted
 	case ProvisionModePullThroughProxy:
-		targetType = domain.RepoTypeProxy
+		defaultType = domain.RepoTypeProxy
+	case ProvisionModePreserveTopology:
 	default:
-		return ProvisionFromSourceResult{}, domain.InvalidInput(fmt.Sprintf("invalid provision mode %q: must be %q or %q", mode, ProvisionModeHosted, ProvisionModePullThroughProxy))
+		return ProvisionFromSourceResult{}, domain.InvalidInput(fmt.Sprintf("invalid provision mode %q: must be %q, %q or %q", mode, ProvisionModeHosted, ProvisionModePullThroughProxy, ProvisionModePreserveTopology))
 	}
 
 	discovered, err := k.DiscoverMigrationSource(ctx, actor, in.SourceID)
@@ -132,6 +137,19 @@ func (k *Kernel) ProvisionFromMigrationSource(ctx context.Context, actor domain.
 		Items:      make([]ProvisionedRepository, 0, len(discovered)),
 	}
 
+	preserve := mode == ProvisionModePreserveTopology
+	planned := make(map[string]domain.Repository)
+	if preserve {
+		// Stable ordering puts hosted and proxy repositories ahead of their groups.
+		order := func(repo spi.RemoteRepository) int {
+			if repo.Type == string(domain.RepoTypeGroup) {
+				return 1
+			}
+			return 0
+		}
+		slices.SortStableFunc(discovered, func(a, b spi.RemoteRepository) int { return cmp.Compare(order(a), order(b)) })
+	}
+
 	for _, remote := range discovered {
 		if len(nameFilter) > 0 {
 			if _, ok := nameFilter[remote.Name]; !ok {
@@ -139,6 +157,10 @@ func (k *Kernel) ProvisionFromMigrationSource(ctx context.Context, actor domain.
 			}
 		}
 
+		targetType := defaultType
+		if preserve {
+			targetType = domain.RepoType(remote.Type)
+		}
 		targetName := prefix + remote.Name
 		item := ProvisionedRepository{
 			SourceRepoName: remote.Name,
@@ -168,8 +190,9 @@ func (k *Kernel) ProvisionFromMigrationSource(ctx context.Context, actor domain.
 			continue
 		}
 		caps := driver.Descriptor().Capabilities
-		if (targetType == domain.RepoTypeHosted && !caps.Hosted) ||
-			(targetType == domain.RepoTypeProxy && !caps.Proxy) {
+		if !((targetType == domain.RepoTypeHosted && caps.Hosted) ||
+			(targetType == domain.RepoTypeProxy && caps.Proxy) ||
+			(targetType == domain.RepoTypeGroup && caps.Group)) {
 			item.Outcome = "unsupported"
 			item.Reason = fmt.Sprintf("format %q does not support repository type %q", remote.Format, targetType)
 			res.Unsupported++
@@ -179,11 +202,7 @@ func (k *Kernel) ProvisionFromMigrationSource(ctx context.Context, actor domain.
 
 		existing, getErr := k.store.GetRepositoryByName(ctx, targetName)
 		if getErr == nil {
-			item.Outcome = "skipped_existing"
-			item.RepoID = existing.ID
-			item.RepoType = existing.Type
-			item.Reason = "repository already exists"
-			res.Skipped++
+			recordProvisionExisting(&res, &item, existing, preserve)
 			res.Items = append(res.Items, item)
 			continue
 		}
@@ -225,7 +244,35 @@ func (k *Kernel) ProvisionFromMigrationSource(ctx context.Context, actor domain.
 			}
 		}
 
+		var members []domain.RepoID
+		if preserve && targetType == domain.RepoTypeProxy {
+			item.UpstreamURL = remote.UpstreamURL
+			if strings.TrimSpace(item.UpstreamURL) == "" {
+				item.Outcome, item.Reason = "failed", "source proxy settings do not include an upstream URL"
+				res.Failed++
+				res.Items = append(res.Items, item)
+				continue
+			}
+			upstream = &domain.UpstreamConfig{URL: item.UpstreamURL, CacheTTLSeconds: cacheTTL}
+		}
+		if preserve && targetType == domain.RepoTypeGroup {
+			var err error
+			members, err = k.provisionGroupMembers(ctx, prefix, remote, planned)
+			if err != nil {
+				if !domain.IsCode(err, domain.ErrCodeInvalidInput) {
+					return ProvisionFromSourceResult{}, err
+				}
+				item.Outcome, item.Reason = "failed", err.Error()
+				res.Failed++
+				res.Items = append(res.Items, item)
+				continue
+			}
+		}
+
 		if in.DryRun {
+			if preserve {
+				planned[targetName] = domain.Repository{Name: targetName, Format: remote.Format, Type: targetType}
+			}
 			item.Outcome = "planned"
 			res.Planned++
 			res.Items = append(res.Items, item)
@@ -240,15 +287,12 @@ func (k *Kernel) ProvisionFromMigrationSource(ctx context.Context, actor domain.
 			Description:   description,
 			AnonymousRead: in.AnonymousRead,
 			Upstream:      upstream,
+			MemberIDs:     members,
 		})
 		if createErr != nil {
 			if domain.IsCode(createErr, domain.ErrCodeConflict) {
 				if raced, lookupErr := k.store.GetRepositoryByName(ctx, targetName); lookupErr == nil {
-					item.Outcome = "skipped_existing"
-					item.RepoID = raced.ID
-					item.RepoType = raced.Type
-					item.Reason = "repository already exists"
-					res.Skipped++
+					recordProvisionExisting(&res, &item, raced, preserve)
 					res.Items = append(res.Items, item)
 					continue
 				}
@@ -279,6 +323,50 @@ func (k *Kernel) ProvisionFromMigrationSource(ctx context.Context, actor domain.
 	})
 
 	return res, nil
+}
+
+func recordProvisionExisting(result *ProvisionFromSourceResult, item *ProvisionedRepository, existing domain.Repository, preserve bool) {
+	if preserve && (existing.Format != item.Format || existing.Type != item.RepoType) {
+		item.Outcome, item.Reason = "failed", "existing repository has a different format or type"
+		result.Failed++
+		return
+	}
+	item.Outcome = "skipped_existing"
+	item.RepoID = existing.ID
+	item.RepoType = existing.Type
+	item.Reason = "repository already exists"
+	result.Skipped++
+}
+
+func (k *Kernel) provisionGroupMembers(ctx context.Context, prefix string, remote spi.RemoteRepository, planned map[string]domain.Repository) ([]domain.RepoID, error) {
+	if remote.MemberNames == nil {
+		return nil, domain.InvalidInput("source group settings do not include member names")
+	}
+	var members []domain.RepoID
+	seen := make(map[string]struct{}, len(remote.MemberNames))
+	for _, member := range remote.MemberNames {
+		if _, duplicate := seen[member]; duplicate {
+			return nil, domain.InvalidInput(fmt.Sprintf("duplicate group member %q", member))
+		}
+		seen[member] = struct{}{}
+		name := prefix + member
+		repo, ok := planned[name]
+		if !ok {
+			var err error
+			repo, err = k.store.GetRepositoryByName(ctx, name)
+			if domain.IsCode(err, domain.ErrCodeNotFound) {
+				return nil, domain.InvalidInput(fmt.Sprintf("group member %q has no local repository", name))
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+		if repo.Format != remote.Format || (repo.Type != domain.RepoTypeHosted && repo.Type != domain.RepoTypeProxy) {
+			return nil, domain.InvalidInput(fmt.Sprintf("group member %q must be hosted or proxy with format %q", name, remote.Format))
+		}
+		members = append(members, repo.ID)
+	}
+	return members, nil
 }
 
 // ResumeMigrationJob resumes a failed or canceled migration job from its saved continuation token

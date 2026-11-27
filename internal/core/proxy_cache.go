@@ -165,7 +165,7 @@ func (k *Kernel) ResolveProxyAsset(ctx context.Context, repo domain.Repository, 
 			return domain.Asset{}, false, nil
 		}
 
-		fetchOpts := spi.UpstreamFetchOptions{}
+		fetchOpts := spi.UpstreamFetchOptions{Headers: opts.Headers}
 		// ETags are scoped to one upstream URL. Mirrors with fallback layouts
 		// may have cached their bytes from a different URL.
 		if hasCached && len(opts.UpstreamPaths) <= 1 {
@@ -173,6 +173,9 @@ func (k *Kernel) ResolveProxyAsset(ctx context.Context, repo domain.Repository, 
 		}
 
 		up, err := spi.FetchProxyUpstream(relPath, opts, func(path string) (*spi.UpstreamResponse, error) {
+			if opts.Fetch != nil {
+				return opts.Fetch(ctx, repo, path)
+			}
 			return k.fetchUpstream(ctx, repo, path, fetchOpts)
 		})
 		if err != nil {

@@ -58,16 +58,17 @@ func (f *fakeArtifactStore) ListAssets(_ context.Context, repoID domain.RepoID, 
 	return matched[offset:end], total, nil
 }
 
-func (f *fakeArtifactStore) DeleteAssetByPath(_ context.Context, repoID domain.RepoID, path string) error {
+func (f *fakeArtifactStore) DeleteAssetIfUnchanged(_ context.Context, asset domain.Asset) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	key := repoID.String() + ":" + path
-	if _, ok := f.assets[key]; !ok {
-		return domain.NotFound("asset not found")
+	key := asset.RepoID.String() + ":" + asset.Path
+	current, ok := f.assets[key]
+	if !ok || current.ID != asset.ID || !current.UpdatedAt.Equal(asset.UpdatedAt) {
+		return false, nil
 	}
 	delete(f.assets, key)
-	f.deleted = append(f.deleted, path)
-	return nil
+	f.deleted = append(f.deleted, asset.Path)
+	return true, nil
 }
 
 type fakeRetentionStore struct {
@@ -353,5 +354,48 @@ func TestRunBlobGCDryRunAndRaceSafeOrdering(t *testing.T) {
 	}
 	if len(auditEvents) != 2 || auditEvents[1].Action != "blob_gc.run" {
 		t.Fatalf("expected 2 blob_gc.run audit events, got %+v", auditEvents)
+	}
+}
+
+func TestRetentionKeepsNewestEligibleAssetAndProtectsExcludedPaths(t *testing.T) {
+	now := time.Now().UTC()
+	repoID := domain.NewRepoID()
+	repos := &fakeRepoStore{repos: map[domain.RepoID]domain.Repository{repoID: {ID: repoID}}}
+	assets := &fakeArtifactStore{assets: make(map[string]domain.Asset)}
+	for _, tc := range []struct {
+		path string
+		size int64
+		age  time.Duration
+	}{
+		{"protected.bin", 10, 0},
+		{"tiny.bin", 9, 0},
+		{"skip.txt", 99, 0},
+		{"a.bin", 10, time.Hour},
+		{"z.bin", 10, time.Hour},
+	} {
+		stamp := now.Add(-tc.age)
+		assets.assets[repoID.String()+":"+tc.path] = domain.Asset{
+			ID: domain.NewAssetID(), RepoID: repoID, Path: tc.path, SizeBytes: tc.size, UpdatedAt: stamp, CreatedAt: stamp,
+		}
+	}
+	policy := domain.RetentionPolicy{
+		RepoID: repoID, Enabled: true, IncludeRegex: `\.bin$`, ExcludeRegex: `^protected`, MinSizeBytes: 10, KeepLastVersions: 1,
+	}
+	policies := &fakeRetentionStore{
+		policies: map[domain.RepoID]domain.RetentionPolicy{repoID: policy}, touchedAt: make(map[domain.RepoID]time.Time),
+	}
+	svc := NewService(repos, assets, policies, nil, nil)
+	res, err := svc.RunRepositoryRetention(context.Background(), adminPrincipal(), repoID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.EvaluatedCount != 5 || res.DeletedAssets != 1 || len(res.DeletedPaths) != 1 || res.DeletedPaths[0] != "z.bin" || len(assets.assets) != 4 {
+		t.Fatalf("retention did not use the eligible set or stable tie-break order: %+v", res)
+	}
+
+	for _, invalid := range []domain.RetentionPolicy{{IncludeRegex: "["}, {ExcludeRegex: "("}, {MinSizeBytes: -1}} {
+		if err := ValidatePolicyPatterns(invalid); !domain.IsCode(err, domain.ErrCodeInvalidInput) {
+			t.Errorf("policy validation returned %v", err)
+		}
 	}
 }

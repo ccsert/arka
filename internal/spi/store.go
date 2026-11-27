@@ -34,6 +34,9 @@ type ArtifactStore interface {
 	UpsertArtifact(ctx context.Context, art domain.Artifact) (domain.Artifact, error)
 	UpsertAsset(ctx context.Context, asset domain.Asset) (domain.Asset, error)
 	GetAssetByPath(ctx context.Context, repoID domain.RepoID, path string) (domain.Asset, error)
+	RecordAssetDownload(ctx context.Context, id domain.AssetID) error
+	GetArtifactByID(ctx context.Context, repoID domain.RepoID, id domain.ArtifactID) (domain.Artifact, error)
+	ListAssetsByArtifact(ctx context.Context, repoID domain.RepoID, id domain.ArtifactID) ([]domain.Asset, error)
 	DeleteAssetByPath(ctx context.Context, repoID domain.RepoID, path string) error
 	ListAssets(ctx context.Context, repoID domain.RepoID, prefix string, limit int, offset int) ([]domain.Asset, int64, error)
 	ListArtifacts(ctx context.Context, repoID domain.RepoID, query string, limit int, offset int) ([]domain.Artifact, int64, error)
@@ -90,6 +93,8 @@ type Store interface {
 	StoragePoolStore
 	RepositoryStore
 	ArtifactStore
+	AssetSearchStore
+	AssetTreeStore
 	IdentityStore
 	MigrationStore
 	AuditStore

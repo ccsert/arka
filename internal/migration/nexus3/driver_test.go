@@ -80,3 +80,33 @@ func TestNexus3DiscoveryAndPagination(t *testing.T) {
 		t.Fatalf("unexpected downloaded bytes: %q", string(data))
 	}
 }
+
+func TestRepositorySettingsForbiddenFallback(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/service/rest/v1/status":
+			w.WriteHeader(http.StatusNoContent)
+		case "/service/rest/v1/repositories":
+			_, _ = io.WriteString(w, `[{"name":"proxy","format":"raw","type":"proxy"}]`)
+		case "/service/rest/v1/repositorySettings":
+			w.WriteHeader(http.StatusForbidden)
+		case "/service/rest/v1/security/roles":
+			_, _ = io.WriteString(w, "[]")
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	driver := New()
+	src := domain.MigrationSource{BaseURL: server.URL}
+	repos, err := driver.ListRepositories(t.Context(), src)
+	if err != nil || len(repos) != 1 || repos[0].Name != "proxy" || repos[0].UpstreamURL != "" {
+		t.Fatalf("unexpected fallback inventory: %+v, %v", repos, err)
+	}
+	report, err := driver.Preflight(t.Context(), src)
+	if err != nil || !report.Reachable || !report.RepositoriesReadable || report.RepositorySettingsReadable ||
+		!report.SecurityAPIReadable || report.ProxyCount != 1 || report.SupportedCount != 1 || len(report.Warnings) != 2 {
+		t.Fatalf("unexpected preflight: %+v, %v", report, err)
+	}
+}

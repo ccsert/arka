@@ -58,6 +58,9 @@ type StoragePool struct {
 // UpstreamConfig configures proxy or pull-through migration upstream settings.
 // Note: Secrets live only in domain/store and are never serialized directly to HTTP DTOs.
 type UpstreamConfig struct {
+	ProxyURL            string
+	ProxyUsername       string
+	ProxyPassword       string
 	URL                 string
 	Username            string
 	Password            string
@@ -92,6 +95,7 @@ type Blob struct {
 	ID        BlobID
 	PoolID    PoolID
 	SHA256    string
+	SHA512    string
 	SHA1      string
 	MD5       string
 	SizeBytes int64
@@ -112,20 +116,26 @@ type Artifact struct {
 
 // Asset is a concrete addressable file path inside /repository/{repo}/{path}.
 type Asset struct {
-	ID           AssetID
-	RepoID       RepoID
-	ArtifactID   *ArtifactID
-	BlobID       BlobID
-	Path         string
-	ContentType  string
-	SizeBytes    int64
-	SHA256       string
-	SHA1         string
-	MD5          string
-	UpstreamETag string
-	CachedAt     *time.Time
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	ID               AssetID
+	RepoID           RepoID
+	ArtifactID       *ArtifactID
+	BlobID           BlobID
+	Path             string
+	ContentType      string
+	SizeBytes        int64
+	SHA256           string
+	SHA512           string
+	Uploader         string
+	UploaderIP       string
+	Origin           string
+	DownloadCount    int64
+	LastDownloadedAt *time.Time
+	SHA1             string
+	MD5              string
+	UpstreamETag     string
+	CachedAt         *time.Time
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 // User represents a local or federated identity.

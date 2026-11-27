@@ -1,15 +1,15 @@
-.PHONY: help build test test-arch test-e2e test-s3 test-cli-matrix verify-deploy openapi console-gen console-build console-test run run-rustfs db-up db-down verify
+.PHONY: help build test test-arch test-e2e test-s3 test-cli-matrix verify-deploy openapi client-gen console-gen console-build console-test run run-rustfs db-up db-down verify
 
 BIN_DIR := bin
-VERSION ?= 0.3.0-dev
+VERSION ?= 0.5.0
 
 help:
-	@echo "Targets: build, test, test-arch, test-e2e, test-s3, test-cli-matrix, verify-deploy, openapi, console-gen, console-build, console-test, run, run-rustfs, db-up, db-down, verify"
+	@echo "Targets: build, test, test-arch, test-e2e, test-s3, test-cli-matrix, verify-deploy, openapi, client-gen, console-gen, console-build, console-test, run, run-rustfs, db-up, db-down, verify"
 
 build:
 	@mkdir -p $(BIN_DIR)
 	@go build -o $(BIN_DIR)/arka ./cmd/arka
-	@go build -o $(BIN_DIR)/arkactl ./cmd/arkactl
+	@go build -ldflags "-X github.com/ccsert/arka/internal/cli.Version=$(VERSION)" -o $(BIN_DIR)/arkactl ./cmd/arkactl
 
 test:
 	@go test -race ./...
@@ -33,7 +33,11 @@ test-cli-matrix:
 openapi:
 	@go run ./cmd/arka openapi > api/openapi.json
 
+client-gen:
+	@go run ./cmd/arkagen -spec api/openapi.json -out pkg/client
+
 console-gen: openapi
+	@$(MAKE) client-gen
 	@pnpm --dir console run generate:api
 
 console-build:
@@ -65,4 +69,5 @@ db-down:
 verify-deploy:
 	@./scripts/verify-deploy.sh
 
-verify: test openapi console-gen console-build verify-deploy build
+verify: console-gen
+	@$(MAKE) test console-build verify-deploy build

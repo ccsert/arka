@@ -39,3 +39,26 @@ func (k *Kernel) authorizeProtocolRead(ctx context.Context, repo domain.Reposito
 	}
 	return k.auth.AuthorizeRepositoryScope(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead, k.AssetScope(repo, path, coordinate))
 }
+
+// WithRepositoryAssetLock serializes protocol metadata read-modify-write operations.
+func (k *Kernel) WithRepositoryAssetLock(ctx context.Context, repoID domain.RepoID, key string, mutate func(context.Context) error) error {
+	leases, ok := k.store.(spi.LeaseStore)
+	if !ok {
+		return domain.InvalidState("repository asset locks are unavailable")
+	}
+	locked, err := leases.TryWithAdvisoryLock(ctx, "repository-asset:"+repoID.String()+":"+key, mutate)
+	if err == nil && !locked {
+		return domain.Conflict("another request is updating this package")
+	}
+	return err
+}
+
+// ProtocolAssetContext binds a multi-asset request to one of its logical resources.
+func (k *Kernel) ProtocolAssetContext(ctx context.Context, repo domain.Repository, path string) context.Context {
+	return auth.WithResourceScope(ctx, k.AssetScope(repo, path, nil))
+}
+
+// ProtocolDiscoveryContext allows entry into a request that checks each asset separately.
+func (k *Kernel) ProtocolDiscoveryContext(ctx context.Context) context.Context {
+	return auth.WithResourceScope(ctx, auth.ResourceScope{RepoDiscoveryOnly: true})
+}

@@ -7,6 +7,7 @@ import (
 )
 
 type SecurityStore interface {
+	ReadAssetSecuritySummary(context.Context, domain.Asset) (domain.AssetSecuritySummary, error)
 	GetSecurityPolicyByRepo(context.Context, domain.RepoID) (domain.SecurityPolicy, error)
 	UpsertSecurityPolicy(context.Context, domain.SecurityPolicy) (domain.SecurityPolicy, error)
 	QueueVulnerabilityScan(context.Context, domain.VulnerabilityScan, domain.AsyncJob) (domain.VulnerabilityScan, error)

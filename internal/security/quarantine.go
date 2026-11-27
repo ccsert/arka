@@ -15,6 +15,28 @@ func (s *Service) AllowPresignedDownload(ctx context.Context, repo domain.Reposi
 }
 
 func (s *Service) CheckDownload(ctx context.Context, repo domain.Repository, asset domain.Asset) error {
+	err := s.evaluateDownloadPolicy(ctx, repo, asset)
+	if problem, ok := domain.AsError(err); ok && problem.Code == domain.ErrCodeQuarantined {
+		s.auditBlockedDownload(ctx, asset, problem.Message)
+	}
+	return err
+}
+
+func (s *Service) AssetSummary(ctx context.Context, repo domain.Repository, asset domain.Asset) (domain.AssetSecuritySummary, error) {
+	summary, err := s.store.ReadAssetSecuritySummary(ctx, asset)
+	if err != nil {
+		return summary, err
+	}
+	err = s.evaluateDownloadPolicy(ctx, repo, asset)
+	if problem, ok := domain.AsError(err); ok && problem.Code == domain.ErrCodeQuarantined {
+		summary.Quarantined = true
+		summary.QuarantineReason = problem.Message
+		return summary, nil
+	}
+	return summary, err
+}
+
+func (s *Service) evaluateDownloadPolicy(ctx context.Context, repo domain.Repository, asset domain.Asset) error {
 	policy, err := s.Policy(ctx, repo.ID)
 	if err != nil || !policy.QuarantineEnabled {
 		return err
@@ -43,13 +65,13 @@ func (s *Service) CheckDownload(ctx context.Context, repo domain.Repository, ass
 			return err
 		}
 		if !ok {
-			return s.block(ctx, asset, "download blocked: verified signature required by repository security policy")
+			return domain.Quarantined("download blocked: verified signature required by repository security policy")
 		}
 	}
 	scan, err := s.store.GetLatestCompletedScan(ctx, repo.ID, asset.Path, asset.SHA256, acceptedScanners(policy.ScannerDriver))
 	if domain.IsCode(err, domain.ErrCodeNotFound) {
 		if policy.BlockUnscanned {
-			return s.block(ctx, asset, "download blocked: asset has not passed vulnerability scanning yet")
+			return domain.Quarantined("download blocked: asset has not passed vulnerability scanning yet")
 		}
 		return nil
 	}
@@ -77,7 +99,7 @@ func (s *Service) CheckDownload(ctx context.Context, repo domain.Repository, ass
 		}
 	}
 	if count > 0 {
-		return s.block(ctx, asset, fmt.Sprintf("download blocked: %d vulnerabilities meet the %s threshold", count, policy.BlockSeverity))
+		return domain.Quarantined(fmt.Sprintf("download blocked: %d vulnerabilities meet the %s threshold", count, policy.BlockSeverity))
 	}
 	return nil
 }
@@ -104,12 +126,11 @@ func matchesAsset(rule domain.QuarantineAllowlist, asset domain.Asset) bool {
 	return asset.Path == rule.AssetPath
 }
 
-func (s *Service) block(ctx context.Context, asset domain.Asset, reason string) error {
+func (s *Service) auditBlockedDownload(ctx context.Context, asset domain.Asset, reason string) {
 	s.emit(ctx, "asset.download.quarantined", "asset", asset.ID.String(), "rejected", struct {
 		RepoID domain.RepoID `json:"repoId"`
 		Path   string        `json:"path"`
 		SHA256 string        `json:"sha256"`
 		Reason string        `json:"reason"`
 	}{asset.RepoID, asset.Path, asset.SHA256, reason})
-	return domain.Quarantined(reason)
 }

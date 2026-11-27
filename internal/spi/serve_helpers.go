@@ -218,7 +218,7 @@ func ServeAsset(w http.ResponseWriter, r *http.Request, rt Runtime, repo domain.
 		return srv.ServeAsset(w, r, repo, relPath, opts)
 	}
 
-	asset, err := rt.HeadAsset(r.Context(), repo, relPath)
+	asset, err := CheckDownloadAllowed(r.Context(), rt, repo, relPath)
 	if err != nil {
 		return err
 	}
@@ -286,6 +286,14 @@ func ResolveProxyAsset(ctx context.Context, rt Runtime, repo domain.Repository, 
 		return asset, true, nil
 	}
 	up, err := FetchProxyUpstream(relPath, opts, func(path string) (*UpstreamResponse, error) {
+		if opts.Fetch != nil {
+			return opts.Fetch(ctx, repo, path)
+		}
+		if len(opts.Headers) > 0 {
+			if smart, ok := rt.(SmartProxyRuntime); ok {
+				return smart.FetchUpstreamWithOptions(ctx, repo, path, UpstreamFetchOptions{Headers: opts.Headers})
+			}
+		}
 		return rt.FetchUpstream(ctx, repo, path)
 	})
 	if err != nil {
@@ -341,13 +349,17 @@ func StoreProxyResponse(ctx context.Context, rt Runtime, repo domain.Repository,
 		}
 		body = bytes.NewReader(raw)
 	}
+	expectedSHA256 := opts.ExpectedSHA256
+	if expectedSHA256 == "" {
+		expectedSHA256 = up.ExpectedSHA256
+	}
 	return rt.PutAsset(ctx, PutAssetRequest{
 		Repository:     repo,
 		RelPath:        relPath,
 		ContentType:    ct,
 		Body:           body,
 		Coordinate:     coord,
-		ExpectedSHA256: opts.ExpectedSHA256,
+		ExpectedSHA256: expectedSHA256,
 		UpstreamETag:   up.ETag,
 		IsProxyCache:   true,
 	})

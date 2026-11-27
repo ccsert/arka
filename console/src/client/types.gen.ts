@@ -46,16 +46,39 @@ export type Asset = {
     cachedAt?: string;
     contentType: string;
     createdAt: string;
+    downloadCount: number;
     downloadUrl: string;
     id: string;
+    lastDownloadedAt?: string;
     md5: string;
+    origin: string;
     path: string;
     repoId: string;
     sha1: string;
     sha256: string;
+    sha512: string;
     sizeBytes: number;
     updatedAt: string;
+    uploader: string;
+    uploaderIp: string;
     upstreamEtag?: string;
+};
+
+export type AssetDetailResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    artifact?: Artifact;
+    asset: Asset;
+    downloadPath: string;
+    filename: string;
+    format: string;
+    repoName: string;
+    repoType: string;
+    security: AssetSecuritySummary;
+    siblingAssets: Array<Asset> | null;
+    usageSnippets: Array<ClientSnippet> | null;
 };
 
 export type AssetList = {
@@ -95,6 +118,18 @@ export type AssetSbomList = {
     total: number;
 };
 
+export type AssetSecuritySummary = {
+    criticalCount: number;
+    highCount: number;
+    latestScanStatus: string;
+    lowCount: number;
+    mediumCount: number;
+    quarantineReason: string;
+    quarantined: boolean;
+    sbomCount: number;
+    verifiedSignatures: number;
+};
+
 export type AssetSignature = {
     /**
      * A URL to the JSON Schema for this object.
@@ -126,6 +161,28 @@ export type AssetSignatureList = {
     readonly $schema?: string;
     items: Array<AssetSignature> | null;
     total: number;
+};
+
+export type AssetTreeDirectory = {
+    /**
+     * Number of readable descendant assets
+     */
+    itemCount: number;
+    name: string;
+    prefix: string;
+};
+
+export type AssetTreeResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    directories: Array<AssetTreeDirectory> | null;
+    files: Array<Asset> | null;
+    hasMore: boolean;
+    nextCursor: string;
+    prefix: string;
+    totalEntries: number;
 };
 
 export type AsyncJob = {
@@ -266,7 +323,7 @@ export type CreateMigrationSourceRequest = {
     readonly $schema?: string;
     baseUrl: string;
     bearerToken?: string;
-    driver: 'nexus3';
+    driver?: 'nexus3' | 'arka';
     name: string;
     password?: string;
     username?: string;
@@ -554,6 +611,27 @@ export type LoginResponse = {
     user: User;
 };
 
+export type MigrationChecksumMismatch = {
+    algorithm: 'sha256' | 'sha1' | 'md5' | 'size';
+    localValue: string;
+    path: string;
+    remoteValue: string;
+};
+
+export type MigrationDriver = {
+    displayName: string;
+    driver: string;
+};
+
+export type MigrationDriverList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<MigrationDriver> | null;
+    total: number;
+};
+
 export type MigrationJob = {
     /**
      * A URL to the JSON Schema for this object.
@@ -586,6 +664,26 @@ export type MigrationJobList = {
     total: number;
 };
 
+export type MigrationPreflightResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    groupCount: number;
+    hostedCount: number;
+    otherTypeCount: number;
+    proxyCount: number;
+    reachable: boolean;
+    repositoriesReadable: boolean;
+    repositorySettingsReadable: boolean;
+    securityApiReadable: boolean;
+    server?: string;
+    supportedCount: number;
+    unsupportedCount: number;
+    version?: string;
+    warnings: Array<string> | null;
+};
+
 export type MigrationSource = {
     /**
      * A URL to the JSON Schema for this object.
@@ -593,7 +691,7 @@ export type MigrationSource = {
     readonly $schema?: string;
     baseUrl: string;
     createdAt: string;
-    driver: 'nexus3';
+    driver: 'nexus3' | 'arka';
     hasBearerToken: boolean;
     hasPassword: boolean;
     id: string;
@@ -725,9 +823,9 @@ export type ProvisionFromSourceRequest = {
     cacheTtlSeconds?: number;
     dryRun?: boolean;
     /**
-     * hosted (default) or pull_through_proxy for zero-downtime migration
+     * hosted (default), pull_through_proxy for cutover, or preserve_topology for hosted, proxy and group reconstruction
      */
-    mode?: '' | 'hosted' | 'pull_through_proxy';
+    mode?: '' | 'hosted' | 'pull_through_proxy' | 'preserve_topology';
     namePrefix?: string;
     /**
      * Optional subset of remote repository names to provision
@@ -878,10 +976,13 @@ export type RetentionPolicy = {
     readonly $schema?: string;
     createdAt: string;
     enabled: boolean;
+    excludeRegex?: string;
     id: string;
+    includeRegex?: string;
     keepLastVersions: number;
     lastRunAt?: string;
     maxAgeDays: number;
+    minSizeBytes?: number;
     pathPrefix: string;
     repoId: string;
     updatedAt: string;
@@ -908,6 +1009,35 @@ export type RetentionRunResult = {
     repoId: string;
 };
 
+export type SearchAssetItem = {
+    assetId: string;
+    contentType: string;
+    createdAt: string;
+    downloadPath: string;
+    format: string;
+    md5: string;
+    name: string;
+    namespace: string;
+    path: string;
+    repoId: string;
+    repoName: string;
+    repoType: string;
+    sha1: string;
+    sha256: string;
+    sizeBytes: number;
+    updatedAt: string;
+    version: string;
+};
+
+export type SearchAssetList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<SearchAssetItem> | null;
+    total: number;
+};
+
 export type SecurityPolicy = {
     /**
      * A URL to the JSON Schema for this object.
@@ -923,6 +1053,11 @@ export type SecurityPolicy = {
     scanOnPublish: boolean;
     scannerDriver: 'builtin' | 'trivy' | 'grype';
     updatedAt?: string;
+};
+
+export type ShadowReadFailure = {
+    path: string;
+    reason: string;
 };
 
 export type SigningKey = {
@@ -1186,8 +1321,20 @@ export type UpsertRetentionPolicyRequest = {
      */
     readonly $schema?: string;
     enabled: boolean;
+    /**
+     * Protect all asset paths matching this Go regular expression
+     */
+    excludeRegex?: string;
+    /**
+     * Only consider asset paths matching this Go regular expression
+     */
+    includeRegex?: string;
     keepLastVersions: number;
     maxAgeDays: number;
+    /**
+     * Only consider assets at or above this size in bytes
+     */
+    minSizeBytes?: number;
     pathPrefix?: string;
 };
 
@@ -1222,6 +1369,10 @@ export type UpstreamConfigInput = {
      */
     cacheTtlSeconds?: number;
     /**
+     * Remove stored outbound proxy authentication credentials.
+     */
+    clearProxyAuth?: boolean;
+    /**
      * Cache TTL in seconds for mutable index/metadata files (default 300)
      */
     metadataCacheTtlSeconds?: number;
@@ -1230,14 +1381,20 @@ export type UpstreamConfigInput = {
      */
     negativeCacheTtlSeconds?: number;
     password?: string;
+    proxyPassword?: string;
+    /**
+     * Outbound proxy URL without inline credentials. Set to an empty string to disable it.
+     */
+    proxyUrl?: string;
+    proxyUsername?: string;
     /**
      * Persist proxied upstream assets locally for zero-downtime migration
      */
     pullThroughPersist?: boolean;
     /**
-     * Upstream base URL (e.g. https://repo1.maven.org/maven2 or https://nexus.internal/repository/maven-releases)
+     * Upstream base URL. Required when setting origin options. Omit when patching only outbound proxy settings.
      */
-    url: string;
+    url?: string;
     username?: string;
 };
 
@@ -1245,8 +1402,11 @@ export type UpstreamConfigView = {
     cacheTtlSeconds: number;
     hasBearerToken: boolean;
     hasPassword: boolean;
+    hasProxyPassword: boolean;
     metadataCacheTtlSeconds: number;
     negativeCacheTtlSeconds: number;
+    proxyUrl?: string;
+    proxyUsername?: string;
     pullThroughPersist: boolean;
     url: string;
     username?: string;
@@ -1273,6 +1433,54 @@ export type UserList = {
     readonly $schema?: string;
     items: Array<User> | null;
     total: number;
+};
+
+export type VerifyMigrationRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * When true (default), additional assets in Arka do not fail readiness
+     */
+    allowExtraInArka?: boolean;
+    maxDiffItems?: number;
+    /**
+     * Sample up to N matched assets for live byte/SHA-256 shadow-read parity check
+     */
+    shadowReadSample?: number;
+    sourceRepoName: string;
+    targetRepoId: string;
+};
+
+export type VerifyMigrationResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    checksumMismatchCount: number;
+    checksumMismatches: Array<MigrationChecksumMismatch> | null;
+    durationMs: number;
+    extraInArkaCount: number;
+    extraSample: Array<string> | null;
+    format: string;
+    matched: number;
+    missingCount: number;
+    missingSample: Array<string> | null;
+    readyForCutover: boolean;
+    shadowReadChecked: number;
+    shadowReadFailed: number;
+    shadowReadFailures: Array<ShadowReadFailure> | null;
+    shadowReadPassed: number;
+    skippedGeneratedCount: number;
+    sourceId: string;
+    sourceName: string;
+    sourceRepoName: string;
+    targetRepoId: string;
+    targetRepoName: string;
+    totalLocal: number;
+    totalRemote: number;
+    verifiedAt: string;
 };
 
 export type VulnerabilityFinding = {
@@ -1365,6 +1573,35 @@ export type WebhookList = {
     readonly $schema?: string;
     items: Array<Webhook> | null;
     total: number;
+};
+
+export type CreateRepositoryRequestWritable = {
+    anonymousRead?: boolean;
+    description?: string;
+    format: string;
+    memberIds?: Array<string> | null;
+    name: string;
+    poolId?: string;
+    /**
+     * Hard capacity quota in bytes (0 = unlimited)
+     */
+    quotaBytes?: number;
+    /**
+     * Soft warning percentage (default 80)
+     */
+    quotaWarnPercent?: number;
+    type: 'hosted' | 'proxy' | 'group';
+    upstream?: UpstreamConfigInput;
+};
+
+export type UpdateRepositoryRequestWritable = {
+    anonymousRead?: boolean;
+    description?: string;
+    memberIds?: Array<string> | null;
+    online?: boolean;
+    quotaBytes?: number;
+    quotaWarnPercent?: number;
+    upstream?: UpstreamConfigInput;
 };
 
 export type ListAuditEventsData = {
@@ -1867,6 +2104,31 @@ export type RetryJobResponses = {
 
 export type RetryJobResponse = RetryJobResponses[keyof RetryJobResponses];
 
+export type ListMigrationDriversData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/migrations/drivers';
+};
+
+export type ListMigrationDriversErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListMigrationDriversError = ListMigrationDriversErrors[keyof ListMigrationDriversErrors];
+
+export type ListMigrationDriversResponses = {
+    /**
+     * OK
+     */
+    200: MigrationDriverList;
+};
+
+export type ListMigrationDriversResponse = ListMigrationDriversResponses[keyof ListMigrationDriversResponses];
+
 export type ListMigrationJobsData = {
     body?: never;
     path?: never;
@@ -2050,6 +2312,33 @@ export type DeleteMigrationSourceResponses = {
 
 export type DeleteMigrationSourceResponse = DeleteMigrationSourceResponses[keyof DeleteMigrationSourceResponses];
 
+export type PreflightMigrationSourceData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/migrations/sources/{id}/preflight';
+};
+
+export type PreflightMigrationSourceErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type PreflightMigrationSourceError = PreflightMigrationSourceErrors[keyof PreflightMigrationSourceErrors];
+
+export type PreflightMigrationSourceResponses = {
+    /**
+     * OK
+     */
+    200: MigrationPreflightResponse;
+};
+
+export type PreflightMigrationSourceResponse = PreflightMigrationSourceResponses[keyof PreflightMigrationSourceResponses];
+
 export type ProvisionFromMigrationSourceData = {
     body: ProvisionFromSourceRequest;
     path: {
@@ -2130,6 +2419,33 @@ export type TestMigrationSourceResponses = {
 };
 
 export type TestMigrationSourceResponse = TestMigrationSourceResponses[keyof TestMigrationSourceResponses];
+
+export type VerifyMigrationParityData = {
+    body: VerifyMigrationRequest;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/migrations/sources/{id}/verify';
+};
+
+export type VerifyMigrationParityErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type VerifyMigrationParityError = VerifyMigrationParityErrors[keyof VerifyMigrationParityErrors];
+
+export type VerifyMigrationParityResponses = {
+    /**
+     * OK
+     */
+    200: VerifyMigrationResponse;
+};
+
+export type VerifyMigrationParityResponse = VerifyMigrationParityResponses[keyof VerifyMigrationParityResponses];
 
 export type GetObservabilityStatusData = {
     body?: never;
@@ -2245,7 +2561,7 @@ export type ListRepositoriesResponses = {
 export type ListRepositoriesResponse = ListRepositoriesResponses[keyof ListRepositoriesResponses];
 
 export type CreateRepositoryData = {
-    body: CreateRepositoryRequest;
+    body: CreateRepositoryRequestWritable;
     path?: never;
     query?: never;
     url: '/api/v1/repositories';
@@ -2324,7 +2640,7 @@ export type GetRepositoryResponses = {
 export type GetRepositoryResponse = GetRepositoryResponses[keyof GetRepositoryResponses];
 
 export type UpdateRepositoryData = {
-    body: UpdateRepositoryRequest;
+    body: UpdateRepositoryRequestWritable;
     path: {
         id: string;
     };
@@ -2440,6 +2756,75 @@ export type ListRepositoryAssetsResponses = {
 };
 
 export type ListRepositoryAssetsResponse = ListRepositoryAssetsResponses[keyof ListRepositoryAssetsResponses];
+
+export type GetRepositoryAssetDetailData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query: {
+        /**
+         * Exact stored asset path relative to the repository
+         */
+        path: string;
+    };
+    url: '/api/v1/repositories/{id}/assets/detail';
+};
+
+export type GetRepositoryAssetDetailErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetRepositoryAssetDetailError = GetRepositoryAssetDetailErrors[keyof GetRepositoryAssetDetailErrors];
+
+export type GetRepositoryAssetDetailResponses = {
+    /**
+     * OK
+     */
+    200: AssetDetailResponse;
+};
+
+export type GetRepositoryAssetDetailResponse = GetRepositoryAssetDetailResponses[keyof GetRepositoryAssetDetailResponses];
+
+export type BrowseRepositoryTreeData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        /**
+         * Repository-relative directory prefix
+         */
+        prefix?: string;
+        limit?: number;
+        /**
+         * Next cursor returned by the previous page
+         */
+        cursor?: string;
+    };
+    url: '/api/v1/repositories/{id}/assets/tree';
+};
+
+export type BrowseRepositoryTreeErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type BrowseRepositoryTreeError = BrowseRepositoryTreeErrors[keyof BrowseRepositoryTreeErrors];
+
+export type BrowseRepositoryTreeResponses = {
+    /**
+     * OK
+     */
+    200: AssetTreeResponse;
+};
+
+export type BrowseRepositoryTreeResponse = BrowseRepositoryTreeResponses[keyof BrowseRepositoryTreeResponses];
 
 export type ListRepositoryGrantsData = {
     body?: never;
@@ -3019,6 +3404,49 @@ export type GetRepositorySnippetsResponses = {
 };
 
 export type GetRepositorySnippetsResponse = GetRepositorySnippetsResponses[keyof GetRepositorySnippetsResponses];
+
+export type SearchAssetsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Case-insensitive substring in the asset path, repository, or component coordinates
+         */
+        q?: string;
+        format?: string;
+        /**
+         * Repository name or UUID
+         */
+        repo?: string;
+        namespace?: string;
+        name?: string;
+        version?: string;
+        sha256?: string;
+        sha1?: string;
+        md5?: string;
+        limit?: number;
+        offset?: number;
+    };
+    url: '/api/v1/search';
+};
+
+export type SearchAssetsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type SearchAssetsError = SearchAssetsErrors[keyof SearchAssetsErrors];
+
+export type SearchAssetsResponses = {
+    /**
+     * OK
+     */
+    200: SearchAssetList;
+};
+
+export type SearchAssetsResponse = SearchAssetsResponses[keyof SearchAssetsResponses];
 
 export type GetVulnerabilityScanData = {
     body?: never;

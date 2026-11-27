@@ -37,6 +37,16 @@ type ClientSnippet struct {
 	Content     string
 }
 
+// AssetUsageProvider generates per-artifact install or download snippets.
+type AssetUsageProvider interface {
+	AssetUsageSnippets(baseURL string, repo domain.Repository, asset domain.Asset, artifact *domain.Artifact) []ClientSnippet
+}
+
+// AssetDownloadPathProvider maps a stored key to its native protocol route.
+type AssetDownloadPathProvider interface {
+	AssetDownloadPath(repo domain.Repository, asset domain.Asset, artifact *domain.Artifact) string
+}
+
 // Coordinate is the optional logical artifact identity extracted from an asset path.
 type Coordinate struct {
 	Namespace  string
@@ -83,10 +93,13 @@ type PutAssetRequest struct {
 
 // UpstreamResponse represents a fetched remote object from a proxy upstream.
 type UpstreamResponse struct {
-	StatusCode  int
-	ContentType string
-	ETag        string
-	Body        io.ReadCloser
+	Header         http.Header
+	URL            string
+	ExpectedSHA256 string
+	StatusCode     int
+	ContentType    string
+	ETag           string
+	Body           io.ReadCloser
 }
 
 // ServeAssetOptions controls HTTP caching, headers, and optional S3/RustFS 302 presigned offloading.
@@ -103,11 +116,21 @@ type ServeAssetOptions struct {
 
 // UpstreamFetchOptions configures conditional upstream proxy requests.
 type UpstreamFetchOptions struct {
+	// ResourcePath is the requesting asset when an upstream call uses a separate protocol route.
+	ResourcePath string
+	Method       string
+	Headers      http.Header
+	Body         io.Reader
+	// Reference resolves an upstream-provided URL against the configured origin.
+	Reference   string
 	IfNoneMatch string
 }
 
 // ProxyCacheOptions controls smart proxy caching behavior (mutable metadata vs immutable artifacts).
 type ProxyCacheOptions struct {
+	Headers http.Header
+	// Fetch resolves protocols that require more than one upstream request.
+	Fetch func(context.Context, domain.Repository, string) (*UpstreamResponse, error)
 	// Mutable selects the shorter MetadataCacheTTLSec policy (e.g. maven-metadata.xml, npm packuments,
 	// PyPI simple HTML, Helm index.yaml, Cargo sparse index) instead of the longer artifact TTL.
 	Mutable        bool

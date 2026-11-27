@@ -168,7 +168,7 @@ def check_runtime(documents, variant):
     env = server["env"]
     config_data = config["data"]
     assert all(isinstance(value, str) for value in config_data.values())
-    assert server["image"] == "ghcr.io/ccsert/arka:0.3.0"
+    assert server["image"] == "ghcr.io/ccsert/arka:0.5.0"
     assert server["args"] == ["serve"]
     check_security(pod, server)
     for probe, expected in (("startupProbe", "health"), ("livenessProbe", "health"),

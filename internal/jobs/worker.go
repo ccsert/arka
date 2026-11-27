@@ -37,6 +37,7 @@ type SecurityScanner interface {
 }
 
 type Options struct {
+	ObserveAttempt                func(domain.AsyncJobKind, error, time.Duration)
 	SecurityScanner               SecurityScanner
 	Store                         spi.OperationsStore
 	Maintenance                   Maintenance
@@ -152,7 +153,11 @@ func (w *Worker) run(job domain.AsyncJob) {
 	if job.Attempts > job.MaxAttempts {
 		err = domain.InvalidState("job lease expired after the final attempt")
 	} else {
+		started := time.Now()
 		result, err = w.execute(runCtx, job)
+		if w.opts.ObserveAttempt != nil {
+			w.opts.ObserveAttempt(job.Kind, err, time.Since(started))
+		}
 	}
 	if runCtx.Err() != nil {
 		return

@@ -37,7 +37,7 @@ func TestLivePostgresV04RBACLDAP(t *testing.T) {
 	defer srv.Close()
 	admin := client.New(srv.URL, f.auth.Token)
 
-	local, err := admin.Login(f.ctx, "admin", "operations-test-password")
+	local, err := admin.Login(f.ctx, api.LoginRequest{Username: "admin", Password: "operations-test-password"})
 	mustOperations(t, err)
 	var directoryGroups atomic.Bool
 	directoryGroups.Store(true)
@@ -89,13 +89,13 @@ func TestLivePostgresV04RBACLDAP(t *testing.T) {
 	if lpd.Total != 1 || !lpd.Items[0].HasBindPassword {
 		t.Fatalf("provider list: %+v", lpd)
 	}
-	if _, err := admin.Login(f.ctx, "admin", ldaptest.UserPassword); err == nil {
+	if _, err := admin.Login(f.ctx, api.LoginRequest{Username: "admin", Password: ldaptest.UserPassword}); err == nil {
 		t.Fatal("directory password authenticated local admin")
 	}
-	if _, err := admin.Login(f.ctx, "admin-alias", ldaptest.UserPassword); err == nil {
+	if _, err := admin.Login(f.ctx, api.LoginRequest{Username: "admin-alias", Password: ldaptest.UserPassword}); err == nil {
 		t.Fatal("directory alias authenticated local admin")
 	}
-	if _, err := admin.Login(f.ctx, "admin", "operations-test-password"); err != nil {
+	if _, err := admin.Login(f.ctx, api.LoginRequest{Username: "admin", Password: "operations-test-password"}); err != nil {
 		t.Fatalf("local password stopped working: %v", err)
 	}
 
@@ -111,14 +111,14 @@ func TestLivePostgresV04RBACLDAP(t *testing.T) {
 	if adminTeam.Description != description || adminTeam.Role != "admin" {
 		t.Fatalf("team patch: %+v", adminTeam)
 	}
-	login, err := admin.Login(f.ctx, "directory-user", ldaptest.UserPassword)
+	login, err := admin.Login(f.ctx, api.LoginRequest{Username: "directory-user", Password: ldaptest.UserPassword})
 	mustOperations(t, err)
 	member := client.New(srv.URL, login.Token)
 	assertTeamSource(t, f, admin, team.ID, "ldap")
 	assertTeamSource(t, f, admin, temp.ID, "ldap")
 	mustOperations(t, admin.AddTeamMember(f.ctx, team.ID, login.User.ID))
 	mustOperations(t, admin.AddTeamMember(f.ctx, adminTeam.ID, login.User.ID))
-	withAdmin, err := member.Login(f.ctx, "directory-user", ldaptest.UserPassword)
+	withAdmin, err := member.Login(f.ctx, api.LoginRequest{Username: "directory-user", Password: ldaptest.UserPassword})
 	mustOperations(t, err)
 	if withAdmin.User.Role != "admin" {
 		t.Fatalf("expected inherited admin role: %+v", withAdmin.User)
@@ -137,7 +137,7 @@ func TestLivePostgresV04RBACLDAP(t *testing.T) {
 		t.Fatalf("live principal: %+v", me)
 	}
 	directoryGroups.Store(false)
-	_, err = member.Login(f.ctx, "directory-user", ldaptest.UserPassword)
+	_, err = member.Login(f.ctx, api.LoginRequest{Username: "directory-user", Password: ldaptest.UserPassword})
 	mustOperations(t, err)
 	assertTeamSource(t, f, admin, team.ID, "manual")
 	assertTeamSource(t, f, admin, temp.ID, "")

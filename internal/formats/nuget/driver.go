@@ -111,7 +111,7 @@ func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Re
 	}
 	switch strings.ToLower(path.Ext(p)) {
 	case ".nupkg":
-		return storePackage(ctx, rt, repo, body, sha)
+		return storePackageWithSpec(ctx, rt, repo, body, sha, true)
 	case ".nuspec":
 		raw, err := io.ReadAll(io.LimitReader(body, maxNuspecBytes+1))
 		if err != nil || len(raw) > maxNuspecBytes {
@@ -134,6 +134,10 @@ func packageCoordinate(m metadata) *spi.Coordinate {
 }
 
 func storePackage(ctx context.Context, rt spi.Runtime, repo domain.Repository, body io.Reader, expected string) (domain.Asset, error) {
+	return storePackageWithSpec(ctx, rt, repo, body, expected, false)
+}
+
+func storePackageWithSpec(ctx context.Context, rt spi.Runtime, repo domain.Repository, body io.Reader, expected string, preserveSpec bool) (domain.Asset, error) {
 	f, size, err := spoolPackage(body)
 	if err != nil {
 		return domain.Asset{}, err
@@ -160,10 +164,21 @@ func storePackage(ctx context.Context, rt spi.Runtime, repo domain.Repository, b
 	if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
 		return domain.Asset{}, err
 	}
-	if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: specPath,
-		ContentType: "application/xml", Coordinate: coord, Body: bytes.NewReader(spec)}); err != nil {
-		return domain.Asset{}, err
+	writeSpec := true
+	if preserveSpec {
+		_, err := rt.HeadAsset(ctx, repo, specPath)
+		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+			return domain.Asset{}, err
+		}
+		writeSpec = err != nil
 	}
+	if writeSpec {
+		if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: specPath,
+			ContentType: "application/xml", Coordinate: coord, Body: bytes.NewReader(spec)}); err != nil {
+			return domain.Asset{}, err
+		}
+	}
+
 	if existing.Path != "" {
 		return existing, nil
 	}

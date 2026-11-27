@@ -3,6 +3,8 @@ package retention
 import (
 	"context"
 	"encoding/json"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -16,9 +18,14 @@ import (
 type BlobStoreResolver func(ctx context.Context, poolID domain.PoolID) (spi.BlobStore, error)
 
 // Service executes repository retention policies and race-safe unreferenced blob garbage collection.
+type retentionAssets interface {
+	ListAssets(context.Context, domain.RepoID, string, int, int) ([]domain.Asset, int64, error)
+	DeleteAssetIfUnchanged(context.Context, domain.Asset) (bool, error)
+}
+
 type Service struct {
 	repos     spi.RepositoryStore
-	artifacts spi.ArtifactStore
+	artifacts retentionAssets
 	retention spi.RetentionStore
 	resolveBS BlobStoreResolver
 	events    spi.EventBus
@@ -28,7 +35,7 @@ type Service struct {
 
 func NewService(
 	repos spi.RepositoryStore,
-	artifacts spi.ArtifactStore,
+	artifacts retentionAssets,
 	retention spi.RetentionStore,
 	resolveBS BlobStoreResolver,
 	events spi.EventBus,
@@ -103,10 +110,18 @@ func (s *Service) runRepositoryRetention(ctx context.Context, actor domain.Princ
 		return domain.RetentionRunResult{}, domain.InvalidState("retention policy is disabled")
 	}
 
+	match, err := policyAssetMatcher(pol)
+	if err != nil {
+		return domain.RetentionRunResult{}, err
+	}
+
 	assets, err := s.listAllAssets(ctx, repo.ID, pol.PathPrefix)
 	if err != nil {
 		return domain.RetentionRunResult{}, err
 	}
+
+	evaluated := int64(len(assets))
+	assets = slices.DeleteFunc(assets, func(a domain.Asset) bool { return !match(a) })
 
 	// Order newest first by UpdatedAt DESC (tie-break CreatedAt DESC, Path ASC).
 	sort.Slice(assets, func(i, j int) bool {
@@ -133,30 +148,33 @@ func (s *Service) runRepositoryRetention(ctx context.Context, actor domain.Princ
 	var matched []domain.Asset
 	switch {
 	case pol.MaxAgeDays > 0:
-		cutoff := now.Add(-time.Duration(pol.MaxAgeDays) * 24 * time.Hour)
+		cutoff := now.AddDate(0, 0, -pol.MaxAgeDays)
 		for _, a := range candidates {
 			if assetTimestamp(a).Before(cutoff) {
 				matched = append(matched, a)
 			}
 		}
-	case pol.KeepLastVersions > 0:
-		// MaxAgeDays == 0 with KeepLastVersions > 0 prunes versions beyond the retention window.
+	case pol.KeepLastVersions > 0 || pol.IncludeRegex != "" || pol.MinSizeBytes > 0:
 		matched = candidates
 	default:
-		// Neither MaxAgeDays nor KeepLastVersions is set: do not delete anything.
+		// A policy without a positive selection rule leaves assets in place.
 	}
 
 	res := domain.RetentionRunResult{
 		RepoID:         repo.ID,
 		DryRun:         dryRun,
-		EvaluatedCount: int64(len(assets)),
+		EvaluatedCount: evaluated,
 		DeletedPaths:   make([]string, 0, len(matched)),
 	}
 
 	for _, a := range matched {
 		if !dryRun {
-			if err := s.artifacts.DeleteAssetByPath(ctx, repo.ID, a.Path); err != nil {
+			deleted, err := s.artifacts.DeleteAssetIfUnchanged(ctx, a)
+			if err != nil {
 				return res, err
+			}
+			if !deleted {
+				continue
 			}
 		}
 		res.DeletedAssets++
@@ -285,6 +303,30 @@ func (s *Service) listAllAssets(ctx context.Context, repoID domain.RepoID, prefi
 		}
 	}
 	return all, nil
+}
+
+func ValidatePolicyPatterns(pol domain.RetentionPolicy) error {
+	_, err := policyAssetMatcher(pol)
+	return err
+}
+
+func policyAssetMatcher(pol domain.RetentionPolicy) (func(domain.Asset) bool, error) {
+	if pol.MinSizeBytes < 0 {
+		return nil, domain.InvalidInput("minSizeBytes must be non-negative")
+	}
+	include, err := regexp.Compile(pol.IncludeRegex)
+	if err != nil {
+		return nil, domain.InvalidInput("includeRegex is invalid: " + err.Error())
+	}
+	exclude, err := regexp.Compile(pol.ExcludeRegex)
+	if err != nil {
+		return nil, domain.InvalidInput("excludeRegex is invalid: " + err.Error())
+	}
+	return func(a domain.Asset) bool {
+		return a.SizeBytes >= pol.MinSizeBytes &&
+			(pol.IncludeRegex == "" || include.MatchString(a.Path)) &&
+			(pol.ExcludeRegex == "" || !exclude.MatchString(a.Path))
+	}, nil
 }
 
 func assetTimestamp(a domain.Asset) time.Time {

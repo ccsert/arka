@@ -90,6 +90,7 @@ func (s *Server) registerRepositoryRoutes() {
 			Description:      input.Body.Description,
 			AnonymousRead:    input.Body.AnonymousRead,
 			Upstream:         mapUpstreamInput(input.Body.Upstream),
+			ClearProxyAuth:   input.Body.Upstream != nil && input.Body.Upstream.ClearProxyAuth,
 			MemberIDs:        memberIDs,
 			QuotaBytes:       input.Body.QuotaBytes,
 			QuotaWarnPercent: input.Body.QuotaWarnPercent,
@@ -149,14 +150,17 @@ func (s *Server) registerRepositoryRoutes() {
 			}
 		}
 		repo, err := s.kernel.UpdateRepository(ctx, auth.PrincipalFrom(ctx), core.UpdateRepositoryInput{
-			ID:               id,
-			Description:      input.Body.Description,
-			AnonymousRead:    input.Body.AnonymousRead,
-			Online:           input.Body.Online,
-			Upstream:         mapUpstreamInput(input.Body.Upstream),
-			MemberIDs:        members,
-			QuotaBytes:       input.Body.QuotaBytes,
-			QuotaWarnPercent: input.Body.QuotaWarnPercent,
+			ID:                    id,
+			PreserveProxyURL:      input.Body.Upstream != nil && input.Body.Upstream.ProxyURL == nil,
+			PreserveProxyUsername: input.Body.Upstream != nil && input.Body.Upstream.ProxyUsername == nil,
+			Description:           input.Body.Description,
+			AnonymousRead:         input.Body.AnonymousRead,
+			Online:                input.Body.Online,
+			Upstream:              mapUpstreamInput(input.Body.Upstream),
+			ClearProxyAuth:        input.Body.Upstream != nil && input.Body.Upstream.ClearProxyAuth,
+			MemberIDs:             members,
+			QuotaBytes:            input.Body.QuotaBytes,
+			QuotaWarnPercent:      input.Body.QuotaWarnPercent,
 		})
 		if err != nil {
 			return nil, toAPIError(ctx, err)
@@ -263,16 +267,7 @@ func (s *Server) registerRepositoryRoutes() {
 		}
 		items := make([]api.Artifact, 0, len(arts))
 		for _, a := range arts {
-			items = append(items, api.Artifact{
-				ID:         a.ID.String(),
-				RepoID:     a.RepoID.String(),
-				Namespace:  a.Namespace,
-				Name:       a.Name,
-				Version:    a.Version,
-				Attributes: a.Attributes,
-				CreatedAt:  a.CreatedAt,
-				UpdatedAt:  a.UpdatedAt,
-			})
+			items = append(items, mapArtifact(a))
 		}
 		return &struct{ Body api.ArtifactList }{Body: api.ArtifactList{Items: items, Total: total}}, nil
 	})
@@ -315,30 +310,26 @@ func (s *Server) registerRepositoryRoutes() {
 		}
 		items := make([]api.Asset, 0, len(assets))
 		for _, a := range assets {
-			var artID *string
-			if a.ArtifactID != nil {
-				s := a.ArtifactID.String()
-				artID = &s
-			}
-			items = append(items, api.Asset{
-				ID:           a.ID.String(),
-				RepoID:       a.RepoID.String(),
-				ArtifactID:   artID,
-				Path:         a.Path,
-				DownloadURL:  s.kernel.BaseURL() + "/repository/" + repo.Name + "/" + a.Path,
-				ContentType:  a.ContentType,
-				SizeBytes:    a.SizeBytes,
-				SHA256:       a.SHA256,
-				SHA1:         a.SHA1,
-				MD5:          a.MD5,
-				UpstreamETag: a.UpstreamETag,
-				CachedAt:     a.CachedAt,
-				CreatedAt:    a.CreatedAt,
-				UpdatedAt:    a.UpdatedAt,
-			})
+			items = append(items, mapAsset(s.kernel.BaseURL(), repo, a))
 		}
 		return &struct{ Body api.AssetList }{Body: api.AssetList{Items: items, Total: total}}, nil
 	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "browseRepositoryTree",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/repositories/{id}/assets/tree",
+		Summary:     "Browse immediate children of a repository directory",
+		Tags:        []string{"Artifacts"},
+	}, s.browseRepositoryTree)
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "getRepositoryAssetDetail",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/repositories/{id}/assets/detail",
+		Summary:     "Inspect an asset by repository-relative path",
+		Tags:        []string{"Artifacts"},
+	}, s.getRepositoryAssetDetail)
 
 	huma.Register(s.humaAPI, huma.Operation{
 		OperationID:   "deleteRepositoryAsset",
@@ -378,6 +369,9 @@ func mapRepository(baseURL string, r domain.Repository, assetCount, totalBytes i
 	if r.Upstream != nil {
 		upstream = &api.UpstreamConfigView{
 			URL:                 r.Upstream.URL,
+			ProxyURL:            r.Upstream.ProxyURL,
+			ProxyUsername:       r.Upstream.ProxyUsername,
+			HasProxyPassword:    r.Upstream.ProxyPassword != "",
 			Username:            r.Upstream.Username,
 			HasPassword:         r.Upstream.Password != "",
 			HasBearerToken:      r.Upstream.BearerToken != "",
@@ -431,7 +425,8 @@ func mapUpstreamInput(in *api.UpstreamConfigInput) *domain.UpstreamConfig {
 	if in == nil {
 		return nil
 	}
-	return &domain.UpstreamConfig{
+	out := &domain.UpstreamConfig{
+		ProxyPassword:       in.ProxyPassword,
 		URL:                 in.URL,
 		Username:            in.Username,
 		Password:            in.Password,
@@ -441,6 +436,13 @@ func mapUpstreamInput(in *api.UpstreamConfigInput) *domain.UpstreamConfig {
 		NegativeCacheTTLSec: in.NegativeCacheTTLSec,
 		PullThroughPersist:  in.PullThroughPersist,
 	}
+	if in.ProxyURL != nil {
+		out.ProxyURL = *in.ProxyURL
+	}
+	if in.ProxyUsername != nil {
+		out.ProxyUsername = *in.ProxyUsername
+	}
+	return out
 }
 
 func parseRepoIDs(raw []string) ([]domain.RepoID, error) {

@@ -19,6 +19,8 @@ type RemoteRepository struct {
 	RawFormat   string // Source-native format name (e.g. "maven2", "docker")
 	Type        string // "hosted", "proxy", "group"
 	URL         string
+	UpstreamURL string
+	MemberNames []string // nil when topology settings are unavailable
 	Online      bool
 	Supported   bool
 	Unsupported string

@@ -5,7 +5,7 @@ import { Compass, KeyRound, Lock, User } from 'lucide-react';
 import { listOidcProviders, login, startOidcLogin } from '../client/sdk.gen';
 import { Button, ThemeLangControls } from '../components/ui/Button';
 import { TextInput } from '../components/ui/Input';
-import { unwrap } from '../lib/api';
+import { setStoredToken, unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { OIDC_PROVIDER_STORAGE_KEY } from './OidcCallbackPage';
@@ -27,7 +27,11 @@ export function LoginPage() {
   const enabledProviders = (oidcQuery.data?.items ?? []).filter((p) => p.enabled);
 
   const loginMutation = useMutation({
-    mutationFn: async () => unwrap(await login({ body: { username, password } })),
+    mutationFn: async () => {
+      // Clear any expired stored session before exchanging credentials.
+      setStoredToken(null);
+      return unwrap(await login({ body: { username, password } }));
+    },
     onSuccess: (res) => {
       setToken(res.token);
       navigate('/', { replace: true });
@@ -56,7 +60,7 @@ export function LoginPage() {
 
   return (
     <div
-      className="relative flex min-h-screen flex-col items-center justify-center px-4"
+      className="relative flex h-dvh flex-col items-center justify-center overflow-y-auto px-4"
       style={{ backgroundColor: 'var(--bg-app)' }}
     >
       <div className="absolute top-4 right-5">

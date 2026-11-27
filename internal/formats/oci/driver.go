@@ -1,7 +1,6 @@
 package oci
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -72,7 +71,7 @@ func (d *Driver) Descriptor() spi.FormatDescriptor {
 
 func (d *Driver) ValidateConfig(_ json.RawMessage) error { return nil }
 
-// ParsePath validates stored OCI asset paths (blobs/{sha256}, manifests/sha256/{hex}, manifests/tags/{name}/{tag}).
+// ParsePath validates stored OCI asset paths (blobs/{sha256}, manifests/digests/{name}/sha256:{hex}, manifests/tags/{name}/{tag}).
 func (d *Driver) ParsePath(relPath string) (string, *spi.Coordinate, error) {
 	trimmed := strings.Trim(strings.TrimSpace(relPath), "/")
 	if trimmed == "" {
@@ -97,29 +96,6 @@ func (d *Driver) ParsePath(relPath string) (string, *spi.Coordinate, error) {
 	}
 
 	return cleanPath, nil, nil
-}
-
-// ImportAsset stores migrated OCI blobs and manifests cleanly.
-func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Repository, relPath string, contentType string, body io.Reader, expectedSHA256 string) (domain.Asset, error) {
-	cleanPath, coord, err := d.ParsePath(relPath)
-	if err != nil {
-		return domain.Asset{}, err
-	}
-	if contentType == "" {
-		if strings.HasPrefix(cleanPath, "manifests/") {
-			contentType = "application/vnd.oci.image.manifest.v1+json"
-		} else {
-			contentType = "application/octet-stream"
-		}
-	}
-	return rt.PutAsset(ctx, spi.PutAssetRequest{
-		Repository:     repo,
-		RelPath:        cleanPath,
-		ContentType:    contentType,
-		Body:           body,
-		Coordinate:     coord,
-		ExpectedSHA256: expectedSHA256,
-	})
 }
 
 // Serve handles Nexus-compatible /repository/{repo}/v2/... requests.

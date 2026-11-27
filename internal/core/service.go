@@ -27,6 +27,7 @@ type Kernel struct {
 	auth             *auth.Service
 	events           spi.EventBus
 	httpClient       *http.Client
+	outboundProxies  outboundProxyPool
 	baseURL          string
 	defaultPoolID    domain.PoolID
 	metrics          *observability.Metrics
@@ -48,21 +49,22 @@ type Kernel struct {
 }
 
 type KernelOptions struct {
-	Store            spi.Store
-	Formats          *spi.FormatRegistry
-	BlobStores       *spi.BlobStoreRegistry
-	MigrationDrivers *spi.MigrationSourceRegistry
-	Auth             *auth.Service
-	Events           spi.EventBus
-	BaseURL          string
-	DefaultPoolID    domain.PoolID
-	DefaultBlobStore spi.BlobStore
-	Metrics          *observability.Metrics
-	Tracer           *observability.Tracer
-	Presign          PresignConfig
-	JobEnqueuer      spi.AsyncJobEnqueuer
-	DownloadGuard    spi.DownloadGuard
-	MetadataSigner   spi.MetadataSigner
+	UpstreamHTTPClient *http.Client
+	Store              spi.Store
+	Formats            *spi.FormatRegistry
+	BlobStores         *spi.BlobStoreRegistry
+	MigrationDrivers   *spi.MigrationSourceRegistry
+	Auth               *auth.Service
+	Events             spi.EventBus
+	BaseURL            string
+	DefaultPoolID      domain.PoolID
+	DefaultBlobStore   spi.BlobStore
+	Metrics            *observability.Metrics
+	Tracer             *observability.Tracer
+	Presign            PresignConfig
+	JobEnqueuer        spi.AsyncJobEnqueuer
+	DownloadGuard      spi.DownloadGuard
+	MetadataSigner     spi.MetadataSigner
 }
 
 func NewKernel(opts KernelOptions) *Kernel {
@@ -70,6 +72,10 @@ func NewKernel(opts KernelOptions) *Kernel {
 	metrics := opts.Metrics
 	if metrics == nil {
 		metrics = observability.NewMetrics()
+	}
+	httpClient := opts.UpstreamHTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 2 * time.Minute}
 	}
 	poolCache := make(map[domain.PoolID]cachedBlobStore)
 	if !opts.DefaultPoolID.IsZero() && opts.DefaultBlobStore != nil {
@@ -82,7 +88,7 @@ func NewKernel(opts KernelOptions) *Kernel {
 		migrationDrivers: opts.MigrationDrivers,
 		auth:             opts.Auth,
 		events:           opts.Events,
-		httpClient:       &http.Client{Timeout: 2 * time.Minute},
+		httpClient:       httpClient,
 		baseURL:          strings.TrimRight(opts.BaseURL, "/"),
 		defaultPoolID:    opts.DefaultPoolID,
 		metrics:          metrics,
@@ -162,6 +168,7 @@ func NewKernel(opts KernelOptions) *Kernel {
 
 // Shutdown cancels background jobs (e.g. running migrations) and waits cleanly before DB pools close.
 func (k *Kernel) Shutdown(ctx context.Context) error {
+	k.outboundProxies.close()
 	k.bgMu.Lock()
 	k.bgCancel()
 	k.bgMu.Unlock()
@@ -217,6 +224,7 @@ func (k *Kernel) BootstrapAdmin(ctx context.Context, username, password string) 
 }
 
 type CreateRepositoryInput struct {
+	ClearProxyAuth   bool
 	Name             string
 	Format           string
 	Type             domain.RepoType
@@ -255,6 +263,11 @@ func (k *Kernel) CreateRepository(ctx context.Context, actor domain.Principal, i
 		return domain.Repository{}, domain.InvalidInput(err.Error())
 	}
 
+	if in.Upstream != nil {
+		if err := prepareOutboundProxy(in.Upstream, in.ClearProxyAuth); err != nil {
+			return domain.Repository{}, err
+		}
+	}
 	if in.Type == domain.RepoTypeProxy {
 		if in.Upstream == nil || strings.TrimSpace(in.Upstream.URL) == "" {
 			return domain.Repository{}, domain.InvalidInput("proxy repository requires upstream.url")
@@ -333,15 +346,18 @@ func (k *Kernel) validateGroupMembers(ctx context.Context, format string, selfID
 }
 
 type UpdateRepositoryInput struct {
-	ID               domain.RepoID
-	Description      *string
-	AnonymousRead    *bool
-	Online           *bool
-	Upstream         *domain.UpstreamConfig
-	FormatConfig     json.RawMessage
-	MemberIDs        []domain.RepoID
-	QuotaBytes       *int64
-	QuotaWarnPercent *int
+	ClearProxyAuth        bool
+	PreserveProxyURL      bool
+	PreserveProxyUsername bool
+	ID                    domain.RepoID
+	Description           *string
+	AnonymousRead         *bool
+	Online                *bool
+	Upstream              *domain.UpstreamConfig
+	FormatConfig          json.RawMessage
+	MemberIDs             []domain.RepoID
+	QuotaBytes            *int64
+	QuotaWarnPercent      *int
 }
 
 func (k *Kernel) UpdateRepository(ctx context.Context, actor domain.Principal, in UpdateRepositoryInput) (domain.Repository, error) {
@@ -362,14 +378,11 @@ func (k *Kernel) UpdateRepository(ctx context.Context, actor domain.Principal, i
 		existing.Online = *in.Online
 	}
 	if in.Upstream != nil && existing.Type == domain.RepoTypeProxy {
-		// Preserve existing secrets if omitted on patch.
-		if in.Upstream.Password == "" && existing.Upstream != nil {
-			in.Upstream.Password = existing.Upstream.Password
+		upstream, err := patchUpstream(existing.Upstream, in)
+		if err != nil {
+			return domain.Repository{}, err
 		}
-		if in.Upstream.BearerToken == "" && existing.Upstream != nil {
-			in.Upstream.BearerToken = existing.Upstream.BearerToken
-		}
-		existing.Upstream = in.Upstream
+		existing.Upstream = upstream
 	}
 	if len(in.FormatConfig) > 0 {
 		if driver, ok := k.formats.Get(existing.Format); ok {
@@ -383,8 +396,8 @@ func (k *Kernel) UpdateRepository(ctx context.Context, actor domain.Principal, i
 		if err := k.validateGroupMembers(ctx, existing.Format, existing.ID, in.MemberIDs); err != nil {
 			return domain.Repository{}, err
 		}
-		existing.MemberIDs = in.MemberIDs
 	}
+	existing.MemberIDs = in.MemberIDs
 
 	if in.QuotaBytes != nil {
 		existing.QuotaBytes = *in.QuotaBytes

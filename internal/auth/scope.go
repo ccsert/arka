@@ -17,8 +17,6 @@ type ResourceScope struct {
 	DeferWriteToPutAsset  bool
 }
 
-const resourceScopeKey ctxKey = requestIDKey + 1
-
 func WithResourceScope(ctx context.Context, scope ResourceScope) context.Context {
 	return context.WithValue(ctx, resourceScopeKey, scope)
 }
@@ -33,7 +31,11 @@ func HasResourceScope(ctx context.Context) bool {
 	return ok
 }
 
-func safeScopePath(path string) bool {
+// ValidResourcePath rejects invalid UTF-8, traversal and unsafe path characters.
+func ValidResourcePath(path string) bool {
+	if !utf8.ValidString(path) {
+		return false
+	}
 	if !safePathSegments(path) {
 		return false
 	}
@@ -57,11 +59,11 @@ func safePathSegments(path string) bool {
 }
 
 func NormalizePathPrefix(raw string) (string, error) {
-	if !utf8.ValidString(raw) || !safeScopePath(raw) {
+	if !ValidResourcePath(raw) {
 		return "", domain.InvalidInput("invalid path prefix")
 	}
 	prefix := strings.TrimLeft(strings.TrimSpace(raw), "/")
-	if utf8.RuneCountInString(prefix) > 256 || !safeScopePath(prefix) ||
+	if utf8.RuneCountInString(prefix) > 256 || !ValidResourcePath(prefix) ||
 		prefix == "*" || strings.Contains(strings.TrimSuffix(prefix, "*"), "*") {
 		return "", domain.InvalidInput("path prefix must have at most 256 characters and only one trailing wildcard")
 	}
@@ -72,7 +74,7 @@ func ScopeMatches(prefix string, scope ResourceScope) bool {
 	if prefix == "" {
 		return true
 	}
-	if !safeScopePath(scope.Path) {
+	if !ValidResourcePath(scope.Path) {
 		return false
 	}
 	if scope.RepoDiscoveryOnly || scope.DeferWriteToPutAsset {
@@ -85,7 +87,7 @@ func ScopeMatches(prefix string, scope ResourceScope) bool {
 	dotStyle := strings.Contains(prefix, ".") && !strings.Contains(prefix, "/")
 	for _, candidate := range candidates {
 		candidate = strings.TrimLeft(candidate, "/")
-		if candidate == "" || !safeScopePath(candidate) {
+		if candidate == "" || !ValidResourcePath(candidate) {
 			continue
 		}
 		if matchesPrefix(prefix, candidate) {

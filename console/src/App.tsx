@@ -12,6 +12,7 @@ import { PlatformPage } from './pages/PlatformPage';
 import { PublicPortalPage } from './pages/PublicPortalPage';
 import { RepositoriesPage } from './pages/RepositoriesPage';
 import { RepositoryDetailPage } from './pages/RepositoryDetailPage';
+import { SearchPage } from './pages/SearchPage';
 import { StoragePoolsPage } from './pages/StoragePoolsPage';
 
 export function App() {
@@ -39,9 +40,10 @@ export function App() {
         <Route path="/auth/oidc/callback" element={<OidcCallbackPage />} />
 
         <Route element={<Layout />}>
-          {/* Anonymous Public Portal — always accessible with zero login friction */}
+          {/* Anonymous Public Portal & Global Search — always accessible with RBAC-filtered results */}
           <Route path="/public" element={<PublicPortalPage />} />
           <Route path="/public/repositories/:id" element={<RepositoryDetailPage publicMode />} />
+          <Route path="/search" element={<SearchPage />} />
 
           {/* Authenticated Management Console */}
           {isAuthenticated ? (

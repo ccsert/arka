@@ -21,9 +21,10 @@ import (
 
 type runtimeAssetStore struct {
 	spi.Store
-	mu     sync.Mutex
-	assets map[string]domain.Asset
-	audit  []domain.AuditEvent
+	mu        sync.Mutex
+	assets    map[string]domain.Asset
+	audit     []domain.AuditEvent
+	downloads int
 }
 
 func (s *runtimeAssetStore) UpsertBlob(_ context.Context, blob domain.Blob) (domain.Blob, error) {
@@ -48,6 +49,13 @@ func (s *runtimeAssetStore) GetAssetByPath(_ context.Context, _ domain.RepoID, p
 
 func (s *runtimeAssetStore) InsertAuditEvent(_ context.Context, event domain.AuditEvent) error {
 	s.audit = append(s.audit, event)
+	return nil
+}
+
+func (s *runtimeAssetStore) RecordAssetDownload(context.Context, domain.AssetID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.downloads++
 	return nil
 }
 
@@ -103,13 +111,14 @@ func TestKernelServeAssetV02(t *testing.T) {
 	asset := domain.Asset{ID: domain.NewAssetID(), Path: "object", SizeBytes: 6, SHA256: "observed", ContentType: "application/example"}
 	store.assets[asset.Path] = asset
 	tests := []struct {
-		name, byteRange, ifNoneMatch        string
-		minBytes                            int64
-		allowPresign                        bool
-		status                              int
-		body, headerRange                   string
-		openCalls, rangeCalls, presignCalls int
+		name, method, byteRange, ifNoneMatch string
+		minBytes                             int64
+		allowPresign                         bool
+		status                               int
+		body, headerRange                    string
+		openCalls, rangeCalls, presignCalls  int
 	}{
+		{name: "head avoids storage", method: http.MethodHead, status: 200},
 		{name: "conditional avoids storage", ifNoneMatch: `W/"observed"`, allowPresign: true, status: 304},
 		{name: "storage range", byteRange: "bytes=1-3", allowPresign: true, status: 206, body: "bcd", headerRange: "bytes 1-3/6", rangeCalls: 1},
 		{name: "invalid range before redirect", byteRange: "bytes=6-", allowPresign: true, status: 416, headerRange: "bytes */6"},
@@ -121,7 +130,8 @@ func TestKernelServeAssetV02(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			k.presign.MinBytes = tt.minBytes
 			blob.openCalls, blob.rangeCalls, blob.presignCalls = 0, 0, 0
-			req := httptest.NewRequest(http.MethodGet, "/object", nil)
+			req := httptest.NewRequest(tt.method, "/object", nil)
+			store.downloads = 0
 			req.Header.Set("Range", tt.byteRange)
 			req.Header.Set("If-None-Match", tt.ifNoneMatch)
 			ctx := auth.WithRequestID(auth.WithPrincipal(req.Context(), domain.Principal{Username: "reader"}), "download-request")
@@ -129,6 +139,9 @@ func TestKernelServeAssetV02(t *testing.T) {
 			err := k.ServeAsset(rec, req.WithContext(ctx), repo, asset.Path, spi.ServeAssetOptions{AllowPresignRedirect: tt.allowPresign})
 			if err != nil || rec.Code != tt.status || rec.Body.String() != tt.body || rec.Header().Get("Content-Range") != tt.headerRange {
 				t.Fatalf("status = %d, body = %q, headers = %v, err = %v", rec.Code, rec.Body.String(), rec.Header(), err)
+			}
+			if want := tt.openCalls + tt.rangeCalls + tt.presignCalls; store.downloads != want {
+				t.Fatalf("downloads = %d, want %d", store.downloads, want)
 			}
 			if blob.openCalls != tt.openCalls || blob.rangeCalls != tt.rangeCalls || blob.presignCalls != tt.presignCalls {
 				t.Fatalf("storage calls: open=%d range=%d presign=%d", blob.openCalls, blob.rangeCalls, blob.presignCalls)

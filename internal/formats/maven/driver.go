@@ -100,6 +100,10 @@ func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Re
 	if contentType == "" {
 		contentType = mavenContentType(cleanPath)
 	}
+	body, err = inspectPOM(cleanPath, body, coord)
+	if err != nil {
+		return domain.Asset{}, domain.InvalidInput("failed to read POM body")
+	}
 	return rt.PutAsset(ctx, spi.PutAssetRequest{
 		Repository:     repo,
 		RelPath:        cleanPath,
@@ -195,11 +199,16 @@ func (d *Driver) serveUpload(w http.ResponseWriter, r *http.Request, repo domain
 	if ct == "" {
 		ct = mavenContentType(cleanPath)
 	}
+	body, err := inspectPOM(cleanPath, r.Body, coord)
+	if err != nil {
+		writeError(w, domain.InvalidInput("failed to read POM body"))
+		return
+	}
 	asset, err := rt.PutAsset(ctx, spi.PutAssetRequest{
 		Repository:     repo,
 		RelPath:        cleanPath,
 		ContentType:    ct,
-		Body:           r.Body,
+		Body:           body,
 		Coordinate:     coord,
 		ExpectedSHA256: strings.TrimSpace(r.Header.Get("X-Checksum-Sha256")),
 		ExpectedSHA1:   strings.TrimSpace(r.Header.Get("X-Checksum-Sha1")),

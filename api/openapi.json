@@ -172,13 +172,24 @@
             "format": "date-time",
             "type": "string"
           },
+          "downloadCount": {
+            "format": "int64",
+            "type": "integer"
+          },
           "downloadUrl": {
             "type": "string"
           },
           "id": {
             "type": "string"
           },
+          "lastDownloadedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
           "md5": {
+            "type": "string"
+          },
+          "origin": {
             "type": "string"
           },
           "path": {
@@ -193,12 +204,21 @@
           "sha256": {
             "type": "string"
           },
+          "sha512": {
+            "type": "string"
+          },
           "sizeBytes": {
             "format": "int64",
             "type": "integer"
           },
           "updatedAt": {
             "format": "date-time",
+            "type": "string"
+          },
+          "uploader": {
+            "type": "string"
+          },
+          "uploaderIp": {
             "type": "string"
           },
           "upstreamEtag": {
@@ -215,8 +235,81 @@
           "sha256",
           "sha1",
           "md5",
+          "sha512",
+          "uploader",
+          "uploaderIp",
+          "origin",
+          "downloadCount",
           "createdAt",
           "updatedAt"
+        ],
+        "type": "object"
+      },
+      "AssetDetailResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/AssetDetailResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "artifact": {
+            "$ref": "#/components/schemas/Artifact"
+          },
+          "asset": {
+            "$ref": "#/components/schemas/Asset"
+          },
+          "downloadPath": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "repoName": {
+            "type": "string"
+          },
+          "repoType": {
+            "type": "string"
+          },
+          "security": {
+            "$ref": "#/components/schemas/AssetSecuritySummary"
+          },
+          "siblingAssets": {
+            "items": {
+              "$ref": "#/components/schemas/Asset"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "usageSnippets": {
+            "items": {
+              "$ref": "#/components/schemas/ClientSnippet"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "asset",
+          "repoName",
+          "format",
+          "repoType",
+          "filename",
+          "downloadPath",
+          "usageSnippets",
+          "siblingAssets",
+          "security"
         ],
         "type": "object"
       },
@@ -356,6 +449,56 @@
         ],
         "type": "object"
       },
+      "AssetSecuritySummary": {
+        "additionalProperties": false,
+        "properties": {
+          "criticalCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "highCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "latestScanStatus": {
+            "type": "string"
+          },
+          "lowCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "mediumCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "quarantineReason": {
+            "type": "string"
+          },
+          "quarantined": {
+            "type": "boolean"
+          },
+          "sbomCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "verifiedSignatures": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "latestScanStatus",
+          "criticalCount",
+          "highCount",
+          "mediumCount",
+          "lowCount",
+          "sbomCount",
+          "verifiedSignatures",
+          "quarantined",
+          "quarantineReason"
+        ],
+        "type": "object"
+      },
       "AssetSignature": {
         "additionalProperties": false,
         "properties": {
@@ -474,6 +617,82 @@
         "required": [
           "items",
           "total"
+        ],
+        "type": "object"
+      },
+      "AssetTreeDirectory": {
+        "additionalProperties": false,
+        "properties": {
+          "itemCount": {
+            "description": "Number of readable descendant assets",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "prefix",
+          "itemCount"
+        ],
+        "type": "object"
+      },
+      "AssetTreeResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/AssetTreeResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "directories": {
+            "items": {
+              "$ref": "#/components/schemas/AssetTreeDirectory"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/Asset"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "nextCursor": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "totalEntries": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "prefix",
+          "directories",
+          "files",
+          "totalEntries",
+          "hasMore",
+          "nextCursor"
         ],
         "type": "object"
       },
@@ -937,8 +1156,10 @@
             "type": "string"
           },
           "driver": {
+            "default": "nexus3",
             "enum": [
-              "nexus3"
+              "nexus3",
+              "arka"
             ],
             "type": "string"
           },
@@ -956,7 +1177,6 @@
         },
         "required": [
           "name",
-          "driver",
           "baseUrl"
         ],
         "type": "object"
@@ -1822,6 +2042,84 @@
         ],
         "type": "object"
       },
+      "MigrationChecksumMismatch": {
+        "additionalProperties": false,
+        "properties": {
+          "algorithm": {
+            "enum": [
+              "sha256",
+              "sha1",
+              "md5",
+              "size"
+            ],
+            "type": "string"
+          },
+          "localValue": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "remoteValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "algorithm",
+          "remoteValue",
+          "localValue"
+        ],
+        "type": "object"
+      },
+      "MigrationDriver": {
+        "additionalProperties": false,
+        "properties": {
+          "displayName": {
+            "type": "string"
+          },
+          "driver": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "driver",
+          "displayName"
+        ],
+        "type": "object"
+      },
+      "MigrationDriverList": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/MigrationDriverList.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MigrationDriver"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
       "MigrationJob": {
         "additionalProperties": false,
         "properties": {
@@ -1948,6 +2246,85 @@
         ],
         "type": "object"
       },
+      "MigrationPreflightResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/MigrationPreflightResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "groupCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "hostedCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "otherTypeCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "proxyCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reachable": {
+            "type": "boolean"
+          },
+          "repositoriesReadable": {
+            "type": "boolean"
+          },
+          "repositorySettingsReadable": {
+            "type": "boolean"
+          },
+          "securityApiReadable": {
+            "type": "boolean"
+          },
+          "server": {
+            "type": "string"
+          },
+          "supportedCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "unsupportedCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "version": {
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "reachable",
+          "repositoriesReadable",
+          "repositorySettingsReadable",
+          "securityApiReadable",
+          "hostedCount",
+          "proxyCount",
+          "groupCount",
+          "otherTypeCount",
+          "supportedCount",
+          "unsupportedCount",
+          "warnings"
+        ],
+        "type": "object"
+      },
       "MigrationSource": {
         "additionalProperties": false,
         "properties": {
@@ -1969,7 +2346,8 @@
           },
           "driver": {
             "enum": [
-              "nexus3"
+              "nexus3",
+              "arka"
             ],
             "type": "string"
           },
@@ -2449,11 +2827,12 @@
             "type": "boolean"
           },
           "mode": {
-            "description": "hosted (default) or pull_through_proxy for zero-downtime migration",
+            "description": "hosted (default), pull_through_proxy for cutover, or preserve_topology for hosted, proxy and group reconstruction",
             "enum": [
               "",
               "hosted",
-              "pull_through_proxy"
+              "pull_through_proxy",
+              "preserve_topology"
             ],
             "type": "string"
           },
@@ -2990,7 +3369,13 @@
           "enabled": {
             "type": "boolean"
           },
+          "excludeRegex": {
+            "type": "string"
+          },
           "id": {
+            "type": "string"
+          },
+          "includeRegex": {
             "type": "string"
           },
           "keepLastVersions": {
@@ -3002,6 +3387,10 @@
             "type": "string"
           },
           "maxAgeDays": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "minSizeBytes": {
             "format": "int64",
             "type": "integer"
           },
@@ -3099,6 +3488,119 @@
         ],
         "type": "object"
       },
+      "SearchAssetItem": {
+        "additionalProperties": false,
+        "properties": {
+          "assetId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "downloadPath": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "md5": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "repoId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "repoName": {
+            "type": "string"
+          },
+          "repoType": {
+            "type": "string"
+          },
+          "sha1": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "assetId",
+          "repoId",
+          "repoName",
+          "format",
+          "repoType",
+          "path",
+          "contentType",
+          "sizeBytes",
+          "sha256",
+          "sha1",
+          "md5",
+          "namespace",
+          "name",
+          "version",
+          "downloadPath",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "SearchAssetList": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/SearchAssetList.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SearchAssetItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
       "SecurityPolicy": {
         "additionalProperties": false,
         "properties": {
@@ -3165,6 +3667,22 @@
           "blockUnscanned",
           "requireSignature",
           "scannerDriver"
+        ],
+        "type": "object"
+      },
+      "ShadowReadFailure": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "reason"
         ],
         "type": "object"
       },
@@ -4118,12 +4636,26 @@
           "enabled": {
             "type": "boolean"
           },
+          "excludeRegex": {
+            "description": "Protect all asset paths matching this Go regular expression",
+            "type": "string"
+          },
+          "includeRegex": {
+            "description": "Only consider asset paths matching this Go regular expression",
+            "type": "string"
+          },
           "keepLastVersions": {
             "format": "int64",
             "minimum": 0,
             "type": "integer"
           },
           "maxAgeDays": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "minSizeBytes": {
+            "description": "Only consider assets at or above this size in bytes",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
@@ -4234,6 +4766,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "clearProxyAuth": {
+            "description": "Remove stored outbound proxy authentication credentials.",
+            "type": "boolean"
+          },
           "metadataCacheTtlSeconds": {
             "description": "Cache TTL in seconds for mutable index/metadata files (default 300)",
             "format": "int64",
@@ -4249,12 +4785,23 @@
           "password": {
             "type": "string"
           },
+          "proxyPassword": {
+            "type": "string",
+            "writeOnly": true
+          },
+          "proxyUrl": {
+            "description": "Outbound proxy URL without inline credentials. Set to an empty string to disable it.",
+            "type": "string"
+          },
+          "proxyUsername": {
+            "type": "string"
+          },
           "pullThroughPersist": {
             "description": "Persist proxied upstream assets locally for zero-downtime migration",
             "type": "boolean"
           },
           "url": {
-            "description": "Upstream base URL (e.g. https://repo1.maven.org/maven2 or https://nexus.internal/repository/maven-releases)",
+            "description": "Upstream base URL. Required when setting origin options. Omit when patching only outbound proxy settings.",
             "format": "uri",
             "type": "string"
           },
@@ -4262,9 +4809,6 @@
             "type": "string"
           }
         },
-        "required": [
-          "url"
-        ],
         "type": "object"
       },
       "UpstreamConfigView": {
@@ -4280,6 +4824,9 @@
           "hasPassword": {
             "type": "boolean"
           },
+          "hasProxyPassword": {
+            "type": "boolean"
+          },
           "metadataCacheTtlSeconds": {
             "format": "int64",
             "type": "integer"
@@ -4287,6 +4834,12 @@
           "negativeCacheTtlSeconds": {
             "format": "int64",
             "type": "integer"
+          },
+          "proxyUrl": {
+            "type": "string"
+          },
+          "proxyUsername": {
+            "type": "string"
           },
           "pullThroughPersist": {
             "type": "boolean"
@@ -4299,6 +4852,7 @@
           }
         },
         "required": [
+          "hasProxyPassword",
           "url",
           "hasPassword",
           "hasBearerToken",
@@ -4388,6 +4942,198 @@
         "required": [
           "items",
           "total"
+        ],
+        "type": "object"
+      },
+      "VerifyMigrationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/VerifyMigrationRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "allowExtraInArka": {
+            "description": "When true (default), additional assets in Arka do not fail readiness",
+            "type": "boolean"
+          },
+          "maxDiffItems": {
+            "default": 50,
+            "format": "int64",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "shadowReadSample": {
+            "description": "Sample up to N matched assets for live byte/SHA-256 shadow-read parity check",
+            "format": "int64",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sourceRepoName": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "targetRepoId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sourceRepoName",
+          "targetRepoId"
+        ],
+        "type": "object"
+      },
+      "VerifyMigrationResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/VerifyMigrationResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "checksumMismatchCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "checksumMismatches": {
+            "items": {
+              "$ref": "#/components/schemas/MigrationChecksumMismatch"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "durationMs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "extraInArkaCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "extraSample": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "format": {
+            "type": "string"
+          },
+          "matched": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "missingCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "missingSample": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "readyForCutover": {
+            "type": "boolean"
+          },
+          "shadowReadChecked": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shadowReadFailed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shadowReadFailures": {
+            "items": {
+              "$ref": "#/components/schemas/ShadowReadFailure"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "shadowReadPassed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "skippedGeneratedCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sourceId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sourceName": {
+            "type": "string"
+          },
+          "sourceRepoName": {
+            "type": "string"
+          },
+          "targetRepoId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "targetRepoName": {
+            "type": "string"
+          },
+          "totalLocal": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "totalRemote": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "verifiedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sourceId",
+          "sourceName",
+          "sourceRepoName",
+          "targetRepoId",
+          "targetRepoName",
+          "format",
+          "readyForCutover",
+          "totalRemote",
+          "totalLocal",
+          "skippedGeneratedCount",
+          "matched",
+          "missingCount",
+          "missingSample",
+          "checksumMismatchCount",
+          "checksumMismatches",
+          "extraInArkaCount",
+          "extraSample",
+          "shadowReadChecked",
+          "shadowReadPassed",
+          "shadowReadFailed",
+          "shadowReadFailures",
+          "durationMs",
+          "verifiedAt"
         ],
         "type": "object"
       },
@@ -4757,7 +5503,7 @@
   "info": {
     "description": "Code-First OpenAPI 3.1 contract for Arka — cloud-native artifact registry with Nexus 3 compatibility.",
     "title": "Arka Management API",
-    "version": "0.3.0"
+    "version": "0.5.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -5557,6 +6303,37 @@
         ]
       }
     },
+    "/api/v1/migrations/drivers": {
+      "get": {
+        "operationId": "listMigrationDrivers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationDriverList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List registered migration source drivers",
+        "tags": [
+          "Migrations"
+        ]
+      }
+    },
     "/api/v1/migrations/jobs": {
       "get": {
         "operationId": "listMigrationJobs",
@@ -5830,6 +6607,48 @@
         ]
       }
     },
+    "/api/v1/migrations/sources/{id}/preflight": {
+      "post": {
+        "operationId": "preflightMigrationSource",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationPreflightResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Check source connectivity, repository topology and security API readability",
+        "tags": [
+          "Migrations"
+        ]
+      }
+    },
     "/api/v1/migrations/sources/{id}/provision": {
       "post": {
         "operationId": "provisionFromMigrationSource",
@@ -5961,6 +6780,58 @@
           }
         },
         "summary": "Test connectivity and credentials against a migration source",
+        "tags": [
+          "Migrations"
+        ]
+      }
+    },
+    "/api/v1/migrations/sources/{id}/verify": {
+      "post": {
+        "operationId": "verifyMigrationParity",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyMigrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyMigrationResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Verify inventory and optional live byte parity before cutover",
         "tags": [
           "Migrations"
         ]
@@ -6476,6 +7347,134 @@
           }
         },
         "summary": "List addressable assets in a repository",
+        "tags": [
+          "Artifacts"
+        ]
+      }
+    },
+    "/api/v1/repositories/{id}/assets/detail": {
+      "get": {
+        "operationId": "getRepositoryAssetDetail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact stored asset path relative to the repository",
+            "explode": false,
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "Exact stored asset path relative to the repository",
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetDetailResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Inspect an asset by repository-relative path",
+        "tags": [
+          "Artifacts"
+        ]
+      }
+    },
+    "/api/v1/repositories/{id}/assets/tree": {
+      "get": {
+        "operationId": "browseRepositoryTree",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repository-relative directory prefix",
+            "explode": false,
+            "in": "query",
+            "name": "prefix",
+            "schema": {
+              "description": "Repository-relative directory prefix",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 200,
+              "format": "int64",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Next cursor returned by the previous page",
+            "explode": false,
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "description": "Next cursor returned by the previous page",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetTreeResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Browse immediate children of a repository directory",
         "tags": [
           "Artifacts"
         ]
@@ -7484,6 +8483,138 @@
         "summary": "Get format-specific client configuration snippets",
         "tags": [
           "Repositories"
+        ]
+      }
+    },
+    "/api/v1/search": {
+      "get": {
+        "operationId": "searchAssets",
+        "parameters": [
+          {
+            "description": "Case-insensitive substring in the asset path, repository, or component coordinates",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "Case-insensitive substring in the asset path, repository, or component coordinates",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "format",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repository name or UUID",
+            "explode": false,
+            "in": "query",
+            "name": "repo",
+            "schema": {
+              "description": "Repository name or UUID",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "namespace",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "name",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "version",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "sha256",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "sha1",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "md5",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchAssetList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Search assets across repositories",
+        "tags": [
+          "Artifacts"
         ]
       }
     },

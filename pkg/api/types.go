@@ -70,18 +70,25 @@ type StoragePoolList struct {
 }
 
 type UpstreamConfigInput struct {
-	URL                 string `json:"url" required:"true" format:"uri" doc:"Upstream base URL (e.g. https://repo1.maven.org/maven2 or https://nexus.internal/repository/maven-releases)"`
-	Username            string `json:"username,omitempty"`
-	Password            string `json:"password,omitempty"`
-	BearerToken         string `json:"bearerToken,omitempty"`
-	CacheTTLSeconds     int    `json:"cacheTtlSeconds,omitempty" minimum:"0" doc:"Cache TTL in seconds for immutable release artifacts (default 3600)"`
-	MetadataCacheTTLSec int    `json:"metadataCacheTtlSeconds,omitempty" minimum:"0" doc:"Cache TTL in seconds for mutable index/metadata files (default 300)"`
-	NegativeCacheTTLSec int    `json:"negativeCacheTtlSeconds,omitempty" minimum:"0" doc:"Negative cache TTL in seconds for upstream 404 responses (0 disables)"`
-	PullThroughPersist  bool   `json:"pullThroughPersist,omitempty" doc:"Persist proxied upstream assets locally for zero-downtime migration"`
+	ProxyURL            *string `json:"proxyUrl,omitempty" doc:"Outbound proxy URL without inline credentials. Set to an empty string to disable it."`
+	ProxyUsername       *string `json:"proxyUsername,omitempty"`
+	ProxyPassword       string  `json:"proxyPassword,omitempty" writeOnly:"true"`
+	ClearProxyAuth      bool    `json:"clearProxyAuth,omitempty" doc:"Remove stored outbound proxy authentication credentials."`
+	URL                 string  `json:"url,omitempty" format:"uri" doc:"Upstream base URL. Required when setting origin options. Omit when patching only outbound proxy settings."`
+	Username            string  `json:"username,omitempty"`
+	Password            string  `json:"password,omitempty"`
+	BearerToken         string  `json:"bearerToken,omitempty"`
+	CacheTTLSeconds     int     `json:"cacheTtlSeconds,omitempty" minimum:"0" doc:"Cache TTL in seconds for immutable release artifacts (default 3600)"`
+	MetadataCacheTTLSec int     `json:"metadataCacheTtlSeconds,omitempty" minimum:"0" doc:"Cache TTL in seconds for mutable index/metadata files (default 300)"`
+	NegativeCacheTTLSec int     `json:"negativeCacheTtlSeconds,omitempty" minimum:"0" doc:"Negative cache TTL in seconds for upstream 404 responses (0 disables)"`
+	PullThroughPersist  bool    `json:"pullThroughPersist,omitempty" doc:"Persist proxied upstream assets locally for zero-downtime migration"`
 }
 
 // UpstreamConfigView never returns plaintext passwords or tokens.
 type UpstreamConfigView struct {
+	ProxyURL            string `json:"proxyUrl,omitempty"`
+	ProxyUsername       string `json:"proxyUsername,omitempty"`
+	HasProxyPassword    bool   `json:"hasProxyPassword"`
 	URL                 string `json:"url"`
 	Username            string `json:"username,omitempty"`
 	HasPassword         bool   `json:"hasPassword"`
@@ -191,20 +198,56 @@ type ArtifactList struct {
 }
 
 type Asset struct {
-	ID           string     `json:"id"`
-	RepoID       string     `json:"repoId"`
-	ArtifactID   *string    `json:"artifactId,omitempty"`
-	Path         string     `json:"path"`
-	DownloadURL  string     `json:"downloadUrl"`
-	ContentType  string     `json:"contentType"`
-	SizeBytes    int64      `json:"sizeBytes"`
-	SHA256       string     `json:"sha256"`
-	SHA1         string     `json:"sha1"`
-	MD5          string     `json:"md5"`
-	UpstreamETag string     `json:"upstreamEtag,omitempty"`
-	CachedAt     *time.Time `json:"cachedAt,omitempty"`
-	CreatedAt    time.Time  `json:"createdAt"`
-	UpdatedAt    time.Time  `json:"updatedAt"`
+	ID               string     `json:"id"`
+	RepoID           string     `json:"repoId"`
+	ArtifactID       *string    `json:"artifactId,omitempty"`
+	Path             string     `json:"path"`
+	DownloadURL      string     `json:"downloadUrl"`
+	ContentType      string     `json:"contentType"`
+	SizeBytes        int64      `json:"sizeBytes"`
+	SHA256           string     `json:"sha256"`
+	SHA1             string     `json:"sha1"`
+	MD5              string     `json:"md5"`
+	SHA512           string     `json:"sha512"`
+	Uploader         string     `json:"uploader"`
+	UploaderIP       string     `json:"uploaderIp"`
+	Origin           string     `json:"origin"`
+	DownloadCount    int64      `json:"downloadCount"`
+	LastDownloadedAt *time.Time `json:"lastDownloadedAt,omitempty"`
+	UpstreamETag     string     `json:"upstreamEtag,omitempty"`
+	CachedAt         *time.Time `json:"cachedAt,omitempty"`
+	CreatedAt        time.Time  `json:"createdAt"`
+	UpdatedAt        time.Time  `json:"updatedAt"`
+}
+
+type AssetDetailInput struct {
+	ID   string `path:"id" format:"uuid"`
+	Path string `query:"path" required:"true" minLength:"1" doc:"Exact stored asset path relative to the repository"`
+}
+
+type AssetSecuritySummary struct {
+	LatestScanStatus   string `json:"latestScanStatus"`
+	CriticalCount      int    `json:"criticalCount"`
+	HighCount          int    `json:"highCount"`
+	MediumCount        int    `json:"mediumCount"`
+	LowCount           int    `json:"lowCount"`
+	SBOMCount          int    `json:"sbomCount"`
+	VerifiedSignatures int    `json:"verifiedSignatures"`
+	Quarantined        bool   `json:"quarantined"`
+	QuarantineReason   string `json:"quarantineReason"`
+}
+
+type AssetDetailResponse struct {
+	Asset         Asset                 `json:"asset"`
+	RepoName      string                `json:"repoName"`
+	Format        string                `json:"format"`
+	RepoType      string                `json:"repoType"`
+	Filename      string                `json:"filename"`
+	DownloadPath  string                `json:"downloadPath"`
+	Artifact      *Artifact             `json:"artifact,omitempty"`
+	UsageSnippets []ClientSnippet       `json:"usageSnippets"`
+	SiblingAssets []Asset               `json:"siblingAssets"`
+	Security      *AssetSecuritySummary `json:"security"`
 }
 
 type AssetList struct {
@@ -308,13 +351,23 @@ type UpsertGrantRequest struct {
 type MigrationSource struct {
 	ID             string    `json:"id"`
 	Name           string    `json:"name"`
-	Driver         string    `json:"driver" enum:"nexus3"`
+	Driver         string    `json:"driver" enum:"nexus3,arka"`
 	BaseURL        string    `json:"baseUrl"`
 	Username       string    `json:"username,omitempty"`
 	HasPassword    bool      `json:"hasPassword"`
 	HasBearerToken bool      `json:"hasBearerToken"`
 	CreatedAt      time.Time `json:"createdAt"`
 	UpdatedAt      time.Time `json:"updatedAt"`
+}
+
+type MigrationDriver struct {
+	Driver      string `json:"driver"`
+	DisplayName string `json:"displayName"`
+}
+
+type MigrationDriverList struct {
+	Items []MigrationDriver `json:"items"`
+	Total int               `json:"total"`
 }
 
 type MigrationSourceList struct {
@@ -324,7 +377,7 @@ type MigrationSourceList struct {
 
 type CreateMigrationSourceRequest struct {
 	Name        string `json:"name" required:"true" minLength:"1" maxLength:"64"`
-	Driver      string `json:"driver" required:"true" enum:"nexus3"`
+	Driver      string `json:"driver,omitempty" default:"nexus3" enum:"nexus3,arka"`
 	BaseURL     string `json:"baseUrl" required:"true" format:"uri"`
 	Username    string `json:"username,omitempty"`
 	Password    string `json:"password,omitempty"`

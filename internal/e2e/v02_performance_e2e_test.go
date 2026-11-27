@@ -140,7 +140,7 @@ func TestLivePostgresRustFSV02Performance(t *testing.T) {
 	}).Handler())
 	defer server.Close()
 	cli := client.New(server.URL, "")
-	login, err := cli.Login(ctx, "admin", "v02-e2e-password")
+	login, err := cli.Login(ctx, api.LoginRequest{Username: "admin", Password: "v02-e2e-password"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestLivePostgresRustFSV02Performance(t *testing.T) {
 		do(t, &follow, http.MethodPost, "/api/v1/users", cli.Token,
 			`{"username":"no-grants","role":"member","password":"v02-member-password"}`,
 			http.Header{"Content-Type": {"application/json"}}, http.StatusCreated)
-		member, err := cli.Login(ctx, "no-grants", "v02-member-password")
+		member, err := cli.Login(ctx, api.LoginRequest{Username: "no-grants", Password: "v02-member-password"})
 		if err != nil {
 			t.Fatal(err)
 		}

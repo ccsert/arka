@@ -92,7 +92,7 @@ func TestLivePostgresRustFSV04SupplyChain(t *testing.T) {
 	for _, file := range []string{"clean.txt", "bad.txt"} {
 		var scan api.VulnerabilityScan
 		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-			list, err := cli.ListRepositoryScans(ctx, repo.ID, client.SecurityScanFilter{Path: file})
+			list, err := cli.ListRepositoryScans(ctx, repo.ID, &client.ListRepositoryScansParams{Path: &file})
 			mustOperations(t, err)
 			if list.Total == 1 {
 				scan = list.Items[0]
@@ -148,7 +148,7 @@ func TestLivePostgresRustFSV04SupplyChain(t *testing.T) {
 			t.Fatalf("unexpected SBOM: %+v", result)
 		}
 	}
-	sboms, err := cli.ListRepositorySBOMs(ctx, repo.ID, "clean.txt")
+	sboms, err := cli.ListRepositorySBOMs(ctx, repo.ID, &client.ListRepositorySBOMsParams{Path: new("clean.txt")})
 	mustOperations(t, err)
 	if sboms.Total != 2 {
 		t.Fatalf("SBOM count: %d", sboms.Total)
@@ -220,7 +220,7 @@ func TestLivePostgresRustFSV04SupplyChain(t *testing.T) {
 	}
 }
 
-func newSupplyChainFixture(t *testing.T) (context.Context, *postgres.Store, *client.Client, *httptest.Server, spi.BlobStore) {
+func newSupplyChainFixture(t *testing.T, additionalFormats ...spi.FormatDriver) (context.Context, *postgres.Store, *client.Client, *httptest.Server, spi.BlobStore) {
 	t.Helper()
 	dsn, endpoint := os.Getenv("ARKA_E2E_DATABASE_URL"), os.Getenv("ARKA_TEST_S3_ENDPOINT")
 	if dsn == "" || endpoint == "" {
@@ -267,6 +267,9 @@ func newSupplyChainFixture(t *testing.T) (context.Context, *postgres.Store, *cli
 	formats.MustRegister(raw.New())
 	formats.MustRegister(apt.New())
 	formats.MustRegister(rpm.New())
+	for _, format := range additionalFormats {
+		formats.MustRegister(format)
+	}
 	bus := events.NewBus()
 	var kernel *core.Kernel
 	svc := security.NewService(pg, pg, func(ctx context.Context, pool domain.PoolID) (spi.BlobStore, error) {
@@ -284,7 +287,7 @@ func newSupplyChainFixture(t *testing.T) (context.Context, *postgres.Store, *cli
 	server := httptest.NewServer(httpapi.NewServer(httpapi.ServerOptions{Kernel: kernel, Operations: pg, Security: pg, SecurityService: svc, SigningService: signer}).Handler())
 	t.Cleanup(server.Close)
 	cli := client.New(server.URL, "")
-	login, err := cli.Login(ctx, "admin", "supply-chain-e2e-password")
+	login, err := cli.Login(ctx, api.LoginRequest{Username: "admin", Password: "supply-chain-e2e-password"})
 	mustOperations(t, err)
 	cli.Token = login.Token
 	return ctx, pg, cli, server, blob

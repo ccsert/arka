@@ -8,7 +8,7 @@ import (
 // --- Enhanced Nexus Migration & Zero-Downtime Cutover DTOs ---
 
 type ProvisionFromSourceRequest struct {
-	Mode            string   `json:"mode,omitempty" enum:",hosted,pull_through_proxy" doc:"hosted (default) or pull_through_proxy for zero-downtime migration"`
+	Mode            string   `json:"mode,omitempty" enum:",hosted,pull_through_proxy,preserve_topology" doc:"hosted (default), pull_through_proxy for cutover, or preserve_topology for hosted, proxy and group reconstruction"`
 	RepoNames       []string `json:"repoNames,omitempty" doc:"Optional subset of remote repository names to provision"`
 	NamePrefix      string   `json:"namePrefix,omitempty" maxLength:"32"`
 	AnonymousRead   bool     `json:"anonymousRead,omitempty"`
@@ -87,6 +87,9 @@ type WebhookDeliveryList struct {
 // --- Retention & Blob GC DTOs ---
 
 type RetentionPolicy struct {
+	IncludeRegex     string     `json:"includeRegex,omitempty"`
+	ExcludeRegex     string     `json:"excludeRegex,omitempty"`
+	MinSizeBytes     int64      `json:"minSizeBytes,omitempty"`
 	ID               string     `json:"id"`
 	RepoID           string     `json:"repoId"`
 	Enabled          bool       `json:"enabled"`
@@ -99,6 +102,9 @@ type RetentionPolicy struct {
 }
 
 type UpsertRetentionPolicyRequest struct {
+	IncludeRegex     string `json:"includeRegex,omitempty" doc:"Only consider asset paths matching this Go regular expression"`
+	ExcludeRegex     string `json:"excludeRegex,omitempty" doc:"Protect all asset paths matching this Go regular expression"`
+	MinSizeBytes     int64  `json:"minSizeBytes,omitempty" minimum:"0" doc:"Only consider assets at or above this size in bytes"`
 	Enabled          bool   `json:"enabled"`
 	MaxAgeDays       int    `json:"maxAgeDays" minimum:"0"`
 	KeepLastVersions int    `json:"keepLastVersions" minimum:"0"`

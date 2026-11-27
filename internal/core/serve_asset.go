@@ -51,6 +51,12 @@ func (k *Kernel) ServeAsset(w http.ResponseWriter, r *http.Request, repo domain.
 		return err
 	}
 
+	recordDownload := func() {
+		if r.Method == http.MethodGet && ctx.Err() == nil {
+			_ = k.store.RecordAssetDownload(ctx, asset.ID)
+		}
+	}
+
 	if k.downloadGuard != nil {
 		if err := k.downloadGuard.CheckDownload(ctx, repo, asset); err != nil {
 			if domain.IsCode(err, domain.ErrCodeQuarantined) {
@@ -125,6 +131,7 @@ func (k *Kernel) ServeAsset(w http.ResponseWriter, r *http.Request, repo domain.
 				w.Header().Set("Cache-Control", "private, no-store")
 				w.Header().Set("X-Arka-Offload", "presign")
 				w.WriteHeader(http.StatusFound)
+				recordDownload()
 				return nil
 			}
 		}
@@ -161,7 +168,9 @@ func (k *Kernel) ServeAsset(w http.ResponseWriter, r *http.Request, repo domain.
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", br.Start, br.End, asset.SizeBytes))
 		w.Header().Set("Content-Length", strconv.FormatInt(br.Length(), 10))
 		w.WriteHeader(http.StatusPartialContent)
-		_, _ = io.CopyN(w, rc, br.Length())
+		if _, err := io.CopyN(w, rc, br.Length()); err == nil {
+			recordDownload()
+		}
 		return nil
 	}
 
@@ -176,6 +185,8 @@ func (k *Kernel) ServeAsset(w http.ResponseWriter, r *http.Request, repo domain.
 	maps.Copy(w.Header(), headers)
 	w.Header().Set("Content-Length", strconv.FormatInt(asset.SizeBytes, 10))
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, rc)
+	if n, err := io.Copy(w, rc); err == nil && n == asset.SizeBytes {
+		recordDownload()
+	}
 	return nil
 }

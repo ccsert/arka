@@ -27,11 +27,22 @@ make verify
 ./bin/arkactl formats list
 ```
 
+## Capabilities (`v0.9` Pre-GA)
+
+- **26 Self-Contained Format Plugins** (Hosted / Proxy / Group, zero core switches, zero format SQL enums): `raw`, `maven`, `npm`, `pypi`, `oci` (Docker/OCI v2), `go`, `cargo`, `helm`, `conan`, `nuget` (v3), `apt` (Debian/Ubuntu + OpenPGP), `rpm` (YUM/DNF + OpenPGP), `composer` (Packagist v2), `rubygems`, `huggingface` (AI Models + Git LFS), `alpine` (APK), `conda`, `terraform` (Provider & Module), `ohpm` (OpenHarmony), `gitlfs`, `pub` (Dart/Flutter v2), `swift` (SE-0292), `cocoapods` (CDN Trunk), `cran` (R), `ansible` (Galaxy v3), and `hex` (Elixir/Erlang).
+- **Zero-Drift Contract-Generated SDK & Full Cobra CLI**: `api/openapi.json` auto-generates both the Console TypeScript SDK and the Go `pkg/client` SDK (100% operation coverage, zero handwritten `/api/v1` routes), backed by `arkactl` covering 100% of non-browser management APIs with multi-profile config, shell completions, `arkactl api call`, and CI contract gates.
+- **Cloud-Native Data Plane & HA**: RustFS/S3 302 presigned download offloading, HTTP `Range` (206) / `ETag` (304), smart split-TTL proxy caching, per-repository outbound HTTP/HTTPS/SOCKS5 proxy, multi-storage-pool hot-reload & capacity quotas (`HTTP 507`), PostgreSQL `FOR UPDATE SKIP LOCKED` async job workers, RE2 pattern-based retention & Blob GC, Prometheus `/metrics`, Grafana dashboard (`deploy/grafana/`), OTLP tracing, and Helm + Kustomize Kubernetes delivery (`deploy/`).
+- **Enterprise Identity, Search & Supply Chain Security**: Teams with live role inheritance, prefix/coordinate-scoped RBAC grants across all 26 formats, RBAC-filtered global cross-repository search (`GET /api/v1/search`, `/search` UI, `arkactl search`), OIDC PKCE + pure-Go RFC 4511 LDAP/AD with external group sync, event-driven vulnerability scanning (`builtin`/`trivy`/`grype`), fail-closed download quarantine with break-glass allowlists, SPDX/CycloneDX SBOMs, Cosign/DSSE verification, and pure-Go RFC 4880 OpenPGP signing.
+- **Drop-In Nexus 3 Zero-Downtime Cutover**: Preflight health & topology probe, `preserve_topology` provisioning (Hosted/Proxy/Group), resumable SHA-256 multi-format sync, and `arkactl migrate verify --shadow-read` cutover parity auditing verified end-to-end across all formats.
+
 ## Documentation
 
 - [Engineering Constitution (`AGENTS.md`)](./AGENTS.md) — non-negotiable architectural invariants, extension playbooks, and Definition of Done.
-- [System Architecture (`docs/ARCHITECTURE.md`)](./docs/ARCHITECTURE.md) — tech stack, layered diagrams, SPI contracts, and 9-format matrix.
-- [Roadmap (`docs/ROADMAP.md`)](./docs/ROADMAP.md) — `v0.1` → `v1.0` milestones and production readiness plan.
+- [System Architecture (`docs/ARCHITECTURE.md`)](./docs/ARCHITECTURE.md) — tech stack, layered diagrams, SPI contracts, and format plugin model.
+- [Roadmap (`docs/ROADMAP.md`)](./docs/ROADMAP.md) — `v0.1` → `v1.0` GA completed milestones.
+- [Scale & Performance Tuning (`docs/PERFORMANCE.md`)](./docs/PERFORMANCE.md) — 1,000-repository benchmarks (`scripts/bench.sh`) and PostgreSQL/RustFS tuning guide.
+- [Operations Handbook (`docs/OPERATIONS.md`)](./docs/OPERATIONS.md) — PostgreSQL + RustFS backup/restore drills (`scripts/backup-drill.sh`), secret rotation SOP, and Nexus 3 cutover/rollback playbook.
+- [`/api/v1` Stability Contract (`docs/API_STABILITY.md`)](./docs/API_STABILITY.md) — GA backward-compatibility guarantees enforced in CI.
 
 ## Project Layout
 

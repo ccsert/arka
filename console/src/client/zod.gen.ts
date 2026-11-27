@@ -51,16 +51,61 @@ export const zAsset = z.object({
     cachedAt: z.string().datetime().optional(),
     contentType: z.string(),
     createdAt: z.string().datetime(),
+    downloadCount: z.coerce.bigint(),
     downloadUrl: z.string(),
     id: z.string(),
+    lastDownloadedAt: z.string().datetime().optional(),
     md5: z.string(),
+    origin: z.string(),
     path: z.string(),
     repoId: z.string(),
     sha1: z.string(),
     sha256: z.string(),
+    sha512: z.string(),
     sizeBytes: z.coerce.bigint(),
     updatedAt: z.string().datetime(),
+    uploader: z.string(),
+    uploaderIp: z.string(),
     upstreamEtag: z.string().optional()
+});
+
+export const zAssetSecuritySummary = z.object({
+    criticalCount: z.coerce.bigint(),
+    highCount: z.coerce.bigint(),
+    latestScanStatus: z.string(),
+    lowCount: z.coerce.bigint(),
+    mediumCount: z.coerce.bigint(),
+    quarantineReason: z.string(),
+    quarantined: z.boolean(),
+    sbomCount: z.coerce.bigint(),
+    verifiedSignatures: z.coerce.bigint()
+});
+
+export const zClientSnippet = z.object({
+    content: z.string(),
+    description: z.string(),
+    language: z.string(),
+    title: z.string()
+});
+
+export const zAssetDetailResponse = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    artifact: zArtifact.optional(),
+    asset: zAsset,
+    downloadPath: z.string(),
+    filename: z.string(),
+    format: z.string(),
+    repoName: z.string(),
+    repoType: z.string(),
+    security: zAssetSecuritySummary,
+    siblingAssets: z.union([
+        z.array(zAsset),
+        z.null()
+    ]),
+    usageSnippets: z.union([
+        z.array(zClientSnippet),
+        z.null()
+    ])
 });
 
 export const zAssetList = z.object({
@@ -132,6 +177,28 @@ export const zAssetSignatureList = z.object({
         z.null()
     ]),
     total: z.coerce.bigint()
+});
+
+export const zAssetTreeDirectory = z.object({
+    itemCount: z.coerce.bigint(),
+    name: z.string(),
+    prefix: z.string()
+});
+
+export const zAssetTreeResponse = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    directories: z.union([
+        z.array(zAssetTreeDirectory),
+        z.null()
+    ]),
+    files: z.union([
+        z.array(zAsset),
+        z.null()
+    ]),
+    hasMore: z.boolean(),
+    nextCursor: z.string(),
+    prefix: z.string(),
+    totalEntries: z.coerce.bigint()
 });
 
 export const zAsyncJob = z.object({
@@ -230,13 +297,6 @@ export const zBlobGcResult = z.object({
     reclaimedBytes: z.coerce.bigint()
 });
 
-export const zClientSnippet = z.object({
-    content: z.string(),
-    description: z.string(),
-    language: z.string(),
-    title: z.string()
-});
-
 export const zClientSnippetList = z.object({
     '$schema': z.string().url().readonly().optional(),
     items: z.union([
@@ -267,8 +327,9 @@ export const zCreateMigrationSourceRequest = z.object({
     baseUrl: z.string().url(),
     bearerToken: z.string().optional(),
     driver: z.enum([
-        'nexus3'
-    ]),
+        'nexus3',
+        'arka'
+    ]).optional(),
     name: z.string().min(1).max(64),
     password: z.string().optional(),
     username: z.string().optional()
@@ -286,11 +347,15 @@ export const zCreateQuarantineAllowlistRequest = z.object({
 export const zUpstreamConfigInput = z.object({
     bearerToken: z.string().optional(),
     cacheTtlSeconds: z.coerce.bigint().gte(BigInt(0)).optional(),
+    clearProxyAuth: z.boolean().optional(),
     metadataCacheTtlSeconds: z.coerce.bigint().gte(BigInt(0)).optional(),
     negativeCacheTtlSeconds: z.coerce.bigint().gte(BigInt(0)).optional(),
     password: z.string().optional(),
+    proxyPassword: z.string().optional(),
+    proxyUrl: z.string().optional(),
+    proxyUsername: z.string().optional(),
     pullThroughPersist: z.boolean().optional(),
-    url: z.string().url(),
+    url: z.string().url().optional(),
     username: z.string().optional()
 });
 
@@ -534,6 +599,32 @@ export const zLoginResponse = z.object({
     user: zUser
 });
 
+export const zMigrationChecksumMismatch = z.object({
+    algorithm: z.enum([
+        'sha256',
+        'sha1',
+        'md5',
+        'size'
+    ]),
+    localValue: z.string(),
+    path: z.string(),
+    remoteValue: z.string()
+});
+
+export const zMigrationDriver = z.object({
+    displayName: z.string(),
+    driver: z.string()
+});
+
+export const zMigrationDriverList = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    items: z.union([
+        z.array(zMigrationDriver),
+        z.null()
+    ]),
+    total: z.coerce.bigint()
+});
+
 export const zMigrationJob = z.object({
     '$schema': z.string().url().readonly().optional(),
     bytesTransferred: z.coerce.bigint(),
@@ -569,12 +660,33 @@ export const zMigrationJobList = z.object({
     total: z.coerce.bigint()
 });
 
+export const zMigrationPreflightResponse = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    groupCount: z.coerce.bigint(),
+    hostedCount: z.coerce.bigint(),
+    otherTypeCount: z.coerce.bigint(),
+    proxyCount: z.coerce.bigint(),
+    reachable: z.boolean(),
+    repositoriesReadable: z.boolean(),
+    repositorySettingsReadable: z.boolean(),
+    securityApiReadable: z.boolean(),
+    server: z.string().optional(),
+    supportedCount: z.coerce.bigint(),
+    unsupportedCount: z.coerce.bigint(),
+    version: z.string().optional(),
+    warnings: z.union([
+        z.array(z.string()),
+        z.null()
+    ])
+});
+
 export const zMigrationSource = z.object({
     '$schema': z.string().url().readonly().optional(),
     baseUrl: z.string(),
     createdAt: z.string().datetime(),
     driver: z.enum([
-        'nexus3'
+        'nexus3',
+        'arka'
     ]),
     hasBearerToken: z.boolean(),
     hasPassword: z.boolean(),
@@ -718,7 +830,8 @@ export const zProvisionFromSourceRequest = z.object({
     mode: z.enum([
         '',
         'hosted',
-        'pull_through_proxy'
+        'pull_through_proxy',
+        'preserve_topology'
     ]).optional(),
     namePrefix: z.string().max(32).optional(),
     repoNames: z.union([
@@ -808,8 +921,11 @@ export const zUpstreamConfigView = z.object({
     cacheTtlSeconds: z.coerce.bigint(),
     hasBearerToken: z.boolean(),
     hasPassword: z.boolean(),
+    hasProxyPassword: z.boolean(),
     metadataCacheTtlSeconds: z.coerce.bigint(),
     negativeCacheTtlSeconds: z.coerce.bigint(),
+    proxyUrl: z.string().optional(),
+    proxyUsername: z.string().optional(),
     pullThroughPersist: z.boolean(),
     url: z.string(),
     username: z.string().optional()
@@ -863,10 +979,13 @@ export const zRetentionPolicy = z.object({
     '$schema': z.string().url().readonly().optional(),
     createdAt: z.string().datetime(),
     enabled: z.boolean(),
+    excludeRegex: z.string().optional(),
     id: z.string(),
+    includeRegex: z.string().optional(),
     keepLastVersions: z.coerce.bigint(),
     lastRunAt: z.string().datetime().optional(),
     maxAgeDays: z.coerce.bigint(),
+    minSizeBytes: z.coerce.bigint().optional(),
     pathPrefix: z.string(),
     repoId: z.string(),
     updatedAt: z.string().datetime()
@@ -890,6 +1009,35 @@ export const zRetentionRunResult = z.object({
     repoId: z.string()
 });
 
+export const zSearchAssetItem = z.object({
+    assetId: z.string().uuid(),
+    contentType: z.string(),
+    createdAt: z.string().datetime(),
+    downloadPath: z.string(),
+    format: z.string(),
+    md5: z.string(),
+    name: z.string(),
+    namespace: z.string(),
+    path: z.string(),
+    repoId: z.string().uuid(),
+    repoName: z.string(),
+    repoType: z.string(),
+    sha1: z.string(),
+    sha256: z.string(),
+    sizeBytes: z.coerce.bigint(),
+    updatedAt: z.string().datetime(),
+    version: z.string()
+});
+
+export const zSearchAssetList = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    items: z.union([
+        z.array(zSearchAssetItem),
+        z.null()
+    ]),
+    total: z.coerce.bigint()
+});
+
 export const zSecurityPolicy = z.object({
     '$schema': z.string().url().readonly().optional(),
     blockSeverity: z.enum([
@@ -911,6 +1059,11 @@ export const zSecurityPolicy = z.object({
         'grype'
     ]),
     updatedAt: z.string().datetime().optional()
+});
+
+export const zShadowReadFailure = z.object({
+    path: z.string(),
+    reason: z.string()
 });
 
 export const zSigningKey = z.object({
@@ -1204,8 +1357,11 @@ export const zUpsertOidcProviderRequest = z.object({
 export const zUpsertRetentionPolicyRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
     enabled: z.boolean(),
+    excludeRegex: z.string().optional(),
+    includeRegex: z.string().optional(),
     keepLastVersions: z.coerce.bigint().gte(BigInt(0)),
     maxAgeDays: z.coerce.bigint().gte(BigInt(0)),
+    minSizeBytes: z.coerce.bigint().gte(BigInt(0)).optional(),
     pathPrefix: z.string().optional()
 });
 
@@ -1246,6 +1402,54 @@ export const zUserList = z.object({
         z.null()
     ]),
     total: z.coerce.bigint()
+});
+
+export const zVerifyMigrationRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    allowExtraInArka: z.boolean().optional(),
+    maxDiffItems: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(200)).optional().default(BigInt(50)),
+    shadowReadSample: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(100)).optional(),
+    sourceRepoName: z.string().min(1),
+    targetRepoId: z.string().uuid()
+});
+
+export const zVerifyMigrationResponse = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    checksumMismatchCount: z.coerce.bigint(),
+    checksumMismatches: z.union([
+        z.array(zMigrationChecksumMismatch),
+        z.null()
+    ]),
+    durationMs: z.coerce.bigint(),
+    extraInArkaCount: z.coerce.bigint(),
+    extraSample: z.union([
+        z.array(z.string()),
+        z.null()
+    ]),
+    format: z.string(),
+    matched: z.coerce.bigint(),
+    missingCount: z.coerce.bigint(),
+    missingSample: z.union([
+        z.array(z.string()),
+        z.null()
+    ]),
+    readyForCutover: z.boolean(),
+    shadowReadChecked: z.coerce.bigint(),
+    shadowReadFailed: z.coerce.bigint(),
+    shadowReadFailures: z.union([
+        z.array(zShadowReadFailure),
+        z.null()
+    ]),
+    shadowReadPassed: z.coerce.bigint(),
+    skippedGeneratedCount: z.coerce.bigint(),
+    sourceId: z.string().uuid(),
+    sourceName: z.string(),
+    sourceRepoName: z.string(),
+    targetRepoId: z.string().uuid(),
+    targetRepoName: z.string(),
+    totalLocal: z.coerce.bigint(),
+    totalRemote: z.coerce.bigint(),
+    verifiedAt: z.string().datetime()
 });
 
 export const zVulnerabilityScan = z.object({
@@ -1330,6 +1534,39 @@ export const zWebhookList = z.object({
         z.null()
     ]),
     total: z.coerce.bigint()
+});
+
+export const zCreateRepositoryRequestWritable = z.object({
+    anonymousRead: z.boolean().optional(),
+    description: z.string().max(512).optional(),
+    format: z.string().min(1),
+    memberIds: z.union([
+        z.array(z.string()),
+        z.null()
+    ]).optional(),
+    name: z.string().min(1).max(64).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/),
+    poolId: z.string().optional(),
+    quotaBytes: z.coerce.bigint().gte(BigInt(0)).optional(),
+    quotaWarnPercent: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(100)).optional(),
+    type: z.enum([
+        'hosted',
+        'proxy',
+        'group'
+    ]),
+    upstream: zUpstreamConfigInput.optional()
+});
+
+export const zUpdateRepositoryRequestWritable = z.object({
+    anonymousRead: z.boolean().optional(),
+    description: z.string().max(512).optional(),
+    memberIds: z.union([
+        z.array(z.string()),
+        z.null()
+    ]).optional(),
+    online: z.boolean().optional(),
+    quotaBytes: z.coerce.bigint().gte(BigInt(0)).optional(),
+    quotaWarnPercent: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(100)).optional(),
+    upstream: zUpstreamConfigInput.optional()
 });
 
 export const zListAuditEventsData = z.object({
@@ -1582,6 +1819,17 @@ export const zRetryJobData = z.object({
  */
 export const zRetryJobResponse = zAsyncJob;
 
+export const zListMigrationDriversData = z.object({
+    body: z.never().optional(),
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zListMigrationDriversResponse = zMigrationDriverList;
+
 export const zListMigrationJobsData = z.object({
     body: z.never().optional(),
     path: z.never().optional(),
@@ -1667,6 +1915,19 @@ export const zDeleteMigrationSourceData = z.object({
  */
 export const zDeleteMigrationSourceResponse = z.void();
 
+export const zPreflightMigrationSourceData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zPreflightMigrationSourceResponse = zMigrationPreflightResponse;
+
 export const zProvisionFromMigrationSourceData = z.object({
     body: zProvisionFromSourceRequest,
     path: z.object({
@@ -1705,6 +1966,19 @@ export const zTestMigrationSourceData = z.object({
  * OK
  */
 export const zTestMigrationSourceResponse = zMigrationTestResponse;
+
+export const zVerifyMigrationParityData = z.object({
+    body: zVerifyMigrationRequest,
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zVerifyMigrationParityResponse = zVerifyMigrationResponse;
 
 export const zGetObservabilityStatusData = z.object({
     body: z.never().optional(),
@@ -1759,7 +2033,7 @@ export const zListRepositoriesData = z.object({
 export const zListRepositoriesResponse = zRepositoryList;
 
 export const zCreateRepositoryData = z.object({
-    body: zCreateRepositoryRequest,
+    body: zCreateRepositoryRequestWritable,
     path: z.never().optional(),
     query: z.never().optional()
 });
@@ -1796,7 +2070,7 @@ export const zGetRepositoryData = z.object({
 export const zGetRepositoryResponse = zRepository;
 
 export const zUpdateRepositoryData = z.object({
-    body: zUpdateRepositoryRequest,
+    body: zUpdateRepositoryRequestWritable,
     path: z.object({
         id: z.string().uuid()
     }),
@@ -1856,6 +2130,38 @@ export const zListRepositoryAssetsData = z.object({
  * OK
  */
 export const zListRepositoryAssetsResponse = zAssetList;
+
+export const zGetRepositoryAssetDetailData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.object({
+        path: z.string().min(1)
+    })
+});
+
+/**
+ * OK
+ */
+export const zGetRepositoryAssetDetailResponse = zAssetDetailResponse;
+
+export const zBrowseRepositoryTreeData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.object({
+        prefix: z.string().optional(),
+        limit: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(500)).optional().default(BigInt(200)),
+        cursor: z.string().optional()
+    }).optional()
+});
+
+/**
+ * OK
+ */
+export const zBrowseRepositoryTreeResponse = zAssetTreeResponse;
 
 export const zListRepositoryGrantsData = z.object({
     body: z.never().optional(),
@@ -2141,6 +2447,29 @@ export const zGetRepositorySnippetsData = z.object({
  * OK
  */
 export const zGetRepositorySnippetsResponse = zClientSnippetList;
+
+export const zSearchAssetsData = z.object({
+    body: z.never().optional(),
+    path: z.never().optional(),
+    query: z.object({
+        q: z.string().optional(),
+        format: z.string().optional(),
+        repo: z.string().optional(),
+        namespace: z.string().optional(),
+        name: z.string().optional(),
+        version: z.string().optional(),
+        sha256: z.string().optional(),
+        sha1: z.string().optional(),
+        md5: z.string().optional(),
+        limit: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(200)).optional().default(BigInt(50)),
+        offset: z.coerce.bigint().gte(BigInt(0)).optional().default(BigInt(0))
+    }).optional()
+});
+
+/**
+ * OK
+ */
+export const zSearchAssetsResponse = zSearchAssetList;
 
 export const zGetVulnerabilityScanData = z.object({
     body: z.never().optional(),

@@ -11,6 +11,9 @@ import (
 
 // upstreamRow is strictly internal to the postgres package for JSONB marshaling.
 type upstreamRow struct {
+	ProxyURL            string `json:"proxyUrl,omitempty"`
+	ProxyUsername       string `json:"proxyUsername,omitempty"`
+	ProxyPassword       string `json:"proxyPassword,omitempty"`
 	URL                 string `json:"url"`
 	Username            string `json:"username,omitempty"`
 	Password            string `json:"password,omitempty"`
@@ -27,6 +30,9 @@ func encodeUpstream(u *domain.UpstreamConfig) ([]byte, error) {
 	}
 	return json.Marshal(upstreamRow{
 		URL:                 u.URL,
+		ProxyURL:            u.ProxyURL,
+		ProxyUsername:       u.ProxyUsername,
+		ProxyPassword:       u.ProxyPassword,
 		Username:            u.Username,
 		Password:            u.Password,
 		BearerToken:         u.BearerToken,
@@ -47,6 +53,9 @@ func decodeUpstream(raw []byte) (*domain.UpstreamConfig, error) {
 	}
 	return &domain.UpstreamConfig{
 		URL:                 r.URL,
+		ProxyURL:            r.ProxyURL,
+		ProxyUsername:       r.ProxyUsername,
+		ProxyPassword:       r.ProxyPassword,
 		Username:            r.Username,
 		Password:            r.Password,
 		BearerToken:         r.BearerToken,
@@ -112,8 +121,8 @@ func (s *Store) CreateRepository(ctx context.Context, repo domain.Repository) (d
 	return out, nil
 }
 
-func (s *Store) loadMembers(ctx context.Context, groupID domain.RepoID) ([]domain.RepoID, error) {
-	rows, err := s.pool.Query(ctx, `
+func loadMembers(ctx context.Context, query func(context.Context, string, ...any) (pgx.Rows, error), groupID domain.RepoID) ([]domain.RepoID, error) {
+	rows, err := query(ctx, `
 		SELECT member_id FROM group_members WHERE group_id = $1 ORDER BY position ASC
 	`, groupID)
 	if err != nil {
@@ -151,7 +160,7 @@ func (s *Store) scanRepository(ctx context.Context, row pgx.Row) (domain.Reposit
 		return domain.Repository{}, domain.Internal("decode upstream", err)
 	}
 	if out.Type == domain.RepoTypeGroup {
-		out.MemberIDs, err = s.loadMembers(ctx, out.ID)
+		out.MemberIDs, err = loadMembers(ctx, s.pool.Query, out.ID)
 		if err != nil {
 			return domain.Repository{}, domain.Internal("load group members", err)
 		}
@@ -211,7 +220,7 @@ func (s *Store) ListRepositories(ctx context.Context, formatFilter string, typeF
 	}
 	for i := range repos {
 		if repos[i].Type == domain.RepoTypeGroup {
-			members, err := s.loadMembers(ctx, repos[i].ID)
+			members, err := loadMembers(ctx, s.pool.Query, repos[i].ID)
 			if err != nil {
 				return nil, domain.Internal("load group members", err)
 			}
@@ -274,6 +283,11 @@ func (s *Store) UpdateRepository(ctx context.Context, repo domain.Repository) (d
 			}
 		}
 		out.MemberIDs = append([]domain.RepoID(nil), repo.MemberIDs...)
+	} else if out.Type == domain.RepoTypeGroup {
+		out.MemberIDs, err = loadMembers(ctx, tx.Query, out.ID)
+		if err != nil {
+			return domain.Repository{}, domain.Internal("load group members", err)
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {

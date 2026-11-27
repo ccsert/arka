@@ -168,9 +168,12 @@ func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Re
 		return domain.Asset{}, err
 	}
 	if strings.HasSuffix(cleanPath, ".tgz") {
-		raw, err := io.ReadAll(io.LimitReader(body, maxChartArchiveBytes))
+		raw, err := io.ReadAll(io.LimitReader(body, maxChartArchiveBytes+1))
 		if err != nil {
 			return domain.Asset{}, err
+		}
+		if len(raw) > maxChartArchiveBytes {
+			return domain.Asset{}, domain.InvalidInput("Helm chart archive exceeds the import size limit")
 		}
 		if meta, err := ExtractChartMeta(raw); err == nil && meta.Name != "" && meta.Version != "" {
 			cleanPath = fmt.Sprintf("charts/%s-%s.tgz", meta.Name, meta.Version)

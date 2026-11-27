@@ -175,17 +175,20 @@ func (s *Store) UpsertRetentionPolicy(ctx context.Context, pol domain.RetentionP
 	}
 	var out domain.RetentionPolicy
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO retention_policies (id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO retention_policies (id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (repo_id) DO UPDATE SET
 			enabled = EXCLUDED.enabled,
 			max_age_days = EXCLUDED.max_age_days,
 			keep_last_versions = EXCLUDED.keep_last_versions,
 			path_prefix = EXCLUDED.path_prefix,
+ include_regex = EXCLUDED.include_regex,
+ exclude_regex = EXCLUDED.exclude_regex,
+ min_size_bytes = EXCLUDED.min_size_bytes,
 			updated_at = NOW()
-		RETURNING id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, last_run_at, created_at, updated_at
-	`, pol.ID, pol.RepoID, pol.Enabled, pol.MaxAgeDays, pol.KeepLastVersions, pol.PathPrefix).Scan(
-		&out.ID, &out.RepoID, &out.Enabled, &out.MaxAgeDays, &out.KeepLastVersions, &out.PathPrefix, &out.LastRunAt, &out.CreatedAt, &out.UpdatedAt,
+		RETURNING id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at
+	`, pol.ID, pol.RepoID, pol.Enabled, pol.MaxAgeDays, pol.KeepLastVersions, pol.PathPrefix, pol.IncludeRegex, pol.ExcludeRegex, pol.MinSizeBytes).Scan(
+		&out.ID, &out.RepoID, &out.Enabled, &out.MaxAgeDays, &out.KeepLastVersions, &out.PathPrefix, &out.IncludeRegex, &out.ExcludeRegex, &out.MinSizeBytes, &out.LastRunAt, &out.CreatedAt, &out.UpdatedAt,
 	)
 	if isForeignKeyViolation(err) {
 		return domain.RetentionPolicy{}, domain.NotFound("repository not found")
@@ -199,10 +202,10 @@ func (s *Store) UpsertRetentionPolicy(ctx context.Context, pol domain.RetentionP
 func (s *Store) GetRetentionPolicyByRepo(ctx context.Context, repoID domain.RepoID) (domain.RetentionPolicy, error) {
 	var out domain.RetentionPolicy
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, last_run_at, created_at, updated_at
+		SELECT id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at
 		FROM retention_policies WHERE repo_id = $1
 	`, repoID).Scan(
-		&out.ID, &out.RepoID, &out.Enabled, &out.MaxAgeDays, &out.KeepLastVersions, &out.PathPrefix, &out.LastRunAt, &out.CreatedAt, &out.UpdatedAt,
+		&out.ID, &out.RepoID, &out.Enabled, &out.MaxAgeDays, &out.KeepLastVersions, &out.PathPrefix, &out.IncludeRegex, &out.ExcludeRegex, &out.MinSizeBytes, &out.LastRunAt, &out.CreatedAt, &out.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.RetentionPolicy{}, domain.NotFound("retention policy not found")
@@ -215,7 +218,7 @@ func (s *Store) GetRetentionPolicyByRepo(ctx context.Context, repoID domain.Repo
 
 func (s *Store) ListRetentionPolicies(ctx context.Context) ([]domain.RetentionPolicy, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, last_run_at, created_at, updated_at
+		SELECT id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at
 		FROM retention_policies ORDER BY created_at ASC
 	`)
 	if err != nil {
@@ -226,7 +229,7 @@ func (s *Store) ListRetentionPolicies(ctx context.Context) ([]domain.RetentionPo
 	var items []domain.RetentionPolicy
 	for rows.Next() {
 		var p domain.RetentionPolicy
-		if err := rows.Scan(&p.ID, &p.RepoID, &p.Enabled, &p.MaxAgeDays, &p.KeepLastVersions, &p.PathPrefix, &p.LastRunAt, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.RepoID, &p.Enabled, &p.MaxAgeDays, &p.KeepLastVersions, &p.PathPrefix, &p.IncludeRegex, &p.ExcludeRegex, &p.MinSizeBytes, &p.LastRunAt, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			return nil, domain.Internal("scan retention policy", err)
 		}
 		items = append(items, p)

@@ -1,8 +1,10 @@
 import { useState } from 'react';
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeftRight,
   BookOpen,
+  ChevronRight,
   Compass,
   Database,
   FileClock,
@@ -15,41 +17,105 @@ import {
   Search,
   Sliders,
 } from 'lucide-react';
+import { getReadiness } from '../client/sdk.gen';
+import { unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { CommandPalette } from './CommandPalette';
 import { Button, ThemeLangControls } from './ui/Button';
 
+interface NavEntry {
+  to: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  end: boolean;
+}
+
+interface NavGroup {
+  label: string;
+  items: NavEntry[];
+}
+
 export function Layout() {
   const { principal, logout } = useAuth();
   const { t } = useI18n();
   const navigate = useNavigate();
+  const location = useLocation();
   const [cmdOpen, setCmdOpen] = useState(false);
 
   const isAuthenticated = Boolean(principal?.authenticated);
 
-  const authNav = [
-    { to: '/', label: t('nav.overview'), icon: LayoutDashboard, end: true },
-    { to: '/repositories', label: t('nav.repositories'), icon: Database, end: false },
-    { to: '/storage-pools', label: t('nav.storagePools'), icon: HardDrive, end: false },
-    { to: '/jobs', label: t('nav.jobs'), icon: ListChecks, end: false },
-    { to: '/migrations', label: t('nav.migrations'), icon: ArrowLeftRight, end: false },
-    { to: '/platform', label: t('nav.platform'), icon: Sliders, end: false },
-    { to: '/access', label: t('nav.access'), icon: KeyRound, end: false },
-    { to: '/audits', label: t('nav.audits'), icon: FileClock, end: false },
-    { to: '/public', label: t('nav.publicBrowse'), icon: Compass, end: false },
+  const readyQuery = useQuery({
+    queryKey: ['ready'],
+    enabled: isAuthenticated,
+    staleTime: 30_000,
+    retry: false,
+    queryFn: async () => unwrap(await getReadiness()),
+  });
+
+  const authGroups: NavGroup[] = [
+    {
+      label: t('nav.groupWorkspace'),
+      items: [
+        { to: '/', label: t('nav.overview'), icon: LayoutDashboard, end: true },
+        { to: '/repositories', label: t('nav.repositories'), icon: Database, end: false },
+        { to: '/search', label: t('nav.search'), icon: Search, end: false },
+      ],
+    },
+    {
+      label: t('nav.groupOperations'),
+      items: [
+        { to: '/storage-pools', label: t('nav.storagePools'), icon: HardDrive, end: false },
+        { to: '/jobs', label: t('nav.jobs'), icon: ListChecks, end: false },
+        { to: '/migrations', label: t('nav.migrations'), icon: ArrowLeftRight, end: false },
+      ],
+    },
+    {
+      label: t('nav.groupGovernance'),
+      items: [
+        { to: '/platform', label: t('nav.platform'), icon: Sliders, end: false },
+        { to: '/access', label: t('nav.access'), icon: KeyRound, end: false },
+        { to: '/audits', label: t('nav.audits'), icon: FileClock, end: false },
+      ],
+    },
   ];
 
-  const guestNav = [
-    { to: '/public', label: t('nav.publicBrowse'), icon: Compass, end: false },
+  const guestGroups: NavGroup[] = [
+    {
+      label: t('nav.groupWorkspace'),
+      items: [
+        { to: '/public', label: t('nav.publicBrowse'), icon: Compass, end: false },
+        { to: '/search', label: t('nav.search'), icon: Search, end: false },
+      ],
+    },
   ];
 
-  const navItems = isAuthenticated ? authNav : guestNav;
+  const navGroups = isAuthenticated ? authGroups : guestGroups;
+
+  // Derive top-bar contextual breadcrumb from current route
+  const breadcrumb = (() => {
+    const p = location.pathname;
+    if (p === '/') return { section: t('nav.groupWorkspace'), title: t('nav.overview') };
+    if (p.startsWith('/repositories/')) return { section: t('nav.groupWorkspace'), title: t('nav.repositories'), sub: t('repoDetail.tabAssets') };
+    if (p.startsWith('/repositories')) return { section: t('nav.groupWorkspace'), title: t('nav.repositories') };
+    if (p.startsWith('/search')) return { section: t('nav.groupWorkspace'), title: t('nav.search') };
+    if (p.startsWith('/storage-pools')) return { section: t('nav.groupOperations'), title: t('nav.storagePools') };
+    if (p.startsWith('/jobs')) return { section: t('nav.groupOperations'), title: t('nav.jobs') };
+    if (p.startsWith('/migrations')) return { section: t('nav.groupOperations'), title: t('nav.migrations') };
+    if (p.startsWith('/platform')) return { section: t('nav.groupGovernance'), title: t('nav.platform') };
+    if (p.startsWith('/access')) return { section: t('nav.groupGovernance'), title: t('nav.access') };
+    if (p.startsWith('/audits')) return { section: t('nav.groupGovernance'), title: t('nav.audits') };
+    if (p.startsWith('/public')) return { section: t('nav.groupWorkspace'), title: t('nav.publicBrowse') };
+    return { section: 'Arka', title: '' };
+  })();
+
+  const versionLabel = readyQuery.data?.version ? `v${readyQuery.data.version}` : 'v0.5';
+  const isReady = readyQuery.data?.status === 'ready';
 
   return (
-    <div className="flex h-screen overflow-hidden" style={{ backgroundColor: 'var(--bg-app)' }}>
-      {/* Linear-style restrained sidebar */}
-      <aside className="flex w-56 shrink-0 flex-col px-2.5 py-3 select-none">
+    <div className="flex h-dvh w-screen overflow-hidden" style={{ backgroundColor: 'var(--bg-app)' }}>
+      {/* Linear-inspired quiet sidebar */}
+      <aside className="flex min-h-0 w-56 shrink-0 flex-col overflow-hidden px-2.5 py-3 select-none">
         <div className="mb-3 flex items-center justify-between px-2">
           <Link to={isAuthenticated ? '/' : '/public'} className="flex items-center gap-2">
             <span
@@ -65,16 +131,23 @@ export function Layout() {
               Arka
             </span>
           </Link>
-          <span className="font-mono text-[10px]" style={{ color: 'var(--text-muted)' }}>
-            v1
+          <span
+            className="rounded border px-1.5 py-0.5 font-mono text-[10px]"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-surface)',
+              color: 'var(--text-muted)',
+            }}
+          >
+            {versionLabel}
           </span>
         </div>
 
-        {/* ⌘K Search trigger */}
+        {/* ⌘K Command Palette Trigger */}
         <button
           type="button"
           onClick={() => setCmdOpen(true)}
-          className="mb-3 flex h-7 w-full cursor-pointer items-center justify-between rounded-md border px-2 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+          className="mb-3 flex h-7.5 w-full cursor-pointer items-center justify-between rounded-md border px-2.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-subtle)',
@@ -88,39 +161,65 @@ export function Layout() {
           <kbd className="lin-kbd">⌘K</kbd>
         </button>
 
-        {/* Monochromatic neutral navigation */}
-        <nav className="flex-1 space-y-0.5">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                className="flex h-7.5 items-center gap-2 rounded-md px-2 text-[13px] font-medium transition-colors"
-                style={({ isActive }) => ({
-                  backgroundColor: isActive ? 'var(--bg-active)' : 'transparent',
-                  color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
-                })}
+        {/* Grouped monochromatic navigation */}
+        <nav className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-0.5">
+          {navGroups.map((group) => (
+            <div key={group.label}>
+              <div
+                className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider"
+                style={{ color: 'var(--text-muted)' }}
               >
-                {({ isActive }) => (
-                  <>
-                    <Icon
-                      className="h-3.5 w-3.5 shrink-0"
-                      style={{ color: isActive ? 'var(--text-primary)' : 'var(--text-muted)' }}
-                    />
-                    <span className="truncate">{item.label}</span>
-                  </>
-                )}
-              </NavLink>
-            );
-          })}
+                {group.label}
+              </div>
+              <div className="space-y-0.5">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      end={item.end}
+                      className="flex h-7.5 items-center gap-2 rounded-md px-2 text-[13px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                      style={({ isActive }) => ({
+                        backgroundColor: isActive ? 'var(--bg-active)' : undefined,
+                        color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+                      })}
+                    >
+                      {({ isActive }) => (
+                        <>
+                          <Icon
+                            className="h-3.5 w-3.5 shrink-0"
+                            style={{ color: isActive ? 'var(--accent)' : 'var(--text-muted)' }}
+                          />
+                          <span className="truncate">{item.label}</span>
+                        </>
+                      )}
+                    </NavLink>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </nav>
 
+        {/* Quiet footer links + account */}
         <div
-          className="mt-3 space-y-1 border-t pt-2.5"
+          className="mt-3 space-y-0.5 border-t pt-2.5"
           style={{ borderColor: 'var(--border-subtle)' }}
         >
+          {isAuthenticated && (
+            <NavLink
+              to="/public"
+              className="flex h-7 items-center gap-2 rounded-md px-2 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+              style={({ isActive }) => ({
+                backgroundColor: isActive ? 'var(--bg-active)' : undefined,
+                color: isActive ? 'var(--text-primary)' : 'var(--text-muted)',
+              })}
+            >
+              <Compass className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{t('nav.publicBrowse')}</span>
+            </NavLink>
+          )}
           <a
             href="/api/v1/docs"
             target="_blank"
@@ -128,28 +227,36 @@ export function Layout() {
             className="flex h-7 items-center gap-2 rounded-md px-2 text-xs transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-muted)' }}
           >
-            <BookOpen className="h-3.5 w-3.5" />
-            <span>{t('nav.apiDocs')}</span>
+            <BookOpen className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{t('nav.apiDocs')}</span>
           </a>
 
           {isAuthenticated ? (
-            <div className="flex items-center justify-between rounded-md px-2 py-1.5">
+            <div
+              className="mt-1.5 flex items-center justify-between rounded-md border px-2 py-1.5"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
               <div className="flex min-w-0 items-center gap-2">
                 <span
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold uppercase"
+                  className="flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold uppercase"
                   style={{
-                    backgroundColor: 'var(--bg-active)',
-                    color: 'var(--text-primary)',
+                    backgroundColor: 'var(--accent-soft)',
+                    color: 'var(--accent-text)',
                   }}
                 >
                   {(principal?.username ?? 'A').slice(0, 1)}
                 </span>
-                <span
-                  className="truncate text-xs font-medium"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  {principal?.username}
-                </span>
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-medium leading-tight" style={{ color: 'var(--text-primary)' }}>
+                    {principal?.username}
+                  </div>
+                  <div className="truncate text-[10px] leading-tight" style={{ color: 'var(--text-muted)' }}>
+                    {principal?.role === 'admin' ? t('access.roleAdmin') : t('access.roleMember')}
+                  </div>
+                </div>
               </div>
               <button
                 type="button"
@@ -165,37 +272,69 @@ export function Layout() {
               </button>
             </div>
           ) : (
-            <Button size="sm" variant="primary" className="w-full" onClick={() => navigate('/login')}>
-              <LogIn className="h-3.5 w-3.5" />
-              {t('nav.signIn')}
-            </Button>
+            <div className="pt-1.5">
+              <Button size="sm" variant="primary" className="w-full" onClick={() => navigate('/login')}>
+                <LogIn className="h-3.5 w-3.5" />
+                {t('nav.signIn')}
+              </Button>
+            </div>
           )}
         </div>
       </aside>
 
-      {/* Main full-bleed inset workspace canvas (Linear desktop feel) */}
-      <div className="flex min-w-0 flex-1 p-2 pl-0">
+      {/* Full-bleed inset workspace canvas */}
+      <div className="flex min-h-0 min-w-0 flex-1 p-2 pl-0">
         <div
-          className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border"
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-subtle)',
+            boxShadow: 'var(--shadow-canvas)',
           }}
         >
+          {/* Contextual top bar */}
           <header
-            className="flex h-11 shrink-0 items-center justify-between border-b px-5"
+            className="flex h-10 shrink-0 items-center justify-between border-b px-5"
             style={{ borderColor: 'var(--border-subtle)' }}
           >
-            <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
-              {!isAuthenticated && (
+            <div className="flex min-w-0 items-center gap-1.5 text-xs">
+              {!isAuthenticated ? (
                 <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--text-secondary)' }}>
                   <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />
                   {t('nav.guest')}
                 </span>
+              ) : (
+                <>
+                  <span style={{ color: 'var(--text-muted)' }}>{breadcrumb.section}</span>
+                  {breadcrumb.title && (
+                    <>
+                      <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                      <span className="truncate font-medium" style={{ color: 'var(--text-primary)' }}>
+                        {breadcrumb.title}
+                      </span>
+                    </>
+                  )}
+                </>
               )}
             </div>
 
             <div className="flex items-center gap-2">
+              {isAuthenticated && readyQuery.data && (
+                <Link
+                  to="/platform"
+                  className="hidden items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)] sm:inline-flex"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: isReady ? '#10b981' : '#f43f5e' }}
+                  />
+                  <span>{isReady ? t('platform.readinessReady') : t('platform.readinessNotReady')}</span>
+                </Link>
+              )}
               <ThemeLangControls />
               {!isAuthenticated && (
                 <Button size="sm" variant="primary" onClick={() => navigate('/login')}>
@@ -205,7 +344,7 @@ export function Layout() {
             </div>
           </header>
 
-          <main className="flex-1 overflow-y-auto">
+          <main className="min-h-0 flex-1 overflow-y-auto">
             <Outlet />
           </main>
         </div>

@@ -131,7 +131,7 @@ func TestLivePostgresEnterpriseAndPluginsE2E(t *testing.T) {
 	defer srv.Close()
 
 	cli := client.New(srv.URL, "")
-	loginRes, err := cli.Login(ctx, "admin", "super-secret-pass")
+	loginRes, err := cli.Login(ctx, api.LoginRequest{Username: "admin", Password: "super-secret-pass"})
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
@@ -339,17 +339,17 @@ func TestLivePostgresEnterpriseAndPluginsE2E(t *testing.T) {
 		t.Fatalf("upload v2: %v", err)
 	}
 
-	if _, err := cli.UpsertRetentionPolicy(ctx, rawRepo.ID, api.UpsertRetentionPolicyRequest{
+	if _, err := cli.UpsertRepositoryRetention(ctx, rawRepo.ID, api.UpsertRetentionPolicyRequest{
 		Enabled: true, MaxAgeDays: 0, KeepLastVersions: 1,
 	}); err != nil {
 		t.Fatalf("upsert retention policy: %v", err)
 	}
-	retRes, err := cli.RunRetention(ctx, rawRepo.ID, false)
+	retRes, err := cli.RunRepositoryRetention(ctx, rawRepo.ID, api.RetentionRunRequest{DryRun: false})
 	if err != nil || retRes.DeletedAssets != 1 {
 		t.Fatalf("expected retention to delete 1 old asset, got %+v (%v)", retRes, err)
 	}
 
-	gcRes, err := cli.RunBlobGC(ctx, false, 100)
+	gcRes, err := cli.RunBlobGC(ctx, api.BlobGCRequest{DryRun: false, Limit: 100})
 	if err != nil || gcRes.DeletedBlobs != 1 || gcRes.ReclaimedBytes != int64(len("old-version-bytes")) {
 		t.Fatalf("expected Blob GC to delete 1 orphaned blob, got %+v (%v)", gcRes, err)
 	}

@@ -253,7 +253,14 @@ func (d *Driver) ParsePath(relPath string) (string, *spi.Coordinate, error) {
 }
 
 func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Repository, relPath string, contentType string, body io.Reader, expectedSHA256 string) (domain.Asset, error) {
-	cleanPath, coord, err := d.ParsePath(relPath)
+	plan, err := d.PlanMigrationAsset(spi.RemoteAsset{Path: relPath})
+	if err != nil {
+		return domain.Asset{}, err
+	}
+	if plan.SkipGenerated {
+		return domain.Asset{}, domain.InvalidInput("cannot import generated Cargo metadata")
+	}
+	cleanPath, coord, err := d.ParsePath(plan.TargetPath)
 	if err != nil {
 		return domain.Asset{}, err
 	}

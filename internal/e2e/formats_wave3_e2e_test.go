@@ -194,7 +194,7 @@ func TestLivePostgresWave3FormatsAndRustFS(t *testing.T) {
 	baseURL = srv.URL
 
 	cli := client.New(baseURL, "")
-	login, err := cli.Login(ctx, "admin", "wave3-admin-pass")
+	login, err := cli.Login(ctx, api.LoginRequest{Username: "admin", Password: "wave3-admin-pass"})
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}

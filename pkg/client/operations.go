@@ -2,112 +2,95 @@ package client
 
 import (
 	"context"
-	"errors"
-	"net/http"
+	"encoding/json"
+	"fmt"
+	"io"
 	"net/url"
-	"strconv"
+	"slices"
+	"strings"
 
 	"github.com/ccsert/arka/pkg/api"
 )
 
-const poolsPath = "/api/v1/storage-pools"
-const jobsPath = "/api/v1/jobs"
-
-func (c *Client) Ready(ctx context.Context) (api.ReadinessResponse, error) {
-	var out api.ReadinessResponse
-	err := c.doJSON(ctx, http.MethodGet, "/api/v1/ready", nil, &out)
-	var problem *APIError
-	if errors.As(err, &problem) && problem.Readiness != nil {
-		out = *problem.Readiness
+func copyOperations() []OperationSpec {
+	result := slices.Clone(operations)
+	for i := range result {
+		result[i].Tags = slices.Clone(result[i].Tags)
+		result[i].PathParams = slices.Clone(result[i].PathParams)
+		result[i].QueryParams = slices.Clone(result[i].QueryParams)
 	}
-	return out, err
+	return result
 }
 
-func (c *Client) ListStoragePools(ctx context.Context) (api.StoragePoolList, error) {
-	var out api.StoragePoolList
-	err := c.doJSON(ctx, http.MethodGet, poolsPath, nil, &out)
-	return out, err
-}
-
-func (c *Client) CreateStoragePool(ctx context.Context, in api.CreateStoragePoolRequest) (api.StoragePool, error) {
-	var out api.StoragePool
-	err := c.doJSON(ctx, http.MethodPost, poolsPath, in, &out)
-	return out, err
-}
-
-func (c *Client) GetStoragePool(ctx context.Context, id string) (api.StoragePool, error) {
-	var out api.StoragePool
-	err := c.doJSON(ctx, http.MethodGet, poolsPath+"/"+url.PathEscape(id), nil, &out)
-	return out, err
-}
-
-func (c *Client) UpdateStoragePool(ctx context.Context, id string, in api.UpdateStoragePoolRequest) (api.StoragePool, error) {
-	var out api.StoragePool
-	err := c.doJSON(ctx, http.MethodPatch, poolsPath+"/"+url.PathEscape(id), in, &out)
-	return out, err
-}
-
-func (c *Client) DeleteStoragePool(ctx context.Context, id string) error {
-	return c.doJSON(ctx, http.MethodDelete, poolsPath+"/"+url.PathEscape(id), nil, nil)
-}
-
-func (c *Client) TestStoragePool(ctx context.Context, id string) (api.StoragePoolTestResponse, error) {
-	var out api.StoragePoolTestResponse
-	err := c.doJSON(ctx, http.MethodPost, poolsPath+"/"+url.PathEscape(id)+"/test", nil, &out)
-	return out, err
-}
-
-type JobFilter struct {
-	Kind, Status, RepoID string
-	Limit, Offset        int
-}
-
-func (c *Client) ListJobs(ctx context.Context, filter JobFilter) (api.AsyncJobList, error) {
-	q := url.Values{}
-	if filter.Kind != "" {
-		q.Set("kind", filter.Kind)
+func findOperation(id string) (OperationSpec, bool) {
+	index, found := slices.BinarySearchFunc(operations, id, func(op OperationSpec, id string) int {
+		return strings.Compare(op.OperationID, id)
+	})
+	if !found {
+		return OperationSpec{}, false
 	}
-	if filter.Status != "" {
-		q.Set("status", filter.Status)
+	return operations[index], true
+}
+
+func unknownOperation(id string) error {
+	return fmt.Errorf("unknown OpenAPI operation %q", id)
+}
+
+func (c *Client) doOperation(ctx context.Context, op OperationSpec, pathParams map[string]string, query url.Values, body io.Reader) (json.RawMessage, int, error) {
+	path, err := operationURL(op, pathParams, query)
+	if err != nil {
+		return nil, 0, err
 	}
-	if filter.RepoID != "" {
-		q.Set("repoId", filter.RepoID)
+	if op.BodyRequired && body == nil {
+		return nil, 0, fmt.Errorf("%s requires a JSON request body", op.OperationID)
 	}
-	if filter.Limit != 0 {
-		q.Set("limit", strconv.Itoa(filter.Limit))
+	contentType := ""
+	if body != nil {
+		if !op.HasBody {
+			return nil, 0, fmt.Errorf("%s does not accept a request body", op.OperationID)
+		}
+		contentType = "application/json"
 	}
-	if filter.Offset != 0 {
-		q.Set("offset", strconv.Itoa(filter.Offset))
+	resp, err := c.doRaw(ctx, op.Method, path, contentType, "application/json, application/problem+json", body)
+	if err != nil {
+		return nil, 0, err
 	}
-	path := jobsPath
-	if encoded := q.Encode(); encoded != "" {
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, resp.StatusCode, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var problem api.ProblemError
+		if json.Unmarshal(raw, &problem) == nil && (problem.Detail != "" || problem.Code != "" || problem.Title != "") {
+			problem.Status = resp.StatusCode
+			return raw, resp.StatusCode, &APIError{problem}
+		}
+		return raw, resp.StatusCode, fmt.Errorf("HTTP %d from %s", resp.StatusCode, op.OperationID)
+	}
+	return raw, resp.StatusCode, nil
+}
+
+func operationURL(op OperationSpec, pathParams map[string]string, query url.Values) (string, error) {
+	replacements := make([]string, 0, len(op.PathParams)*2)
+	for _, p := range op.PathParams {
+		value := pathParams[p.Name]
+		if value == "" {
+			return "", fmt.Errorf("%s requires path parameter %q", op.OperationID, p.Name)
+		}
+		replacements = append(replacements, "{"+p.Name+"}", url.PathEscape(value))
+	}
+	if len(pathParams) != len(op.PathParams) {
+		return "", fmt.Errorf("%s received unexpected path parameters", op.OperationID)
+	}
+	for _, p := range op.QueryParams {
+		if p.Required && query.Get(p.Name) == "" {
+			return "", fmt.Errorf("%s requires query parameter %q", op.OperationID, p.Name)
+		}
+	}
+	path := strings.NewReplacer(replacements...).Replace(op.Path)
+	if encoded := query.Encode(); encoded != "" {
 		path += "?" + encoded
 	}
-	var out api.AsyncJobList
-	err := c.doJSON(ctx, http.MethodGet, path, nil, &out)
-	return out, err
-}
-
-func (c *Client) EnqueueJob(ctx context.Context, in api.EnqueueJobRequest) (api.AsyncJob, error) {
-	var out api.AsyncJob
-	err := c.doJSON(ctx, http.MethodPost, jobsPath, in, &out)
-	return out, err
-}
-
-func (c *Client) GetJob(ctx context.Context, id string) (api.AsyncJob, error) {
-	return c.jobAction(ctx, http.MethodGet, id, "")
-}
-
-func (c *Client) RetryJob(ctx context.Context, id string) (api.AsyncJob, error) {
-	return c.jobAction(ctx, http.MethodPost, id, "/retry")
-}
-
-func (c *Client) CancelJob(ctx context.Context, id string) (api.AsyncJob, error) {
-	return c.jobAction(ctx, http.MethodPost, id, "/cancel")
-}
-
-func (c *Client) jobAction(ctx context.Context, method, id, suffix string) (api.AsyncJob, error) {
-	var out api.AsyncJob
-	err := c.doJSON(ctx, method, jobsPath+"/"+url.PathEscape(id)+suffix, nil, &out)
-	return out, err
+	return path, nil
 }

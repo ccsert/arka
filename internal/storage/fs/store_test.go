@@ -3,6 +3,8 @@ package fs
 import (
 	"bytes"
 	"context"
+	"crypto/sha512"
+	"fmt"
 	"io"
 	"testing"
 )
@@ -20,6 +22,10 @@ func TestFSBlobStorePutOpenDeduplicate(t *testing.T) {
 	}
 	if d1.SizeBytes != int64(len(payload)) || len(d1.SHA256) != 64 || len(d1.SHA1) != 40 || len(d1.MD5) != 32 {
 		t.Fatalf("unexpected digest: %+v", d1)
+	}
+
+	if want := fmt.Sprintf("%x", sha512.Sum512(payload)); d1.SHA512 != want {
+		t.Fatalf("sha512 = %q, want %q", d1.SHA512, want)
 	}
 
 	// Deduplicated second write returns identical digest cleanly.

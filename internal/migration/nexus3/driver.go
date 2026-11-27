@@ -40,77 +40,13 @@ func (d *Driver) applyAuth(req *http.Request, src domain.MigrationSource) {
 }
 
 func (d *Driver) TestConnection(ctx context.Context, src domain.MigrationSource) error {
-	endpoint := strings.TrimRight(src.BaseURL, "/") + "/service/rest/v1/status"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return err
+	probe, err := d.probe(ctx, src, "status", nil)
+	// Some hardened Nexus deployments hide the status endpoint.
+	if probe.status == http.StatusNotFound || probe.status == http.StatusForbidden {
+		var repositories []nexusRepoDTO
+		_, err = d.probe(ctx, src, "repositories", &repositories)
 	}
-	d.applyAuth(req, src)
-
-	resp, err := d.client.Do(req)
-	if err != nil {
-		return fmt.Errorf("connect to nexus3 status endpoint: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return nil
-	}
-	// Some hardened Nexus deployments hide /status; fall back to /repositories check.
-	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusForbidden {
-		_, listErr := d.ListRepositories(ctx, src)
-		return listErr
-	}
-	return fmt.Errorf("nexus3 returned HTTP %d", resp.StatusCode)
-}
-
-type nexusRepoDTO struct {
-	Name   string `json:"name"`
-	Format string `json:"format"`
-	Type   string `json:"type"`
-	URL    string `json:"url"`
-	Online *bool  `json:"online,omitempty"`
-}
-
-func (d *Driver) ListRepositories(ctx context.Context, src domain.MigrationSource) ([]spi.RemoteRepository, error) {
-	endpoint := strings.TrimRight(src.BaseURL, "/") + "/service/rest/v1/repositories"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, domain.UpstreamError("build nexus3 repositories request", err)
-	}
-	d.applyAuth(req, src)
-
-	resp, err := d.client.Do(req)
-	if err != nil {
-		return nil, domain.UpstreamError("query nexus3 repositories", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, domain.UpstreamError(fmt.Sprintf("nexus3 repositories returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body))), nil)
-	}
-
-	var raw []nexusRepoDTO
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
-		return nil, domain.UpstreamError("decode nexus3 repositories", err)
-	}
-
-	out := make([]spi.RemoteRepository, 0, len(raw))
-	for _, r := range raw {
-		online := true
-		if r.Online != nil {
-			online = *r.Online
-		}
-		out = append(out, spi.RemoteRepository{
-			Name:      r.Name,
-			Format:    normalizeNexusFormat(r.Format),
-			RawFormat: r.Format,
-			Type:      strings.ToLower(r.Type),
-			URL:       r.URL,
-			Online:    online,
-		})
-	}
-	return out, nil
+	return err
 }
 
 type nexusAssetsResponse struct {
@@ -197,7 +133,12 @@ func (d *Driver) DownloadAsset(ctx context.Context, src domain.MigrationSource, 
 }
 
 func normalizeNexusFormat(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
+	format := strings.ToLower(strings.TrimSpace(raw))
+	switch format {
+	case "swift", "cocoapods", "ansible", "hex":
+		return format
+	case "r", "cran":
+		return "cran"
 	case "maven2":
 		return "maven"
 	case "raw":
@@ -228,6 +169,12 @@ func normalizeNexusFormat(raw string) string {
 		return "conan"
 	case "go":
 		return "go"
+	case "alpine", "apk":
+		return "alpine"
+	case "conda", "terraform", "ohpm", "gitlfs", "pub":
+		return strings.ToLower(strings.TrimSpace(raw))
+	case "dart":
+		return "pub"
 	default:
 		return ""
 	}

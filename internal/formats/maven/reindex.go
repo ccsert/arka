@@ -46,18 +46,38 @@ func (d *Driver) ReindexRepository(ctx context.Context, rt spi.Runtime, repo dom
 		if err != nil {
 			return result, err
 		}
-		saved, err := rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: metaPath,
-			ContentType: "application/xml", Body: bytes.NewReader(xml)})
-		if err != nil {
-			return result, err
+		var saved domain.Asset
+		if spi.IsMigrationReindex(ctx) {
+			saved, err = rt.HeadAsset(ctx, repo, metaPath)
+			if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+				return result, err
+			}
+		}
+		if saved.Path == "" {
+			saved, err = rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: metaPath,
+				ContentType: "application/xml", Body: bytes.NewReader(xml)})
+			if err != nil {
+				return result, err
+			}
 		}
 		for _, algo := range []string{"md5", "sha1", "sha256"} {
+			sidecar := metaPath + "." + algo
+			if spi.IsMigrationReindex(ctx) {
+				_, err := rt.HeadAsset(ctx, repo, sidecar)
+				if err == nil {
+					continue
+				}
+				if !domain.IsCode(err, domain.ErrCodeNotFound) {
+					return result, err
+				}
+			}
 			sum := checksumForAlgo(saved, algo)
-			if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: metaPath + "." + algo,
+			if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: sidecar,
 				ContentType: "text/plain", Body: bytes.NewBufferString(sum)}); err != nil {
 				return result, err
 			}
 		}
+
 		result.ArtifactsIndexed += int64(len(metadata.Versioning.Versions))
 		result.MetadataUpdated++
 	}

@@ -102,7 +102,7 @@ func newOperationsFixture(t *testing.T) operationsFixture {
 	}).Handler())
 	t.Cleanup(server.Close)
 	cli := client.New(server.URL, "")
-	login, err := cli.Login(ctx, "admin", "operations-test-password")
+	login, err := cli.Login(ctx, api.LoginRequest{Username: "admin", Password: "operations-test-password"})
 	mustOperations(t, err)
 	cli.Token = login.Token
 	return operationsFixture{ctx, db, peer, kernel, peerKernel, cli, retentionSvc, dispatch, pool, root}
@@ -365,7 +365,7 @@ func (f operationsFixture) testQuota(t *testing.T) {
 	if codes[201] != 1 || codes[507] != 1 {
 		t.Fatalf("expected exactly one upload and one hard-cap rejection, got %v", codes)
 	}
-	assets, err := f.auth.ListAssets(f.ctx, repo.ID, "", 5)
+	assets, err := f.auth.ListRepositoryAssets(f.ctx, repo.ID, &client.ListRepositoryAssetsParams{Limit: new(5)})
 	mustOperations(t, err)
 	if len(assets.Items) != 1 {
 		t.Fatalf("assets after competing writes: %+v", assets)
@@ -415,7 +415,7 @@ func (f operationsFixture) testJobLifecycle(t *testing.T) {
 	if dead.Attempts != 2 || dead.LastError == "" || dead.CompletedAt == nil {
 		t.Fatalf("dead letter: %+v", dead)
 	}
-	_, err = f.auth.UpsertRetentionPolicy(f.ctx, repo.ID, api.UpsertRetentionPolicyRequest{Enabled: true, KeepLastVersions: 1})
+	_, err = f.auth.UpsertRepositoryRetention(f.ctx, repo.ID, api.UpsertRetentionPolicyRequest{Enabled: true, KeepLastVersions: 1})
 	mustOperations(t, err)
 	retried, err := f.auth.RetryJob(f.ctx, dead.ID)
 	mustOperations(t, err)
@@ -426,7 +426,7 @@ func (f operationsFixture) testJobLifecycle(t *testing.T) {
 	if done.Attempts != 1 || !bytes.Contains(done.Result, []byte(repo.ID)) {
 		t.Fatalf("successful retry: %+v", done)
 	}
-	list, err := f.auth.ListJobs(f.ctx, client.JobFilter{Kind: "retention_run", Status: "succeeded", RepoID: repo.ID, Limit: 1})
+	list, err := f.auth.ListJobs(f.ctx, &client.ListJobsParams{Kind: new("retention_run"), Status: new("succeeded"), RepoID: &repo.ID, Limit: new(1)})
 	mustOperations(t, err)
 	if list.Total != 1 || len(list.Items) != 1 || list.Items[0].ID != done.ID {
 		t.Fatalf("filtered job list: %+v", list)

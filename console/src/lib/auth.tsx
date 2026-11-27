@@ -1,8 +1,8 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getCurrentPrincipal } from '../client/sdk.gen';
 import type { CurrentPrincipal } from '../client/types.gen';
-import { getStoredToken, setStoredToken, unwrap } from './api';
+import { ApiError, getStoredToken, setStoredToken, unwrap } from './api';
 
 interface AuthContextValue {
   principal: CurrentPrincipal | null;
@@ -24,6 +24,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     retry: false,
     queryFn: async () => unwrap(await getCurrentPrincipal()),
   });
+
+  // Automatically evict expired or revoked tokens from localStorage so guest views & re-login never get stuck on 401.
+  useEffect(() => {
+    if (!token) return;
+    const isUnauthorized = meQuery.error instanceof ApiError && meQuery.error.status === 401;
+    const isUnauthenticated = meQuery.isSuccess && !meQuery.data?.authenticated;
+    if (isUnauthorized || isUnauthenticated) {
+      setStoredToken(null);
+      setTokenState('');
+      void qc.invalidateQueries();
+    }
+  }, [token, meQuery.error, meQuery.isSuccess, meQuery.data, qc]);
 
   const setToken = (next: string) => {
     setStoredToken(next);

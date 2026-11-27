@@ -83,7 +83,11 @@ func (k *Kernel) ReindexRepository(ctx context.Context, actor domain.Principal, 
 	if !ok {
 		return spi.ReindexResult{}, domain.UnsupportedFormat(repo.Format)
 	}
-	var result spi.ReindexResult
+	return k.reindexRepository(ctx, actor, repo, driver)
+}
+
+// reindexRepository runs after authorization or from a previously authorized job.
+func (k *Kernel) reindexRepository(ctx context.Context, actor domain.Principal, repo domain.Repository, driver spi.FormatDriver) (result spi.ReindexResult, err error) {
 	if reindexer, ok := driver.(spi.ReindexableFormat); ok && repo.Type == domain.RepoTypeHosted {
 		result, err = reindexer.ReindexRepository(spi.WithInternalAssetRead(ctx), k, repo)
 	} else {
@@ -97,7 +101,7 @@ func (k *Kernel) ReindexRepository(ctx context.Context, actor domain.Principal, 
 	if err != nil {
 		outcome = "failed"
 	}
-	k.emit(ctx, actor, "repository.reindex", "repository", id.String(), outcome, result)
+	k.emit(ctx, actor, "repository.reindex", "repository", repo.ID.String(), outcome, result)
 	return result, err
 }
 

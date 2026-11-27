@@ -1,19 +1,30 @@
 import { Box, FolderArchive } from 'lucide-react';
 import {
+  siAlpinelinux,
+  siAnaconda,
+  siAnsible,
   siApachemaven,
+  siCocoapods,
   siComposer,
   siConan,
+  siDart,
   siDebian,
   siDocker,
+  siElixir,
+  siGitlfs,
   siGo,
+  siHarmonyos,
   siHelm,
   siHuggingface,
   siNpm,
   siNuget,
   siPypi,
+  siR,
   siRedhat,
   siRubygems,
   siRust,
+  siSwift,
+  siTerraform,
   type SimpleIcon,
 } from 'simple-icons';
 import { useI18n } from '../../lib/i18n';
@@ -42,6 +53,17 @@ const BRAND_ICONS: Record<string, BrandEntry> = {
   rubygems: { icon: siRubygems, lightColor: `#${siRubygems.hex}`, darkColor: '#f27059' },
   huggingface: { icon: siHuggingface, lightColor: '#d97706', darkColor: `#${siHuggingface.hex}` },
   conan: { icon: siConan, lightColor: `#${siConan.hex}`, darkColor: '#7bb3eb' },
+  alpine: { icon: siAlpinelinux, lightColor: `#${siAlpinelinux.hex}`, darkColor: '#38bdf8' },
+  conda: { icon: siAnaconda, lightColor: '#2f855a', darkColor: `#${siAnaconda.hex}` },
+  terraform: { icon: siTerraform, lightColor: `#${siTerraform.hex}`, darkColor: '#a78bfa' },
+  ohpm: { icon: siHarmonyos, lightColor: '#111827', darkColor: '#e5e7eb' },
+  gitlfs: { icon: siGitlfs, lightColor: '#c2410c', darkColor: '#fb923c' },
+  pub: { icon: siDart, lightColor: `#${siDart.hex}`, darkColor: '#38bdf8' },
+  swift: { icon: siSwift, lightColor: `#${siSwift.hex}`, darkColor: '#fb7185' },
+  cocoapods: { icon: siCocoapods, lightColor: `#${siCocoapods.hex}`, darkColor: '#f87171' },
+  cran: { icon: siR, lightColor: `#${siR.hex}`, darkColor: '#60a5fa' },
+  ansible: { icon: siAnsible, lightColor: '#111827', darkColor: '#f3f4f6' },
+  hex: { icon: siElixir, lightColor: `#${siElixir.hex}`, darkColor: '#c084fc' },
 };
 
 /**

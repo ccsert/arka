@@ -146,7 +146,7 @@ func (d *Driver) handleManifestRead(w http.ResponseWriter, r *http.Request, repo
 	ctx := r.Context()
 	switch repo.Type {
 	case domain.RepoTypeHosted:
-		if !d.tryServeLocalOCI(w, r, repo, assetPath, "application/vnd.oci.image.manifest.v1+json", rt) {
+		if !d.tryHostedManifest(w, r, repo, imageName, ref, assetPath, rt) {
 			writeOCIError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "manifest unknown")
 		}
 	case domain.RepoTypeProxy:
@@ -160,7 +160,7 @@ func (d *Driver) handleManifestRead(w http.ResponseWriter, r *http.Request, repo
 			return
 		}
 		for _, m := range members {
-			if m.Type == domain.RepoTypeHosted && d.tryServeLocalOCI(w, r, m, assetPath, "application/vnd.oci.image.manifest.v1+json", rt) {
+			if m.Type == domain.RepoTypeHosted && d.tryHostedManifest(w, r, m, imageName, ref, assetPath, rt) {
 				return
 			}
 			if m.Type == domain.RepoTypeProxy && d.tryProxyManifest(w, r, m, imageName, ref, assetPath, upstreamPath, rt) {
@@ -169,6 +169,16 @@ func (d *Driver) handleManifestRead(w http.ResponseWriter, r *http.Request, repo
 		}
 		writeOCIError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "manifest unknown")
 	}
+}
+
+func (d *Driver) tryHostedManifest(w http.ResponseWriter, r *http.Request, repo domain.Repository, image, ref, legacyPath string, rt spi.Runtime) bool {
+	const defaultContentType = "application/vnd.oci.image.manifest.v1+json"
+	if digest, ok := parseSHA256Digest(ref); ok {
+		if d.tryServeLocalOCI(w, r, repo, namedManifestDigestPath(image, digest), defaultContentType, rt) {
+			return true
+		}
+	}
+	return d.tryServeLocalOCI(w, r, repo, legacyPath, defaultContentType, rt)
 }
 
 func (d *Driver) tryProxyManifest(w http.ResponseWriter, r *http.Request, repo domain.Repository, imageName, ref, assetPath, upstreamPath string, rt spi.Runtime) bool {

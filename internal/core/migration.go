@@ -27,6 +27,9 @@ func (k *Kernel) CreateMigrationSource(ctx context.Context, actor domain.Princip
 	if strings.TrimSpace(in.Name) == "" || strings.TrimSpace(in.BaseURL) == "" {
 		return domain.MigrationSource{}, domain.InvalidInput("name and baseUrl are required")
 	}
+	if in.Driver == "" {
+		in.Driver = "nexus3"
+	}
 	if _, ok := k.migrationDrivers.Get(in.Driver); !ok {
 		return domain.MigrationSource{}, domain.InvalidInput(fmt.Sprintf("unsupported migration driver %q", in.Driver))
 	}
@@ -80,6 +83,42 @@ func (k *Kernel) DiscoverMigrationSource(ctx context.Context, actor domain.Princ
 		}
 	}
 	return repos, nil
+}
+
+func (k *Kernel) PreflightMigrationSource(ctx context.Context, actor domain.Principal, sourceID domain.MigrationSourceID) (spi.MigrationPreflightReport, error) {
+	if err := auth.RequireAdmin(actor); err != nil {
+		return spi.MigrationPreflightReport{}, err
+	}
+	source, err := k.store.GetMigrationSource(ctx, sourceID)
+	if err != nil {
+		return spi.MigrationPreflightReport{}, err
+	}
+	if k.migrationDrivers == nil {
+		return spi.MigrationPreflightReport{}, domain.InvalidState("migration drivers unavailable")
+	}
+	driver, ok := k.migrationDrivers.Get(source.Driver)
+	if !ok {
+		return spi.MigrationPreflightReport{}, domain.InvalidState("migration driver unavailable")
+	}
+	preflight, ok := driver.(spi.MigrationPreflightDriver)
+	if !ok {
+		return spi.MigrationPreflightReport{}, domain.InvalidState("migration driver does not support preflight")
+	}
+	report, err := preflight.Preflight(ctx, source)
+	if err != nil {
+		return spi.MigrationPreflightReport{}, err
+	}
+	report.SupportedCount, report.UnsupportedCount = 0, 0
+	for i := range report.Repositories {
+		repo := &report.Repositories[i]
+		_, repo.Supported = k.formats.Get(repo.Format)
+		if repo.Supported {
+			report.SupportedCount++
+		} else {
+			report.UnsupportedCount++
+		}
+	}
+	return report, nil
 }
 
 type StartMigrationJobInput struct {
@@ -157,7 +196,10 @@ func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, sr
 		return
 	}
 
+	var checksumIndex migrationChecksumIndex
 	token := job.ContinuationToken
+	seenTokens := map[string]struct{}{token: {}}
+	_, hasPlanner := fmtDrv.(spi.MigrationImportPlanner)
 	for {
 
 		if ctx.Err() != nil {
@@ -183,17 +225,61 @@ func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, sr
 				break
 			}
 			job.TotalDiscovered++
-			cleanPath, _, pathErr := fmtDrv.ParsePath(remote.Path)
+			plan, pathErr := planMigrationAsset(fmtDrv, remote)
 			if pathErr != nil {
+				if hasPlanner {
+					job.FailedCount++
+					job.LastError = fmt.Sprintf("plan %s: %v", remote.Path, pathErr)
+				} else {
+					job.SkippedCount++
+				}
+				continue
+			}
+			if plan.SkipGenerated {
 				job.SkippedCount++
 				continue
 			}
 
-			// Skip identical already-imported assets by path + sha256 (idempotent incremental sync!).
-			if existing, err := k.store.GetAssetByPath(ctx, target.ID, cleanPath); err == nil {
-				if remote.SHA256 == "" || strings.EqualFold(existing.SHA256, remote.SHA256) {
+			targetPath := plan.TargetPath
+			checksum := remoteChecksumKey(remote)
+			if targetPath == "" {
+				targetPath, _, pathErr = fmtDrv.ParsePath(remote.Path)
+				if pathErr != nil {
 					job.SkippedCount++
 					continue
+				}
+				// Only formats with content-derived paths need the repository-wide index.
+				if checksum.value != "" && checksumIndex == nil {
+					checksumIndex = make(migrationChecksumIndex)
+					count := 0
+					err := k.WalkRepositoryAssets(ctx, target.ID, "", func(asset domain.Asset) error {
+						count++
+						if count > maxMigrationChecksumAssets {
+							return domain.InvalidState("target inventory exceeds the migration checksum index limit")
+						}
+						checksumIndex.add(asset)
+						return nil
+					})
+					if err != nil {
+						k.failMigrationJob(ctx, &job, err.Error())
+						return
+					}
+				}
+				if len(checksumIndex[checksum]) > 0 {
+					job.SkippedCount++
+					continue
+				}
+			} else if checksum.value != "" {
+				existing, err := k.store.GetAssetByPath(ctx, target.ID, targetPath)
+				if err == nil {
+					_, want, got := migrationChecksum(remote, existing)
+					if strings.EqualFold(want, got) {
+						job.SkippedCount++
+						continue
+					}
+				} else if !domain.IsCode(err, domain.ErrCodeNotFound) {
+					k.failMigrationJob(ctx, &job, err.Error())
+					return
 				}
 			}
 
@@ -212,7 +298,8 @@ func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, sr
 			if contentType == "" {
 				contentType = remote.ContentType
 			}
-			asset, impErr := fmtDrv.ImportAsset(ctx, k, target, cleanPath, contentType, body, remote.SHA256)
+			importCtx := auth.WithAssetOrigin(auth.WithPrincipal(ctx, actor), "migration")
+			asset, impErr := fmtDrv.ImportAsset(importCtx, k, target, targetPath, contentType, checkedMigrationBody(body, checksum), remote.SHA256)
 			_ = body.Close()
 			if impErr != nil {
 				job.FailedCount++
@@ -226,6 +313,17 @@ func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, sr
 		if ctx.Err() != nil {
 			continue
 		}
+		if next := page.ContinuationToken; next != "" {
+			if _, repeated := seenTokens[next]; repeated {
+				k.failMigrationJob(ctx, &job, "source inventory repeated a continuation token")
+				return
+			}
+			if len(seenTokens) >= maxVerificationPages {
+				k.failMigrationJob(ctx, &job, "source inventory exceeded the migration page limit")
+				return
+			}
+			seenTokens[next] = struct{}{}
+		}
 		job.ContinuationToken = page.ContinuationToken
 		if err := k.store.UpdateMigrationJob(ctx, job); err != nil {
 			return
@@ -235,6 +333,15 @@ func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, sr
 			break
 		}
 		token = page.ContinuationToken
+	}
+
+	if job.ImportedCount > 0 && !job.DryRun {
+		if _, ok := fmtDrv.(spi.RepositoryReindexer); ok {
+			if _, err := k.reindexRepository(spi.WithMigrationReindex(ctx), actor, target, fmtDrv); err != nil {
+				k.failMigrationJob(ctx, &job, "reindex target repository: "+err.Error())
+				return
+			}
+		}
 	}
 
 	doneAt := time.Now().UTC()

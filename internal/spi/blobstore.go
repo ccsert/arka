@@ -12,6 +12,7 @@ import (
 // BlobDigest holds verified cryptographic digests computed in a single streaming pass.
 type BlobDigest struct {
 	SHA256    string
+	SHA512    string
 	SHA1      string
 	MD5       string
 	SizeBytes int64

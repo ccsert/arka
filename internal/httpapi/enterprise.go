@@ -6,6 +6,7 @@ import (
 
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/retention"
 	"github.com/ccsert/arka/pkg/api"
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -186,14 +187,21 @@ func (s *Server) registerEnterpriseRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
 		}
-		pol, err := s.enterprise.UpsertRetentionPolicy(ctx, domain.RetentionPolicy{
+		policy := domain.RetentionPolicy{
 			ID:               domain.NewRetentionPolicyID(),
 			RepoID:           repoID,
 			Enabled:          input.Body.Enabled,
 			MaxAgeDays:       input.Body.MaxAgeDays,
 			KeepLastVersions: input.Body.KeepLastVersions,
 			PathPrefix:       input.Body.PathPrefix,
-		})
+			IncludeRegex:     input.Body.IncludeRegex,
+			ExcludeRegex:     input.Body.ExcludeRegex,
+			MinSizeBytes:     input.Body.MinSizeBytes,
+		}
+		if err := retention.ValidatePolicyPatterns(policy); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		pol, err := s.enterprise.UpsertRetentionPolicy(ctx, policy)
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
@@ -437,6 +445,9 @@ func mapRetentionPolicy(p domain.RetentionPolicy) api.RetentionPolicy {
 		MaxAgeDays:       p.MaxAgeDays,
 		KeepLastVersions: p.KeepLastVersions,
 		PathPrefix:       p.PathPrefix,
+		IncludeRegex:     p.IncludeRegex,
+		ExcludeRegex:     p.ExcludeRegex,
+		MinSizeBytes:     p.MinSizeBytes,
 		LastRunAt:        p.LastRunAt,
 		CreatedAt:        p.CreatedAt,
 		UpdatedAt:        p.UpdatedAt,

@@ -22,6 +22,9 @@ type ctxKey int
 const (
 	principalKey ctxKey = iota + 1
 	requestIDKey
+	resourceScopeKey
+	clientIPKey
+	assetOriginKey
 )
 
 func WithPrincipal(ctx context.Context, p domain.Principal) context.Context {
@@ -44,6 +47,24 @@ func RequestIDFrom(ctx context.Context) string {
 		return id
 	}
 	return ""
+}
+
+func WithClientIP(ctx context.Context, ip string) context.Context {
+	return context.WithValue(ctx, clientIPKey, ip)
+}
+
+func ClientIPFrom(ctx context.Context) string {
+	ip, _ := ctx.Value(clientIPKey).(string)
+	return ip
+}
+
+func WithAssetOrigin(ctx context.Context, origin string) context.Context {
+	return context.WithValue(ctx, assetOriginKey, origin)
+}
+
+func AssetOriginFrom(ctx context.Context) string {
+	origin, _ := ctx.Value(assetOriginKey).(string)
+	return origin
 }
 
 // Service provides single-format session tokens, API tokens, Basic Auth (Nexus compatible), and fail-closed RBAC.

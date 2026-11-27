@@ -22,6 +22,7 @@ import (
 	"github.com/ccsert/arka/internal/formats/maven"
 	"github.com/ccsert/arka/internal/formats/raw"
 	"github.com/ccsert/arka/internal/httpapi"
+	"github.com/ccsert/arka/internal/jobs"
 	"github.com/ccsert/arka/internal/migration/nexus3"
 	"github.com/ccsert/arka/internal/spi"
 	fsstore "github.com/ccsert/arka/internal/storage/fs"
@@ -91,6 +92,7 @@ func TestLivePostgresFullStackE2E(t *testing.T) {
 		Formats:          fmtReg,
 		BlobStores:       blobReg,
 		MigrationDrivers: migReg,
+		JobEnqueuer:      pgStore,
 		Auth:             authSvc,
 		Events:           bus,
 		BaseURL:          "http://arka.local",
@@ -101,6 +103,16 @@ func TestLivePostgresFullStackE2E(t *testing.T) {
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = kernel.Shutdown(shutCtx)
+	}()
+
+	worker := jobs.NewWorker(jobs.Options{Store: pgStore, Repositories: kernel, PollInterval: 20 * time.Millisecond})
+	worker.Start()
+	defer func() {
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := worker.Shutdown(shutCtx); err != nil {
+			t.Errorf("shut down migration worker: %v", err)
+		}
 	}()
 
 	if err := kernel.BootstrapAdmin(ctx, "admin", "super-secret-pass"); err != nil {
@@ -114,17 +126,17 @@ func TestLivePostgresFullStackE2E(t *testing.T) {
 	cli := client.New(arkaSrv.URL, "")
 
 	// 1. Health & Login & RFC 9457 Error check
-	health, err := cli.Health(ctx)
+	health, err := cli.GetHealth(ctx)
 	if err != nil || health.Status != "ok" {
 		t.Fatalf("health failed: %+v %v", health, err)
 	}
 
 	// Verify invalid login returns RFC 9457 with non-empty requestId.
-	if _, err := cli.Login(ctx, "admin", "wrong-password"); err == nil || !strings.Contains(err.Error(), "unauthorized") || !strings.Contains(err.Error(), "requestId=") {
+	if _, err := cli.Login(ctx, api.LoginRequest{Username: "admin", Password: "wrong-password"}); err == nil || !strings.Contains(err.Error(), "unauthorized") || !strings.Contains(err.Error(), "requestId=") {
 		t.Fatalf("expected structured RFC 9457 unauthorized error with requestId, got: %v", err)
 	}
 
-	loginRes, err := cli.Login(ctx, "admin", "super-secret-pass")
+	loginRes, err := cli.Login(ctx, api.LoginRequest{Username: "admin", Password: "super-secret-pass"})
 	if err != nil || loginRes.Token == "" {
 		t.Fatalf("admin login failed: %v", err)
 	}
@@ -333,7 +345,7 @@ func TestLivePostgresFullStackE2E(t *testing.T) {
 		t.Fatalf("create migration source: %v", err)
 	}
 
-	discovered, err := cli.DiscoverMigrationSource(ctx, src.ID)
+	discovered, err := cli.DiscoverMigrationSourceRepositories(ctx, src.ID)
 	if err != nil || len(discovered.Items) != 2 {
 		t.Fatalf("discover failed: %+v (%v)", discovered, err)
 	}
@@ -380,11 +392,12 @@ func TestLivePostgresFullStackE2E(t *testing.T) {
 	}
 
 	// 7. Verify Overview Stats & EventBus Audit Log recorded everything cleanly.
-	overview, err := cli.Overview(ctx)
+	overview, err := cli.GetOverview(ctx)
 	if err != nil {
 		t.Fatalf("overview failed: %v", err)
 	}
-	if overview.Repositories != 3 || overview.Assets != 4 || overview.Artifacts != 4 {
+	// Reindex writes maven-metadata.xml with three checksum sidecars for each of two Maven artifacts.
+	if overview.Repositories != 3 || overview.Assets != 4+2*4 || overview.Artifacts != 4 {
 		t.Fatalf("unexpected overview stats: %+v", overview)
 	}
 	audits, auditTotal, err := pgStore.ListAuditEvents(ctx, 50, 0)
@@ -397,7 +410,7 @@ func waitForMigrationJob(t *testing.T, ctx context.Context, cli *client.Client, 
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		list, err := cli.ListMigrationJobs(ctx)
+		list, err := cli.ListMigrationJobs(ctx, nil)
 		if err != nil {
 			t.Fatalf("list migration jobs: %v", err)
 		}

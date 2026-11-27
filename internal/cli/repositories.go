@@ -1,0 +1,183 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/ccsert/arka/pkg/api"
+	"github.com/spf13/cobra"
+)
+
+type repositoryProxyFlags struct {
+	url, username, password string
+	clearAuth               bool
+}
+
+func (p *repositoryProxyFlags) bind(cmd *cobra.Command) {
+	cmd.Flags().StringVar(&p.url, "proxy-url", "", "Outbound proxy URL (empty disables it)")
+	cmd.Flags().StringVar(&p.username, "proxy-username", "", "Outbound proxy username")
+	cmd.Flags().StringVar(&p.password, "proxy-password", "", "Outbound proxy password")
+	cmd.Flags().BoolVar(&p.clearAuth, "clear-proxy-auth", false, "Remove outbound proxy credentials")
+}
+
+func (p *repositoryProxyFlags) changed(cmd *cobra.Command) bool {
+	for _, name := range []string{"proxy-url", "proxy-username", "proxy-password", "clear-proxy-auth"} {
+		if cmd.Flags().Changed(name) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *repositoryProxyFlags) apply(cmd *cobra.Command, in *api.UpstreamConfigInput) {
+	in.ProxyURL = changedFlag(cmd, "proxy-url", &p.url)
+	in.ProxyUsername = changedFlag(cmd, "proxy-username", &p.username)
+	in.ProxyPassword = p.password
+	in.ClearProxyAuth = p.clearAuth
+}
+
+func (o *options) repositories() *cobra.Command {
+	var createInput api.CreateRepositoryRequest
+	var createProxy repositoryProxyFlags
+	var upstreamURL string
+	create := o.operationWithBody("create", "createRepository", "", func(cmd *cobra.Command, _ []string) (any, error) {
+		if createInput.Name == "" {
+			return nil, fmt.Errorf("provide --name or a JSON body")
+		}
+		in := createInput
+		if upstreamURL != "" || createProxy.changed(cmd) {
+			if upstreamURL == "" {
+				return nil, fmt.Errorf("provide --upstream-url when configuring an outbound proxy")
+			}
+			in.Upstream = &api.UpstreamConfigInput{URL: upstreamURL, PullThroughPersist: true}
+			createProxy.apply(cmd, in.Upstream)
+		}
+		return in, nil
+	})
+	create.Flags().StringVar(&createInput.Name, "name", "", "Repository name")
+	create.Flags().StringVar(&createInput.Format, "format", "raw", "Package format")
+	create.Flags().StringVar(&createInput.Type, "type", "hosted", "Repository type")
+	create.Flags().StringVar(&createInput.Description, "description", "", "Description")
+	create.Flags().BoolVar(&createInput.AnonymousRead, "anonymous-read", false, "Allow unauthenticated downloads")
+	create.Flags().StringVar(&upstreamURL, "upstream-url", "", "Repository upstream URL")
+	createProxy.bind(create)
+	create.Flags().StringSliceVar(&createInput.MemberIDs, "member", nil, "Group member repository IDs")
+
+	var desc string
+	var online, anonymous bool
+	var quota int64
+	var warning int
+	var members []string
+	var updateProxy repositoryProxyFlags
+	update := o.operationWithBody("update", "updateRepository", "", func(cmd *cobra.Command, _ []string) (any, error) {
+		in := api.UpdateRepositoryRequest{
+			Description: changedFlag(cmd, "description", &desc), AnonymousRead: changedFlag(cmd, "anonymous-read", &anonymous),
+			Online: changedFlag(cmd, "online", &online), QuotaBytes: changedFlag(cmd, "quota-bytes", &quota),
+			QuotaWarnPercent: changedFlag(cmd, "quota-warn-percent", &warning), MemberIDs: members,
+		}
+		if updateProxy.changed(cmd) {
+			in.Upstream = &api.UpstreamConfigInput{}
+			updateProxy.apply(cmd, in.Upstream)
+		}
+		return in, nil
+	})
+	update.Flags().StringVar(&desc, "description", "", "Description")
+	update.Flags().BoolVar(&anonymous, "anonymous-read", false, "Allow unauthenticated downloads")
+	update.Flags().BoolVar(&online, "online", false, "Bring the repository online")
+	update.Flags().Int64Var(&quota, "quota-bytes", 0, "Storage quota bytes")
+	update.Flags().IntVar(&warning, "quota-warn-percent", 0, "Quota warning threshold (percent)")
+	update.Flags().StringSliceVar(&members, "member", nil, "Group member repository IDs")
+	updateProxy.bind(update)
+
+	cmd := group("repo", "Manage repositories", o.operation("list", "listRepositories"),
+		o.operation("get", "getRepository"), create, update, o.operation("delete", "deleteRepository"),
+		o.operation("promote", "promoteRepository"), o.operation("snippets", "getRepositorySnippets"),
+		o.operation("artifacts", "listRepositoryArtifacts"))
+	cmd.Aliases = []string{"repos"}
+	return cmd
+}
+
+func changedFlag[T any](cmd *cobra.Command, flag string, value *T) *T {
+	if cmd.Flags().Changed(flag) {
+		return value
+	}
+	return nil
+}
+
+func (o *options) assets() *cobra.Command {
+	upload := &cobra.Command{
+		Use: "upload <repo-name> <remote-path> <local-file>", Short: "Upload a file through the repository data plane", Args: cobra.ExactArgs(3),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := o.newClient(cmd)
+			if err != nil {
+				return err
+			}
+			in, err := os.Open(args[2])
+			if err != nil {
+				return err
+			}
+			defer in.Close()
+			if err := c.UploadAsset(cmd.Context(), args[0], args[1], in, ""); err != nil {
+				return err
+			}
+			return o.done(cmd, fmt.Sprintf("Uploaded %s to %s/%s", args[2], args[0], args[1]))
+		},
+	}
+	download := &cobra.Command{
+		Use: "download <repo-name> <remote-path> <local-file>", Short: "Download an asset into a local file", Args: cobra.ExactArgs(3),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := o.newClient(cmd)
+			if err != nil {
+				return err
+			}
+			file, err := os.CreateTemp(filepath.Dir(args[2]), ".arka-download-*")
+			if err != nil {
+				return err
+			}
+			defer os.Remove(file.Name())
+			err = c.DownloadAsset(cmd.Context(), args[0], args[1], file)
+			if err := errors.Join(err, file.Close()); err != nil {
+				return err
+			}
+			if err := os.Rename(file.Name(), args[2]); err != nil {
+				return err
+			}
+			return o.done(cmd, "Downloaded "+args[2])
+		},
+	}
+	inspect := o.operation("inspect", "getRepositoryAssetDetail")
+	inspect.Use = "inspect <repo-id>"
+	tree := o.operation("tree", "browseRepositoryTree")
+	tree.Use = "tree <repo-id>"
+	cmd := group("asset", "Manage repository assets", o.operation("list", "listRepositoryAssets"),
+		o.operation("delete", "deleteRepositoryAsset"), inspect, tree, upload, download)
+	cmd.Aliases = []string{"assets"}
+	return cmd
+}
+
+func (o *options) retention() *cobra.Command {
+	var in api.RetentionRunRequest
+	run := o.operationWithBody("run", "runRepositoryRetention", "", func(_ *cobra.Command, _ []string) (any, error) {
+		return in, nil
+	})
+	run.Flags().BoolVar(&in.DryRun, "dry-run", true, "Preview retention without deleting")
+	var policy api.UpsertRetentionPolicyRequest
+	set := o.operationWithBody("set", "upsertRepositoryRetention", "", func(cmd *cobra.Command, _ []string) (any, error) {
+		for _, name := range []string{"enabled", "max-age-days", "keep-last-versions", "path-prefix", "include-regex", "exclude-regex", "min-size-bytes"} {
+			if cmd.Flags().Changed(name) {
+				return policy, nil
+			}
+		}
+		return nil, fmt.Errorf("provide retention policy flags or a JSON body")
+	})
+	set.Flags().BoolVar(&policy.Enabled, "enabled", true, "Enable the policy")
+	set.Flags().IntVar(&policy.MaxAgeDays, "max-age-days", 0, "Maximum age in days")
+	set.Flags().IntVar(&policy.KeepLastVersions, "keep-last-versions", 0, "Number of newest eligible assets to keep")
+	set.Flags().StringVar(&policy.PathPrefix, "path-prefix", "", "Only consider paths under this prefix")
+	set.Flags().StringVar(&policy.IncludeRegex, "include-regex", "", "Only consider paths matching this expression")
+	set.Flags().StringVar(&policy.ExcludeRegex, "exclude-regex", "", "Protect paths matching this expression")
+	set.Flags().Int64Var(&policy.MinSizeBytes, "min-size-bytes", 0, "Minimum eligible asset size in bytes")
+	return group("retention", "Manage repository retention", o.operation("get", "getRepositoryRetention"), set, run)
+}

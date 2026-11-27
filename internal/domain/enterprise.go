@@ -40,14 +40,14 @@ func (id WebhookDeliveryID) IsZero() bool { return id.UUID == uuid.Nil }
 func (id RetentionPolicyID) IsZero() bool { return id.UUID == uuid.Nil }
 func (id OIDCProviderID) IsZero() bool    { return id.UUID == uuid.Nil }
 
-func (id *WebhookID) Scan(src any) error                { return scanUUID(&id.UUID, src) }
-func (id WebhookID) Value() (driver.Value, error)       { return id.UUID.String(), nil }
-func (id *WebhookDeliveryID) Scan(src any) error        { return scanUUID(&id.UUID, src) }
+func (id *WebhookID) Scan(src any) error                  { return scanUUID(&id.UUID, src) }
+func (id WebhookID) Value() (driver.Value, error)         { return id.UUID.String(), nil }
+func (id *WebhookDeliveryID) Scan(src any) error          { return scanUUID(&id.UUID, src) }
 func (id WebhookDeliveryID) Value() (driver.Value, error) { return id.UUID.String(), nil }
-func (id *RetentionPolicyID) Scan(src any) error        { return scanUUID(&id.UUID, src) }
+func (id *RetentionPolicyID) Scan(src any) error          { return scanUUID(&id.UUID, src) }
 func (id RetentionPolicyID) Value() (driver.Value, error) { return id.UUID.String(), nil }
-func (id *OIDCProviderID) Scan(src any) error           { return scanUUID(&id.UUID, src) }
-func (id OIDCProviderID) Value() (driver.Value, error)  { return id.UUID.String(), nil }
+func (id *OIDCProviderID) Scan(src any) error             { return scanUUID(&id.UUID, src) }
+func (id OIDCProviderID) Value() (driver.Value, error)    { return id.UUID.String(), nil }
 
 // Webhook subscribes to domain EventBus actions (e.g. "asset.upload", "repository.create", "*" for all).
 type Webhook struct {
@@ -76,6 +76,9 @@ type WebhookDelivery struct {
 
 // RetentionPolicy governs automated asset cleanup on a repository.
 type RetentionPolicy struct {
+	IncludeRegex     string
+	ExcludeRegex     string
+	MinSizeBytes     int64
 	ID               RetentionPolicyID
 	RepoID           RepoID
 	Enabled          bool

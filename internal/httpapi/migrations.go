@@ -130,6 +130,89 @@ func (s *Server) registerSystemRoutes() {
 
 func (s *Server) registerMigrationRoutes() {
 	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "listMigrationDrivers",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/migrations/drivers",
+		Summary:     "List registered migration source drivers",
+		Tags:        []string{"Migrations"},
+	}, func(ctx context.Context, _ *struct{}) (*struct{ Body api.MigrationDriverList }, error) {
+		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		items := make([]api.MigrationDriver, 0)
+		if registry := s.kernel.MigrationDrivers(); registry != nil {
+			for _, name := range registry.Drivers() {
+				driver, _ := registry.Get(name)
+				items = append(items, api.MigrationDriver{Driver: name, DisplayName: driver.DisplayName()})
+			}
+		}
+		return &struct{ Body api.MigrationDriverList }{Body: api.MigrationDriverList{Items: items, Total: len(items)}}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "preflightMigrationSource",
+		Method:      http.MethodPost,
+		Path:        "/api/v1/migrations/sources/{id}/preflight",
+		Summary:     "Check source connectivity, repository topology and security API readability",
+		Tags:        []string{"Migrations"},
+	}, func(ctx context.Context, input *struct {
+		ID string `path:"id" format:"uuid"`
+	}) (*struct {
+		Body api.MigrationPreflightResponse
+	}, error) {
+		id, err := domain.ParseMigrationSourceID(input.ID)
+		if err != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid migration source id"))
+		}
+		report, err := s.kernel.PreflightMigrationSource(ctx, auth.PrincipalFrom(ctx), id)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		warnings := report.Warnings
+		if warnings == nil {
+			warnings = []string{}
+		}
+		return &struct {
+			Body api.MigrationPreflightResponse
+		}{Body: api.MigrationPreflightResponse{
+			Reachable: report.Reachable, Server: report.Server, Version: report.Version,
+			RepositoriesReadable: report.RepositoriesReadable, RepositorySettingsReadable: report.RepositorySettingsReadable,
+			SecurityAPIReadable: report.SecurityAPIReadable, HostedCount: report.HostedCount, ProxyCount: report.ProxyCount,
+			GroupCount: report.GroupCount, OtherTypeCount: report.OtherTypeCount, SupportedCount: report.SupportedCount,
+			UnsupportedCount: report.UnsupportedCount, Warnings: warnings,
+		}}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "verifyMigrationParity",
+		Method:      http.MethodPost,
+		Path:        "/api/v1/migrations/sources/{id}/verify",
+		Summary:     "Verify inventory and optional live byte parity before cutover",
+		Tags:        []string{"Migrations"},
+	}, func(ctx context.Context, input *struct {
+		ID   string `path:"id" format:"uuid"`
+		Body api.VerifyMigrationRequest
+	}) (*struct{ Body api.VerifyMigrationResponse }, error) {
+		sourceID, err := domain.ParseMigrationSourceID(input.ID)
+		if err != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid migration source id"))
+		}
+		targetID, err := domain.ParseRepoID(input.Body.TargetRepoID)
+		if err != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid targetRepoId"))
+		}
+		result, err := s.kernel.VerifyMigrationParity(ctx, auth.PrincipalFrom(ctx), sourceID, core.VerifyMigrationInput{
+			SourceRepoName: input.Body.SourceRepoName, TargetRepoID: targetID,
+			ShadowReadSample: input.Body.ShadowReadSample, MaxDiffItems: input.Body.MaxDiffItems,
+			AllowExtraInArka: input.Body.AllowExtraInArka,
+		})
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		return &struct{ Body api.VerifyMigrationResponse }{Body: mapMigrationVerification(result)}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
 		OperationID: "listMigrationSources",
 		Method:      http.MethodGet,
 		Path:        "/api/v1/migrations/sources",
@@ -157,7 +240,9 @@ func (s *Server) registerMigrationRoutes() {
 		Summary:       "Register an external migration source (e.g. Nexus 3)",
 		DefaultStatus: http.StatusCreated,
 		Tags:          []string{"Migrations"},
-	}, func(ctx context.Context, input *struct{ Body api.CreateMigrationSourceRequest }) (*struct{ Body api.MigrationSource }, error) {
+	}, func(ctx context.Context, input *struct {
+		Body api.CreateMigrationSourceRequest
+	}) (*struct{ Body api.MigrationSource }, error) {
 		src, err := s.kernel.CreateMigrationSource(ctx, auth.PrincipalFrom(ctx), core.CreateMigrationSourceInput{
 			Name:        input.Body.Name,
 			Driver:      input.Body.Driver,
@@ -345,7 +430,9 @@ func (s *Server) registerMigrationRoutes() {
 	}, func(ctx context.Context, input *struct {
 		ID   string `path:"id" format:"uuid"`
 		Body api.ProvisionFromSourceRequest
-	}) (*struct{ Body api.ProvisionFromSourceResponse }, error) {
+	}) (*struct {
+		Body api.ProvisionFromSourceResponse
+	}, error) {
 		id, err := domain.ParseMigrationSourceID(input.ID)
 		if err != nil {
 			return nil, toAPIError(ctx, domain.InvalidInput("invalid migration source id"))
@@ -380,7 +467,9 @@ func (s *Server) registerMigrationRoutes() {
 				Reason:         it.Reason,
 			})
 		}
-		return &struct{ Body api.ProvisionFromSourceResponse }{
+		return &struct {
+			Body api.ProvisionFromSourceResponse
+		}{
 			Body: api.ProvisionFromSourceResponse{
 				SourceID:    res.SourceID.String(),
 				SourceName:  res.SourceName,
@@ -471,5 +560,29 @@ func mapMigrationJob(j domain.MigrationJob) api.MigrationJob {
 		CompletedAt:      j.CompletedAt,
 		CreatedAt:        j.CreatedAt,
 		UpdatedAt:        j.UpdatedAt,
+	}
+}
+
+func mapMigrationVerification(result core.VerifyMigrationResult) api.VerifyMigrationResponse {
+	mismatches := make([]api.MigrationChecksumMismatch, 0, len(result.ChecksumMismatches))
+	for _, entry := range result.ChecksumMismatches {
+		mismatches = append(mismatches, api.MigrationChecksumMismatch(entry))
+	}
+	failures := make([]api.ShadowReadFailure, 0, len(result.ShadowReadFailures))
+	for _, entry := range result.ShadowReadFailures {
+		failures = append(failures, api.ShadowReadFailure(entry))
+	}
+	return api.VerifyMigrationResponse{
+		SourceID: result.SourceID.String(), SourceName: result.SourceName, SourceRepoName: result.SourceRepoName,
+		TargetRepoID: result.TargetRepoID.String(), TargetRepoName: result.TargetRepoName, Format: result.Format,
+		ReadyForCutover: result.ReadyForCutover,
+		TotalRemote:     result.TotalRemote, TotalLocal: result.TotalLocal, Matched: result.Matched,
+		MissingCount: result.MissingCount, MissingSample: result.MissingSample,
+		SkippedGeneratedCount: result.SkippedGeneratedCount,
+		ChecksumMismatchCount: result.ChecksumMismatchCount, ChecksumMismatches: mismatches,
+		ExtraInArkaCount: result.ExtraInArkaCount, ExtraSample: result.ExtraSample,
+		ShadowReadChecked: result.ShadowReadChecked, ShadowReadPassed: result.ShadowReadPassed,
+		ShadowReadFailed: result.ShadowReadFailed, ShadowReadFailures: failures,
+		DurationMs: result.DurationMs, VerifiedAt: result.VerifiedAt,
 	}
 }

@@ -27,7 +27,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const Version = "0.3.0"
+const Version = "0.5.0"
 
 // problemDetail implements huma.StatusError so all errors emit a single canonical RFC 9457 envelope.
 type problemDetail struct {
@@ -186,6 +186,7 @@ func NewServer(opts ServerOptions) *Server {
 	s.registerIdentityRoutes()
 	s.registerRBACRoutes()
 	s.registerRepositoryRoutes()
+	s.registerSearchRoutes()
 	s.registerStoragePoolRoutes()
 	s.registerOperationsRoutes()
 	s.registerSecurityRoutes()
@@ -268,7 +269,7 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 			reqID = uuid.NewString()
 		}
 		w.Header().Set("X-Request-Id", reqID)
-		ctx := auth.WithRequestID(r.Context(), reqID)
+		ctx := auth.WithClientIP(auth.WithRequestID(r.Context(), reqID), clientIP(r))
 
 		var endSpan func(error)
 		if s.kernel != nil && s.kernel.Tracer() != nil {
@@ -299,10 +300,15 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 		}()
 
 		// Authenticate once at the boundary for both /api/v1/* and /repository/*.
-		// Skip Arka token validation on /metrics when dedicated static metrics bearer token is used.
+		// Skip Arka token validation on /metrics when dedicated static metrics bearer token is used,
+		// and on session-issuing login/OIDC endpoints so an expired Bearer header never locks out re-login.
 		isMetricsStaticAuth := r.URL.Path == "/metrics" && s.metricsAuthToken != "" &&
 			subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer ")), []byte(s.metricsAuthToken)) == 1
-		if s.kernel != nil && !isMetricsStaticAuth {
+		isAuthExchangeRoute := (r.Method == http.MethodPost && r.URL.Path == "/api/v1/auth/login") ||
+			(strings.HasPrefix(r.URL.Path, "/api/v1/auth/oidc/") &&
+				((r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/start")) ||
+					(r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/callback"))))
+		if s.kernel != nil && !isMetricsStaticAuth && !isAuthExchangeRoute {
 			principal, err := s.kernel.Auth().AuthenticateRequest(ctx, r)
 			if err != nil {
 				// Invalid explicit Authorization header fails closed immediately.
@@ -341,9 +347,15 @@ func spaFileServer(distDir string) http.Handler {
 		clean := filepath.Clean(strings.TrimPrefix(r.URL.Path, "/"))
 		candidate := filepath.Join(abs, clean)
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			if strings.HasPrefix(r.URL.Path, "/assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else if clean == "index.html" {
+				w.Header().Set("Cache-Control", "no-cache")
+			}
 			fsHandler.ServeHTTP(w, r)
 			return
 		}
+		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeFile(w, r, filepath.Join(abs, "index.html"))
 	})
 }

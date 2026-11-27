@@ -117,11 +117,27 @@
 
 ---
 
-## 🎯 v1.0 — GA Stability & Large-Scale Nexus 3 Cutover
+## ✅ v0.5 — Cutover Parity, Scale Benchmarks & Operations Foundation (Completed)
 
-- **Scale & Performance Verification**: Published benchmark suite & tuning guide for 1,000+ repositories and multi-TB RustFS deployments.
-- **Zero-Downtime Cutover Toolkit**: `arkactl migrate verify` checksum parity audit against live Nexus 3, shadow-read validation, and automated rollback playbook.
-- **Operations Handbook**: PostgreSQL + RustFS backup/restore drills, secret rotation SOP, and guaranteed backward-compatible `/api/v1` stability promise.
+- [x] **Scale & Performance Verification**: Published reproducible benchmark suite (`scripts/bench.sh`, `internal/e2e/v10_ga_scale_cutover_e2e_test.go`) & tuning guide ([docs/PERFORMANCE.md](./PERFORMANCE.md)) verified at **1,000 repositories** on real PostgreSQL 16 + RustFS (admin list `60.6ms`, lookup `0.21ms`, 16-concurrency protocol throughput `652 ops/s`, scoped RBAC `33,042 ops/s`).
+- [x] **Zero-Downtime Cutover Toolkit**: Added `POST /api/v1/migrations/sources/{id}/verify`, `arkactl migrate verify --shadow-read N --json` (CI exit-code gating), and Console **Verify Parity** cutover audit panel (`MigrationsPage.tsx`) for checksum parity auditing + live byte-stream shadow-read validation and documented instant rollback.
+- [x] **Operations Handbook & `/api/v1` Contract Gate**: Published [docs/OPERATIONS.md](./OPERATIONS.md) (automated [`scripts/backup-drill.sh`](../scripts/backup-drill.sh) PostgreSQL + RustFS restore drill, secret rotation SOP, Nexus 3 cutover/rollback playbook) and [docs/API_STABILITY.md](./API_STABILITY.md) enforced by automated OpenAPI contract guardrails (`internal/archtest/openapi_compat_test.go`).
+
+---
+
+## ✅ v0.6–v0.9 — Pre-GA Closure Program (Completed)
+
+- [x] **v0.6 · Zero-Drift Contract-Generated SDK & Rebuilt `arkactl` CLI**: Auto-generated Go `/api/v1` SDK (`internal/apigen/`, `cmd/arkagen/`, `pkg/client/openapi_gen.go` + `operations_gen.go`) covering 100% of OpenAPI operations (zero hand-written `/api/v1/*` routes), rebuilt Cobra CLI (`internal/cli/`) covering 100% of non-browser management APIs with multi-profile `~/.config/arka/config.json`, `arkactl api list|call`, 4 shell completions, and strict CI guardrails (`internal/archtest/cli_contract_test.go`).
+- [x] **v0.7 · Nexus 3 Multi-Format Migration Fidelity & Real-Layout E2E Matrix**: Added micro-kernel `spi.MigrationImportPlanner` and `spi.MigrationPreflightDriver`, fixed OCI `v2/` path translation, APT/RPM/NuGet/Helm/PyPI/Composer/RubyGems metadata skipping, canonical checksum dedupe & strict cutover parity, added `POST /api/v1/migrations/sources/{id}/preflight` + `preserve_topology` provisioning, and verified all 15+ formats end-to-end on real PostgreSQL 16 + RustFS (`internal/e2e/migration_formats_e2e_test.go`).
+- [x] **v0.8 · Format Wave 4 & Wave 5 (26 Self-Contained Formats)**: Added 11 zero-new-dependency plugins — Wave 4: `alpine` (APK), `conda`, `terraform` (Provider & Module Registry), `ohpm` (OpenHarmony), `gitlfs`, `pub` (Dart/Flutter v2); Wave 5: `swift` (SE-0292), `cocoapods` (CDN Trunk), `cran` (R), `ansible` (Galaxy v3), `hex` (Elixir/Erlang) — all with official `simple-icons` brand marks and live PostgreSQL 16 + RustFS E2E (`internal/e2e/formats_wave4_e2e_test.go`, `internal/e2e/formats_wave5_e2e_test.go`).
+- [x] **v0.9 · Enterprise Parity**: Added pure-Go per-repository outbound HTTP/HTTPS/SOCKS5/SOCKS5h proxy (`internal/core/outbound_proxy.go`), RBAC-filtered cross-repository global search (`GET /api/v1/search`, `arkactl search`, Console `/search` page), RE2 regex & minimum-size retention rules (`0006_enterprise_parity.sql`), and production Grafana dashboard (`deploy/grafana/arka-dashboard.json`).
+
+---
+
+## 🎯 v1.0 — Production GA (Ready for Release Tagging)
+
+- [x] Complete all `v0.6`–`v0.9` milestones surpassing the `kkRepo` minimum GA bar.
+- [ ] Run final GA release review & promote version tag to `1.0.0`.
 
 ---
 

@@ -48,6 +48,14 @@ type VulnerabilityFinding struct {
 	Package, InstalledVersion, FixedVersion, Title, URL string
 }
 
+type AssetSecuritySummary struct {
+	LatestScanStatus                                string
+	CriticalCount, HighCount, MediumCount, LowCount int
+	SBOMCount, VerifiedSignatures                   int
+	Quarantined                                     bool
+	QuarantineReason                                string
+}
+
 type VulnerabilityScan struct {
 	ID                                                            VulnerabilityScanID
 	RepoID                                                        RepoID

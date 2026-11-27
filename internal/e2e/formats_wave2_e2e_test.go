@@ -121,7 +121,7 @@ func TestLivePostgresNineFormatsAndRealClientProtocolsE2E(t *testing.T) {
 	defer srv.Close()
 
 	cli := client.New(srv.URL, "")
-	loginRes, err := cli.Login(ctx, "admin", "wave2-secret-pass")
+	loginRes, err := cli.Login(ctx, api.LoginRequest{Username: "admin", Password: "wave2-secret-pass"})
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}

@@ -5,6 +5,7 @@ import (
 	"crypto/md5"
 	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -78,9 +79,10 @@ func (s *Store) Put(ctx context.Context, r io.Reader) (spi.BlobDigest, error) {
 	}()
 
 	h256 := sha256.New()
+	h512 := sha512.New()
 	h1 := sha1.New()
 	hmd5 := md5.New()
-	mw := io.MultiWriter(tmp, h256, h1, hmd5)
+	mw := io.MultiWriter(tmp, h256, h512, h1, hmd5)
 
 	n, err := io.Copy(mw, r)
 	if err != nil {
@@ -95,6 +97,7 @@ func (s *Store) Put(ctx context.Context, r io.Reader) (spi.BlobDigest, error) {
 
 	digest := spi.BlobDigest{
 		SHA256:    hex.EncodeToString(h256.Sum(nil)),
+		SHA512:    hex.EncodeToString(h512.Sum(nil)),
 		SHA1:      hex.EncodeToString(h1.Sum(nil)),
 		MD5:       hex.EncodeToString(hmd5.Sum(nil)),
 		SizeBytes: n,

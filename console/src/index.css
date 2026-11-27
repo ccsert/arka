@@ -3,55 +3,57 @@
 
 :root,
 [data-theme="light"] {
-  --bg-app: #f6f7f8;
+  --bg-app: #f4f5f7;
   --bg-surface: #ffffff;
   --bg-elevated: #ffffff;
-  --bg-subtle: #f3f4f6;
-  --bg-hover: rgba(17, 19, 23, 0.04);
-  --bg-active: rgba(17, 19, 23, 0.068);
-  --bg-code: #f7f8fa;
+  --bg-subtle: #f7f8fa;
+  --bg-hover: rgba(15, 23, 42, 0.04);
+  --bg-active: rgba(15, 23, 42, 0.068);
+  --bg-code: #f6f8fa;
   --text-code: #1f2329;
 
-  --border-subtle: #e7e9ec;
-  --border-strong: #d3d6dc;
+  --border-subtle: #e6e8ec;
+  --border-strong: #d0d5dd;
 
-  --text-primary: #111317;
-  --text-secondary: #4e535d;
-  --text-muted: #7b818d;
+  --text-primary: #101318;
+  --text-secondary: #474d59;
+  --text-muted: #767d8b;
 
   --accent: #5e6ad2;
-  --accent-hover: #4e5ac0;
+  --accent-hover: #4f5bc2;
   --accent-soft: rgba(94, 106, 210, 0.1);
   --accent-text: #4c57bc;
 
-  --shadow-popover: 0 12px 32px -4px rgba(17, 19, 23, 0.12), 0 2px 6px -1px rgba(17, 19, 23, 0.06);
-  --shadow-dialog: 0 24px 60px -12px rgba(17, 19, 23, 0.22), 0 4px 16px -2px rgba(17, 19, 23, 0.08);
+  --shadow-canvas: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-popover: 0 12px 32px -4px rgba(15, 23, 42, 0.12), 0 2px 6px -1px rgba(15, 23, 42, 0.06);
+  --shadow-dialog: 0 24px 60px -12px rgba(15, 23, 42, 0.22), 0 4px 16px -2px rgba(15, 23, 42, 0.08);
 
   color-scheme: light;
 }
 
 [data-theme="dark"] {
-  --bg-app: #0b0c0e;
-  --bg-surface: #101114;
-  --bg-elevated: #18191d;
-  --bg-subtle: #15161a;
-  --bg-hover: rgba(255, 255, 255, 0.042);
-  --bg-active: rgba(255, 255, 255, 0.075);
-  --bg-code: #0b0c0e;
+  --bg-app: #0a0b0d;
+  --bg-surface: #111216;
+  --bg-elevated: #181a20;
+  --bg-subtle: #15171c;
+  --bg-hover: rgba(255, 255, 255, 0.045);
+  --bg-active: rgba(255, 255, 255, 0.08);
+  --bg-code: #0b0c0f;
   --text-code: #d8dbe2;
 
-  --border-subtle: rgba(255, 255, 255, 0.075);
-  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.15);
 
-  --text-primary: #f1f2f5;
-  --text-secondary: #a1a6b2;
-  --text-muted: #696f7c;
+  --text-primary: #f2f4f7;
+  --text-secondary: #a2a8b5;
+  --text-muted: #6e7584;
 
-  --accent: #5e6ad2;
-  --accent-hover: #6c78e0;
-  --accent-soft: rgba(94, 106, 210, 0.18);
-  --accent-text: #9aa3f5;
+  --accent: #6875e3;
+  --accent-hover: #7682eb;
+  --accent-soft: rgba(104, 117, 227, 0.18);
+  --accent-text: #a2abfa;
 
+  --shadow-canvas: 0 1px 2px rgba(0, 0, 0, 0.35);
   --shadow-popover: 0 14px 36px -4px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
   --shadow-dialog: 0 28px 72px -12px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.09);
 
@@ -59,7 +61,11 @@
 }
 
 html,
-body {
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
   background-color: var(--bg-app);
   color: var(--text-primary);
   font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
@@ -70,6 +76,20 @@ body {
 ::selection {
   background-color: var(--accent-soft);
   color: var(--text-primary);
+}
+
+/* Prevent jarring native orange browser outlines on Radix triggers while keeping keyboard accessibility */
+button:focus:not(:focus-visible),
+[role="tab"]:focus:not(:focus-visible),
+a:focus:not(:focus-visible) {
+  outline: none;
+}
+
+button:focus-visible,
+[role="tab"]:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .tabular-nums {

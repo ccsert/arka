@@ -58,6 +58,9 @@ type ReindexableFormat interface {
 	ReindexRepository(ctx context.Context, rt Runtime, repo domain.Repository) (ReindexResult, error)
 }
 
+// RepositoryReindexer is the optional repository index rebuild capability.
+type RepositoryReindexer = ReindexableFormat
+
 // QuotaAwareArtifactStore is an optional ArtifactStore capability that enforces repository
 // hard capacity quotas atomically inside the asset write transaction.
 type QuotaAwareArtifactStore interface {
