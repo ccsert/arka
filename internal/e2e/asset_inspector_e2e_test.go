@@ -71,7 +71,7 @@ func TestLivePostgresRustFSAssetInspector(t *testing.T) {
 	}
 	detail := inspect(admin, repo.ID, jarPath)
 	asset := detail.Asset
-	if asset.Uploader != "admin" || asset.UploaderIP != "2001:db8::12" || asset.Origin != "upload" ||
+	if asset.Uploader != "admin" || asset.UploaderIP != "127.0.0.1" || asset.Origin != "upload" ||
 		asset.SHA512 != fmt.Sprintf("%x", sha512.Sum512([]byte(jar))) || asset.DownloadCount != 0 || asset.LastDownloadedAt != nil {
 		t.Fatalf("invalid upload provenance: %+v", asset)
 	}

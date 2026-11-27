@@ -478,11 +478,15 @@ func TestPresignGetUsesPublicEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	publicTarget := &url.URL{Scheme: "https", Host: "downloads.example.test:8443", Path: "/storage/repo/blobs/aa/aa/" + digest}
-	if want := store.presignV4At(http.MethodGet, publicTarget, 2*time.Minute, ts); link != want {
+	creds, err := store.credentials.snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := store.presignV4At(http.MethodGet, publicTarget, 2*time.Minute, ts, creds); link != want {
 		t.Fatal("signature must use the complete public URL")
 	}
 	fixed := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	signed, err := url.Parse(store.presignV4At(http.MethodGet, publicTarget, 2*time.Minute, fixed))
+	signed, err := url.Parse(store.presignV4At(http.MethodGet, publicTarget, 2*time.Minute, fixed, creds))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ccsert/arka/internal/auth"
+	"github.com/ccsert/arka/internal/config"
 	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -111,8 +112,8 @@ func TestRepositoryAssetDetailScope(t *testing.T) {
 
 func TestMiddlewareCapturesClientIP(t *testing.T) {
 	for _, tt := range []struct{ forward, real, remote, want string }{
-		{"unknown, [2001:db8::1]:443, 192.0.2.99", "192.0.2.2", "127.0.0.1:8080", "2001:db8::1"},
-		{"invalid, 8.8.8.800", "192.0.2.2:123", "127.0.0.1:8080", "192.0.2.2"},
+		{"unknown, [2001:db8::1]:443, 192.0.2.99", "192.0.2.2", "127.0.0.1:8080", "127.0.0.1"},
+		{"invalid, 8.8.8.800", "192.0.2.2:123", "127.0.0.1:8080", "127.0.0.1"},
 		{"", "", "[2001:db8::2]:8080", "2001:db8::2"},
 		{"", "", "invalid", ""},
 	} {
@@ -121,11 +122,11 @@ func TestMiddlewareCapturesClientIP(t *testing.T) {
 		r.Header.Set("X-Forwarded-For", tt.forward)
 		r.Header.Set("X-Real-IP", tt.real)
 		s := &Server{}
-		s.withMiddleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		withHardening(config.HTTPHardening{}, s.withMiddleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 			ctx := auth.WithResourceScope(r.Context(), auth.ResourceScope{Path: "pkg"})
 			if got := auth.ClientIPFrom(ctx); got != tt.want {
 				t.Errorf("%+v: client IP = %q", tt, got)
 			}
-		})).ServeHTTP(httptest.NewRecorder(), r)
+		}))).ServeHTTP(httptest.NewRecorder(), r)
 	}
 }

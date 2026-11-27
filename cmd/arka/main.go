@@ -154,6 +154,7 @@ func runServer() error {
 	if cfg.StorageDriver == "s3" {
 		autoCreate := cfg.S3AutoCreateBucket
 		poolCfg, _ = json.Marshal(s3store.Config{
+			AuthMode:         cfg.S3AuthMode,
 			Endpoint:         cfg.S3Endpoint,
 			PublicEndpoint:   cfg.S3PublicEndpoint,
 			Region:           cfg.S3Region,
@@ -266,6 +267,7 @@ func runServer() error {
 	}
 
 	apiServer := httpapi.NewServer(httpapi.ServerOptions{
+		Hardening:  cfg.Hardening,
 		Kernel:     kernel,
 		Enterprise: pgStore,
 		Security:   pgStore, SecurityService: securitySvc, SigningService: signingSvc,

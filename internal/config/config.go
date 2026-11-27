@@ -13,11 +13,13 @@ import (
 
 // Config holds all runtime settings for the Arka server.
 type Config struct {
+	Hardening              HTTPHardening
 	ListenAddr             string
 	BaseURL                string
 	DatabaseURL            string
 	StorageDriver          string // "fs" or "s3"
 	StorageFSRoot          string
+	S3AuthMode             string
 	S3Endpoint             string
 	S3PublicEndpoint       string
 	S3Region               string
@@ -87,12 +89,18 @@ func Load() (Config, error) {
 		defaultReplicaID = "arka-replica"
 	}
 
+	hardening, err := loadHTTPHardening()
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
+		Hardening:                 hardening,
 		ListenAddr:                envOr("ARKA_LISTEN_ADDR", ":8080"),
 		BaseURL:                   strings.TrimRight(envOr("ARKA_BASE_URL", "http://localhost:8080"), "/"),
 		DatabaseURL:               envOr("ARKA_DATABASE_URL", "postgres://arka:arka-dev-password@localhost:5439/arka?sslmode=disable"),
 		StorageDriver:             strings.ToLower(envOr("ARKA_STORAGE_DRIVER", "fs")),
 		StorageFSRoot:             envOr("ARKA_STORAGE_FS_ROOT", ".arka-data/blobs"),
+		S3AuthMode:                envOr("ARKA_S3_AUTH_MODE", "static"),
 		S3Endpoint:                os.Getenv("ARKA_S3_ENDPOINT"),
 		S3PublicEndpoint:          strings.TrimSpace(os.Getenv("ARKA_S3_PUBLIC_ENDPOINT")),
 		S3Region:                  envOr("ARKA_S3_REGION", "us-east-1"),
@@ -127,8 +135,22 @@ func Load() (Config, error) {
 	if cfg.StorageDriver != "fs" && cfg.StorageDriver != "s3" {
 		return Config{}, fmt.Errorf("unsupported ARKA_STORAGE_DRIVER %q (must be fs or s3)", cfg.StorageDriver)
 	}
-	if cfg.StorageDriver == "s3" && (cfg.S3Endpoint == "" || cfg.S3AccessKey == "" || cfg.S3SecretKey == "") {
-		return Config{}, fmt.Errorf("ARKA_S3_ENDPOINT, ARKA_S3_ACCESS_KEY, and ARKA_S3_SECRET_KEY are required when ARKA_STORAGE_DRIVER=s3")
+	if cfg.StorageDriver == "s3" {
+		if cfg.S3Endpoint == "" {
+			return Config{}, fmt.Errorf("ARKA_S3_ENDPOINT is required")
+		}
+		switch cfg.S3AuthMode {
+		case "static":
+			if cfg.S3AccessKey == "" || cfg.S3SecretKey == "" {
+				return Config{}, fmt.Errorf("static S3 auth requires ARKA_S3_ACCESS_KEY and ARKA_S3_SECRET_KEY")
+			}
+		case "aws_default":
+			if cfg.S3AccessKey != "" || cfg.S3SecretKey != "" {
+				return Config{}, fmt.Errorf("aws_default cannot be combined with static Arka S3 keys")
+			}
+		default:
+			return Config{}, fmt.Errorf("unsupported ARKA_S3_AUTH_MODE")
+		}
 	}
 	return cfg, nil
 }
