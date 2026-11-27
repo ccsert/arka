@@ -99,7 +99,10 @@ export function FormatIcon({
 
   if (key === 'raw') {
     return (
-      <span className="inline-flex shrink-0 items-center justify-center text-emerald-600 dark:text-emerald-400">
+      <span
+        className="inline-flex shrink-0 items-center justify-center"
+        style={{ color: 'var(--status-success-text)' }}
+      >
         <FolderArchive className={svgCls} />
       </span>
     );
@@ -118,7 +121,11 @@ export function FormatIcon({
 export function RepoTypeBadge({ type }: { type: string }) {
   const { t } = useI18n();
   const dotColor =
-    type === 'hosted' ? '#10b981' : type === 'proxy' ? '#f59e0b' : '#8b5cf6';
+    type === 'hosted'
+      ? 'var(--status-success-base)'
+      : type === 'proxy'
+        ? 'var(--status-warning-base)'
+        : 'var(--accent)';
   const label =
     type === 'hosted'
       ? t('common.hosted')
@@ -150,7 +157,7 @@ export function AccessBadge({ anonymousRead }: { anonymousRead: boolean }) {
     >
       <span
         className="h-1.5 w-1.5 rounded-full"
-        style={{ backgroundColor: anonymousRead ? '#0ea5e9' : 'var(--text-muted)' }}
+        style={{ backgroundColor: anonymousRead ? 'var(--status-info-base)' : 'var(--text-muted)' }}
       />
       {anonymousRead ? t('common.public') : t('common.private')}
     </span>

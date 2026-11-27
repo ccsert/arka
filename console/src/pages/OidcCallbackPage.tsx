@@ -95,7 +95,14 @@ export function OidcCallbackPage() {
 
         {errorMessage ? (
           <div className="space-y-4">
-            <div className="flex items-start gap-2 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-600 dark:text-rose-400">
+            <div
+              className="flex items-start gap-2 rounded-md border px-3 py-2.5 text-xs"
+              style={{
+                borderColor: 'var(--status-danger-border)',
+                backgroundColor: 'var(--status-danger-bg)',
+                color: 'var(--status-danger-text)',
+              }}
+            >
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <div className="min-w-0 break-words">
                 <div className="font-medium">{t('oidc.failed')}</div>

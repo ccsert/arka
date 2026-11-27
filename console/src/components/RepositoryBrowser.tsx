@@ -273,7 +273,9 @@ export function RepositoryBrowser({
             </Button>
           </div>
           {uploadError && (
-            <div className="text-xs text-rose-500 md:col-span-12">{uploadError}</div>
+            <div className="text-xs md:col-span-12" style={{ color: 'var(--status-danger-text)' }}>
+              {uploadError}
+            </div>
           )}
         </form>
       )}
@@ -402,7 +404,7 @@ export function RepositoryBrowser({
                 {t('common.loading')}
               </div>
             ) : detailQuery.isError ? (
-              <div className="px-6 py-8 text-xs text-rose-600 dark:text-rose-400">
+              <div className="px-6 py-8 text-xs" style={{ color: 'var(--status-danger-text)' }}>
                 {detailQuery.error.message}
               </div>
             ) : detailQuery.data ? (
@@ -481,7 +483,7 @@ function LazyTreeLevel({
 
   if (treeQuery.isError) {
     return (
-      <div className="px-3 py-1.5 text-xs text-rose-500">
+      <div className="px-3 py-1.5 text-xs" style={{ color: 'var(--status-danger-text)' }}>
         {treeQuery.error.message}
       </div>
     );
@@ -552,8 +554,8 @@ function LazyTreeLevel({
               {shortName}
             </span>
             <span className="flex shrink-0 items-center gap-1.5">
-              {isVerified && <ShieldCheck className="h-3 w-3 text-emerald-500" />}
-              {hasRisk && <ShieldAlert className="h-3 w-3 text-rose-500" />}
+              {isVerified && <ShieldCheck className="h-3 w-3" style={{ color: 'var(--status-success-base)' }} />}
+              {hasRisk && <ShieldAlert className="h-3 w-3" style={{ color: 'var(--status-danger-base)' }} />}
               <span className="tabular-nums text-[10px]" style={{ color: 'var(--text-muted)' }}>
                 {formatBytes(asset.sizeBytes)}
               </span>
@@ -660,16 +662,17 @@ function LazyArtifactRow({
   selectedPath: string;
   onSelectPath: (path: string) => void;
 }) {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
 
   const assetsQuery = useQuery({
     queryKey: ['repository', repoId, 'artifact-assets', artifactId],
     enabled: expanded,
     queryFn: async () =>
-      unwrap(await listRepositoryAssets({ path: { id: repoId }, query: { limit: 200 } })),
+      unwrap(await listRepositoryAssets({ path: { id: repoId }, query: { artifactId, limit: 200 } })),
   });
 
-  const matchingFiles = (assetsQuery.data?.items ?? []).filter((a) => a.artifactId === artifactId);
+  const matchingFiles = assetsQuery.data?.items ?? [];
 
   return (
     <div style={{ borderColor: 'var(--border-subtle)' }}>
@@ -699,7 +702,17 @@ function LazyArtifactRow({
       {expanded && (
         <div className="pb-2">
           {assetsQuery.isLoading ? (
-            <div className="py-1.5 pl-9 text-[11px]" style={{ color: 'var(--text-muted)' }}>…</div>
+            <div className="py-1.5 pl-9 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              {t('common.loading')}
+            </div>
+          ) : assetsQuery.isError ? (
+            <div className="py-1.5 pl-9 text-[11px]" style={{ color: 'var(--status-danger-text)' }}>
+              {assetsQuery.error.message}
+            </div>
+          ) : matchingFiles.length === 0 ? (
+            <div className="py-1.5 pl-9 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              {t('browser.artifactNoAssets')}
+            </div>
           ) : (
             matchingFiles.map((a) => {
               const active = selectedPath === a.path;
@@ -893,14 +906,28 @@ function AssetInspectorPane({
         {hasSecurityInfo && (
           <div className="flex flex-wrap items-center gap-1.5 pt-1">
             {sec.quarantined && (
-              <span className="inline-flex items-center gap-1 rounded border border-rose-500/35 bg-rose-500/12 px-2 py-0.5 text-[11px] font-medium text-rose-600 dark:text-rose-400">
+              <span
+                className="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium"
+                style={{
+                  borderColor: 'var(--status-danger-border)',
+                  backgroundColor: 'var(--status-danger-bg)',
+                  color: 'var(--status-danger-text)',
+                }}
+              >
                 <ShieldAlert className="h-3 w-3" />
                 {t('inspector.quarantined')}
                 {sec.quarantineReason ? ` · ${sec.quarantineReason}` : ''}
               </span>
             )}
             {sec.verifiedSignatures > 0 && (
-              <span className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+              <span
+                className="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium"
+                style={{
+                  borderColor: 'var(--status-success-border)',
+                  backgroundColor: 'var(--status-success-bg)',
+                  color: 'var(--status-success-text)',
+                }}
+              >
                 <ShieldCheck className="h-3 w-3" />
                 {t('inspector.verifiedSigs', { count: sec.verifiedSignatures })}
               </span>
@@ -911,8 +938,8 @@ function AssetInspectorPane({
                 style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
               >
                 <span>{t('inspector.scanStatus')}: {sec.latestScanStatus}</span>
-                {sec.criticalCount > 0 && <span className="text-rose-600 dark:text-rose-400">C:{sec.criticalCount}</span>}
-                {sec.highCount > 0 && <span className="text-amber-600 dark:text-amber-400">H:{sec.highCount}</span>}
+                {sec.criticalCount > 0 && <span style={{ color: 'var(--status-danger-text)' }}>C:{sec.criticalCount}</span>}
+                {sec.highCount > 0 && <span style={{ color: 'var(--status-warning-text)' }}>H:{sec.highCount}</span>}
                 {sec.mediumCount > 0 && <span>M:{sec.mediumCount}</span>}
                 {sec.lowCount > 0 && <span>L:{sec.lowCount}</span>}
               </span>
@@ -1013,7 +1040,7 @@ function AssetInspectorPane({
               <Button size="sm" variant="secondary" onClick={() => void copyUsage(activeSnippet.content)}>
                 {copiedUsage ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    <Check className="h-3.5 w-3.5" style={{ color: 'var(--status-success-base)' }} />
                     {t('common.copied')}
                   </>
                 ) : (

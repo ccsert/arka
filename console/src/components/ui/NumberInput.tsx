@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useId, useState, type KeyboardEvent } from 'react';
 import { Minus, Plus } from 'lucide-react';
 
 interface NumberInputProps {
@@ -24,6 +24,7 @@ export function NumberInput({
   disabled,
   className = '',
 }: NumberInputProps) {
+  const id = useId();
   const [focused, setFocused] = useState(false);
 
   const clamp = (n: number) => Math.max(min, Math.min(max, n));
@@ -44,7 +45,11 @@ export function NumberInput({
   return (
     <div className={className}>
       {label && (
-        <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+        <label
+          htmlFor={id}
+          className="mb-1 block text-xs font-medium"
+          style={{ color: 'var(--text-secondary)' }}
+        >
           {label}
         </label>
       )}
@@ -64,11 +69,13 @@ export function NumberInput({
           className="flex h-full w-7 shrink-0 cursor-pointer items-center justify-center border-r transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-35"
           style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
           aria-label="Decrease"
+          title="Decrease"
         >
           <Minus className="h-3 w-3" />
         </button>
 
         <input
+          id={id}
           type="text"
           inputMode="numeric"
           value={String(value)}
@@ -97,6 +104,7 @@ export function NumberInput({
           className="flex h-full w-7 shrink-0 cursor-pointer items-center justify-center border-l transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-35"
           style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
           aria-label="Increase"
+          title="Increase"
         >
           <Plus className="h-3 w-3" />
         </button>

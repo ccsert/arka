@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeftRight,
@@ -12,17 +13,24 @@ import {
   KeyRound,
   LayoutDashboard,
   ListChecks,
-  LogIn,
   LogOut,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Search,
   Sliders,
+  X,
 } from 'lucide-react';
-import { getReadiness } from '../client/sdk.gen';
+import { getHealth, getReadiness } from '../client/sdk.gen';
 import { unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { BreadcrumbProvider, useBreadcrumbContext } from '../lib/breadcrumb';
+import { getCommandShortcutLabel } from '../lib/hooks';
 import { useI18n } from '../lib/i18n';
 import { CommandPalette } from './CommandPalette';
 import { Button, ThemeLangControls } from './ui/Button';
+
+const SIDEBAR_STORAGE_KEY = 'arka_sidebar_collapsed';
 
 interface NavEntry {
   to: string;
@@ -36,15 +44,83 @@ interface NavGroup {
   items: NavEntry[];
 }
 
+interface CrumbSegment {
+  label: string;
+  to?: string;
+}
+
 export function Layout() {
+  return (
+    <BreadcrumbProvider>
+      <LayoutShell />
+    </BreadcrumbProvider>
+  );
+}
+
+function LayoutShell() {
   const { principal, logout } = useAuth();
   const { t } = useI18n();
+  const { detailLabel } = useBreadcrumbContext();
   const navigate = useNavigate();
   const location = useLocation();
   const [cmdOpen, setCmdOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
 
   const isAuthenticated = Boolean(principal?.authenticated);
   const isAdmin = isAuthenticated && principal?.role === 'admin';
+  const shortcutLabel = getCommandShortcutLabel();
+
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  // Close mobile drawer when route changes
+  useEffect(() => {
+    setDrawerOpen(false);
+  }, [location.pathname]);
+
+  // Keyboard shortcut `[` to toggle desktop sidebar
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '[' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      toggleCollapsed();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const healthQuery = useQuery({
+    queryKey: ['health'],
+    staleTime: 60_000,
+    retry: false,
+    queryFn: async () => unwrap(await getHealth()),
+  });
 
   const readyQuery = useQuery({
     queryKey: ['ready'],
@@ -97,45 +173,71 @@ export function Layout() {
 
   const navGroups = isAuthenticated ? authGroups : guestGroups;
 
-  // Derive top-bar contextual breadcrumb from current route
-  const breadcrumb = (() => {
+  const crumbs = ((): CrumbSegment[] => {
     const p = location.pathname;
-    if (p === '/') return { section: t('nav.groupWorkspace'), title: t('nav.overview') };
-    if (p.startsWith('/repositories/')) return { section: t('nav.groupWorkspace'), title: t('nav.repositories'), sub: t('repoDetail.tabAssets') };
-    if (p.startsWith('/repositories')) return { section: t('nav.groupWorkspace'), title: t('nav.repositories') };
-    if (p.startsWith('/search')) return { section: t('nav.groupWorkspace'), title: t('nav.search') };
-    if (p.startsWith('/storage-pools')) return { section: t('nav.groupOperations'), title: t('nav.storagePools') };
-    if (p.startsWith('/jobs')) return { section: t('nav.groupOperations'), title: t('nav.jobs') };
-    if (p.startsWith('/migrations')) return { section: t('nav.groupOperations'), title: t('nav.migrations') };
-    if (p.startsWith('/platform')) return { section: t('nav.groupGovernance'), title: t('nav.platform') };
-    if (p.startsWith('/access')) return { section: t('nav.groupGovernance'), title: t('nav.access') };
-    if (p.startsWith('/audits')) return { section: t('nav.groupGovernance'), title: t('nav.audits') };
-    if (p.startsWith('/public')) return { section: t('nav.groupWorkspace'), title: t('nav.publicBrowse') };
-    return { section: 'Arka', title: '' };
+    if (!isAuthenticated) {
+      if (p.startsWith('/public/repositories/')) {
+        return [
+          { label: t('nav.publicBrowse'), to: '/public' },
+          ...(detailLabel ? [{ label: detailLabel }] : []),
+        ];
+      }
+      if (p.startsWith('/search')) {
+        return [{ label: t('nav.publicBrowse'), to: '/public' }, { label: t('nav.search') }];
+      }
+      return [{ label: t('nav.publicBrowse') }];
+    }
+    if (p === '/') return [{ label: t('nav.groupWorkspace'), to: '/' }, { label: t('nav.overview') }];
+    if (p.startsWith('/repositories/')) {
+      return [
+        { label: t('nav.groupWorkspace'), to: '/' },
+        { label: t('nav.repositories'), to: '/repositories' },
+        ...(detailLabel ? [{ label: detailLabel }] : []),
+      ];
+    }
+    if (p.startsWith('/repositories')) return [{ label: t('nav.groupWorkspace'), to: '/' }, { label: t('nav.repositories') }];
+    if (p.startsWith('/search')) return [{ label: t('nav.groupWorkspace'), to: '/' }, { label: t('nav.search') }];
+    if (p.startsWith('/storage-pools')) return [{ label: t('nav.groupOperations') }, { label: t('nav.storagePools') }];
+    if (p.startsWith('/jobs')) return [{ label: t('nav.groupOperations') }, { label: t('nav.jobs') }];
+    if (p.startsWith('/migrations')) return [{ label: t('nav.groupOperations') }, { label: t('nav.migrations') }];
+    if (p.startsWith('/platform')) return [{ label: t('nav.groupGovernance') }, { label: t('nav.platform') }];
+    if (p.startsWith('/access')) return [{ label: t('nav.groupGovernance') }, { label: t('nav.access') }];
+    if (p.startsWith('/audits')) return [{ label: t('nav.groupGovernance') }, { label: t('nav.audits') }];
+    if (p.startsWith('/public/repositories/')) {
+      return [
+        { label: t('nav.publicBrowse'), to: '/public' },
+        ...(detailLabel ? [{ label: detailLabel }] : []),
+      ];
+    }
+    if (p.startsWith('/public')) return [{ label: t('nav.groupWorkspace'), to: '/' }, { label: t('nav.publicBrowse') }];
+    return [{ label: 'Arka' }];
   })();
 
-  const versionLabel = readyQuery.data?.version ? `v${readyQuery.data.version}` : 'v0.5';
+  const rawVersion = readyQuery.data?.version || healthQuery.data?.version || '';
+  const versionLabel = rawVersion ? `v${rawVersion}` : '';
   const isReady = readyQuery.data?.status === 'ready';
 
-  return (
-    <div className="flex h-dvh w-screen overflow-hidden" style={{ backgroundColor: 'var(--bg-app)' }}>
-      {/* Linear-inspired quiet sidebar */}
-      <aside className="flex min-h-0 w-56 shrink-0 flex-col overflow-hidden px-2.5 py-3 select-none">
-        <div className="mb-3 flex items-center justify-between px-2">
-          <Link to={isAuthenticated ? '/' : '/public'} className="flex items-center gap-2">
-            <span
-              className="flex h-6 w-6 items-center justify-center rounded-md text-white"
-              style={{ backgroundColor: 'var(--accent)' }}
-            >
-              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.3">
-                <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z" strokeLinejoin="round" />
-                <path d="M12 22V12M3 7l9 5 9-5" strokeLinejoin="round" />
-              </svg>
-            </span>
+  const renderSidebarContent = (compact: boolean) => (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden select-none">
+      {/* Brand header */}
+      <div className={`mb-3 flex items-center ${compact ? 'justify-center px-0' : 'justify-between px-2'}`}>
+        <Link to={isAuthenticated ? '/' : '/public'} className="flex items-center gap-2">
+          <span
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-white"
+            style={{ backgroundColor: 'var(--accent)' }}
+          >
+            <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.3">
+              <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z" strokeLinejoin="round" />
+              <path d="M12 22V12M3 7l9 5 9-5" strokeLinejoin="round" />
+            </svg>
+          </span>
+          {!compact && (
             <span className="text-[14px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
               Arka
             </span>
-          </Link>
+          )}
+        </Link>
+        {!compact && versionLabel && (
           <span
             className="rounded border px-1.5 py-0.5 font-mono text-[10px]"
             style={{
@@ -146,114 +248,140 @@ export function Layout() {
           >
             {versionLabel}
           </span>
-        </div>
+        )}
+      </div>
 
-        {/* ⌘K Command Palette Trigger */}
-        <button
-          type="button"
-          onClick={() => setCmdOpen(true)}
-          className="mb-3 flex h-7.5 w-full cursor-pointer items-center justify-between rounded-md border px-2.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-subtle)',
-            color: 'var(--text-muted)',
-          }}
-        >
-          <span className="flex items-center gap-1.5 truncate">
-            <Search className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{t('common.search').replace('...', '')}</span>
-          </span>
-          <kbd className="lin-kbd">⌘K</kbd>
-        </button>
+      {/* Command Palette Trigger */}
+      <button
+        type="button"
+        onClick={() => {
+          setDrawerOpen(false);
+          setCmdOpen(true);
+        }}
+        title={`${t('common.search').replace('...', '')} (${shortcutLabel})`}
+        aria-label={t('common.search').replace('...', '')}
+        className={`mb-3 flex h-7.5 w-full cursor-pointer items-center rounded-md border text-xs transition-colors hover:bg-[var(--bg-hover)] ${
+          compact ? 'justify-center px-0' : 'justify-between px-2.5'
+        }`}
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-subtle)',
+          color: 'var(--text-muted)',
+        }}
+      >
+        <span className="flex items-center gap-1.5 truncate">
+          <Search className="h-3.5 w-3.5 shrink-0" />
+          {!compact && <span className="truncate">{t('common.search').replace('...', '')}</span>}
+        </span>
+        {!compact && <kbd className="lin-kbd">{shortcutLabel}</kbd>}
+      </button>
 
-        {/* Grouped monochromatic navigation */}
-        <nav className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-0.5">
-          {navGroups.map((group) => (
-            <div key={group.label}>
+      {/* Grouped Navigation */}
+      <nav className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-0.5">
+        {navGroups.map((group) => (
+          <div key={group.label}>
+            {!compact && (
               <div
                 className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider"
                 style={{ color: 'var(--text-muted)' }}
               >
                 {group.label}
               </div>
-              <div className="space-y-0.5">
-                {group.items.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <NavLink
-                      key={item.to}
-                      to={item.to}
-                      end={item.end}
-                      className="flex h-7.5 items-center gap-2 rounded-md px-2 text-[13px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
-                      style={({ isActive }) => ({
-                        backgroundColor: isActive ? 'var(--bg-active)' : undefined,
-                        color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
-                      })}
-                    >
-                      {({ isActive }) => (
-                        <>
-                          <Icon
-                            className="h-3.5 w-3.5 shrink-0"
-                            style={{ color: isActive ? 'var(--accent)' : 'var(--text-muted)' }}
-                          />
-                          <span className="truncate">{item.label}</span>
-                        </>
-                      )}
-                    </NavLink>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </nav>
-
-        {/* Quiet footer links + account */}
-        <div
-          className="mt-3 space-y-0.5 border-t pt-2.5"
-          style={{ borderColor: 'var(--border-subtle)' }}
-        >
-          {isAuthenticated && (
-            <NavLink
-              to="/public"
-              className="flex h-7 items-center gap-2 rounded-md px-2 text-xs transition-colors hover:bg-[var(--bg-hover)]"
-              style={({ isActive }) => ({
-                backgroundColor: isActive ? 'var(--bg-active)' : undefined,
-                color: isActive ? 'var(--text-primary)' : 'var(--text-muted)',
+            )}
+            <div className="space-y-0.5">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.end}
+                    title={compact ? item.label : undefined}
+                    aria-label={item.label}
+                    className={`flex h-7.5 items-center rounded-md text-[13px] font-medium transition-colors hover:bg-[var(--bg-hover)] ${
+                      compact ? 'justify-center px-0' : 'gap-2 px-2'
+                    }`}
+                    style={({ isActive }) => ({
+                      backgroundColor: isActive ? 'var(--bg-active)' : undefined,
+                      color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    })}
+                  >
+                    {({ isActive }) => (
+                      <>
+                        <Icon
+                          className="h-3.5 w-3.5 shrink-0"
+                          style={{ color: isActive ? 'var(--accent)' : 'var(--text-muted)' }}
+                        />
+                        {!compact && <span className="truncate">{item.label}</span>}
+                      </>
+                    )}
+                  </NavLink>
+                );
               })}
-            >
-              <Compass className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{t('nav.publicBrowse')}</span>
-            </NavLink>
-          )}
-          <a
-            href="/api/v1/docs"
-            target="_blank"
-            rel="noreferrer"
-            className="flex h-7 items-center gap-2 rounded-md px-2 text-xs transition-colors hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            <BookOpen className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{t('nav.apiDocs')}</span>
-          </a>
+            </div>
+          </div>
+        ))}
+      </nav>
 
-          {isAuthenticated ? (
-            <div
-              className="mt-1.5 flex items-center justify-between rounded-md border px-2 py-1.5"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-subtle)',
-              }}
-            >
-              <div className="flex min-w-0 items-center gap-2">
-                <span
-                  className="flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold uppercase"
-                  style={{
-                    backgroundColor: 'var(--accent-soft)',
-                    color: 'var(--accent-text)',
-                  }}
-                >
-                  {(principal?.username ?? 'A').slice(0, 1)}
-                </span>
+      {/* Footer links & account */}
+      <div
+        className="mt-3 space-y-0.5 border-t pt-2.5"
+        style={{ borderColor: 'var(--border-subtle)' }}
+      >
+        {isAuthenticated && (
+          <NavLink
+            to="/public"
+            title={compact ? t('nav.publicBrowse') : undefined}
+            aria-label={t('nav.publicBrowse')}
+            className={`flex h-7 items-center rounded-md text-xs transition-colors hover:bg-[var(--bg-hover)] ${
+              compact ? 'justify-center px-0' : 'gap-2 px-2'
+            }`}
+            style={({ isActive }) => ({
+              backgroundColor: isActive ? 'var(--bg-active)' : undefined,
+              color: isActive ? 'var(--text-primary)' : 'var(--text-muted)',
+            })}
+          >
+            <Compass className="h-3.5 w-3.5 shrink-0" />
+            {!compact && <span className="truncate">{t('nav.publicBrowse')}</span>}
+          </NavLink>
+        )}
+        <a
+          href="/api/v1/docs"
+          target="_blank"
+          rel="noreferrer"
+          title={compact ? t('nav.apiDocs') : undefined}
+          aria-label={t('nav.apiDocs')}
+          className={`flex h-7 items-center rounded-md text-xs transition-colors hover:bg-[var(--bg-hover)] ${
+            compact ? 'justify-center px-0' : 'gap-2 px-2'
+          }`}
+          style={{ color: 'var(--text-muted)' }}
+        >
+          <BookOpen className="h-3.5 w-3.5 shrink-0" />
+          {!compact && <span className="truncate">{t('nav.apiDocs')}</span>}
+        </a>
+
+        {isAuthenticated && (
+          <div
+            className={`mt-1.5 flex items-center rounded-md border py-1.5 ${
+              compact ? 'flex-col gap-1.5 px-1' : 'justify-between px-2'
+            }`}
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                className="flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold uppercase"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  color: 'var(--accent-text)',
+                }}
+                title={principal?.username}
+              >
+                {(principal?.username ?? 'A').slice(0, 1)}
+              </span>
+              {!compact && (
                 <div className="min-w-0">
                   <div className="truncate text-xs font-medium leading-tight" style={{ color: 'var(--text-primary)' }}>
                     {principal?.username}
@@ -262,33 +390,69 @@ export function Layout() {
                     {principal?.role === 'admin' ? t('access.roleAdmin') : t('access.roleMember')}
                   </div>
                 </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  logout();
-                  navigate('/public');
-                }}
-                title={t('nav.signOut')}
-                className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--bg-hover)]"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                <LogOut className="h-3.5 w-3.5" />
-              </button>
+              )}
             </div>
-          ) : (
-            <div className="pt-1.5">
-              <Button size="sm" variant="primary" className="w-full" onClick={() => navigate('/login')}>
-                <LogIn className="h-3.5 w-3.5" />
-                {t('nav.signIn')}
-              </Button>
-            </div>
-          )}
-        </div>
+            <button
+              type="button"
+              onClick={() => {
+                logout();
+                navigate('/public');
+              }}
+              title={t('nav.signOut')}
+              aria-label={t('nav.signOut')}
+              className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--bg-hover)]"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex h-dvh w-screen overflow-hidden" style={{ backgroundColor: 'var(--bg-app)' }}>
+      {/* Desktop Collapsible Sidebar (hidden below 1024px) */}
+      <aside
+        className={`hidden min-h-0 shrink-0 flex-col overflow-hidden py-3 transition-[width] duration-150 lg:flex ${
+          collapsed ? 'w-14 px-1.5' : 'w-56 px-2.5'
+        }`}
+      >
+        {renderSidebarContent(collapsed)}
       </aside>
 
+      {/* Mobile / Tablet Navigation Drawer (<1024px) */}
+      <Dialog.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/45 lg:hidden" />
+          <Dialog.Content
+            className="fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r px-3 py-3 lg:hidden"
+            style={{
+              backgroundColor: 'var(--bg-app)',
+              borderColor: 'var(--border-subtle)',
+              boxShadow: 'var(--shadow-dialog)',
+            }}
+          >
+            <Dialog.Title className="sr-only">Navigation</Dialog.Title>
+            <Dialog.Description className="sr-only">Arka workspace navigation drawer</Dialog.Description>
+            <div className="mb-1 flex justify-end">
+              <Dialog.Close
+                aria-label={t('common.close')}
+                title={t('common.close')}
+                className="cursor-pointer rounded p-1 hover:bg-[var(--bg-hover)]"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <X className="h-4 w-4" />
+              </Dialog.Close>
+            </div>
+            {renderSidebarContent(false)}
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
       {/* Full-bleed inset workspace canvas */}
-      <div className="flex min-h-0 min-w-0 flex-1 p-2 pl-0">
+      <div className="flex min-h-0 min-w-0 flex-1 p-1.5 lg:p-2 lg:pl-0">
         <div
           className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border"
           style={{
@@ -299,32 +463,87 @@ export function Layout() {
         >
           {/* Contextual top bar */}
           <header
-            className="flex h-10 shrink-0 items-center justify-between border-b px-5"
+            className="flex h-10 shrink-0 items-center justify-between gap-2 border-b px-3 lg:px-5"
             style={{ borderColor: 'var(--border-subtle)' }}
           >
             <div className="flex min-w-0 items-center gap-1.5 text-xs">
-              {!isAuthenticated ? (
-                <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--text-secondary)' }}>
-                  <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />
-                  {t('nav.guest')}
-                </span>
-              ) : (
-                <>
-                  <span style={{ color: 'var(--text-muted)' }}>{breadcrumb.section}</span>
-                  {breadcrumb.title && (
-                    <>
-                      <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                      <span className="truncate font-medium" style={{ color: 'var(--text-primary)' }}>
-                        {breadcrumb.title}
-                      </span>
-                    </>
-                  )}
-                </>
-              )}
+              {/* Mobile drawer button */}
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(true)}
+                aria-label={t('nav.openMenu')}
+                title={t('nav.openMenu')}
+                className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] lg:hidden"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <Menu className="h-4 w-4" />
+              </button>
+
+              {/* Desktop sidebar collapse toggle */}
+              <button
+                type="button"
+                onClick={toggleCollapsed}
+                aria-label={collapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')}
+                title={collapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')}
+                className="hidden h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] lg:inline-flex"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {collapsed ? (
+                  <PanelLeftOpen className="h-3.5 w-3.5" />
+                ) : (
+                  <PanelLeftClose className="h-3.5 w-3.5" />
+                )}
+              </button>
+
+              {/* Clickable Breadcrumbs */}
+              <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1">
+                {!isAuthenticated && (
+                  <span
+                    className="mr-1 hidden items-center gap-1.5 rounded border px-1.5 py-0.5 text-[10px] font-medium sm:inline-flex"
+                    style={{
+                      backgroundColor: 'var(--status-info-bg)',
+                      borderColor: 'var(--status-info-border)',
+                      color: 'var(--status-info-text)',
+                    }}
+                  >
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: 'var(--status-info-base)' }}
+                    />
+                    {t('nav.guest')}
+                  </span>
+                )}
+                {crumbs.map((seg, idx) => {
+                  const isLast = idx === crumbs.length - 1;
+                  return (
+                    <span key={`${seg.label}-${idx}`} className="flex min-w-0 items-center gap-1">
+                      {idx > 0 && (
+                        <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                      )}
+                      {seg.to && !isLast ? (
+                        <Link
+                          to={seg.to}
+                          className="truncate transition-colors hover:underline"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          {seg.label}
+                        </Link>
+                      ) : (
+                        <span
+                          className={`truncate ${isLast ? 'font-medium' : ''}`}
+                          style={{ color: isLast ? 'var(--text-primary)' : 'var(--text-muted)' }}
+                        >
+                          {seg.label}
+                        </span>
+                      )}
+                    </span>
+                  );
+                })}
+              </nav>
             </div>
 
-            <div className="flex items-center gap-2">
-              {isAuthenticated && readyQuery.data && (
+            <div className="flex shrink-0 items-center gap-2">
+              {isAuthenticated && readyQuery.data && isAdmin && (
                 <Link
                   to="/platform"
                   className="hidden items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)] sm:inline-flex"
@@ -335,7 +554,11 @@ export function Layout() {
                 >
                   <span
                     className="h-1.5 w-1.5 rounded-full"
-                    style={{ backgroundColor: isReady ? '#10b981' : '#f43f5e' }}
+                    style={{
+                      backgroundColor: isReady
+                        ? 'var(--status-success-base)'
+                        : 'var(--status-danger-base)',
+                    }}
                   />
                   <span>{isReady ? t('platform.readinessReady') : t('platform.readinessNotReady')}</span>
                 </Link>

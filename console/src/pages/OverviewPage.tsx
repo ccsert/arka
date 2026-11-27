@@ -73,7 +73,10 @@ export function OverviewPage() {
         style={{ borderColor: 'var(--border-subtle)' }}
       >
         <div>
-          <h1 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+          <h1
+            className="text-[19px] font-semibold tracking-[-0.02em]"
+            style={{ color: 'var(--text-primary)' }}
+          >
             {t('overview.title')}
           </h1>
           <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
@@ -420,7 +423,7 @@ function KpiCell({ label, value, sub }: { label: string; value: string; sub?: st
         {label}
       </div>
       <div
-        className="tabular-nums mt-1 text-2xl font-semibold tracking-tight"
+        className="tabular-nums mt-1 text-[26px] font-semibold tracking-tight"
         style={{ color: 'var(--text-primary)' }}
       >
         {value}

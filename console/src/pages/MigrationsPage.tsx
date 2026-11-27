@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
+  ArrowLeftRight,
+  CheckCircle2,
   Globe,
   Lock,
   Play,
@@ -31,13 +32,17 @@ import {
   testMigrationSource,
   verifyMigrationParity,
 } from '../client/sdk.gen';
-import type { MigrationPreflightResponse, VerifyMigrationResponse } from '../client/types.gen';
+import type { MigrationJob, MigrationPreflightResponse, VerifyMigrationResponse } from '../client/types.gen';
+import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { CopyButton } from '../components/ui/CopyButton';
+import { EmptyState } from '../components/ui/EmptyState';
 import { FormatIcon } from '../components/ui/FormatIcon';
 import { TextInput } from '../components/ui/Input';
+import { Modal } from '../components/ui/Modal';
 import { AppSelect } from '../components/ui/Select';
+import { StatusBadge, type StatusTone } from '../components/ui/StatusBadge';
 import { AppSwitch } from '../components/ui/Switch';
 import { useToast } from '../components/ui/Toast';
 import { formatBytes, formatDate, unwrap, unwrapVoid } from '../lib/api';
@@ -80,7 +85,10 @@ export function MigrationsPage() {
 
   const jobsQuery = useQuery({
     queryKey: ['migrations', 'jobs'],
-    refetchInterval: 4000,
+    refetchInterval: (q) => {
+      const items = q.state.data?.items ?? [];
+      return items.some((j) => j.status === 'running' || j.status === 'pending') ? 4000 : false;
+    },
     queryFn: async () => unwrap(await listMigrationJobs()),
   });
 
@@ -259,6 +267,32 @@ export function MigrationsPage() {
     { driver: 'arka', displayName: 'Arka Remote Registry' },
   ];
 
+  const activeStep = parityReport
+    ? 4
+    : jobs.length > 0 || Boolean(provisionMut.data)
+      ? 3
+      : Boolean(selectedSourceId || preflightReport)
+        ? 2
+        : sources.length > 0
+          ? 2
+          : 1;
+
+  const jobStatusMeta = (status: MigrationJob['status']): { tone: StatusTone; label: string } => {
+    switch (status) {
+      case 'completed':
+        return { tone: 'success', label: t('mig.status.completed') };
+      case 'running':
+        return { tone: 'warning', label: t('mig.status.running') };
+      case 'pending':
+        return { tone: 'info', label: t('mig.status.pending') };
+      case 'failed':
+        return { tone: 'danger', label: t('mig.status.failed') };
+      case 'canceled':
+      default:
+        return { tone: 'neutral', label: t('mig.status.canceled') };
+    }
+  };
+
   return (
     <div>
       {/* Header */}
@@ -267,7 +301,10 @@ export function MigrationsPage() {
         style={{ borderColor: 'var(--border-subtle)' }}
       >
         <div>
-          <h1 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+          <h1
+            className="text-[19px] font-semibold tracking-[-0.02em]"
+            style={{ color: 'var(--text-primary)' }}
+          >
             {t('mig.title')}
           </h1>
           <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
@@ -275,101 +312,139 @@ export function MigrationsPage() {
           </p>
         </div>
 
-        <Dialog.Root open={addDialogOpen} onOpenChange={setAddDialogOpen}>
-          <Dialog.Trigger asChild>
-            <Button size="sm" variant="primary">
-              <Plus className="h-3.5 w-3.5" />
-              {t('mig.addBtn')}
-            </Button>
-          </Dialog.Trigger>
-          <Dialog.Portal>
-            <Dialog.Overlay className="fixed inset-0 z-40 bg-black/45" />
-            <Dialog.Content className="lin-dialog fixed top-1/2 left-1/2 z-50 max-h-[88vh] w-full max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl p-5">
-              <div className="mb-4 flex items-center justify-between">
-                <Dialog.Title className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-                  {t('mig.addTitle')}
-                </Dialog.Title>
-                <Dialog.Close className="cursor-pointer rounded p-1 hover:bg-[var(--bg-hover)]" style={{ color: 'var(--text-muted)' }}>
-                  <X className="h-4 w-4" />
-                </Dialog.Close>
-              </div>
-
-              <form onSubmit={handleAddSource} className="space-y-3.5">
-                <AppSelect
-                  label={t('mig.fieldDriver')}
-                  value={driver}
-                  onValueChange={(v) => {
-                    if (v === 'nexus3' || v === 'arka') setDriver(v);
-                  }}
-                  options={drivers.map((d) => ({ value: d.driver, label: d.displayName }))}
-                />
-                <TextInput
-                  label={t('mig.fieldName')}
-                  value={name}
-                  onChange={setName}
-                  required
-                  placeholder="prod-source"
-                />
-                <TextInput
-                  label={t('mig.fieldBaseUrl')}
-                  type="url"
-                  value={baseUrl}
-                  onChange={setBaseUrl}
-                  required
-                  placeholder="https://registry.internal"
-                  leftIcon={<Globe className="h-3.5 w-3.5" />}
-                />
-                <div className="grid grid-cols-2 gap-3">
-                  <TextInput
-                    label={t('mig.fieldUsername')}
-                    value={username}
-                    onChange={setUsername}
-                    placeholder="admin"
-                    leftIcon={<User className="h-3.5 w-3.5" />}
-                  />
-                  <TextInput
-                    label={t('mig.fieldPassword')}
-                    type="password"
-                    value={password}
-                    onChange={setPassword}
-                    placeholder="••••••••"
-                    leftIcon={<Lock className="h-3.5 w-3.5" />}
-                  />
-                </div>
-
-                {createSrcMut.isError && (
-                  <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-600 dark:text-rose-400">
-                    {createSrcMut.error.message}
-                  </div>
-                )}
-
-                <div className="flex justify-end gap-2 pt-1">
-                  <Dialog.Close asChild>
-                    <Button type="button" variant="secondary">{t('common.cancel')}</Button>
-                  </Dialog.Close>
-                  <Button type="submit" variant="primary" disabled={createSrcMut.isPending}>
-                    {createSrcMut.isPending ? t('common.creating') : t('mig.addBtn')}
-                  </Button>
-                </div>
-              </form>
-            </Dialog.Content>
-          </Dialog.Portal>
-        </Dialog.Root>
+        <Button size="sm" variant="primary" onClick={() => setAddDialogOpen(true)}>
+          <Plus className="h-3.5 w-3.5" />
+          {t('mig.addBtn')}
+        </Button>
       </div>
+
+      {/* 4-Step Migration Workflow Stepper */}
+      <div
+        className="grid grid-cols-2 gap-2 border-b px-6 py-3 lg:grid-cols-4"
+        style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
+      >
+        {(
+          [
+            { step: 1, label: t('mig.step1') },
+            { step: 2, label: t('mig.step2') },
+            { step: 3, label: t('mig.step3') },
+            { step: 4, label: t('mig.step4') },
+          ] as const
+        ).map((item) => {
+          const done = item.step < activeStep;
+          const current = item.step === activeStep;
+          return (
+            <div
+              key={item.step}
+              className="flex items-center gap-2 rounded-md border px-3 py-2 text-xs font-medium"
+              style={{
+                backgroundColor: current ? 'var(--bg-surface)' : 'transparent',
+                borderColor: current ? 'var(--accent)' : 'var(--border-subtle)',
+                color: current
+                  ? 'var(--text-primary)'
+                  : done
+                    ? 'var(--status-success-text)'
+                    : 'var(--text-muted)',
+              }}
+            >
+              {done ? (
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <span
+                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold"
+                  style={{
+                    backgroundColor: current ? 'var(--accent-soft)' : 'var(--bg-active)',
+                    color: current ? 'var(--accent-text)' : 'var(--text-muted)',
+                  }}
+                >
+                  {item.step}
+                </span>
+              )}
+              <span className="truncate">{item.label}</span>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Add Source Modal */}
+      <Modal open={addDialogOpen} onOpenChange={setAddDialogOpen} title={t('mig.addTitle')} size="md">
+        <form onSubmit={handleAddSource} className="space-y-3.5">
+          <AppSelect
+            label={t('mig.fieldDriver')}
+            value={driver}
+            onValueChange={(v) => {
+              if (v === 'nexus3' || v === 'arka') setDriver(v);
+            }}
+            options={drivers.map((d) => ({ value: d.driver, label: d.displayName }))}
+          />
+          <TextInput
+            label={t('mig.fieldName')}
+            value={name}
+            onChange={setName}
+            required
+            placeholder="prod-source"
+          />
+          <TextInput
+            label={t('mig.fieldBaseUrl')}
+            type="url"
+            value={baseUrl}
+            onChange={setBaseUrl}
+            required
+            placeholder="https://registry.internal"
+            leftIcon={<Globe className="h-3.5 w-3.5" />}
+          />
+          <div className="grid grid-cols-2 gap-3">
+            <TextInput
+              label={t('mig.fieldUsername')}
+              value={username}
+              onChange={setUsername}
+              placeholder="admin"
+              leftIcon={<User className="h-3.5 w-3.5" />}
+            />
+            <TextInput
+              label={t('mig.fieldPassword')}
+              type="password"
+              value={password}
+              onChange={setPassword}
+              placeholder="••••••••"
+              leftIcon={<Lock className="h-3.5 w-3.5" />}
+            />
+          </div>
+
+          {createSrcMut.isError && (
+            <div
+              className="rounded-md border px-2.5 py-2 text-xs"
+              style={{
+                backgroundColor: 'var(--status-danger-bg)',
+                borderColor: 'var(--status-danger-border)',
+                color: 'var(--status-danger-text)',
+              }}
+            >
+              {createSrcMut.error.message}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button type="button" variant="secondary" onClick={() => setAddDialogOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" variant="primary" disabled={createSrcMut.isPending}>
+              {createSrcMut.isPending ? t('common.creating') : t('mig.addBtn')}
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Clean 2-tab workspace */}
       <Tabs.Root value={activeTab} onValueChange={(v) => { if (v === 'sources' || v === 'jobs') setActiveTab(v); }}>
-        <Tabs.List
-          className="flex gap-1 border-b px-6"
-          style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
-        >
-          <MigTab value="sources">
+        <AppTabsList>
+          <AppTabTrigger value="sources">
             {t('mig.tabSources')} ({sources.length})
-          </MigTab>
-          <MigTab value="jobs">
+          </AppTabTrigger>
+          <AppTabTrigger value="jobs">
             {t('mig.tabJobs')} ({jobs.length})
-          </MigTab>
-        </Tabs.List>
+          </AppTabTrigger>
+        </AppTabsList>
 
         {/* Tab 1: Sources & Discovery */}
         <Tabs.Content value="sources" className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -385,9 +460,16 @@ export function MigrationsPage() {
               {t('mig.sourcesTitle')} ({sources.length})
             </div>
             {sources.length === 0 ? (
-              <div className="px-6 py-12 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                {t('mig.noSources')}
-              </div>
+              <EmptyState
+                icon={<ArrowLeftRight className="h-4 w-4" />}
+                title={t('mig.noSources')}
+                action={
+                  <Button size="sm" variant="primary" onClick={() => setAddDialogOpen(true)}>
+                    <Plus className="h-3.5 w-3.5" />
+                    {t('mig.addBtn')}
+                  </Button>
+                }
+              />
             ) : (
               <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
                 {sources.map((src) => {
@@ -421,15 +503,9 @@ export function MigrationsPage() {
                           <CopyButton value={src.baseUrl} />
                         </span>
                         {testRes && (
-                          <span
-                            className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${
-                              testRes.ok
-                                ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
-                                : 'border-rose-500/35 bg-rose-500/12 text-rose-600 dark:text-rose-400'
-                            }`}
-                          >
-                            {testRes.ok ? 'OK' : testRes.message}
-                          </span>
+                          <StatusBadge tone={testRes.ok ? 'success' : 'danger'}>
+                            {testRes.ok ? t('mig.reachable') : testRes.message}
+                          </StatusBadge>
                         )}
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
@@ -459,7 +535,7 @@ export function MigrationsPage() {
                         <button
                           type="button"
                           onClick={() => setPendingDeleteSource({ id: src.id, name: src.name })}
-                          className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
+                          className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-text)]"
                           style={{ color: 'var(--text-muted)' }}
                           title={t('common.delete')}
                           aria-label={t('common.delete')}
@@ -486,15 +562,9 @@ export function MigrationsPage() {
                     <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
                       {t('mig.preflightTitle')} · {preflightSourceName}
                     </span>
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 text-[11px] font-medium ${
-                        preflightReport.reachable
-                          ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
-                          : 'border-rose-500/35 bg-rose-500/12 text-rose-600 dark:text-rose-400'
-                      }`}
-                    >
-                      {preflightReport.reachable ? 'OK' : 'Unreachable'}
-                    </span>
+                    <StatusBadge tone={preflightReport.reachable ? 'success' : 'danger'}>
+                      {preflightReport.reachable ? t('mig.reachable') : t('mig.unreachable')}
+                    </StatusBadge>
                     {(preflightReport.server || preflightReport.version) && (
                       <span className="font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
                         {[preflightReport.server, preflightReport.version].filter(Boolean).join(' · ')}
@@ -504,6 +574,8 @@ export function MigrationsPage() {
                   <button
                     type="button"
                     onClick={() => setPreflightReport(null)}
+                    aria-label={t('common.close')}
+                    title={t('common.close')}
                     className="cursor-pointer rounded p-1 hover:bg-[var(--bg-hover)]"
                     style={{ color: 'var(--text-muted)' }}
                   >
@@ -515,14 +587,16 @@ export function MigrationsPage() {
                   style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
                 >
                   <div className="px-6 py-2.5" style={{ borderColor: 'var(--border-subtle)' }}>
-                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Hosted / Proxy / Group</div>
+                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      {t('mig.topologyCounts')}
+                    </div>
                     <div className="tabular-nums mt-0.5 text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
                       {preflightReport.hostedCount} / {preflightReport.proxyCount} / {preflightReport.groupCount}
                     </div>
                   </div>
                   <div className="px-6 py-2.5" style={{ borderColor: 'var(--border-subtle)' }}>
                     <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{t('mig.preflightSupported')}</div>
-                    <div className="tabular-nums mt-0.5 text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+                    <div className="tabular-nums mt-0.5 text-sm font-semibold" style={{ color: 'var(--status-success-text)' }}>
                       {preflightReport.supportedCount}
                     </div>
                   </div>
@@ -546,7 +620,10 @@ export function MigrationsPage() {
                   </div>
                 </div>
                 {(preflightReport.warnings ?? []).length > 0 && (
-                  <div className="border-t px-6 py-2.5 text-xs text-amber-700 dark:text-amber-400" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <div
+                    className="border-t px-6 py-2.5 text-xs"
+                    style={{ borderColor: 'var(--border-subtle)', color: 'var(--status-warning-text)' }}
+                  >
                     {(preflightReport.warnings ?? []).join(' · ')}
                   </div>
                 )}
@@ -616,8 +693,12 @@ export function MigrationsPage() {
                     color: 'var(--text-primary)',
                   }}
                 >
-                  Provision ({provisionMut.data.mode}): created <b>{provisionMut.data.created}</b>,
-                  skipped <b>{provisionMut.data.skipped}</b>, unsupported <b>{provisionMut.data.unsupported}</b>.
+                  {t('mig.provisionSummary', {
+                    mode: provisionMut.data.mode,
+                    created: provisionMut.data.created,
+                    skipped: provisionMut.data.skipped,
+                    unsupported: provisionMut.data.unsupported,
+                  })}
                 </div>
               )}
 
@@ -628,10 +709,10 @@ export function MigrationsPage() {
                     style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
                   >
                     <tr>
-                      <th className="px-6 py-2.5">{t('mig.colSourceRepo')}</th>
-                      <th className="px-4 py-2.5">{t('mig.colFormatMap')}</th>
-                      <th className="px-4 py-2.5">{t('mig.colTargetRepo')}</th>
-                      <th className="px-6 py-2.5 text-right">{t('repos.colActions')}</th>
+                      <th className="whitespace-nowrap px-6 py-2.5">{t('mig.colSourceRepo')}</th>
+                      <th className="whitespace-nowrap px-4 py-2.5">{t('mig.colFormatMap')}</th>
+                      <th className="whitespace-nowrap px-4 py-2.5">{t('mig.colTargetRepo')}</th>
+                      <th className="whitespace-nowrap px-6 py-2.5 text-right">{t('repos.colActions')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -708,7 +789,10 @@ export function MigrationsPage() {
               </div>
 
               {verifyParityMut.isError && (
-                <div className="border-t px-6 py-3 text-xs text-rose-600 dark:text-rose-400" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div
+                  className="border-t px-6 py-3 text-xs"
+                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--status-danger-text)' }}
+                >
                   {verifyParityMut.error.message}
                 </div>
               )}
@@ -726,19 +810,9 @@ export function MigrationsPage() {
                       <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
                         {t('mig.verifyTitle')}
                       </span>
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 text-[11px] font-medium ${
-                          parityReport.readyForCutover
-                            ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
-                            : 'border-rose-500/35 bg-rose-500/12 text-rose-600 dark:text-rose-400'
-                        }`}
-                      >
-                        <span
-                          className="h-1.5 w-1.5 rounded-full"
-                          style={{ backgroundColor: parityReport.readyForCutover ? '#10b981' : '#f43f5e' }}
-                        />
+                      <StatusBadge tone={parityReport.readyForCutover ? 'success' : 'danger'}>
                         {parityReport.readyForCutover ? t('mig.verifyReady') : t('mig.verifyNotReady')}
-                      </span>
+                      </StatusBadge>
                       <span className="font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
                         {parityReport.sourceRepoName} → {parityReport.targetRepoName} · {parityReport.durationMs} ms
                       </span>
@@ -746,6 +820,8 @@ export function MigrationsPage() {
                     <button
                       type="button"
                       onClick={() => setParityReport(null)}
+                      aria-label={t('common.close')}
+                      title={t('common.close')}
                       className="cursor-pointer rounded p-1 hover:bg-[var(--bg-hover)]"
                       style={{ color: 'var(--text-muted)' }}
                     >
@@ -765,17 +841,17 @@ export function MigrationsPage() {
                     </div>
                     <div className="px-6 py-3" style={{ borderColor: 'var(--border-subtle)' }}>
                       <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{t('mig.verifyMatched')}</div>
-                      <div className="tabular-nums mt-0.5 text-base font-semibold text-emerald-600 dark:text-emerald-400">
+                      <div className="tabular-nums mt-0.5 text-base font-semibold" style={{ color: 'var(--status-success-text)' }}>
                         {parityReport.matched}
                       </div>
                     </div>
                     <div className="px-6 py-3" style={{ borderColor: 'var(--border-subtle)' }}>
                       <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{t('mig.verifyMissing')}</div>
                       <div
-                        className={`tabular-nums mt-0.5 text-base font-semibold ${
-                          parityReport.missingCount > 0 ? 'text-rose-600 dark:text-rose-400' : ''
-                        }`}
-                        style={parityReport.missingCount === 0 ? { color: 'var(--text-primary)' } : undefined}
+                        className="tabular-nums mt-0.5 text-base font-semibold"
+                        style={{
+                          color: parityReport.missingCount > 0 ? 'var(--status-danger-text)' : 'var(--text-primary)',
+                        }}
                       >
                         {parityReport.missingCount}
                       </div>
@@ -783,10 +859,13 @@ export function MigrationsPage() {
                     <div className="px-6 py-3" style={{ borderColor: 'var(--border-subtle)' }}>
                       <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{t('mig.verifyMismatch')}</div>
                       <div
-                        className={`tabular-nums mt-0.5 text-base font-semibold ${
-                          parityReport.checksumMismatchCount > 0 ? 'text-rose-600 dark:text-rose-400' : ''
-                        }`}
-                        style={parityReport.checksumMismatchCount === 0 ? { color: 'var(--text-primary)' } : undefined}
+                        className="tabular-nums mt-0.5 text-base font-semibold"
+                        style={{
+                          color:
+                            parityReport.checksumMismatchCount > 0
+                              ? 'var(--status-danger-text)'
+                              : 'var(--text-primary)',
+                        }}
                       >
                         {parityReport.checksumMismatchCount}
                       </div>
@@ -813,52 +892,77 @@ export function MigrationsPage() {
                 style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
               >
                 <tr>
-                  <th className="px-6 py-2.5">{t('mig.colSourceRepo')}</th>
-                  <th className="px-4 py-2.5">{t('mig.colStatus')}</th>
-                  <th className="px-4 py-2.5">{t('mig.colProgress')}</th>
-                  <th className="px-4 py-2.5">{t('mig.colTransferred')}</th>
-                  <th className="px-4 py-2.5">{t('mig.colStarted')}</th>
-                  <th className="px-6 py-2.5 text-right">{t('repos.colActions')}</th>
+                  <th className="whitespace-nowrap px-6 py-2.5">{t('mig.colSourceRepo')}</th>
+                  <th className="whitespace-nowrap px-4 py-2.5">{t('mig.colStatus')}</th>
+                  <th className="whitespace-nowrap px-4 py-2.5">{t('mig.colProgress')}</th>
+                  <th className="whitespace-nowrap px-4 py-2.5">{t('mig.colTransferred')}</th>
+                  <th className="whitespace-nowrap px-4 py-2.5">{t('mig.colStarted')}</th>
+                  <th className="whitespace-nowrap px-6 py-2.5 text-right">{t('repos.colActions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
                 {jobs.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-6 py-12 text-center" style={{ color: 'var(--text-muted)' }}>
-                      {t('mig.noJobs')}
+                    <td colSpan={6}>
+                      <EmptyState icon={<ArrowLeftRight className="h-4 w-4" />} title={t('mig.noJobs')} />
                     </td>
                   </tr>
                 ) : (
                   jobs.map((j) => {
-                    const dot =
-                      j.status === 'completed'
-                        ? '#10b981'
-                        : j.status === 'running'
-                          ? '#f59e0b'
-                          : j.status === 'failed'
-                            ? '#f43f5e'
-                            : '#71717a';
+                    const meta = jobStatusMeta(j.status);
+                    const processed = j.importedCount + j.skippedCount + j.failedCount;
+                    const pct =
+                      j.totalDiscovered > 0
+                        ? Math.min(100, Math.round((processed / j.totalDiscovered) * 100))
+                        : j.status === 'completed'
+                          ? 100
+                          : 0;
                     return (
                       <tr key={j.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
                         <td className="px-6 py-2.5 font-medium" style={{ color: 'var(--text-primary)' }}>
                           {j.sourceRepoName}
                         </td>
-                        <td className="px-4 py-2.5">
-                          <span className="inline-flex items-center gap-1.5 capitalize" style={{ color: 'var(--text-primary)' }}>
-                            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: dot }} />
-                            {j.status}
-                          </span>
+                        <td className="whitespace-nowrap px-4 py-2.5">
+                          <StatusBadge tone={meta.tone} variant="dot" pulse={j.status === 'running'}>
+                            {meta.label}
+                          </StatusBadge>
                         </td>
-                        <td className="tabular-nums px-4 py-2.5 font-mono" style={{ color: 'var(--text-secondary)' }}>
-                          {j.totalDiscovered} / {j.importedCount} / {j.skippedCount} / {j.failedCount}
+                        <td className="min-w-[210px] px-4 py-2.5">
+                          <div className="space-y-1">
+                            <div
+                              className="h-1.5 w-full max-w-[220px] overflow-hidden rounded-full"
+                              style={{ backgroundColor: 'var(--bg-active)' }}
+                            >
+                              <div
+                                className="h-full rounded-full transition-all"
+                                style={{
+                                  width: `${pct}%`,
+                                  backgroundColor:
+                                    j.failedCount > 0
+                                      ? 'var(--status-danger-base)'
+                                      : j.status === 'completed'
+                                        ? 'var(--status-success-base)'
+                                        : 'var(--accent)',
+                                }}
+                              />
+                            </div>
+                            <div className="tabular-nums text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              {t('mig.progressDetail', {
+                                imported: j.importedCount,
+                                skipped: j.skippedCount,
+                                failed: j.failedCount,
+                                total: j.totalDiscovered,
+                              })}
+                            </div>
+                          </div>
                         </td>
-                        <td className="tabular-nums px-4 py-2.5" style={{ color: 'var(--text-muted)' }}>
+                        <td className="tabular-nums whitespace-nowrap px-4 py-2.5" style={{ color: 'var(--text-muted)' }}>
                           {formatBytes(j.bytesTransferred)}
                         </td>
-                        <td className="tabular-nums px-4 py-2.5" style={{ color: 'var(--text-muted)' }}>
+                        <td className="tabular-nums whitespace-nowrap px-4 py-2.5" style={{ color: 'var(--text-muted)' }}>
                           {formatDate(j.startedAt)}
                         </td>
-                        <td className="px-6 py-2.5 text-right">
+                        <td className="whitespace-nowrap px-6 py-2.5 text-right">
                           {(j.status === 'failed' || j.status === 'canceled') && (
                             <Button size="sm" variant="secondary" onClick={() => resumeJobMut.mutate(j.id)}>
                               <RotateCcw className="h-3 w-3" /> {t('mig.resume')}
@@ -932,16 +1036,5 @@ export function MigrationsPage() {
         </div>
       </ConfirmDialog>
     </div>
-  );
-}
-
-function MigTab({ value, children }: { value: string; children: React.ReactNode }) {
-  return (
-    <Tabs.Trigger
-      value={value}
-      className="cursor-pointer border-b-2 border-transparent px-3 py-2.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] data-[state=active]:border-[var(--accent)] data-[state=active]:text-[var(--text-primary)]"
-    >
-      {children}
-    </Tabs.Trigger>
   );
 }

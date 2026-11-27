@@ -3,7 +3,7 @@ import { Languages, Monitor, Moon, Sun } from 'lucide-react';
 import { useI18n } from '../../lib/i18n';
 import { useTheme, type ThemeMode } from '../../lib/theme';
 
-type ButtonVariant = 'primary' | 'secondary' | 'emerald' | 'danger' | 'ghost';
+type ButtonVariant = 'primary' | 'secondary' | 'success' | 'danger' | 'ghost';
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
@@ -25,12 +25,17 @@ export function Button({
       cls: 'text-white hover:brightness-110',
       style: { backgroundColor: 'var(--accent)' },
     },
-    emerald: {
-      cls: 'bg-emerald-600 text-white hover:bg-emerald-500',
+    success: {
+      cls: 'text-white hover:brightness-110',
+      style: { backgroundColor: 'var(--status-success-base)' },
     },
     danger: {
-      cls: 'border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10',
-      style: { backgroundColor: 'transparent' },
+      cls: 'border hover:brightness-95',
+      style: {
+        backgroundColor: 'var(--status-danger-bg)',
+        borderColor: 'var(--status-danger-border)',
+        color: 'var(--status-danger-text)',
+      },
     },
     secondary: {
       cls: 'border hover:bg-[var(--bg-hover)]',
@@ -50,7 +55,7 @@ export function Button({
   return (
     <button
       {...rest}
-      className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md font-medium transition-all disabled:cursor-not-allowed disabled:opacity-45 ${sizeCls} ${v.cls} ${className}`}
+      className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-all disabled:cursor-not-allowed disabled:opacity-45 ${sizeCls} ${v.cls} ${className}`}
       style={{ ...v.style, ...rest.style }}
     >
       {children}
@@ -71,6 +76,7 @@ export function ThemeLangControls({ compact = false }: { compact?: boolean }) {
   const ThemeIcon = mode === 'light' ? Sun : mode === 'dark' ? Moon : Monitor;
   const themeLabel =
     mode === 'light' ? t('theme.light') : mode === 'dark' ? t('theme.dark') : t('theme.system');
+  const langTitle = locale === 'zh-CN' ? 'Switch to English' : '切换为简体中文';
 
   return (
     <div className="flex items-center gap-1">
@@ -78,6 +84,7 @@ export function ThemeLangControls({ compact = false }: { compact?: boolean }) {
         type="button"
         onClick={cycleTheme}
         title={themeLabel}
+        aria-label={themeLabel}
         className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
         style={{
           backgroundColor: 'transparent',
@@ -86,13 +93,14 @@ export function ThemeLangControls({ compact = false }: { compact?: boolean }) {
         }}
       >
         <ThemeIcon className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
-        {!compact && <span>{themeLabel}</span>}
+        {!compact && <span className="hidden sm:inline">{themeLabel}</span>}
       </button>
 
       <button
         type="button"
         onClick={toggleLocale}
-        title={locale === 'zh-CN' ? 'Switch to English' : '切换为简体中文'}
+        title={langTitle}
+        aria-label={langTitle}
         className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
         style={{
           backgroundColor: 'transparent',

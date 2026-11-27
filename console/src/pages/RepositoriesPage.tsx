@@ -1,8 +1,17 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import * as Dialog from '@radix-ui/react-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Globe, Plus, Search, Trash2, X } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Database,
+  Globe,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   createRepository,
   deleteRepository,
@@ -13,18 +22,25 @@ import {
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { CopyButton } from '../components/ui/CopyButton';
+import { EmptyState } from '../components/ui/EmptyState';
+import { ErrorState } from '../components/ui/ErrorState';
 import { AccessBadge, FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
 import { GroupMemberOrderEditor } from '../components/ui/GroupMemberOrderEditor';
 import { TextInput } from '../components/ui/Input';
+import { Modal } from '../components/ui/Modal';
 import { NumberInput } from '../components/ui/NumberInput';
 import { AppSelect } from '../components/ui/Select';
 import { AppSwitch } from '../components/ui/Switch';
+import { TableSkeleton } from '../components/ui/TableSkeleton';
 import { useToast } from '../components/ui/Toast';
 import { formatBytes, unwrap, unwrapVoid } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 
 const MIB = 1024 * 1024;
+
+type SortField = 'name' | 'assets' | 'size' | 'quota';
+type SortDir = 'asc' | 'desc';
 
 export function RepositoriesPage() {
   const { t } = useI18n();
@@ -39,6 +55,8 @@ export function RepositoriesPage() {
   const [typeFilter, setTypeFilter] = useState<'all' | 'hosted' | 'proxy' | 'group'>('all');
   const [accessFilter, setAccessFilter] = useState<'all' | 'public' | 'private'>('all');
   const [search, setSearch] = useState('');
+  const [sortField, setSortField] = useState<SortField>('name');
+  const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [dialogOpen, setDialogOpen] = useState(() => isAdmin && searchParams.get('create') === '1');
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
 
@@ -64,6 +82,15 @@ export function RepositoriesPage() {
       next.set('format', val);
     }
     setSearchParams(next, { replace: true });
+  };
+
+  const toggleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortField(field);
+      setSortDir(field === 'name' ? 'asc' : 'desc');
+    }
   };
 
   const formats = useQuery({
@@ -105,7 +132,7 @@ export function RepositoriesPage() {
 
   const repoList = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return allRepos.filter((r) => {
+    const filtered = allRepos.filter((r) => {
       if (formatFilter !== '__all__' && r.format !== formatFilter) return false;
       if (typeFilter !== 'all' && r.type !== typeFilter) return false;
       if (accessFilter === 'public' && !r.anonymousRead) return false;
@@ -118,7 +145,25 @@ export function RepositoriesPage() {
         (r.description ?? '').toLowerCase().includes(q)
       );
     });
-  }, [allRepos, formatFilter, typeFilter, accessFilter, search]);
+
+    const factor = sortDir === 'asc' ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      switch (sortField) {
+        case 'assets':
+          return (a.assetCount - b.assetCount) * factor || a.name.localeCompare(b.name);
+        case 'size':
+          return (a.totalBytes - b.totalBytes) * factor || a.name.localeCompare(b.name);
+        case 'quota': {
+          const qa = a.quotaBytes > 0 ? a.quotaUsagePercent : -1;
+          const qb = b.quotaBytes > 0 ? b.quotaUsagePercent : -1;
+          return (qa - qb) * factor || a.name.localeCompare(b.name);
+        }
+        case 'name':
+        default:
+          return a.name.localeCompare(b.name) * factor;
+      }
+    });
+  }, [allRepos, formatFilter, typeFilter, accessFilter, search, sortField, sortDir]);
 
   const hasActiveFilters =
     formatFilter !== '__all__' || typeFilter !== 'all' || accessFilter !== 'all' || search.trim() !== '';
@@ -138,7 +183,10 @@ export function RepositoriesPage() {
         style={{ borderColor: 'var(--border-subtle)' }}
       >
         <div>
-          <h1 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+          <h1
+            className="text-[19px] font-semibold tracking-[-0.02em]"
+            style={{ color: 'var(--text-primary)' }}
+          >
             {t('repos.title')}
           </h1>
           <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
@@ -147,34 +195,14 @@ export function RepositoriesPage() {
         </div>
 
         {isAdmin && (
-          <Dialog.Root open={dialogOpen} onOpenChange={setDialogOpen}>
-            <Dialog.Trigger asChild>
-              <Button variant="primary" size="sm">
-                <Plus className="h-3.5 w-3.5" />
-                {t('repos.new')}
-              </Button>
-            </Dialog.Trigger>
-            <CreateRepositoryDialog
-              formats={formatList.map((f) => ({ name: f.name, displayName: f.displayName }))}
-              pools={(poolsQuery.data?.items ?? []).map((p) => ({
-                id: p.id,
-                name: p.name,
-                driver: p.driver,
-                isDefault: p.isDefault,
-              }))}
-              existingRepos={allRepos}
-              initialFormat={formatFilter !== '__all__' ? formatFilter : undefined}
-              onCreated={() => {
-                setDialogOpen(false);
-                toast.success(t('toast.created'));
-                void qc.invalidateQueries({ queryKey: ['repositories'] });
-              }}
-            />
-          </Dialog.Root>
+          <Button variant="primary" size="sm" onClick={() => setDialogOpen(true)}>
+            <Plus className="h-3.5 w-3.5" />
+            {t('repos.new')}
+          </Button>
         )}
       </div>
 
-      {/* Clean Single-Row Linear Filter Bar */}
+      {/* Filter Bar */}
       <div
         className="flex flex-wrap items-center justify-between gap-2.5 border-b px-6 py-2.5"
         style={{
@@ -189,13 +217,14 @@ export function RepositoriesPage() {
             clearable
             placeholder={t('common.search')}
             leftIcon={<Search className="h-3.5 w-3.5" />}
-            className="w-56 sm:w-64"
+            className="w-52 sm:w-60"
           />
 
           <AppSelect
+            searchable
             value={formatFilter}
             onValueChange={handleFormatChange}
-            className="w-52"
+            className="w-48"
             options={[
               { value: '__all__', label: `${t('common.allFormats')} (${allRepos.length})` },
               ...formatList.map((f) => ({
@@ -225,7 +254,7 @@ export function RepositoriesPage() {
                   key={opt.value}
                   type="button"
                   onClick={() => setTypeFilter(opt.value)}
-                  className="h-6.5 cursor-pointer rounded px-2 text-xs font-medium transition-colors"
+                  className="h-6.5 cursor-pointer whitespace-nowrap rounded px-2 text-xs font-medium transition-colors"
                   style={{
                     backgroundColor: active ? 'var(--bg-active)' : 'transparent',
                     color: active ? 'var(--text-primary)' : 'var(--text-muted)',
@@ -255,7 +284,7 @@ export function RepositoriesPage() {
                   key={opt.value}
                   type="button"
                   onClick={() => setAccessFilter(opt.value)}
-                  className="h-6.5 cursor-pointer rounded px-2 text-xs font-medium transition-colors"
+                  className="h-6.5 cursor-pointer whitespace-nowrap rounded px-2 text-xs font-medium transition-colors"
                   style={{
                     backgroundColor: active ? 'var(--bg-active)' : 'transparent',
                     color: active ? 'var(--text-primary)' : 'var(--text-muted)',
@@ -269,7 +298,7 @@ export function RepositoriesPage() {
         </div>
 
         <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
-          <span className="tabular-nums">
+          <span className="tabular-nums whitespace-nowrap">
             {t('repos.showingCount', { shown: repoList.length, total: allRepos.length })}
           </span>
           {hasActiveFilters && (
@@ -282,132 +311,211 @@ export function RepositoriesPage() {
       </div>
 
       {/* Full-bleed Linear Table */}
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-[13px]">
-          <thead
-            className="border-b text-[11px] font-medium uppercase tracking-wider"
-            style={{
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--text-muted)',
-            }}
-          >
-            <tr>
-              <th className="px-6 py-2.5">{t('repos.colName')}</th>
-              <th className="px-4 py-2.5">{t('repos.colType')}</th>
-              <th className="px-4 py-2.5">{t('repos.colAccess')}</th>
-              <th className="px-4 py-2.5 text-right">{t('repos.colAssets')}</th>
-              <th className="px-4 py-2.5">{t('repos.colSize')}</th>
-              <th className="px-4 py-2.5">{t('repos.colEndpoint')}</th>
-              {isAdmin && <th className="px-6 py-2.5 text-right">{t('repos.colActions')}</th>}
-            </tr>
-          </thead>
-          <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-            {repoList.length === 0 ? (
+      {repos.isError ? (
+        <ErrorState error={repos.error} onRetry={() => void repos.refetch()} />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-[13px]">
+            <thead
+              className="border-b text-[11px] font-medium uppercase tracking-wider"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-muted)',
+              }}
+            >
               <tr>
-                <td colSpan={isAdmin ? 7 : 6} className="px-6 py-12 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {t('repos.empty')}
-                </td>
+                <th className="whitespace-nowrap px-6 py-2.5">
+                  <SortHeader
+                    label={t('repos.colName')}
+                    active={sortField === 'name'}
+                    dir={sortDir}
+                    onClick={() => toggleSort('name')}
+                  />
+                </th>
+                <th className="whitespace-nowrap px-4 py-2.5">{t('repos.colType')}</th>
+                <th className="hidden whitespace-nowrap px-4 py-2.5 sm:table-cell">{t('repos.colAccess')}</th>
+                <th className="whitespace-nowrap px-4 py-2.5 text-right">
+                  <SortHeader
+                    label={t('repos.colAssets')}
+                    active={sortField === 'assets'}
+                    dir={sortDir}
+                    align="right"
+                    onClick={() => toggleSort('assets')}
+                  />
+                </th>
+                <th className="whitespace-nowrap px-4 py-2.5">
+                  <div className="inline-flex items-center gap-2">
+                    <SortHeader
+                      label={t('repos.colSize')}
+                      active={sortField === 'size'}
+                      dir={sortDir}
+                      onClick={() => toggleSort('size')}
+                    />
+                    <span style={{ color: 'var(--border-strong)' }}>/</span>
+                    <SortHeader
+                      label={t('repos.colQuota')}
+                      active={sortField === 'quota'}
+                      dir={sortDir}
+                      onClick={() => toggleSort('quota')}
+                    />
+                  </div>
+                </th>
+                <th className="hidden whitespace-nowrap px-4 py-2.5 xl:table-cell">{t('repos.colEndpoint')}</th>
+                <th className="whitespace-nowrap px-6 py-2.5 text-right">{t('repos.colActions')}</th>
               </tr>
-            ) : (
-              repoList.map((repo) => {
-                const fullEndpoint = `${window.location.origin}/repository/${repo.name}/`;
-                return (
-                  <tr key={repo.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
-                    <td className="px-6 py-2.5">
-                      <div className="flex items-center gap-2.5">
-                        <FormatIcon format={repo.format} size="sm" />
-                        <Link
-                          to={`/repositories/${repo.id}`}
-                          className="font-medium hover:underline"
-                          style={{ color: 'var(--text-primary)' }}
-                        >
-                          {repo.name}
-                        </Link>
-                        <span
-                          className="rounded border px-1.5 py-0.25 font-mono text-[10px]"
-                          style={{
-                            borderColor: 'var(--border-subtle)',
-                            backgroundColor: 'var(--bg-subtle)',
-                            color: 'var(--text-muted)',
-                          }}
-                        >
-                          {repo.format}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-2.5">
-                      <RepoTypeBadge type={repo.type} />
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-2.5">
-                      <AccessBadge anonymousRead={repo.anonymousRead} />
-                    </td>
-                    <td className="tabular-nums whitespace-nowrap px-4 py-2.5 text-right text-xs" style={{ color: 'var(--text-secondary)' }}>
-                      {repo.assetCount}
-                    </td>
-                    <td className="tabular-nums whitespace-nowrap px-4 py-2.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-                      <div>{formatBytes(repo.totalBytes)}</div>
-                      {repo.quotaBytes > 0 && (
-                        <div className="mt-1 space-y-0.5">
-                          <div
-                            className="h-1 w-24 overflow-hidden rounded-full"
-                            style={{ backgroundColor: 'var(--bg-active)' }}
+            </thead>
+            <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+              {repos.isLoading ? (
+                <TableSkeleton rows={6} columns={7} />
+              ) : repoList.length === 0 ? (
+                <tr>
+                  <td colSpan={7}>
+                    <EmptyState
+                      icon={<Database className="h-4 w-4" />}
+                      title={t('repos.empty')}
+                      action={
+                        hasActiveFilters ? (
+                          <Button size="sm" variant="secondary" onClick={clearFilters}>
+                            {t('common.clearFilters')}
+                          </Button>
+                        ) : isAdmin ? (
+                          <Button size="sm" variant="primary" onClick={() => setDialogOpen(true)}>
+                            <Plus className="h-3.5 w-3.5" />
+                            {t('repos.new')}
+                          </Button>
+                        ) : undefined
+                      }
+                    />
+                  </td>
+                </tr>
+              ) : (
+                repoList.map((repo) => {
+                  const fullEndpoint = `${window.location.origin}/repository/${repo.name}/`;
+                  return (
+                    <tr key={repo.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
+                      <td className="px-6 py-2.5">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <FormatIcon format={repo.format} size="sm" />
+                          <Link
+                            to={`/repositories/${repo.id}`}
+                            className="truncate font-medium hover:underline"
+                            style={{ color: 'var(--text-primary)' }}
+                            title={repo.name}
                           >
-                            <div
-                              className="h-full rounded-full"
-                              style={{
-                                width: `${Math.min(100, Math.max(0, repo.quotaUsagePercent))}%`,
-                                backgroundColor:
-                                  repo.quotaStatus === 'exceeded'
-                                    ? '#f43f5e'
-                                    : repo.quotaStatus === 'warning'
-                                      ? '#f59e0b'
-                                      : 'var(--accent)',
-                              }}
-                            />
-                          </div>
-                          <div className="flex items-center gap-1.5 text-[10px]">
-                            <span>/ {formatBytes(repo.quotaBytes)}</span>
-                            {repo.quotaStatus === 'warning' && (
-                              <span className="font-medium text-amber-600 dark:text-amber-400">
-                                {t('repos.quotaWarn')}
-                              </span>
-                            )}
-                            {repo.quotaStatus === 'exceeded' && (
-                              <span className="font-medium text-rose-600 dark:text-rose-400">
-                                {t('repos.quotaExceeded')}
-                              </span>
-                            )}
-                          </div>
+                            {repo.name}
+                          </Link>
+                          <span
+                            className="shrink-0 rounded border px-1.5 py-0.25 font-mono text-[10px]"
+                            style={{
+                              borderColor: 'var(--border-subtle)',
+                              backgroundColor: 'var(--bg-subtle)',
+                              color: 'var(--text-muted)',
+                            }}
+                          >
+                            {repo.format}
+                          </span>
                         </div>
-                      )}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs" style={{ color: 'var(--text-muted)' }}>
-                      <span className="inline-flex items-center gap-1">
-                        <span>/repository/{repo.name}/</span>
-                        <CopyButton value={fullEndpoint} />
-                      </span>
-                    </td>
-                    {isAdmin && (
-                      <td className="whitespace-nowrap px-6 py-2.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setPendingDelete({ id: repo.id, name: repo.name })}
-                          className="cursor-pointer rounded p-1 transition-colors hover:bg-rose-500/12 hover:text-rose-500"
-                          style={{ color: 'var(--text-muted)' }}
-                          title={t('common.delete')}
-                          aria-label={t('common.delete')}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
                       </td>
-                    )}
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
+                      <td className="whitespace-nowrap px-4 py-2.5">
+                        <RepoTypeBadge type={repo.type} />
+                      </td>
+                      <td className="hidden whitespace-nowrap px-4 py-2.5 sm:table-cell">
+                        <AccessBadge anonymousRead={repo.anonymousRead} />
+                      </td>
+                      <td className="tabular-nums whitespace-nowrap px-4 py-2.5 text-right text-xs" style={{ color: 'var(--text-secondary)' }}>
+                        {repo.assetCount}
+                      </td>
+                      <td className="tabular-nums whitespace-nowrap px-4 py-2.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                        <div>{formatBytes(repo.totalBytes)}</div>
+                        {repo.quotaBytes > 0 && (
+                          <div className="mt-1 space-y-0.5">
+                            <div
+                              className="h-1 w-24 overflow-hidden rounded-full"
+                              style={{ backgroundColor: 'var(--bg-active)' }}
+                            >
+                              <div
+                                className="h-full rounded-full"
+                                style={{
+                                  width: `${Math.min(100, Math.max(0, repo.quotaUsagePercent))}%`,
+                                  backgroundColor:
+                                    repo.quotaStatus === 'exceeded'
+                                      ? 'var(--status-danger-base)'
+                                      : repo.quotaStatus === 'warning'
+                                        ? 'var(--status-warning-base)'
+                                        : 'var(--accent)',
+                                }}
+                              />
+                            </div>
+                            <div className="flex items-center gap-1.5 text-[10px]">
+                              <span>/ {formatBytes(repo.quotaBytes)}</span>
+                              {repo.quotaStatus === 'warning' && (
+                                <span className="font-medium" style={{ color: 'var(--status-warning-text)' }}>
+                                  {t('repos.quotaWarn')}
+                                </span>
+                              )}
+                              {repo.quotaStatus === 'exceeded' && (
+                                <span className="font-medium" style={{ color: 'var(--status-danger-text)' }}>
+                                  {t('repos.quotaExceeded')}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </td>
+                      <td className="hidden whitespace-nowrap px-4 py-2.5 font-mono text-xs xl:table-cell" style={{ color: 'var(--text-muted)' }}>
+                        <span className="inline-flex items-center gap-1">
+                          <span>/repository/{repo.name}/</span>
+                          <CopyButton value={fullEndpoint} />
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-6 py-2.5 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <span className="xl:hidden">
+                            <CopyButton value={fullEndpoint} title={t('repos.colEndpoint')} />
+                          </span>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => setPendingDelete({ id: repo.id, name: repo.name })}
+                              className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--status-danger-bg)]"
+                              style={{ color: 'var(--text-muted)' }}
+                              title={t('common.delete')}
+                              aria-label={t('common.delete')}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {isAdmin && (
+        <CreateRepositoryModal
+          open={dialogOpen}
+          onOpenChange={setDialogOpen}
+          formats={formatList.map((f) => ({ name: f.name, displayName: f.displayName }))}
+          pools={(poolsQuery.data?.items ?? []).map((p) => ({
+            id: p.id,
+            name: p.name,
+            driver: p.driver,
+            isDefault: p.isDefault,
+          }))}
+          existingRepos={allRepos}
+          initialFormat={formatFilter !== '__all__' ? formatFilter : undefined}
+          onCreated={() => {
+            setDialogOpen(false);
+            toast.success(t('toast.created'));
+            void qc.invalidateQueries({ queryKey: ['repositories'] });
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={Boolean(pendingDelete)}
@@ -429,13 +537,46 @@ export function RepositoriesPage() {
   );
 }
 
-function CreateRepositoryDialog({
+function SortHeader({
+  label,
+  active,
+  dir,
+  align = 'left',
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  dir: SortDir;
+  align?: 'left' | 'right';
+  onClick: () => void;
+}) {
+  const Icon = !active ? ArrowUpDown : dir === 'asc' ? ArrowUp : ArrowDown;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap uppercase tracking-wider transition-colors hover:text-[var(--text-primary)] ${
+        align === 'right' ? 'flex-row-reverse' : ''
+      }`}
+      style={{ color: active ? 'var(--text-primary)' : 'var(--text-muted)' }}
+    >
+      <span>{label}</span>
+      <Icon className="h-3 w-3 shrink-0 opacity-75" />
+    </button>
+  );
+}
+
+function CreateRepositoryModal({
+  open,
+  onOpenChange,
   formats,
   pools,
   existingRepos,
   initialFormat,
   onCreated,
 }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   formats: { name: string; displayName: string }[];
   pools: { id: string; name: string; driver: string; isDefault: boolean }[];
   existingRepos: { id: string; name: string; format: string; type: string }[];
@@ -520,213 +661,201 @@ function CreateRepositoryDialog({
   };
 
   return (
-    <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-40 bg-black/45" />
-      <Dialog.Content className="lin-dialog fixed top-1/2 left-1/2 z-50 max-h-[88vh] w-full max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl p-5">
-        <div className="mb-4 flex items-center justify-between">
-          <Dialog.Title className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-            {t('repos.dialogTitle')}
-          </Dialog.Title>
-          <Dialog.Close
-            className="cursor-pointer rounded p-1 hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            <X className="h-4 w-4" />
-          </Dialog.Close>
+    <Modal open={open} onOpenChange={onOpenChange} title={t('repos.dialogTitle')} size="md">
+      <form onSubmit={handleSubmit} className="space-y-3.5">
+        <div className="grid grid-cols-2 gap-3">
+          <AppSelect
+            searchable
+            label={t('repos.fieldFormat')}
+            value={format}
+            onValueChange={(v) => {
+              setFormat(v);
+              setMemberIds([]);
+            }}
+            options={formats.map((f) => ({
+              value: f.name,
+              label: f.displayName,
+              icon: <FormatIcon format={f.name} size="sm" />,
+            }))}
+          />
+          <AppSelect
+            label={t('repos.fieldType')}
+            value={type}
+            onValueChange={(v) => {
+              if (v === 'hosted' || v === 'proxy' || v === 'group') setType(v);
+            }}
+            options={[
+              { value: 'hosted', label: t('common.hosted') },
+              { value: 'proxy', label: t('common.proxy') },
+              { value: 'group', label: t('common.group') },
+            ]}
+          />
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-3.5">
+        <TextInput
+          label={t('repos.fieldName')}
+          value={name}
+          onChange={setName}
+          required
+          placeholder="maven-releases"
+        />
+
+        <TextInput
+          label={t('repos.fieldDesc')}
+          value={description}
+          onChange={setDescription}
+          placeholder="..."
+        />
+
+        {pools.length > 0 && type !== 'group' && (
+          <AppSelect
+            label={t('repos.fieldPool')}
+            value={poolId}
+            onValueChange={setPoolId}
+            options={[
+              { value: '__default__', label: t('repos.fieldPoolDefault') },
+              ...pools.map((p) => ({
+                value: p.id,
+                label: p.isDefault ? `${p.name} (${t('pools.defaultBadge')})` : p.name,
+                description: p.driver.toUpperCase(),
+              })),
+            ]}
+          />
+        )}
+
+        {type !== 'group' && (
           <div className="grid grid-cols-2 gap-3">
-            <AppSelect
-              label={t('repos.fieldFormat')}
-              value={format}
-              onValueChange={(v) => {
-                setFormat(v);
-                setMemberIds([]);
-              }}
-              options={formats.map((f) => ({
-                value: f.name,
-                label: f.displayName,
-                icon: <FormatIcon format={f.name} size="sm" />,
-              }))}
+            <NumberInput
+              label={t('repos.fieldQuotaMiB')}
+              value={quotaMiB}
+              onChange={setQuotaMiB}
+              min={0}
+              max={10485760}
+              step={256}
+              unit="MiB"
             />
-            <AppSelect
-              label={t('repos.fieldType')}
-              value={type}
-              onValueChange={(v) => {
-                if (v === 'hosted' || v === 'proxy' || v === 'group') setType(v);
-              }}
-              options={[
-                { value: 'hosted', label: t('common.hosted') },
-                { value: 'proxy', label: t('common.proxy') },
-                { value: 'group', label: t('common.group') },
-              ]}
+            <NumberInput
+              label={t('repos.fieldQuotaWarn')}
+              value={quotaWarnPercent}
+              onChange={setQuotaWarnPercent}
+              min={0}
+              max={100}
+              step={5}
+              unit="%"
             />
           </div>
+        )}
 
-          <TextInput
-            label={t('repos.fieldName')}
-            value={name}
-            onChange={setName}
-            required
-            placeholder="maven-releases"
-          />
-
-          <TextInput
-            label={t('repos.fieldDesc')}
-            value={description}
-            onChange={setDescription}
-            placeholder="..."
-          />
-
-          {pools.length > 0 && type !== 'group' && (
-            <AppSelect
-              label={t('repos.fieldPool')}
-              value={poolId}
-              onValueChange={setPoolId}
-              options={[
-                { value: '__default__', label: t('repos.fieldPoolDefault') },
-                ...pools.map((p) => ({
-                  value: p.id,
-                  label: p.isDefault ? `${p.name} (${t('pools.defaultBadge')})` : p.name,
-                  description: p.driver.toUpperCase(),
-                })),
-              ]}
+        {type === 'proxy' && (
+          <div className="space-y-3">
+            <TextInput
+              label={t('repos.fieldUpstream')}
+              type="url"
+              value={upstreamUrl}
+              onChange={setUpstreamUrl}
+              required
+              placeholder="https://repo1.maven.org/maven2"
+              leftIcon={<Globe className="h-3.5 w-3.5" />}
             />
-          )}
-
-          {type !== 'group' && (
-            <div className="grid grid-cols-2 gap-3">
-              <NumberInput
-                label={t('repos.fieldQuotaMiB')}
-                value={quotaMiB}
-                onChange={setQuotaMiB}
-                min={0}
-                max={10485760}
-                step={256}
-                unit="MiB"
-              />
-              <NumberInput
-                label={t('repos.fieldQuotaWarn')}
-                value={quotaWarnPercent}
-                onChange={setQuotaWarnPercent}
-                min={0}
-                max={100}
-                step={5}
-                unit="%"
-              />
-            </div>
-          )}
-
-          {type === 'proxy' && (
-            <div className="space-y-3">
-              <TextInput
-                label={t('repos.fieldUpstream')}
-                type="url"
-                value={upstreamUrl}
-                onChange={setUpstreamUrl}
-                required
-                placeholder="https://repo1.maven.org/maven2"
-                leftIcon={<Globe className="h-3.5 w-3.5" />}
-              />
-              <TextInput
-                label={t('repos.fieldOutboundProxy')}
-                value={proxyUrl}
-                onChange={setProxyUrl}
-                placeholder="http://proxy.corp:8080 or socks5h://127.0.0.1:1080"
-              />
-              {proxyUrl.trim() !== '' && (
-                <div className="grid grid-cols-2 gap-2">
-                  <TextInput
-                    label={t('repos.fieldProxyUser')}
-                    value={proxyUsername}
-                    onChange={setProxyUsername}
-                    placeholder="proxy-user"
-                  />
-                  <TextInput
-                    label={t('repos.fieldProxyPass')}
-                    type="password"
-                    value={proxyPassword}
-                    onChange={setProxyPassword}
-                    placeholder="••••••••"
-                  />
-                </div>
-              )}
-              <div className="grid grid-cols-3 gap-2">
-                <NumberInput
-                  label={t('repos.fieldCacheTtl')}
-                  value={cacheTtlSeconds}
-                  onChange={setCacheTtlSeconds}
-                  min={0}
-                  max={2592000}
-                  step={300}
-                  unit="s"
+            <TextInput
+              label={t('repos.fieldOutboundProxy')}
+              value={proxyUrl}
+              onChange={setProxyUrl}
+              placeholder="http://proxy.corp:8080 or socks5h://127.0.0.1:1080"
+            />
+            {proxyUrl.trim() !== '' && (
+              <div className="grid grid-cols-2 gap-2">
+                <TextInput
+                  label={t('repos.fieldProxyUser')}
+                  value={proxyUsername}
+                  onChange={setProxyUsername}
+                  placeholder="proxy-user"
                 />
-                <NumberInput
-                  label={t('repos.fieldMetaTtl')}
-                  value={metadataCacheTtlSeconds}
-                  onChange={setMetadataCacheTtlSeconds}
-                  min={0}
-                  max={86400}
-                  step={60}
-                  unit="s"
-                />
-                <NumberInput
-                  label={t('repos.fieldNegTtl')}
-                  value={negativeCacheTtlSeconds}
-                  onChange={setNegativeCacheTtlSeconds}
-                  min={0}
-                  max={3600}
-                  step={15}
-                  unit="s"
+                <TextInput
+                  label={t('repos.fieldProxyPass')}
+                  type="password"
+                  value={proxyPassword}
+                  onChange={setProxyPassword}
+                  placeholder="••••••••"
                 />
               </div>
-            </div>
-          )}
-
-          {type === 'group' && (
-            <div>
-              <label className="mb-1.5 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                {t('repos.fieldMembers')}
-              </label>
-              <GroupMemberOrderEditor
-                eligibleMembers={eligibleMembers}
-                memberIds={memberIds}
-                onChange={setMemberIds}
+            )}
+            <div className="grid grid-cols-3 gap-2">
+              <NumberInput
+                label={t('repos.fieldCacheTtl')}
+                value={cacheTtlSeconds}
+                onChange={setCacheTtlSeconds}
+                min={0}
+                max={2592000}
+                step={300}
+                unit="s"
+              />
+              <NumberInput
+                label={t('repos.fieldMetaTtl')}
+                value={metadataCacheTtlSeconds}
+                onChange={setMetadataCacheTtlSeconds}
+                min={0}
+                max={86400}
+                step={60}
+                unit="s"
+              />
+              <NumberInput
+                label={t('repos.fieldNegTtl')}
+                value={negativeCacheTtlSeconds}
+                onChange={setNegativeCacheTtlSeconds}
+                min={0}
+                max={3600}
+                step={15}
+                unit="s"
               />
             </div>
-          )}
+          </div>
+        )}
 
-          <div
-            className="border-t pt-3"
-            style={{ borderColor: 'var(--border-subtle)' }}
-          >
-            <AppSwitch
-              checked={anonymousRead}
-              onCheckedChange={setAnonymousRead}
-              label={t('repos.fieldAnon')}
-              description={t('repos.fieldAnonHint')}
+        {type === 'group' && (
+          <div>
+            <div className="mb-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+              {t('repos.fieldMembers')}
+            </div>
+            <GroupMemberOrderEditor
+              eligibleMembers={eligibleMembers}
+              memberIds={memberIds}
+              onChange={setMemberIds}
             />
           </div>
+        )}
 
-          {createMut.isError && (
-            <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-600 dark:text-rose-400">
-              {createMut.error.message}
-            </div>
-          )}
+        <div className="border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
+          <AppSwitch
+            checked={anonymousRead}
+            onCheckedChange={setAnonymousRead}
+            label={t('repos.fieldAnon')}
+            description={t('repos.fieldAnonHint')}
+          />
+        </div>
 
-          <div className="flex justify-end gap-2 pt-2">
-            <Dialog.Close asChild>
-              <Button type="button" variant="secondary">
-                {t('common.cancel')}
-              </Button>
-            </Dialog.Close>
-            <Button type="submit" variant="primary" disabled={createMut.isPending}>
-              {createMut.isPending ? t('common.creating') : t('common.create')}
-            </Button>
+        {createMut.isError && (
+          <div
+            className="rounded-md border px-2.5 py-2 text-xs"
+            style={{
+              backgroundColor: 'var(--status-danger-bg)',
+              borderColor: 'var(--status-danger-border)',
+              color: 'var(--status-danger-text)',
+            }}
+          >
+            {createMut.error.message}
           </div>
-        </form>
-      </Dialog.Content>
-    </Dialog.Portal>
+        )}
+
+        <div className="flex justify-end gap-2 pt-2">
+          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+            {t('common.cancel')}
+          </Button>
+          <Button type="submit" variant="primary" disabled={createMut.isPending}>
+            {createMut.isPending ? t('common.creating') : t('common.create')}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }

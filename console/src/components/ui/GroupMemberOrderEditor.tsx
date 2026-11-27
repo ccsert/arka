@@ -126,6 +126,7 @@ export function GroupMemberOrderEditor({
                     disabled={disabled || idx === memberIds.length - 1}
                     onClick={() => move(idx, idx + 1)}
                     title={t('repos.moveDown')}
+                    aria-label={t('repos.moveDown')}
                     className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-30"
                     style={{ color: 'var(--text-secondary)' }}
                   >
@@ -136,7 +137,8 @@ export function GroupMemberOrderEditor({
                     disabled={disabled}
                     onClick={() => remove(id)}
                     title={t('common.delete')}
-                    className="cursor-pointer rounded p-1 transition-colors hover:bg-rose-500/12 hover:text-rose-500 disabled:cursor-not-allowed disabled:opacity-30"
+                    aria-label={t('common.delete')}
+                    className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-text)] disabled:cursor-not-allowed disabled:opacity-30"
                     style={{ color: 'var(--text-muted)' }}
                   >
                     <X className="h-3.5 w-3.5" />

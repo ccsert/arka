@@ -1,10 +1,10 @@
 import { Fragment, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import * as Dialog from '@radix-ui/react-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronDown,
   ChevronRight,
+  ListChecks,
   Play,
   Plus,
   RefreshCw,
@@ -23,9 +23,14 @@ import type { AsyncJob } from '../client/types.gen';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { CopyButton } from '../components/ui/CopyButton';
+import { EmptyState } from '../components/ui/EmptyState';
+import { ErrorState } from '../components/ui/ErrorState';
+import { Modal } from '../components/ui/Modal';
 import { NumberInput } from '../components/ui/NumberInput';
 import { AppSelect } from '../components/ui/Select';
+import { StatusBadge, type StatusTone } from '../components/ui/StatusBadge';
 import { AppSwitch } from '../components/ui/Switch';
+import { TableSkeleton } from '../components/ui/TableSkeleton';
 import { useToast } from '../components/ui/Toast';
 import { formatDate, unwrap } from '../lib/api';
 import { useI18n } from '../lib/i18n';
@@ -51,20 +56,37 @@ const JOB_STATUSES = [
 type JobKind = (typeof JOB_KINDS)[number];
 type JobStatus = (typeof JOB_STATUSES)[number];
 
-function statusColor(status: AsyncJob['status']): string {
+function statusTone(status: AsyncJob['status']): StatusTone {
   switch (status) {
     case 'succeeded':
-      return '#10b981';
+      return 'success';
     case 'running':
-      return '#f59e0b';
+      return 'warning';
     case 'queued':
-      return '#3b82f6';
+      return 'info';
     case 'dead_letter':
     case 'failed':
-      return '#f43f5e';
+      return 'danger';
     case 'canceled':
     default:
-      return '#71717a';
+      return 'neutral';
+  }
+}
+
+function statusDotColor(status: AsyncJob['status']): string {
+  switch (status) {
+    case 'succeeded':
+      return 'var(--status-success-base)';
+    case 'running':
+      return 'var(--status-warning-base)';
+    case 'queued':
+      return 'var(--status-info-base)';
+    case 'dead_letter':
+    case 'failed':
+      return 'var(--status-danger-base)';
+    case 'canceled':
+    default:
+      return 'var(--text-muted)';
   }
 }
 
@@ -211,7 +233,10 @@ export function JobsPage() {
         style={{ borderColor: 'var(--border-subtle)' }}
       >
         <div>
-          <h1 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+          <h1
+            className="text-[19px] font-semibold tracking-[-0.02em]"
+            style={{ color: 'var(--text-primary)' }}
+          >
             {t('jobs.title')}
           </h1>
           <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
@@ -221,120 +246,103 @@ export function JobsPage() {
 
         <div className="flex items-center gap-2">
           {hasLiveJobs && (
-            <span
-              className="inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px]"
-              style={{
-                borderColor: 'var(--border-subtle)',
-                backgroundColor: 'var(--bg-subtle)',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />
+            <StatusBadge tone="warning" pulse>
               {t('jobs.livePolling')}
-            </span>
+            </StatusBadge>
           )}
           <Button size="sm" variant="secondary" onClick={() => void jobsQuery.refetch()}>
             <RefreshCw className={`h-3.5 w-3.5 ${jobsQuery.isFetching ? 'animate-spin' : ''}`} />
             {t('common.refresh')}
           </Button>
-          <Dialog.Root open={dispatchOpen} onOpenChange={setDispatchOpen}>
-            <Dialog.Trigger asChild>
-              <Button size="sm" variant="primary">
-                <Plus className="h-3.5 w-3.5" />
-                {t('jobs.dispatchBtn')}
-              </Button>
-            </Dialog.Trigger>
-            <Dialog.Portal>
-              <Dialog.Overlay className="fixed inset-0 z-40 bg-black/45" />
-              <Dialog.Content className="lin-dialog fixed top-1/2 left-1/2 z-50 max-h-[88vh] w-full max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl p-5">
-                <div className="mb-4 flex items-center justify-between">
-                  <Dialog.Title className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-                    {t('jobs.enqueueTitle')}
-                  </Dialog.Title>
-                  <Dialog.Close className="cursor-pointer rounded p-1 hover:bg-[var(--bg-hover)]" style={{ color: 'var(--text-muted)' }}>
-                    <X className="h-4 w-4" />
-                  </Dialog.Close>
-                </div>
-
-                <form onSubmit={handleDispatch} className="space-y-3.5">
-                  <AppSelect
-                    label={t('jobs.fieldKind')}
-                    value={enqueueKind}
-                    onValueChange={(v) => {
-                      if (v === 'blob_gc' || v === 'metadata_reindex' || v === 'retention_run') {
-                        setEnqueueKind(v);
-                      }
-                    }}
-                    options={[
-                      { value: 'blob_gc', label: t('jobs.kind.blob_gc') },
-                      { value: 'metadata_reindex', label: t('jobs.kind.metadata_reindex') },
-                      { value: 'retention_run', label: t('jobs.kind.retention_run') },
-                    ]}
-                  />
-
-                  {enqueueKind !== 'blob_gc' && (
-                    <AppSelect
-                      label={t('jobs.fieldRepo')}
-                      value={targetRepoId}
-                      onValueChange={setTargetRepoId}
-                      placeholder={t('jobs.selectRepo')}
-                      options={repos.map((r) => ({
-                        value: r.id,
-                        label: r.name,
-                        description: `${r.format} · ${r.type}`,
-                      }))}
-                    />
-                  )}
-
-                  {enqueueKind === 'blob_gc' && (
-                    <NumberInput
-                      label={t('jobs.fieldLimit')}
-                      value={gcLimit}
-                      onChange={setGcLimit}
-                      min={1}
-                      max={10000}
-                      step={100}
-                      unit="blobs"
-                    />
-                  )}
-
-                  {enqueueKind !== 'metadata_reindex' && (
-                    <div className="border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
-                      <AppSwitch
-                        checked={dryRun}
-                        onCheckedChange={setDryRun}
-                        label={t('jobs.fieldDryRun')}
-                      />
-                    </div>
-                  )}
-
-                  {enqueueMut.isError && (
-                    <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-600 dark:text-rose-400">
-                      {enqueueMut.error.message}
-                    </div>
-                  )}
-
-                  <div className="flex justify-end gap-2 pt-1">
-                    <Dialog.Close asChild>
-                      <Button type="button" variant="secondary">
-                        {t('common.cancel')}
-                      </Button>
-                    </Dialog.Close>
-                    <Button
-                      type="submit"
-                      variant="primary"
-                      disabled={enqueueMut.isPending || (enqueueKind !== 'blob_gc' && !targetRepoId)}
-                    >
-                      <Play className="h-3.5 w-3.5" />
-                      {enqueueMut.isPending ? t('jobs.enqueuing') : t('jobs.enqueueBtn')}
-                    </Button>
-                  </div>
-                </form>
-              </Dialog.Content>
-            </Dialog.Portal>
-          </Dialog.Root>
+          <Button size="sm" variant="primary" onClick={() => setDispatchOpen(true)}>
+            <Plus className="h-3.5 w-3.5" />
+            {t('jobs.dispatchBtn')}
+          </Button>
         </div>
       </div>
+
+      <Modal open={dispatchOpen} onOpenChange={setDispatchOpen} title={t('jobs.enqueueTitle')} size="md">
+        <form onSubmit={handleDispatch} className="space-y-3.5">
+          <AppSelect
+            label={t('jobs.fieldKind')}
+            value={enqueueKind}
+            onValueChange={(v) => {
+              if (v === 'blob_gc' || v === 'metadata_reindex' || v === 'retention_run') {
+                setEnqueueKind(v);
+              }
+            }}
+            options={[
+              { value: 'blob_gc', label: t('jobs.kind.blob_gc') },
+              { value: 'metadata_reindex', label: t('jobs.kind.metadata_reindex') },
+              { value: 'retention_run', label: t('jobs.kind.retention_run') },
+            ]}
+          />
+
+          {enqueueKind !== 'blob_gc' && (
+            <AppSelect
+              searchable
+              label={t('jobs.fieldRepo')}
+              value={targetRepoId}
+              onValueChange={setTargetRepoId}
+              placeholder={t('jobs.selectRepo')}
+              options={repos.map((r) => ({
+                value: r.id,
+                label: r.name,
+                description: `${r.format} · ${r.type}`,
+              }))}
+            />
+          )}
+
+          {enqueueKind === 'blob_gc' && (
+            <NumberInput
+              label={t('jobs.fieldLimit')}
+              value={gcLimit}
+              onChange={setGcLimit}
+              min={1}
+              max={10000}
+              step={100}
+              unit="blobs"
+            />
+          )}
+
+          {enqueueKind !== 'metadata_reindex' && (
+            <div className="border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
+              <AppSwitch
+                checked={dryRun}
+                onCheckedChange={setDryRun}
+                label={t('jobs.fieldDryRun')}
+              />
+            </div>
+          )}
+
+          {enqueueMut.isError && (
+            <div
+              className="rounded-md border px-2.5 py-2 text-xs"
+              style={{
+                backgroundColor: 'var(--status-danger-bg)',
+                borderColor: 'var(--status-danger-border)',
+                color: 'var(--status-danger-text)',
+              }}
+            >
+              {enqueueMut.error.message}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button type="button" variant="secondary" onClick={() => setDispatchOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={enqueueMut.isPending || (enqueueKind !== 'blob_gc' && !targetRepoId)}
+            >
+              <Play className="h-3.5 w-3.5" />
+              {enqueueMut.isPending ? t('jobs.enqueuing') : t('jobs.enqueueBtn')}
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Compact single-row filter bar */}
       <div
@@ -387,7 +395,7 @@ export function JobsPage() {
                     color: active ? 'var(--text-primary)' : 'var(--text-muted)',
                   }}
                 >
-                  <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: statusColor(s) }} />
+                  <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: statusDotColor(s) }} />
                   <span>{statusLabel(s)}</span>
                 </button>
               );
@@ -411,31 +419,36 @@ export function JobsPage() {
       </div>
 
       {/* Full-bleed Jobs table */}
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs">
-          <thead
-            className="border-b text-[11px] font-medium uppercase tracking-wider"
-            style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
-          >
-            <tr>
-              <th className="w-8 px-4 py-2.5" />
-              <th className="px-2 py-2.5">{t('jobs.colKind')}</th>
-              <th className="px-4 py-2.5">{t('jobs.colStatus')}</th>
-              <th className="px-4 py-2.5">{t('jobs.colTarget')}</th>
-              <th className="px-4 py-2.5">{t('jobs.colAttempts')}</th>
-              <th className="px-4 py-2.5">{t('jobs.colWorker')}</th>
-              <th className="px-4 py-2.5">{t('jobs.colUpdated')}</th>
-              <th className="px-6 py-2.5 text-right">{t('repos.colActions')}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-            {jobs.length === 0 ? (
+      {jobsQuery.isError ? (
+        <ErrorState error={jobsQuery.error} onRetry={() => void jobsQuery.refetch()} />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead
+              className="border-b text-[11px] font-medium uppercase tracking-wider"
+              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+            >
               <tr>
-                <td colSpan={8} className="px-6 py-12 text-center" style={{ color: 'var(--text-muted)' }}>
-                  {t('jobs.empty')}
-                </td>
+                <th className="w-8 whitespace-nowrap px-4 py-2.5" />
+                <th className="whitespace-nowrap px-2 py-2.5">{t('jobs.colKind')}</th>
+                <th className="whitespace-nowrap px-4 py-2.5">{t('jobs.colStatus')}</th>
+                <th className="whitespace-nowrap px-4 py-2.5">{t('jobs.colTarget')}</th>
+                <th className="whitespace-nowrap px-4 py-2.5">{t('jobs.colAttempts')}</th>
+                <th className="hidden whitespace-nowrap px-4 py-2.5 md:table-cell">{t('jobs.colWorker')}</th>
+                <th className="whitespace-nowrap px-4 py-2.5">{t('jobs.colUpdated')}</th>
+                <th className="whitespace-nowrap px-6 py-2.5 text-right">{t('repos.colActions')}</th>
               </tr>
-            ) : (
+            </thead>
+            <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+              {jobsQuery.isLoading ? (
+                <TableSkeleton rows={5} columns={8} />
+              ) : jobs.length === 0 ? (
+                <tr>
+                  <td colSpan={8}>
+                    <EmptyState icon={<ListChecks className="h-4 w-4" />} title={t('jobs.empty')} />
+                  </td>
+                </tr>
+              ) : (
               jobs.map((job) => {
                 const expanded = expandedId === job.id;
                 const linkedRepo = job.repoId ? repoMap.get(job.repoId) : undefined;
@@ -469,13 +482,13 @@ export function JobsPage() {
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-4 py-2.5">
-                        <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--text-primary)' }}>
-                          <span
-                            className="h-1.5 w-1.5 rounded-full"
-                            style={{ backgroundColor: statusColor(job.status) }}
-                          />
+                        <StatusBadge
+                          tone={statusTone(job.status)}
+                          variant="dot"
+                          pulse={job.status === 'running'}
+                        >
                           {statusLabel(job.status)}
-                        </span>
+                        </StatusBadge>
                       </td>
                       <td className="px-4 py-2.5">
                         {linkedRepo ? (
@@ -498,7 +511,7 @@ export function JobsPage() {
                       <td className="tabular-nums px-4 py-2.5" style={{ color: 'var(--text-secondary)' }}>
                         {job.attempts} / {job.maxAttempts}
                       </td>
-                      <td className="px-4 py-2.5 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      <td className="hidden px-4 py-2.5 font-mono text-[11px] md:table-cell" style={{ color: 'var(--text-muted)' }}>
                         {job.lockedBy || '—'}
                       </td>
                       <td className="tabular-nums whitespace-nowrap px-4 py-2.5" style={{ color: 'var(--text-muted)' }}>
@@ -552,7 +565,14 @@ export function JobsPage() {
                           </div>
 
                           {job.lastError && (
-                            <div className="mb-3 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-400">
+                            <div
+                              className="mb-3 rounded-md border px-3 py-2 text-xs"
+                              style={{
+                                backgroundColor: 'var(--status-danger-bg)',
+                                borderColor: 'var(--status-danger-border)',
+                                color: 'var(--status-danger-text)',
+                              }}
+                            >
                               <div className="mb-0.5 font-medium">{t('jobs.detailError')}</div>
                               <div className="font-mono break-all">{job.lastError}</div>
                             </div>
@@ -596,10 +616,11 @@ export function JobsPage() {
                   </Fragment>
                 );
               })
-            )}
-          </tbody>
-        </table>
-      </div>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <ConfirmDialog
         open={Boolean(pendingCancelJob)}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
@@ -6,6 +6,7 @@ import {
   ArrowLeftRight,
   Compass,
   Database,
+  FileCode2,
   FileClock,
   HardDrive,
   KeyRound,
@@ -17,9 +18,10 @@ import {
   Sliders,
   Sun,
 } from 'lucide-react';
-import { listRepositories } from '../client/sdk.gen';
+import { listRepositories, searchAssets } from '../client/sdk.gen';
 import { unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { getCommandShortcutLabel, useDebouncedValue } from '../lib/hooks';
 import { useI18n } from '../lib/i18n';
 import { useTheme } from '../lib/theme';
 import { FormatIcon } from './ui/FormatIcon';
@@ -46,13 +48,32 @@ export function CommandPalette({
   const { setMode } = useTheme();
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
+  const listRef = useRef<HTMLDivElement | null>(null);
 
+  const debouncedQuery = useDebouncedValue(query.trim(), 250);
   const isAuth = Boolean(principal?.authenticated);
+  const isAdmin = isAuth && principal?.role === 'admin';
+  const shortcutLabel = getCommandShortcutLabel();
 
   const reposQuery = useQuery({
     queryKey: ['cmdk', 'repositories'],
     enabled: open,
     queryFn: async () => unwrap(await listRepositories()),
+  });
+
+  const artifactsSearchQuery = useQuery({
+    queryKey: ['cmdk', 'artifacts', debouncedQuery],
+    enabled: open && debouncedQuery.length >= 2,
+    queryFn: async () =>
+      unwrap(
+        await searchAssets({
+          query: {
+            q: debouncedQuery,
+            limit: 5,
+            offset: 0,
+          },
+        }),
+      ),
   });
 
   useEffect(() => {
@@ -73,28 +94,41 @@ export function CommandPalette({
       navigate(to);
     };
 
+    const gNav = t('cmdk.groupNavigate');
+    const gRepos = t('cmdk.groupRepositories');
+    const gArts = t('cmdk.groupArtifacts');
+    const gPrefs = t('cmdk.groupPreferences');
+
     const nav: CommandItem[] = isAuth
       ? [
-          { id: 'nav-overview', group: 'Navigate', label: t('nav.overview'), icon: <LayoutDashboard className="h-3.5 w-3.5" />, run: () => go('/') },
-          { id: 'nav-repos', group: 'Navigate', label: t('nav.repositories'), icon: <Database className="h-3.5 w-3.5" />, run: () => go('/repositories') },
-          { id: 'nav-pools', group: 'Navigate', label: t('nav.storagePools'), icon: <HardDrive className="h-3.5 w-3.5" />, run: () => go('/storage-pools') },
-          { id: 'nav-jobs', group: 'Navigate', label: t('nav.jobs'), icon: <ListChecks className="h-3.5 w-3.5" />, run: () => go('/jobs') },
-          { id: 'nav-mig', group: 'Navigate', label: t('nav.migrations'), icon: <ArrowLeftRight className="h-3.5 w-3.5" />, run: () => go('/migrations') },
-          { id: 'nav-plat', group: 'Navigate', label: t('nav.platform'), icon: <Sliders className="h-3.5 w-3.5" />, run: () => go('/platform') },
-          { id: 'nav-access', group: 'Navigate', label: t('nav.access'), icon: <KeyRound className="h-3.5 w-3.5" />, run: () => go('/access') },
-          { id: 'nav-audits', group: 'Navigate', label: t('nav.audits'), icon: <FileClock className="h-3.5 w-3.5" />, run: () => go('/audits') },
-          { id: 'nav-public', group: 'Navigate', label: t('nav.publicBrowse'), icon: <Compass className="h-3.5 w-3.5" />, run: () => go('/public') },
+          { id: 'nav-overview', group: gNav, label: t('nav.overview'), icon: <LayoutDashboard className="h-3.5 w-3.5" />, run: () => go('/') },
+          { id: 'nav-repos', group: gNav, label: t('nav.repositories'), icon: <Database className="h-3.5 w-3.5" />, run: () => go('/repositories') },
+          { id: 'nav-search', group: gNav, label: t('nav.search'), icon: <Search className="h-3.5 w-3.5" />, run: () => go('/search') },
+          ...(isAdmin
+            ? [
+                { id: 'nav-pools', group: gNav, label: t('nav.storagePools'), icon: <HardDrive className="h-3.5 w-3.5" />, run: () => go('/storage-pools') },
+                { id: 'nav-jobs', group: gNav, label: t('nav.jobs'), icon: <ListChecks className="h-3.5 w-3.5" />, run: () => go('/jobs') },
+                { id: 'nav-mig', group: gNav, label: t('nav.migrations'), icon: <ArrowLeftRight className="h-3.5 w-3.5" />, run: () => go('/migrations') },
+                { id: 'nav-plat', group: gNav, label: t('nav.platform'), icon: <Sliders className="h-3.5 w-3.5" />, run: () => go('/platform') },
+              ]
+            : []),
+          { id: 'nav-access', group: gNav, label: t('nav.access'), icon: <KeyRound className="h-3.5 w-3.5" />, run: () => go('/access') },
+          ...(isAdmin
+            ? [{ id: 'nav-audits', group: gNav, label: t('nav.audits'), icon: <FileClock className="h-3.5 w-3.5" />, run: () => go('/audits') }]
+            : []),
+          { id: 'nav-public', group: gNav, label: t('nav.publicBrowse'), icon: <Compass className="h-3.5 w-3.5" />, run: () => go('/public') },
         ]
       : [
-          { id: 'nav-public', group: 'Navigate', label: t('nav.publicBrowse'), icon: <Compass className="h-3.5 w-3.5" />, run: () => go('/public') },
-          { id: 'nav-login', group: 'Navigate', label: t('nav.signIn'), icon: <KeyRound className="h-3.5 w-3.5" />, run: () => go('/login') },
+          { id: 'nav-public', group: gNav, label: t('nav.publicBrowse'), icon: <Compass className="h-3.5 w-3.5" />, run: () => go('/public') },
+          { id: 'nav-search', group: gNav, label: t('nav.search'), icon: <Search className="h-3.5 w-3.5" />, run: () => go('/search') },
+          { id: 'nav-login', group: gNav, label: t('nav.signIn'), icon: <KeyRound className="h-3.5 w-3.5" />, run: () => go('/login') },
         ];
 
     const repos: CommandItem[] = (reposQuery.data?.items ?? [])
       .filter((r) => isAuth || r.anonymousRead)
       .map((r) => ({
         id: `repo-${r.id}`,
-        group: 'Repositories',
+        group: gRepos,
         label: r.name,
         meta: `${r.format} · ${r.type}`,
         icon: <FormatIcon format={r.format} size="sm" />,
@@ -104,7 +138,7 @@ export function CommandPalette({
     const prefs: CommandItem[] = [
       {
         id: 'theme-light',
-        group: 'Preferences',
+        group: gPrefs,
         label: t('theme.light'),
         icon: <Sun className="h-3.5 w-3.5" />,
         run: () => {
@@ -114,7 +148,7 @@ export function CommandPalette({
       },
       {
         id: 'theme-dark',
-        group: 'Preferences',
+        group: gPrefs,
         label: t('theme.dark'),
         icon: <Moon className="h-3.5 w-3.5" />,
         run: () => {
@@ -124,7 +158,7 @@ export function CommandPalette({
       },
       {
         id: 'lang-toggle',
-        group: 'Preferences',
+        group: gPrefs,
         label: locale === 'zh-CN' ? 'Switch to English' : '切换为简体中文',
         icon: <Languages className="h-3.5 w-3.5" />,
         run: () => {
@@ -134,20 +168,80 @@ export function CommandPalette({
       },
     ];
 
-    const all = [...nav, ...repos, ...prefs];
     const q = query.trim().toLowerCase();
-    if (!q) return all;
-    return all.filter(
-      (it) =>
-        it.label.toLowerCase().includes(q) ||
-        (it.meta ?? '').toLowerCase().includes(q) ||
-        it.group.toLowerCase().includes(q),
-    );
-  }, [isAuth, locale, navigate, onOpenChange, query, reposQuery.data, setMode, t, toggleLocale]);
+    const matchedStatic = q
+      ? [...nav, ...repos, ...prefs].filter(
+          (it) =>
+            it.label.toLowerCase().includes(q) ||
+            (it.meta ?? '').toLowerCase().includes(q) ||
+            it.group.toLowerCase().includes(q),
+        )
+      : [...nav, ...repos, ...prefs];
+
+    const liveArtifacts: CommandItem[] =
+      debouncedQuery.length >= 2
+        ? [
+            ...(artifactsSearchQuery.data?.items ?? []).map((a) => ({
+              id: `artifact-${a.assetId}`,
+              group: gArts,
+              label: a.name ? `${a.namespace ? `${a.namespace}/` : ''}${a.name}${a.version ? `@${a.version}` : ''}` : a.path,
+              meta: `${a.repoName} · ${a.format}`,
+              icon: <FileCode2 className="h-3.5 w-3.5" />,
+              run: () =>
+                go(
+                  `${isAuth ? `/repositories/${a.repoId}` : `/public/repositories/${a.repoId}`}?path=${encodeURIComponent(a.path)}`,
+                ),
+            })),
+            {
+              id: 'search-all-artifacts',
+              group: gArts,
+              label: t('cmdk.searchArtifacts', { query: query.trim() }),
+              icon: <Search className="h-3.5 w-3.5" />,
+              run: () => go(`/search?q=${encodeURIComponent(query.trim())}`),
+            },
+          ]
+        : [];
+
+    return [...matchedStatic, ...liveArtifacts];
+  }, [
+    artifactsSearchQuery.data,
+    debouncedQuery,
+    isAdmin,
+    isAuth,
+    locale,
+    navigate,
+    onOpenChange,
+    query,
+    reposQuery.data,
+    setMode,
+    t,
+    toggleLocale,
+  ]);
+
+  const grouped = useMemo(() => {
+    const groups: { name: string; entries: { item: CommandItem; flatIdx: number }[] }[] = [];
+    const byName = new Map<string, { name: string; entries: { item: CommandItem; flatIdx: number }[] }>();
+    items.forEach((item, flatIdx) => {
+      let bucket = byName.get(item.group);
+      if (!bucket) {
+        bucket = { name: item.group, entries: [] };
+        byName.set(item.group, bucket);
+        groups.push(bucket);
+      }
+      bucket.entries.push({ item, flatIdx });
+    });
+    return groups;
+  }, [items]);
 
   useEffect(() => {
     setActiveIdx(0);
   }, [query, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const el = listRef.current?.querySelector<HTMLElement>(`[data-cmd-idx="${activeIdx}"]`);
+    el?.scrollIntoView({ block: 'nearest' });
+  }, [activeIdx, open]);
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -155,7 +249,7 @@ export function CommandPalette({
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/45" />
         <Dialog.Content
           aria-label="Command palette"
-          className="lin-dialog fixed top-[18%] left-1/2 z-50 w-full max-w-lg -translate-x-1/2 overflow-hidden rounded-xl"
+          className="lin-dialog fixed top-[15%] left-1/2 z-50 w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 overflow-hidden rounded-xl"
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') {
               e.preventDefault();
@@ -170,6 +264,9 @@ export function CommandPalette({
           }}
         >
           <Dialog.Title className="sr-only">Command Menu</Dialog.Title>
+          <Dialog.Description className="sr-only">
+            Quickly navigate pages, repositories, and search artifacts ({shortcutLabel})
+          </Dialog.Description>
           <div
             className="flex h-11 items-center gap-2.5 border-b px-3.5"
             style={{ borderColor: 'var(--border-subtle)' }}
@@ -179,43 +276,56 @@ export function CommandPalette({
               autoFocus
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={t('common.search')}
+              placeholder={t('cmdk.placeholder')}
               className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:opacity-50"
               style={{ color: 'var(--text-primary)' }}
             />
             <kbd className="lin-kbd">ESC</kbd>
           </div>
 
-          <div className="max-h-80 overflow-y-auto p-1.5">
+          <div ref={listRef} className="max-h-84 overflow-y-auto p-1.5">
             {items.length === 0 ? (
               <div className="py-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                No matching commands
+                {t('cmdk.empty')}
               </div>
             ) : (
-              items.map((item, idx) => {
-                const selected = idx === activeIdx;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onMouseEnter={() => setActiveIdx(idx)}
-                    onClick={item.run}
-                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-[13px] transition-colors"
-                    style={{
-                      backgroundColor: selected ? 'var(--bg-active)' : 'transparent',
-                      color: 'var(--text-primary)',
-                    }}
+              grouped.map((group) => (
+                <div key={group.name} className="mb-1.5 last:mb-0">
+                  <div
+                    className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider"
+                    style={{ color: 'var(--text-muted)' }}
                   >
-                    <span className="flex min-w-0 items-center gap-2.5">
-                      <span style={{ color: 'var(--text-muted)' }}>{item.icon}</span>
-                      <span className="truncate font-medium">{item.label}</span>
-                    </span>
-                    <span className="shrink-0 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      {item.meta ?? item.group}
-                    </span>
-                  </button>
-                );
-              })
+                    {group.name}
+                  </div>
+                  {group.entries.map(({ item, flatIdx }) => {
+                    const selected = flatIdx === activeIdx;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        data-cmd-idx={flatIdx}
+                        onMouseEnter={() => setActiveIdx(flatIdx)}
+                        onClick={item.run}
+                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-[13px] transition-colors"
+                        style={{
+                          backgroundColor: selected ? 'var(--bg-active)' : 'transparent',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <span style={{ color: 'var(--text-muted)' }}>{item.icon}</span>
+                          <span className="truncate font-medium">{item.label}</span>
+                        </span>
+                        {item.meta && (
+                          <span className="shrink-0 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                            {item.meta}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))
             )}
           </div>
         </Dialog.Content>

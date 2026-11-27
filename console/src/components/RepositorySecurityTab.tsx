@@ -1,5 +1,4 @@
 import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -13,7 +12,6 @@ import {
   ShieldAlert,
   ShieldCheck,
   Trash2,
-  X,
 } from 'lucide-react';
 import {
   attachAssetSignature,
@@ -32,13 +30,18 @@ import {
   upsertRepositorySecurityPolicy,
 } from '../client/sdk.gen';
 import type { Asset, VulnerabilityFinding, VulnerabilityScan } from '../client/types.gen';
+import { AppSubTabTrigger } from './ui/AppTabs';
 import { Button } from './ui/Button';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { CopyButton } from './ui/CopyButton';
+import { EmptyState } from './ui/EmptyState';
 import { FileDropzone } from './ui/FileDropzone';
 import { TextInput } from './ui/Input';
+import { Modal } from './ui/Modal';
 import { AppSelect } from './ui/Select';
+import { StatusBadge, type StatusTone } from './ui/StatusBadge';
 import { AppSwitch } from './ui/Switch';
+import { Textarea } from './ui/Textarea';
 import { useToast } from './ui/Toast';
 import { formatDate, unwrap, unwrapVoid } from '../lib/api';
 import { useI18n } from '../lib/i18n';
@@ -50,19 +53,19 @@ interface RepositorySecurityTabProps {
   assets: Asset[];
 }
 
-const SEVERITY_BADGE: Record<VulnerabilityFinding['severity'], string> = {
-  critical: 'border-rose-500/35 bg-rose-500/12 text-rose-600 dark:text-rose-400',
-  high: 'border-amber-500/35 bg-amber-500/12 text-amber-700 dark:text-amber-400',
-  medium: 'border-sky-500/35 bg-sky-500/12 text-sky-700 dark:text-sky-400',
-  low: 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]',
-  unknown: 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-muted)]',
+const SEVERITY_TONE: Record<VulnerabilityFinding['severity'], StatusTone> = {
+  critical: 'danger',
+  high: 'warning',
+  medium: 'info',
+  low: 'neutral',
+  unknown: 'neutral',
 };
 
-const SCAN_STATUS_DOT: Record<VulnerabilityScan['status'], string> = {
-  pending: '#3b82f6',
-  running: '#f59e0b',
-  completed: '#10b981',
-  failed: '#f43f5e',
+const SCAN_STATUS_TONE: Record<VulnerabilityScan['status'], StatusTone> = {
+  pending: 'info',
+  running: 'warning',
+  completed: 'success',
+  failed: 'danger',
 };
 
 export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: RepositorySecurityTabProps) {
@@ -352,7 +355,7 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
       setSbomParseErr('');
       upsertSbomMut.mutate(parsed);
     } catch {
-      setSbomParseErr('Invalid JSON');
+      setSbomParseErr(t('sec.invalidJson'));
     }
   };
 
@@ -365,7 +368,7 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
         parsedPayload = JSON.parse(sigPayloadJson);
         setSigParseErr('');
       } catch {
-        setSigParseErr('Invalid JSON');
+        setSigParseErr(t('sec.invalidJson'));
         return;
       }
     }
@@ -378,26 +381,33 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
   const signatures = signaturesQuery.data?.items ?? [];
   const signingKeys = signingKeysQuery.data?.items ?? [];
 
+  const scanStatusLabel = (status: VulnerabilityScan['status']) => {
+    if (status === 'pending') return t('sec.status.pending');
+    if (status === 'running') return t('sec.status.running');
+    if (status === 'completed') return t('sec.status.completed');
+    return t('sec.status.failed');
+  };
+
   return (
     <Tabs.Root defaultValue="scans">
       <Tabs.List
         className="flex flex-wrap items-center gap-1 border-b px-6 py-2"
         style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
       >
-        <SubTabTrigger value="scans">
+        <AppSubTabTrigger value="scans">
           {t('sec.subTabPolicyScans')} ({scans.length})
-        </SubTabTrigger>
+        </AppSubTabTrigger>
         {canAdmin && (
-          <SubTabTrigger value="allowlists">
+          <AppSubTabTrigger value="allowlists">
             {t('sec.subTabAllowlists')} ({allowlists.length})
-          </SubTabTrigger>
+          </AppSubTabTrigger>
         )}
-        <SubTabTrigger value="sboms">
+        <AppSubTabTrigger value="sboms">
           {t('sec.subTabSboms')} ({sboms.length})
-        </SubTabTrigger>
-        <SubTabTrigger value="signatures">
+        </AppSubTabTrigger>
+        <AppSubTabTrigger value="signatures">
           {t('sec.subTabSignatures')} ({signatures.length})
-        </SubTabTrigger>
+        </AppSubTabTrigger>
       </Tabs.List>
 
       {/* Sub-tab 1: Policy & Scans */}
@@ -416,7 +426,7 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
             {canEditPolicy && (
               <div className="flex items-center gap-2">
                 {policySaved && (
-                  <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
+                  <span className="inline-flex items-center gap-1 text-xs" style={{ color: 'var(--status-success-text)' }}>
                     <Check className="h-3.5 w-3.5" />
                     {t('sec.policySaved')}
                   </span>
@@ -492,7 +502,9 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
           </div>
 
           {savePolicyMut.isError && (
-            <div className="text-xs text-rose-600 dark:text-rose-400">{savePolicyMut.error.message}</div>
+            <div className="text-xs" style={{ color: 'var(--status-danger-text)' }}>
+              {savePolicyMut.error.message}
+            </div>
           )}
         </section>
 
@@ -506,14 +518,12 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
               {t('sec.scansTitle')} ({scans.length})
             </span>
             {canAdmin && (
-              <Dialog.Root open={scanDialogOpen} onOpenChange={setScanDialogOpen}>
-                <Dialog.Trigger asChild>
-                  <Button size="sm" variant="primary" disabled={assetOptions.length === 0}>
-                    <ScanSearch className="h-3.5 w-3.5" />
-                    {t('sec.triggerBtn')}
-                  </Button>
-                </Dialog.Trigger>
-                <ModalFrame title={t('sec.triggerBtn')}>
+              <>
+                <Button size="sm" variant="primary" disabled={assetOptions.length === 0} onClick={() => setScanDialogOpen(true)}>
+                  <ScanSearch className="h-3.5 w-3.5" />
+                  {t('sec.triggerBtn')}
+                </Button>
+                <Modal open={scanDialogOpen} onOpenChange={setScanDialogOpen} title={t('sec.triggerBtn')} size="lg">
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
@@ -527,6 +537,7 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
                       value={scanPath}
                       onValueChange={setScanPath}
                       placeholder={t('sec.selectAsset')}
+                      searchable
                       options={assetOptions}
                     />
                     <AppSelect
@@ -542,20 +553,22 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
                       ]}
                     />
                     {triggerScanMut.isError && (
-                      <div className="text-xs text-rose-600 dark:text-rose-400">{triggerScanMut.error.message}</div>
+                      <div className="text-xs" style={{ color: 'var(--status-danger-text)' }}>
+                        {triggerScanMut.error.message}
+                      </div>
                     )}
                     <div className="flex justify-end gap-2 pt-1">
-                      <Dialog.Close asChild>
-                        <Button type="button" variant="secondary">{t('common.cancel')}</Button>
-                      </Dialog.Close>
+                      <Button type="button" variant="secondary" onClick={() => setScanDialogOpen(false)}>
+                        {t('common.cancel')}
+                      </Button>
                       <Button type="submit" variant="primary" disabled={!scanPath || triggerScanMut.isPending}>
                         <ScanSearch className="h-3.5 w-3.5" />
                         {triggerScanMut.isPending ? t('sec.triggering') : t('sec.triggerBtn')}
                       </Button>
                     </div>
                   </form>
-                </ModalFrame>
-              </Dialog.Root>
+                </Modal>
+              </>
             )}
           </div>
 
@@ -564,18 +577,18 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
               <thead className="border-b text-[11px] font-medium uppercase tracking-wider" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}>
                 <tr>
                   <th className="w-8 px-4 py-2" />
-                  <th className="px-4 py-2">{t('sec.colAsset')}</th>
-                  <th className="px-4 py-2">{t('sec.colScanner')}</th>
-                  <th className="px-4 py-2">{t('sec.colStatus')}</th>
-                  <th className="px-4 py-2">{t('sec.colSummary')}</th>
-                  <th className="px-6 py-2">{t('sec.colScanned')}</th>
+                  <th className="whitespace-nowrap px-4 py-2">{t('sec.colAsset')}</th>
+                  <th className="whitespace-nowrap px-4 py-2">{t('sec.colScanner')}</th>
+                  <th className="whitespace-nowrap px-4 py-2">{t('sec.colStatus')}</th>
+                  <th className="whitespace-nowrap px-4 py-2">{t('sec.colSummary')}</th>
+                  <th className="whitespace-nowrap px-6 py-2">{t('sec.colScanned')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
                 {scans.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-6 py-10 text-center" style={{ color: 'var(--text-muted)' }}>
-                      {t('sec.scansEmpty')}
+                    <td colSpan={6} className="p-0">
+                      <EmptyState compact icon={<ScanSearch className="h-4 w-4" />} title={t('sec.scansEmpty')} />
                     </td>
                   </tr>
                 ) : (
@@ -605,32 +618,37 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
                               <CopyButton value={scan.sha256} />
                             </div>
                           </td>
-                          <td className="px-4 py-2.5 font-mono" style={{ color: 'var(--text-secondary)' }}>
+                          <td className="whitespace-nowrap px-4 py-2.5 font-mono" style={{ color: 'var(--text-secondary)' }}>
                             {scan.scanner}
                           </td>
-                          <td className="px-4 py-2.5">
-                            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase" style={{ color: 'var(--text-secondary)' }}>
-                              <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: SCAN_STATUS_DOT[scan.status] }} />
-                              {scan.status}
-                            </span>
+                          <td className="whitespace-nowrap px-4 py-2.5">
+                            <StatusBadge
+                              variant="dot"
+                              tone={SCAN_STATUS_TONE[scan.status]}
+                              pulse={scan.status === 'running'}
+                            >
+                              {scanStatusLabel(scan.status)}
+                            </StatusBadge>
                           </td>
                           <td className="px-4 py-2.5">
                             {scan.status === 'failed' ? (
-                              <span className="text-rose-600 dark:text-rose-400">{scan.errorMessage || 'failed'}</span>
-                            ) : totalFindings === 0 ? (
-                              <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[11px] text-emerald-600 dark:text-emerald-400">
-                                {t('sec.scanClean')}
+                              <span style={{ color: 'var(--status-danger-text)' }}>
+                                {scan.errorMessage || t('sec.status.failed')}
                               </span>
+                            ) : totalFindings === 0 ? (
+                              <StatusBadge tone="success" dot={false}>
+                                {t('sec.scanClean')}
+                              </StatusBadge>
                             ) : (
                               <div className="flex flex-wrap gap-1 font-mono text-[10px]">
-                                {scan.criticalCount > 0 && <span className={`rounded border px-1.5 py-0.5 ${SEVERITY_BADGE.critical}`}>C:{scan.criticalCount}</span>}
-                                {scan.highCount > 0 && <span className={`rounded border px-1.5 py-0.5 ${SEVERITY_BADGE.high}`}>H:{scan.highCount}</span>}
-                                {scan.mediumCount > 0 && <span className={`rounded border px-1.5 py-0.5 ${SEVERITY_BADGE.medium}`}>M:{scan.mediumCount}</span>}
-                                {scan.lowCount > 0 && <span className={`rounded border px-1.5 py-0.5 ${SEVERITY_BADGE.low}`}>L:{scan.lowCount}</span>}
+                                {scan.criticalCount > 0 && <StatusBadge tone="danger" dot={false}>C:{scan.criticalCount}</StatusBadge>}
+                                {scan.highCount > 0 && <StatusBadge tone="warning" dot={false}>H:{scan.highCount}</StatusBadge>}
+                                {scan.mediumCount > 0 && <StatusBadge tone="info" dot={false}>M:{scan.mediumCount}</StatusBadge>}
+                                {scan.lowCount > 0 && <StatusBadge tone="neutral" dot={false}>L:{scan.lowCount}</StatusBadge>}
                               </div>
                             )}
                           </td>
-                          <td className="tabular-nums px-6 py-2.5" style={{ color: 'var(--text-muted)' }}>
+                          <td className="tabular-nums whitespace-nowrap px-6 py-2.5" style={{ color: 'var(--text-muted)' }}>
                             {formatDate(scan.scannedAt ?? scan.createdAt)}
                           </td>
                         </tr>
@@ -650,9 +668,9 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
                                       style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
                                     >
                                       <div className="flex flex-wrap items-center gap-2">
-                                        <span className={`rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase ${SEVERITY_BADGE[f.severity]}`}>
+                                        <StatusBadge tone={SEVERITY_TONE[f.severity]} dot={false} className="font-mono uppercase">
                                           {f.severity}
-                                        </span>
+                                        </StatusBadge>
                                         <span className="font-mono font-semibold" style={{ color: 'var(--text-primary)' }}>
                                           {f.id}
                                         </span>
@@ -663,7 +681,7 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
                                           </span>
                                         )}
                                         {f.fixedVersion && (
-                                          <span className="text-emerald-600 dark:text-emerald-400">→ {f.fixedVersion}</span>
+                                          <span style={{ color: 'var(--status-success-text)' }}>→ {f.fixedVersion}</span>
                                         )}
                                       </div>
                                       <div className="flex items-center gap-2" style={{ color: 'var(--text-muted)' }}>
@@ -704,73 +722,70 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
               </span>
               <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{t('sec.allowlistHint')}</p>
             </div>
-            <Dialog.Root open={allowDialogOpen} onOpenChange={setAllowDialogOpen}>
-              <Dialog.Trigger asChild>
-                <Button size="sm" variant="primary">
-                  <Plus className="h-3.5 w-3.5" />
-                  {t('sec.allowAddBtn')}
-                </Button>
-              </Dialog.Trigger>
-              <ModalFrame title={t('sec.allowAddBtn')}>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!allowReason.trim()) return;
-                    createAllowMut.mutate();
+            <Button size="sm" variant="primary" onClick={() => setAllowDialogOpen(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              {t('sec.allowAddBtn')}
+            </Button>
+            <Modal open={allowDialogOpen} onOpenChange={setAllowDialogOpen} title={t('sec.allowAddBtn')} size="lg">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!allowReason.trim()) return;
+                  createAllowMut.mutate();
+                }}
+                className="space-y-3.5"
+              >
+                <AppSelect
+                  label={t('sec.allowPath')}
+                  value={allowPath}
+                  onValueChange={(val) => {
+                    setAllowPath(val);
+                    const matched = assetByPath.get(val);
+                    if (matched) setAllowSha(matched.sha256);
                   }}
-                  className="space-y-3.5"
-                >
-                  <AppSelect
-                    label={t('sec.allowPath')}
-                    value={allowPath}
-                    onValueChange={(val) => {
-                      setAllowPath(val);
-                      const matched = assetByPath.get(val);
-                      if (matched) setAllowSha(matched.sha256);
-                    }}
-                    placeholder={t('sec.selectAsset')}
-                    options={assetOptions}
-                  />
-                  <TextInput label={t('sec.allowCve')} value={allowCve} onChange={setAllowCve} placeholder="CVE-2026-0001" />
-                  {detectedCves.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
-                      {detectedCves.map((cve) => (
-                        <button
-                          key={cve}
-                          type="button"
-                          onClick={() => setAllowCve(cve)}
-                          className="cursor-pointer rounded border px-1.5 py-0.5 font-mono text-[10px] hover:bg-[var(--bg-hover)]"
-                          style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
-                        >
-                          {cve}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <TextInput label={t('sec.allowSha')} value={allowSha} onChange={setAllowSha} placeholder="auto-filled from asset" />
-                  <TextInput label={t('sec.allowReason')} value={allowReason} onChange={setAllowReason} required placeholder={t('sec.allowReasonPlaceholder')} />
-                  {createAllowMut.isError && (
-                    <div className="text-xs text-rose-600 dark:text-rose-400">{createAllowMut.error.message}</div>
-                  )}
-                  <div className="flex justify-end gap-2 pt-1">
-                    <Dialog.Close asChild>
-                      <Button type="button" variant="secondary">{t('common.cancel')}</Button>
-                    </Dialog.Close>
-                    <Button type="submit" variant="primary" disabled={!allowReason.trim() || createAllowMut.isPending}>
-                      <ShieldAlert className="h-3.5 w-3.5" />
-                      {t('sec.allowAddBtn')}
-                    </Button>
+                  placeholder={t('sec.selectAsset')}
+                  searchable
+                  options={assetOptions}
+                />
+                <TextInput label={t('sec.allowCve')} value={allowCve} onChange={setAllowCve} placeholder="CVE-2026-0001" />
+                {detectedCves.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {detectedCves.map((cve) => (
+                      <button
+                        key={cve}
+                        type="button"
+                        onClick={() => setAllowCve(cve)}
+                        className="cursor-pointer rounded border px-1.5 py-0.5 font-mono text-[10px] hover:bg-[var(--bg-hover)]"
+                        style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                      >
+                        {cve}
+                      </button>
+                    ))}
                   </div>
-                </form>
-              </ModalFrame>
-            </Dialog.Root>
+                )}
+                <TextInput label={t('sec.allowSha')} value={allowSha} onChange={setAllowSha} placeholder="sha256..." />
+                <TextInput label={t('sec.allowReason')} value={allowReason} onChange={setAllowReason} required placeholder={t('sec.allowReasonPlaceholder')} />
+                {createAllowMut.isError && (
+                  <div className="text-xs" style={{ color: 'var(--status-danger-text)' }}>
+                    {createAllowMut.error.message}
+                  </div>
+                )}
+                <div className="flex justify-end gap-2 pt-1">
+                  <Button type="button" variant="secondary" onClick={() => setAllowDialogOpen(false)}>
+                    {t('common.cancel')}
+                  </Button>
+                  <Button type="submit" variant="primary" disabled={!allowReason.trim() || createAllowMut.isPending}>
+                    <ShieldAlert className="h-3.5 w-3.5" />
+                    {t('sec.allowAddBtn')}
+                  </Button>
+                </div>
+              </form>
+            </Modal>
           </div>
 
           <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
             {allowlists.length === 0 ? (
-              <div className="px-6 py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                {t('sec.allowEmpty')}
-              </div>
+              <EmptyState compact icon={<ShieldAlert className="h-4 w-4" />} title={t('sec.allowEmpty')} />
             ) : (
               allowlists.map((al) => (
                 <div key={al.id} className="lin-row flex flex-wrap items-center justify-between gap-3 px-6 py-3 text-xs" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -806,7 +821,7 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
                           label: al.cveId || al.assetPath || al.reason,
                         })
                       }
-                      className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
+                      className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-text)]"
                       title={t('common.delete')}
                       aria-label={t('common.delete')}
                     >
@@ -830,20 +845,19 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
             {t('sec.sbomTitle')} ({sboms.length})
           </span>
           {canAdmin && (
-            <Dialog.Root open={sbomDialogOpen} onOpenChange={setSbomDialogOpen}>
-              <Dialog.Trigger asChild>
-                <Button size="sm" variant="primary" disabled={assetOptions.length === 0}>
-                  <Plus className="h-3.5 w-3.5" />
-                  {t('sec.sbomAttachBtn')}
-                </Button>
-              </Dialog.Trigger>
-              <ModalFrame title={t('sec.sbomAttachBtn')}>
+            <>
+              <Button size="sm" variant="primary" disabled={assetOptions.length === 0} onClick={() => setSbomDialogOpen(true)}>
+                <Plus className="h-3.5 w-3.5" />
+                {t('sec.sbomAttachBtn')}
+              </Button>
+              <Modal open={sbomDialogOpen} onOpenChange={setSbomDialogOpen} title={t('sec.sbomAttachBtn')} size="lg">
                 <form onSubmit={handleSbomSubmit} className="space-y-3.5">
                   <AppSelect
                     label={t('sec.triggerPath')}
                     value={sbomPath}
                     onValueChange={setSbomPath}
                     placeholder={t('sec.selectAsset')}
+                    searchable
                     options={assetOptions}
                   />
                   <AppSelect
@@ -862,44 +876,37 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
                     onFileChange={(f) => void handleSbomFileChange(f)}
                     placeholder={t('sec.sbomDropzone')}
                   />
-                  <div>
-                    <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                      {t('sec.sbomDoc')}
-                    </label>
-                    <textarea
-                      value={sbomJson}
-                      onChange={(e) => setSbomJson(e.target.value)}
-                      rows={5}
-                      placeholder='{"bomFormat":"CycloneDX","specVersion":"1.5","components":[]}'
-                      className="w-full rounded-md border px-2.5 py-2 font-mono text-xs outline-none focus:border-[var(--accent)]"
-                      style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
-                    />
-                  </div>
+                  <Textarea
+                    label={t('sec.sbomDoc')}
+                    value={sbomJson}
+                    onChange={setSbomJson}
+                    rows={5}
+                    mono
+                    placeholder='{"bomFormat":"CycloneDX","specVersion":"1.5","components":[]}'
+                  />
                   {(sbomParseErr || upsertSbomMut.isError) && (
-                    <div className="text-xs text-rose-600 dark:text-rose-400">
+                    <div className="text-xs" style={{ color: 'var(--status-danger-text)' }}>
                       {sbomParseErr || upsertSbomMut.error?.message}
                     </div>
                   )}
                   <div className="flex justify-end gap-2 pt-1">
-                    <Dialog.Close asChild>
-                      <Button type="button" variant="secondary">{t('common.cancel')}</Button>
-                    </Dialog.Close>
+                    <Button type="button" variant="secondary" onClick={() => setSbomDialogOpen(false)}>
+                      {t('common.cancel')}
+                    </Button>
                     <Button type="submit" variant="primary" disabled={!sbomPath || !sbomJson.trim() || upsertSbomMut.isPending}>
                       <FileCode2 className="h-3.5 w-3.5" />
                       {t('sec.sbomAttachBtn')}
                     </Button>
                   </div>
                 </form>
-              </ModalFrame>
-            </Dialog.Root>
+              </Modal>
+            </>
           )}
         </div>
 
         <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
           {sboms.length === 0 ? (
-            <div className="px-6 py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-              {t('sec.sbomEmpty')}
-            </div>
+            <EmptyState compact icon={<FileCode2 className="h-4 w-4" />} title={t('sec.sbomEmpty')} />
           ) : (
             sboms.map((sb) => (
               <div key={sb.id} className="lin-row flex flex-wrap items-center justify-between gap-3 px-6 py-3 text-xs" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -921,7 +928,7 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
                     <button
                       type="button"
                       onClick={() => setPendingDeleteSbom({ id: sb.id, label: sb.assetPath })}
-                      className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
+                      className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-text)]"
                       style={{ color: 'var(--text-muted)' }}
                       title={t('common.delete')}
                       aria-label={t('common.delete')}
@@ -946,20 +953,19 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
             {t('sec.sigTitle')} ({signatures.length})
           </span>
           {canAdmin && (
-            <Dialog.Root open={sigDialogOpen} onOpenChange={setSigDialogOpen}>
-              <Dialog.Trigger asChild>
-                <Button size="sm" variant="primary" disabled={assetOptions.length === 0}>
-                  <Plus className="h-3.5 w-3.5" />
-                  {t('sec.sigAttachBtn')}
-                </Button>
-              </Dialog.Trigger>
-              <ModalFrame title={t('sec.sigAttachBtn')}>
+            <>
+              <Button size="sm" variant="primary" disabled={assetOptions.length === 0} onClick={() => setSigDialogOpen(true)}>
+                <Plus className="h-3.5 w-3.5" />
+                {t('sec.sigAttachBtn')}
+              </Button>
+              <Modal open={sigDialogOpen} onOpenChange={setSigDialogOpen} title={t('sec.sigAttachBtn')} size="lg">
                 <form onSubmit={handleSigSubmit} className="space-y-3.5">
                   <AppSelect
                     label={t('sec.triggerPath')}
                     value={sigPath}
                     onValueChange={setSigPath}
                     placeholder={t('sec.selectAsset')}
+                    searchable
                     options={assetOptions}
                   />
                   <div className="grid grid-cols-2 gap-3">
@@ -989,58 +995,47 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
                       ]}
                     />
                   </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                      {t('sec.sigValue')}
-                    </label>
-                    <textarea
-                      value={sigValue}
-                      onChange={(e) => setSigValue(e.target.value)}
-                      rows={3}
-                      placeholder="Base64 signature or -----BEGIN PGP SIGNATURE-----"
-                      className="w-full rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none focus:border-[var(--accent)]"
-                      style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                      {t('sec.sigPayload')}
-                    </label>
-                    <textarea
-                      value={sigPayloadJson}
-                      onChange={(e) => setSigPayloadJson(e.target.value)}
-                      rows={3}
-                      placeholder='{"critical":{"image":{"docker-manifest-digest":"sha256:..."},"type":"cosign container image signature"}}'
-                      className="w-full rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none focus:border-[var(--accent)]"
-                      style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
-                    />
-                  </div>
+                  <Textarea
+                    label={t('sec.sigValue')}
+                    value={sigValue}
+                    onChange={setSigValue}
+                    rows={3}
+                    mono
+                    required
+                    placeholder="Base64 signature or -----BEGIN PGP SIGNATURE-----"
+                  />
+                  <Textarea
+                    label={t('sec.sigPayload')}
+                    value={sigPayloadJson}
+                    onChange={setSigPayloadJson}
+                    rows={3}
+                    mono
+                    placeholder='{"critical":{"image":{"docker-manifest-digest":"sha256:..."},"type":"cosign container image signature"}}'
+                  />
                   <TextInput label={t('sec.sigPubKey')} value={sigPubKey} onChange={setSigPubKey} placeholder="-----BEGIN PUBLIC KEY-----" />
                   {(sigParseErr || attachSigMut.isError) && (
-                    <div className="text-xs text-rose-600 dark:text-rose-400">
+                    <div className="text-xs" style={{ color: 'var(--status-danger-text)' }}>
                       {sigParseErr || attachSigMut.error?.message}
                     </div>
                   )}
                   <div className="flex justify-end gap-2 pt-1">
-                    <Dialog.Close asChild>
-                      <Button type="button" variant="secondary">{t('common.cancel')}</Button>
-                    </Dialog.Close>
+                    <Button type="button" variant="secondary" onClick={() => setSigDialogOpen(false)}>
+                      {t('common.cancel')}
+                    </Button>
                     <Button type="submit" variant="primary" disabled={!sigPath || !sigValue.trim() || attachSigMut.isPending}>
                       <ShieldCheck className="h-3.5 w-3.5" />
                       {t('sec.sigAttachBtn')}
                     </Button>
                   </div>
                 </form>
-              </ModalFrame>
-            </Dialog.Root>
+              </Modal>
+            </>
           )}
         </div>
 
         <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
           {signatures.length === 0 ? (
-            <div className="px-6 py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-              {t('sec.sigEmpty')}
-            </div>
+            <EmptyState compact icon={<ShieldCheck className="h-4 w-4" />} title={t('sec.sigEmpty')} />
           ) : (
             signatures.map((sig) => (
               <div key={sig.id} className="lin-row flex flex-wrap items-center justify-between gap-3 px-6 py-3 text-xs" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -1050,12 +1045,13 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
                   <span className="rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}>
                     {sig.scheme}
                   </span>
-                  <span className={`inline-flex items-center gap-1 font-medium ${sig.verified ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-                    <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: sig.verified ? '#10b981' : '#f43f5e' }} />
+                  <StatusBadge variant="dot" tone={sig.verified ? 'success' : 'danger'}>
                     {sig.verified ? t('sec.sigVerified') : t('sec.sigFailed')}
-                  </span>
+                  </StatusBadge>
                   {sig.verifyError && (
-                    <span className="text-[11px] text-rose-500">{sig.verifyError}</span>
+                    <span className="text-[11px]" style={{ color: 'var(--status-danger-text)' }}>
+                      {sig.verifyError}
+                    </span>
                   )}
                 </div>
                 <div className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
@@ -1066,7 +1062,7 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
                     <button
                       type="button"
                       onClick={() => setPendingDeleteSig({ id: sig.id, label: `${sig.assetPath} (${sig.scheme})` })}
-                      className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
+                      className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-text)]"
                       title={t('common.delete')}
                       aria-label={t('common.delete')}
                     >
@@ -1125,35 +1121,5 @@ export function RepositorySecurityTab({ repoId, repoType, canAdmin, assets }: Re
         }}
       />
     </Tabs.Root>
-  );
-}
-
-function SubTabTrigger({ value, children }: { value: string; children: React.ReactNode }) {
-  return (
-    <Tabs.Trigger
-      value={value}
-      className="cursor-pointer rounded-md px-2.5 py-1.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] data-[state=active]:bg-[var(--bg-active)] data-[state=active]:text-[var(--text-primary)]"
-    >
-      {children}
-    </Tabs.Trigger>
-  );
-}
-
-function ModalFrame({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-40 bg-black/45" />
-      <Dialog.Content className="lin-dialog fixed top-1/2 left-1/2 z-50 max-h-[88vh] w-full max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl p-5">
-        <div className="mb-4 flex items-center justify-between">
-          <Dialog.Title className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-            {title}
-          </Dialog.Title>
-          <Dialog.Close className="cursor-pointer rounded p-1 hover:bg-[var(--bg-hover)]" style={{ color: 'var(--text-muted)' }}>
-            <X className="h-4 w-4" />
-          </Dialog.Close>
-        </div>
-        {children}
-      </Dialog.Content>
-    </Dialog.Portal>
   );
 }

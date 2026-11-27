@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
@@ -24,9 +23,13 @@ import {
 import type { StoragePool, StoragePoolTestResponse } from '../client/types.gen';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { EmptyState } from '../components/ui/EmptyState';
+import { ErrorState } from '../components/ui/ErrorState';
 import { TextInput } from '../components/ui/Input';
+import { Modal } from '../components/ui/Modal';
 import { AppSelect } from '../components/ui/Select';
 import { AppSwitch } from '../components/ui/Switch';
+import { TableSkeleton } from '../components/ui/TableSkeleton';
 import { useToast } from '../components/ui/Toast';
 import { formatBytes, unwrap, unwrapVoid } from '../lib/api';
 import { useI18n } from '../lib/i18n';
@@ -108,7 +111,10 @@ export function StoragePoolsPage() {
         style={{ borderColor: 'var(--border-subtle)' }}
       >
         <div>
-          <h1 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+          <h1
+            className="text-[19px] font-semibold tracking-[-0.02em]"
+            style={{ color: 'var(--text-primary)' }}
+          >
             {t('pools.title')}
           </h1>
           <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
@@ -124,39 +130,63 @@ export function StoragePoolsPage() {
 
       {deleteError && (
         <div
-          className="flex items-center justify-between border-b bg-rose-500/8 px-6 py-2.5 text-xs text-rose-600 dark:text-rose-400"
-          style={{ borderColor: 'var(--border-subtle)' }}
+          className="flex items-center justify-between border-b px-6 py-2.5 text-xs"
+          style={{
+            backgroundColor: 'var(--status-danger-bg)',
+            borderColor: 'var(--status-danger-border)',
+            color: 'var(--status-danger-text)',
+          }}
         >
           <span>{deleteError}</span>
-          <button type="button" onClick={() => setDeleteError('')} className="cursor-pointer p-0.5">
+          <button
+            type="button"
+            onClick={() => setDeleteError('')}
+            aria-label={t('common.close')}
+            title={t('common.close')}
+            className="cursor-pointer p-0.5"
+          >
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-[13px]">
-          <thead
-            className="border-b text-[11px] font-medium uppercase tracking-wider"
-            style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
-          >
-            <tr>
-              <th className="px-6 py-2.5">{t('pools.colName')}</th>
-              <th className="px-4 py-2.5">{t('pools.colDriver')}</th>
-              <th className="px-4 py-2.5">{t('pools.colTarget')}</th>
-              <th className="px-4 py-2.5">{t('pools.colRepos')}</th>
-              <th className="px-4 py-2.5">{t('pools.colUsage')}</th>
-              <th className="px-6 py-2.5 text-right">{t('repos.colActions')}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-            {pools.length === 0 ? (
+      {poolsQuery.isError ? (
+        <ErrorState error={poolsQuery.error} onRetry={() => void poolsQuery.refetch()} />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-[13px]">
+            <thead
+              className="border-b text-[11px] font-medium uppercase tracking-wider"
+              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+            >
               <tr>
-                <td colSpan={6} className="px-6 py-12 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {poolsQuery.isLoading ? t('common.loading') : t('pools.empty')}
-                </td>
+                <th className="whitespace-nowrap px-6 py-2.5">{t('pools.colName')}</th>
+                <th className="whitespace-nowrap px-4 py-2.5">{t('pools.colDriver')}</th>
+                <th className="whitespace-nowrap px-4 py-2.5">{t('pools.colTarget')}</th>
+                <th className="whitespace-nowrap px-4 py-2.5">{t('pools.colRepos')}</th>
+                <th className="whitespace-nowrap px-4 py-2.5">{t('pools.colUsage')}</th>
+                <th className="whitespace-nowrap px-6 py-2.5 text-right">{t('repos.colActions')}</th>
               </tr>
-            ) : (
+            </thead>
+            <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+              {poolsQuery.isLoading ? (
+                <TableSkeleton rows={4} columns={6} />
+              ) : pools.length === 0 ? (
+                <tr>
+                  <td colSpan={6}>
+                    <EmptyState
+                      icon={<HardDrive className="h-4 w-4" />}
+                      title={t('pools.empty')}
+                      action={
+                        <Button size="sm" variant="primary" onClick={openCreate}>
+                          <Plus className="h-3.5 w-3.5" />
+                          {t('pools.new')}
+                        </Button>
+                      }
+                    />
+                  </td>
+                </tr>
+              ) : (
               pools.map((pool) => {
                 const probe = testResults[pool.id];
                 const isS3 = pool.driver === 's3';
@@ -183,12 +213,18 @@ export function StoragePoolsPage() {
                       {probe && (
                         <div className="mt-1 flex items-center gap-1 text-[11px]">
                           {probe.ok ? (
-                            <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                            <span
+                              className="inline-flex items-center gap-1"
+                              style={{ color: 'var(--status-success-text)' }}
+                            >
                               <CheckCircle2 className="h-3 w-3" />
                               {t('pools.testOk', { ms: probe.latencyMs })}
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400">
+                            <span
+                              className="inline-flex items-center gap-1"
+                              style={{ color: 'var(--status-danger-text)' }}
+                            >
                               <XCircle className="h-3 w-3" />
                               {t('pools.testFail', { msg: probe.message })}
                             </span>
@@ -261,6 +297,7 @@ export function StoragePoolsPage() {
                           className="cursor-pointer rounded p-1.5 transition-colors hover:bg-[var(--bg-hover)]"
                           style={{ color: 'var(--text-muted)' }}
                           title={t('pools.edit')}
+                          aria-label={t('pools.edit')}
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </button>
@@ -268,7 +305,7 @@ export function StoragePoolsPage() {
                           type="button"
                           disabled={pool.isDefault || deleteMut.isPending}
                           onClick={() => setPendingDelete(pool)}
-                          className="cursor-pointer rounded p-1.5 transition-colors hover:bg-rose-500/12 hover:text-rose-500 disabled:cursor-not-allowed disabled:opacity-35"
+                          className="cursor-pointer rounded p-1.5 transition-colors hover:bg-[var(--status-danger-bg)] disabled:cursor-not-allowed disabled:opacity-35"
                           style={{ color: 'var(--text-muted)' }}
                           title={t('common.delete')}
                           aria-label={t('common.delete')}
@@ -284,18 +321,19 @@ export function StoragePoolsPage() {
           </tbody>
         </table>
       </div>
+      )}
 
-      <Dialog.Root open={dialogOpen} onOpenChange={setDialogOpen}>
-        <StoragePoolDialog
-          key={editing?.id ?? 'create'}
-          initial={editing}
-          onSaved={() => {
-            setDialogOpen(false);
-            toast.success(editing ? t('toast.saved') : t('toast.created'));
-            void qc.invalidateQueries({ queryKey: ['storage-pools'] });
-          }}
-        />
-      </Dialog.Root>
+      <StoragePoolDialog
+        key={editing?.id ?? 'create'}
+        open={dialogOpen}
+        onOpenChange={setDialogOpen}
+        initial={editing}
+        onSaved={() => {
+          setDialogOpen(false);
+          toast.success(editing ? t('toast.saved') : t('toast.created'));
+          void qc.invalidateQueries({ queryKey: ['storage-pools'] });
+        }}
+      />
 
       <ConfirmDialog
         open={Boolean(pendingDelete)}
@@ -316,9 +354,13 @@ export function StoragePoolsPage() {
 }
 
 function StoragePoolDialog({
+  open,
+  onOpenChange,
   initial,
   onSaved,
 }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   initial: StoragePool | null;
   onSaved: () => void;
 }) {
@@ -394,22 +436,8 @@ function StoragePoolDialog({
   };
 
   return (
-    <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-40 bg-black/45" />
-      <Dialog.Content className="lin-dialog fixed top-1/2 left-1/2 z-50 max-h-[88vh] w-full max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl p-5">
-        <div className="mb-4 flex items-center justify-between">
-          <Dialog.Title className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-            {isEdit ? t('pools.edit') : t('pools.new')}
-          </Dialog.Title>
-          <Dialog.Close
-            className="cursor-pointer rounded p-1 hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            <X className="h-4 w-4" />
-          </Dialog.Close>
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-3.5">
+    <Modal open={open} onOpenChange={onOpenChange} title={isEdit ? t('pools.edit') : t('pools.new')} size="lg">
+      <form onSubmit={handleSubmit} className="space-y-3.5">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <TextInput
               label={t('pools.fieldName')}
@@ -522,23 +550,27 @@ function StoragePoolDialog({
           </div>
 
           {saveMut.isError && (
-            <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-600 dark:text-rose-400">
+            <div
+              className="rounded-md border px-2.5 py-2 text-xs"
+              style={{
+                backgroundColor: 'var(--status-danger-bg)',
+                borderColor: 'var(--status-danger-border)',
+                color: 'var(--status-danger-text)',
+              }}
+            >
               {saveMut.error.message}
             </div>
           )}
 
           <div className="flex justify-end gap-2 pt-2">
-            <Dialog.Close asChild>
-              <Button type="button" variant="secondary">
-                {t('common.cancel')}
-              </Button>
-            </Dialog.Close>
+            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+              {t('common.cancel')}
+            </Button>
             <Button type="submit" variant="primary" disabled={saveMut.isPending}>
               {saveMut.isPending ? t('common.saving') : isEdit ? t('common.save') : t('common.create')}
             </Button>
           </div>
         </form>
-      </Dialog.Content>
-    </Dialog.Portal>
+      </Modal>
   );
 }

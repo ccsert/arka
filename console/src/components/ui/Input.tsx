@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { Eye, EyeOff, X } from 'lucide-react';
 
 interface TextInputProps {
@@ -6,7 +6,7 @@ interface TextInputProps {
   hint?: string;
   value: string;
   onChange: (value: string) => void;
-  type?: 'text' | 'password' | 'url';
+  type?: 'text' | 'password' | 'url' | 'email' | 'date';
   placeholder?: string;
   required?: boolean;
   disabled?: boolean;
@@ -28,6 +28,7 @@ export function TextInput({
   leftIcon,
   className = '',
 }: TextInputProps) {
+  const id = useId();
   const [focused, setFocused] = useState(false);
   const [reveal, setReveal] = useState(false);
 
@@ -36,9 +37,17 @@ export function TextInput({
   return (
     <div className={className}>
       {label && (
-        <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+        <label
+          htmlFor={id}
+          className="mb-1 block text-xs font-medium"
+          style={{ color: 'var(--text-secondary)' }}
+        >
           {label}
-          {required && <span className="ml-0.5 text-rose-500">*</span>}
+          {required && (
+            <span className="ml-0.5" style={{ color: 'var(--status-danger-text)' }}>
+              *
+            </span>
+          )}
         </label>
       )}
       <div
@@ -56,6 +65,7 @@ export function TextInput({
           </span>
         )}
         <input
+          id={id}
           type={effectiveType}
           value={value}
           onChange={(e) => onChange(e.target.value)}
@@ -74,6 +84,7 @@ export function TextInput({
             className="cursor-pointer rounded p-0.5 hover:opacity-80"
             style={{ color: 'var(--text-muted)' }}
             aria-label="Clear"
+            title="Clear"
           >
             <X className="h-3 w-3" />
           </button>
@@ -85,6 +96,7 @@ export function TextInput({
             className="cursor-pointer rounded p-0.5 hover:opacity-80"
             style={{ color: 'var(--text-muted)' }}
             aria-label={reveal ? 'Hide password' : 'Show password'}
+            title={reveal ? 'Hide password' : 'Show password'}
           >
             {reveal ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
           </button>

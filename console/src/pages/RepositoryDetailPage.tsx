@@ -40,6 +40,7 @@ import {
 import type { Team, User, VulnerabilityScan } from '../client/types.gen';
 import { RepositoryBrowser } from '../components/RepositoryBrowser';
 import { RepositorySecurityTab } from '../components/RepositorySecurityTab';
+import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { CopyButton } from '../components/ui/CopyButton';
@@ -53,6 +54,7 @@ import { AppSwitch } from '../components/ui/Switch';
 import { useToast } from '../components/ui/Toast';
 import { formatBytes, formatDate, getStoredToken, unwrap, unwrapVoid } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { useBreadcrumbDetail } from '../lib/breadcrumb';
 import { copyToClipboard } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
 
@@ -110,6 +112,8 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
     enabled: Boolean(id),
     queryFn: async () => unwrap(await getRepository({ path: { id } })),
   });
+
+  useBreadcrumbDetail(repoQuery.data?.name);
 
   const assetsQuery = useQuery({
     queryKey: ['repository', id, 'assets'],
@@ -454,7 +458,10 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
               <ArrowLeft className="h-3.5 w-3.5" />
             </Link>
             <FormatIcon format={repo.format} size="md" />
-            <h1 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            <h1
+              className="text-[18px] font-semibold tracking-[-0.02em]"
+              style={{ color: 'var(--text-primary)' }}
+            >
               {repo.name}
             </h1>
             <span
@@ -492,9 +499,9 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                       width: `${Math.min(100, Math.max(0, repo.quotaUsagePercent))}%`,
                       backgroundColor:
                         repo.quotaStatus === 'exceeded'
-                          ? '#f43f5e'
+                          ? 'var(--status-danger-base)'
                           : repo.quotaStatus === 'warning'
-                            ? '#f59e0b'
+                            ? 'var(--status-warning-base)'
                             : 'var(--accent)',
                     }}
                   />
@@ -514,7 +521,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
         {canAdmin && repo.type === 'proxy' && (
           <Button
             size="sm"
-            variant="emerald"
+            variant="success"
             disabled={promoteMut.isPending}
             onClick={() => setConfirmPromoteOpen(true)}
           >
@@ -525,26 +532,20 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
       </div>
 
       <Tabs.Root defaultValue="assets" className="flex min-h-0 flex-1 flex-col">
-        <Tabs.List
-          className="flex shrink-0 gap-1 border-b px-6"
-          style={{
-            backgroundColor: 'var(--bg-subtle)',
-            borderColor: 'var(--border-subtle)',
-          }}
-        >
-          <TabTrigger value="assets">
+        <AppTabsList>
+          <AppTabTrigger value="assets">
             {t('repoDetail.tabAssets')} ({assetsQuery.data?.total ?? 0})
-          </TabTrigger>
-          <TabTrigger value="artifacts">
+          </AppTabTrigger>
+          <AppTabTrigger value="artifacts">
             {t('repoDetail.tabArtifacts')} ({artifactsQuery.data?.total ?? 0})
-          </TabTrigger>
-          <TabTrigger value="snippets">{t('repoDetail.tabSnippets')}</TabTrigger>
+          </AppTabTrigger>
+          <AppTabTrigger value="snippets">{t('repoDetail.tabSnippets')}</AppTabTrigger>
           {!publicMode && principal?.authenticated && (
-            <TabTrigger value="security">{t('repoDetail.tabSecurity')}</TabTrigger>
+            <AppTabTrigger value="security">{t('repoDetail.tabSecurity')}</AppTabTrigger>
           )}
-          {canAdmin && <TabTrigger value="retention">{t('repoDetail.tabRetention')}</TabTrigger>}
-          {canAdmin && <TabTrigger value="settings">{t('repoDetail.tabSettings')}</TabTrigger>}
-        </Tabs.List>
+          {canAdmin && <AppTabTrigger value="retention">{t('repoDetail.tabRetention')}</AppTabTrigger>}
+          {canAdmin && <AppTabTrigger value="settings">{t('repoDetail.tabSettings')}</AppTabTrigger>}
+        </AppTabsList>
 
         <Tabs.Content value="assets" className="min-h-0 flex-1 data-[state=inactive]:hidden">
           <RepositoryBrowser
@@ -572,10 +573,10 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
               style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
             >
               <tr>
-                <th className="px-6 py-2.5">{t('repoDetail.colNamespace')}</th>
-                <th className="px-4 py-2.5">{t('repoDetail.colArtifactName')}</th>
-                <th className="px-4 py-2.5">{t('repoDetail.colVersion')}</th>
-                <th className="px-6 py-2.5">{t('repoDetail.colUpdated')}</th>
+                <th className="whitespace-nowrap px-6 py-2.5">{t('repoDetail.colNamespace')}</th>
+                <th className="whitespace-nowrap px-4 py-2.5">{t('repoDetail.colArtifactName')}</th>
+                <th className="whitespace-nowrap px-4 py-2.5">{t('repoDetail.colVersion')}</th>
+                <th className="whitespace-nowrap px-6 py-2.5">{t('repoDetail.colUpdated')}</th>
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -622,7 +623,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                 <Button size="sm" variant="secondary" onClick={() => void copySnippet(sn.title, sn.content)}>
                   {copiedTitle === sn.title ? (
                     <>
-                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                      <Check className="h-3.5 w-3.5" style={{ color: 'var(--status-success-text)' }} />
                       {t('common.copied')}
                     </>
                   ) : (
@@ -667,7 +668,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
               </div>
               {retentionQuery.data && (
                 <div className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-                  Last run: {formatDate(retentionQuery.data.lastRunAt)}
+                  {t('repoDetail.lastRun', { time: formatDate(retentionQuery.data.lastRunAt) })}
                 </div>
               )}
             </div>
@@ -747,9 +748,14 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                   color: 'var(--text-primary)',
                 }}
               >
-                {runRetentionMut.data.dryRun ? 'Dry-Run' : 'Executed'}: evaluated{' '}
-                <b>{runRetentionMut.data.evaluatedCount}</b>, deleted{' '}
-                <b>{runRetentionMut.data.deletedAssets}</b> ({formatBytes(runRetentionMut.data.reclaimedBytes)}).
+                {t('repoDetail.retentionSummary', {
+                  mode: runRetentionMut.data.dryRun
+                    ? t('platform.modeDryRun')
+                    : t('repoDetail.modeExecuted'),
+                  evaluated: runRetentionMut.data.evaluatedCount,
+                  deleted: runRetentionMut.data.deletedAssets,
+                  bytes: formatBytes(runRetentionMut.data.reclaimedBytes),
+                })}
               </div>
             )}
             </div>
@@ -819,7 +825,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                     {updateSettingsMut.isPending ? t('common.saving') : t('common.save')}
                   </Button>
                   {groupSaved && (
-                    <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
+                    <span className="inline-flex items-center gap-1 text-xs" style={{ color: 'var(--status-success-text)' }}>
                       <Check className="h-3.5 w-3.5" />
                       {t('repoDetail.groupSaved')}
                     </span>
@@ -975,7 +981,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                       {updateSettingsMut.isPending ? t('common.saving') : t('common.save')}
                     </Button>
                     {proxySaved && (
-                      <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
+                      <span className="inline-flex items-center gap-1 text-xs" style={{ color: 'var(--status-success-text)' }}>
                         <Check className="h-3.5 w-3.5" />
                         {t('repoDetail.proxySaved')}
                       </span>
@@ -1042,7 +1048,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                       {updateSettingsMut.isPending ? t('common.saving') : t('common.save')}
                     </Button>
                     {quotaSaved && (
-                      <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
+                      <span className="inline-flex items-center gap-1 text-xs" style={{ color: 'var(--status-success-text)' }}>
                         <Check className="h-3.5 w-3.5" />
                         {t('repoDetail.quotaSaved')}
                       </span>
@@ -1195,7 +1201,14 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
               </form>
 
               {upsertGrantMut.isError && (
-                <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-600 dark:text-rose-400">
+                <div
+                  className="rounded-md border px-2.5 py-2 text-xs"
+                  style={{
+                    borderColor: 'var(--status-danger-border)',
+                    backgroundColor: 'var(--status-danger-bg)',
+                    color: 'var(--status-danger-text)',
+                  }}
+                >
                   {upsertGrantMut.error.message}
                 </div>
               )}
@@ -1232,10 +1245,10 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                         const user = g.userId ? userById.get(g.userId) : undefined;
                         const permDot =
                           g.permission === 'admin'
-                            ? '#8b5cf6'
+                            ? 'var(--accent)'
                             : g.permission === 'write'
-                              ? '#f59e0b'
-                              : '#10b981';
+                              ? 'var(--status-warning-base)'
+                              : 'var(--status-success-base)';
                         return (
                           <tr key={g.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
                             <td className="px-4 py-2.5">
@@ -1321,7 +1334,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                                       : (user?.username ?? g.userId ?? g.id),
                                   })
                                 }
-                                className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500 disabled:opacity-45"
+                                className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-text)] disabled:opacity-45"
                                 style={{ color: 'var(--text-muted)' }}
                                 title={t('common.delete')}
                                 aria-label={t('common.delete')}
@@ -1398,16 +1411,5 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
         }}
       />
     </div>
-  );
-}
-
-function TabTrigger({ value, children }: { value: string; children: React.ReactNode }) {
-  return (
-    <Tabs.Trigger
-      value={value}
-      className="cursor-pointer border-b-2 border-transparent px-3 py-2.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] data-[state=active]:border-[var(--accent)] data-[state=active]:text-[var(--text-primary)]"
-    >
-      {children}
-    </Tabs.Trigger>
   );
 }

@@ -27,14 +27,17 @@ export class ApiError extends Error {
 }
 
 export function getStoredToken(): string {
+  if (typeof localStorage === 'undefined') return '';
   return localStorage.getItem(TOKEN_KEY) ?? '';
 }
 
 export function setStoredToken(token: string | null): void {
-  if (token) {
-    localStorage.setItem(TOKEN_KEY, token);
-  } else {
-    localStorage.removeItem(TOKEN_KEY);
+  if (typeof localStorage !== 'undefined') {
+    if (token) {
+      localStorage.setItem(TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(TOKEN_KEY);
+    }
   }
   configureClient();
 }

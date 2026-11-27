@@ -1,10 +1,21 @@
 import { useState, type FormEvent } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, Lock, Pencil, Plus, Trash2, User, UserPlus, Users, X } from 'lucide-react';
+import {
+  KeyRound,
+  Lock,
+  Mail,
+  Pencil,
+  Plus,
+  Trash2,
+  User as UserIcon,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
 import {
   addTeamMember,
+  changeMyPassword,
   createMyToken,
   createTeam,
   createUser,
@@ -16,14 +27,21 @@ import {
   removeTeamMember,
   revokeToken,
   updateTeam,
+  updateUser,
 } from '../client/sdk.gen';
-import type { Team } from '../client/types.gen';
+import type { ApiToken, Team, User } from '../client/types.gen';
+import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { CopyButton } from '../components/ui/CopyButton';
+import { EmptyState } from '../components/ui/EmptyState';
 import { TextInput } from '../components/ui/Input';
+import { Modal } from '../components/ui/Modal';
 import { NumberInput } from '../components/ui/NumberInput';
 import { AppSelect } from '../components/ui/Select';
+import { StatusBadge, type StatusTone } from '../components/ui/StatusBadge';
+import { AppSwitch } from '../components/ui/Switch';
+import { TableSkeleton } from '../components/ui/TableSkeleton';
 import { useToast } from '../components/ui/Toast';
 import { formatDate, unwrap, unwrapVoid } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -36,6 +54,8 @@ function parseCommaList(raw: string): string[] {
     .filter((s) => s.length > 0);
 }
 
+const EXPIRING_SOON_DAYS = 14;
+
 export function AccessPage() {
   const { t } = useI18n();
   const { principal } = useAuth();
@@ -46,14 +66,25 @@ export function AccessPage() {
   const [tokenDialogOpen, setTokenDialogOpen] = useState(false);
   const [teamDialogOpen, setTeamDialogOpen] = useState(false);
   const [userDialogOpen, setUserDialogOpen] = useState(false);
+  const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState<User | null>(null);
+
   const [pendingRevokeToken, setPendingRevokeToken] = useState<{ id: string; name: string } | null>(null);
   const [pendingDeleteTeam, setPendingDeleteTeam] = useState<{ id: string; name: string } | null>(null);
   const [pendingRemoveMember, setPendingRemoveMember] = useState<{ userId: string; username: string } | null>(null);
 
+  // Token form
   const [tokenName, setTokenName] = useState('');
   const [expiresInDays, setExpiresInDays] = useState(90);
   const [newPlaintext, setNewPlaintext] = useState('');
 
+  // Change own password form
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [nextPassword, setNextPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordFormErr, setPasswordFormErr] = useState('');
+
+  // Team form
   const [editingTeamId, setEditingTeamId] = useState('');
   const [teamName, setTeamName] = useState('');
   const [teamDesc, setTeamDesc] = useState('');
@@ -62,10 +93,19 @@ export function AccessPage() {
   const [selectedTeamId, setSelectedTeamId] = useState('');
   const [addMemberUserId, setAddMemberUserId] = useState('');
 
+  // Create user form
   const [newUsername, setNewUsername] = useState('');
   const [newDisplayName, setNewDisplayName] = useState('');
+  const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newRole, setNewRole] = useState<'member' | 'admin'>('member');
+
+  // Edit user form
+  const [editDisplayName, setEditDisplayName] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editRole, setEditRole] = useState<'member' | 'admin'>('member');
+  const [editDisabled, setEditDisabled] = useState(false);
+  const [editResetPassword, setEditResetPassword] = useState('');
 
   const tokensQuery = useQuery({
     queryKey: ['tokens'],
@@ -113,6 +153,27 @@ export function AccessPage() {
     onError: (err) => toast.apiError(err),
   });
 
+  const changePwdMut = useMutation({
+    mutationFn: async () =>
+      unwrapVoid(
+        await changeMyPassword({
+          body: {
+            currentPassword,
+            newPassword: nextPassword,
+          },
+        }),
+      ),
+    onSuccess: () => {
+      setCurrentPassword('');
+      setNextPassword('');
+      setConfirmPassword('');
+      setPasswordFormErr('');
+      setPasswordDialogOpen(false);
+      toast.success(t('access.passwordChanged'));
+    },
+    onError: (err) => toast.apiError(err),
+  });
+
   const resetTeamForm = () => {
     setEditingTeamId('');
     setTeamName('');
@@ -128,6 +189,15 @@ export function AccessPage() {
     setTeamRole(team.role);
     setTeamExtGroups((team.externalGroups ?? []).join(', '));
     setTeamDialogOpen(true);
+  };
+
+  const openEditUser = (u: User) => {
+    setEditingUser(u);
+    setEditDisplayName(u.displayName ?? '');
+    setEditEmail(u.email ?? '');
+    setEditRole(u.role);
+    setEditDisabled(Boolean(u.disabled));
+    setEditResetPassword('');
   };
 
   const saveTeamMut = useMutation({
@@ -209,6 +279,7 @@ export function AccessPage() {
           body: {
             username: newUsername.trim(),
             displayName: newDisplayName.trim() || undefined,
+            email: newEmail.trim() || undefined,
             password: newPassword,
             role: newRole,
           },
@@ -217,10 +288,36 @@ export function AccessPage() {
     onSuccess: () => {
       setNewUsername('');
       setNewDisplayName('');
+      setNewEmail('');
       setNewPassword('');
       setNewRole('member');
       setUserDialogOpen(false);
       toast.success(t('toast.created'));
+      void qc.invalidateQueries({ queryKey: ['users'] });
+    },
+    onError: (err) => toast.apiError(err),
+  });
+
+  const updateUserMut = useMutation({
+    mutationFn: async () => {
+      if (!editingUser) throw new Error('No user selected');
+      return unwrap(
+        await updateUser({
+          path: { id: editingUser.id },
+          body: {
+            displayName: editDisplayName.trim(),
+            email: editEmail.trim(),
+            role: editRole,
+            disabled: editDisabled,
+            password: editResetPassword.trim() || undefined,
+          },
+        }),
+      );
+    },
+    onSuccess: () => {
+      setEditingUser(null);
+      setEditResetPassword('');
+      toast.success(t('toast.updated'));
       void qc.invalidateQueries({ queryKey: ['users'] });
     },
     onError: (err) => toast.apiError(err),
@@ -233,76 +330,90 @@ export function AccessPage() {
   const memberIds = new Set(teamMembers.map((m) => m.userId));
   const addableUsers = users.filter((u) => !memberIds.has(u.id));
 
+  const getTokenStatus = (tok: ApiToken): { tone: StatusTone; label: string; isInactive: boolean } => {
+    if (tok.revokedAt) {
+      return { tone: 'neutral', label: t('access.tokenRevoked'), isInactive: true };
+    }
+    if (tok.expiresAt) {
+      const expMs = new Date(tok.expiresAt).getTime();
+      const now = Date.now();
+      if (expMs <= now) {
+        return { tone: 'danger', label: t('access.tokenExpired'), isInactive: true };
+      }
+      const daysLeft = Math.ceil((expMs - now) / (1000 * 60 * 60 * 24));
+      if (daysLeft <= EXPIRING_SOON_DAYS) {
+        return {
+          tone: 'warning',
+          label: t('access.tokenExpiringSoon', { days: daysLeft }),
+          isInactive: false,
+        };
+      }
+    }
+    return { tone: 'success', label: t('access.tokenActive'), isInactive: false };
+  };
+
   return (
     <div>
-      <div className="border-b px-6 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
-        <h1 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-          {t('access.title')}
-        </h1>
-        <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-          {t('access.subtitle')}
-        </p>
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-4"
+        style={{ borderColor: 'var(--border-subtle)' }}
+      >
+        <div>
+          <h1
+            className="text-[19px] font-semibold tracking-[-0.02em]"
+            style={{ color: 'var(--text-primary)' }}
+          >
+            {t('access.title')}
+          </h1>
+          <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+            {t('access.subtitle')}
+          </p>
+        </div>
+
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => {
+            setPasswordFormErr('');
+            setPasswordDialogOpen(true);
+          }}
+        >
+          <Lock className="h-3.5 w-3.5" />
+          {t('access.changePassword')}
+        </Button>
       </div>
 
       <Tabs.Root defaultValue="tokens">
-        <Tabs.List
-          className="flex flex-wrap gap-1 border-b px-6"
-          style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
-        >
-          <AccessTab value="tokens">
+        <AppTabsList>
+          <AppTabTrigger value="tokens">
             {t('access.myTokens')} ({tokens.length})
-          </AccessTab>
+          </AppTabTrigger>
           {isAdmin && (
-            <AccessTab value="teams">
+            <AppTabTrigger value="teams">
               {t('access.tabTeams')} ({teams.length})
-            </AccessTab>
+            </AppTabTrigger>
           )}
           {isAdmin && (
-            <AccessTab value="users">
+            <AppTabTrigger value="users">
               {t('access.users')} ({users.length})
-            </AccessTab>
+            </AppTabTrigger>
           )}
-        </Tabs.List>
+        </AppTabsList>
 
         {/* Tab 1: API Tokens */}
         <Tabs.Content value="tokens">
-          <div className="flex items-center justify-between border-b px-6 py-2.5" style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}>
+          <div
+            className="flex items-center justify-between border-b px-6 py-2.5"
+            style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
+          >
             <span className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
               <KeyRound className="h-3.5 w-3.5" />
               {t('access.myTokens')} ({tokens.length})
             </span>
-            <Dialog.Root open={tokenDialogOpen} onOpenChange={setTokenDialogOpen}>
-              <Dialog.Trigger asChild>
-                <Button size="sm" variant="primary">
-                  <Plus className="h-3.5 w-3.5" />
-                  {t('access.createToken')}
-                </Button>
-              </Dialog.Trigger>
-              <AccessModal title={t('access.createToken')}>
-                <form
-                  onSubmit={(e: FormEvent) => {
-                    e.preventDefault();
-                    if (!tokenName.trim()) return;
-                    createTokMut.mutate();
-                  }}
-                  className="space-y-3.5"
-                >
-                  <TextInput label="Name" value={tokenName} onChange={setTokenName} required placeholder={t('access.tokenPlaceholder')} />
-                  <NumberInput label="Expires (days)" value={expiresInDays} onChange={setExpiresInDays} min={1} max={365} unit="d" />
-                  {createTokMut.isError && (
-                    <div className="text-xs text-rose-600 dark:text-rose-400">{createTokMut.error.message}</div>
-                  )}
-                  <div className="flex justify-end gap-2 pt-1">
-                    <Dialog.Close asChild>
-                      <Button type="button" variant="secondary">{t('common.cancel')}</Button>
-                    </Dialog.Close>
-                    <Button type="submit" variant="primary" disabled={createTokMut.isPending}>
-                      {t('access.generate')}
-                    </Button>
-                  </div>
-                </form>
-              </AccessModal>
-            </Dialog.Root>
+            <Button size="sm" variant="primary" onClick={() => setTokenDialogOpen(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              {t('access.createToken')}
+            </Button>
           </div>
 
           {newPlaintext && (
@@ -311,126 +422,182 @@ export function AccessPage() {
               style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--border-subtle)' }}
             >
               <div className="min-w-0 space-y-0.5">
-                <div className="font-medium" style={{ color: 'var(--text-primary)' }}>{t('access.copyNotice')}</div>
-                <div className="break-all font-mono font-semibold" style={{ color: 'var(--accent-text)' }}>{newPlaintext}</div>
+                <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                  {t('access.copyNotice')}
+                </div>
+                <div className="break-all font-mono font-semibold" style={{ color: 'var(--accent-text)' }}>
+                  {newPlaintext}
+                </div>
               </div>
               <div className="flex items-center gap-1.5">
                 <CopyButton value={newPlaintext} label={t('common.copy')} />
-                <button type="button" onClick={() => setNewPlaintext('')} className="cursor-pointer rounded p-1 hover:bg-[var(--bg-hover)]">
+                <button
+                  type="button"
+                  onClick={() => setNewPlaintext('')}
+                  aria-label={t('common.close')}
+                  title={t('common.close')}
+                  className="cursor-pointer rounded p-1 hover:bg-[var(--bg-hover)]"
+                >
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>
           )}
 
-          <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-            {tokens.length === 0 ? (
-              <div className="px-6 py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>—</div>
-            ) : (
-              tokens.map((tok) => (
-                <div key={tok.id} className="lin-row flex flex-wrap items-center justify-between gap-3 px-6 py-3 text-xs" style={{ borderColor: 'var(--border-subtle)' }}>
-                  <div className="flex items-center gap-2.5">
-                    <span className="font-medium" style={{ color: 'var(--text-primary)' }}>{tok.name}</span>
-                    <span className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[11px]" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)' }}>
-                      {tok.tokenPrefix}…
-                      <CopyButton value={tok.tokenPrefix} />
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-3 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                    <span className="tabular-nums">{formatDate(tok.createdAt)}</span>
-                    <button
-                      type="button"
-                      onClick={() => setPendingRevokeToken({ id: tok.id, name: tok.name })}
-                      className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
-                      title={t('common.delete')}
-                      aria-label={t('common.delete')}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead
+                className="border-b text-[11px] font-medium uppercase tracking-wider"
+                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+              >
+                <tr>
+                  <th className="whitespace-nowrap px-6 py-2.5">{t('access.tokenColName')}</th>
+                  <th className="whitespace-nowrap px-4 py-2.5">{t('access.tokenColStatus')}</th>
+                  <th className="whitespace-nowrap px-4 py-2.5">{t('access.tokenColExpires')}</th>
+                  <th className="hidden whitespace-nowrap px-4 py-2.5 md:table-cell">{t('access.tokenColLastUsed')}</th>
+                  <th className="hidden whitespace-nowrap px-4 py-2.5 lg:table-cell">{t('access.colCreated')}</th>
+                  <th className="whitespace-nowrap px-6 py-2.5 text-right">{t('repos.colActions')}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                {tokensQuery.isLoading ? (
+                  <TableSkeleton rows={4} columns={6} />
+                ) : tokens.length === 0 ? (
+                  <tr>
+                    <td colSpan={6}>
+                      <EmptyState
+                        icon={<KeyRound className="h-4 w-4" />}
+                        title={t('access.tokenEmpty')}
+                        description={t('access.tokenEmptyDesc')}
+                        action={
+                          <Button size="sm" variant="primary" onClick={() => setTokenDialogOpen(true)}>
+                            <Plus className="h-3.5 w-3.5" />
+                            {t('access.createToken')}
+                          </Button>
+                        }
+                      />
+                    </td>
+                  </tr>
+                ) : (
+                  tokens.map((tok) => {
+                    const status = getTokenStatus(tok);
+                    return (
+                      <tr key={tok.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
+                        <td className="px-6 py-2.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                              {tok.name}
+                            </span>
+                            <span
+                              className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[11px]"
+                              style={{
+                                borderColor: 'var(--border-subtle)',
+                                backgroundColor: 'var(--bg-subtle)',
+                                color: 'var(--text-muted)',
+                              }}
+                            >
+                              {tok.tokenPrefix}…
+                              <CopyButton value={tok.tokenPrefix} />
+                            </span>
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5">
+                          <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+                        </td>
+                        <td className="tabular-nums whitespace-nowrap px-4 py-2.5" style={{ color: 'var(--text-secondary)' }}>
+                          {tok.expiresAt ? formatDate(tok.expiresAt) : t('access.tokenNeverExpires')}
+                        </td>
+                        <td className="tabular-nums hidden whitespace-nowrap px-4 py-2.5 md:table-cell" style={{ color: 'var(--text-muted)' }}>
+                          {tok.lastUsedAt ? formatDate(tok.lastUsedAt) : t('access.tokenNeverUsed')}
+                        </td>
+                        <td className="tabular-nums hidden whitespace-nowrap px-4 py-2.5 lg:table-cell" style={{ color: 'var(--text-muted)' }}>
+                          {formatDate(tok.createdAt)}
+                        </td>
+                        <td className="whitespace-nowrap px-6 py-2.5 text-right">
+                          <button
+                            type="button"
+                            disabled={Boolean(tok.revokedAt)}
+                            onClick={() => setPendingRevokeToken({ id: tok.id, name: tok.name })}
+                            className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--status-danger-bg)] disabled:cursor-not-allowed disabled:opacity-35"
+                            style={{ color: 'var(--text-muted)' }}
+                            title={t('common.delete')}
+                            aria-label={t('common.delete')}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
           </div>
         </Tabs.Content>
 
         {/* Tab 2: Teams */}
         {isAdmin && (
           <Tabs.Content value="teams">
-            <div className="flex items-center justify-between border-b px-6 py-2.5" style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}>
+            <div
+              className="flex items-center justify-between border-b px-6 py-2.5"
+              style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
+            >
               <div>
                 <span className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
                   <Users className="h-3.5 w-3.5" />
                   {t('access.teams')} ({teams.length})
                 </span>
-                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{t('access.teamsHint')}</p>
+                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  {t('access.teamsHint')}
+                </p>
               </div>
-              <Dialog.Root
-                open={teamDialogOpen}
-                onOpenChange={(open) => {
-                  setTeamDialogOpen(open);
-                  if (!open) resetTeamForm();
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  resetTeamForm();
+                  setTeamDialogOpen(true);
                 }}
               >
-                <Dialog.Trigger asChild>
-                  <Button size="sm" variant="primary" onClick={() => resetTeamForm()}>
-                    <Plus className="h-3.5 w-3.5" />
-                    {t('access.createTeam')}
-                  </Button>
-                </Dialog.Trigger>
-                <AccessModal title={editingTeamId ? t('access.editTeam') : t('access.createTeam')}>
-                  <form
-                    onSubmit={(e: FormEvent) => {
-                      e.preventDefault();
-                      if (!teamName.trim()) return;
-                      saveTeamMut.mutate();
-                    }}
-                    className="space-y-3.5"
-                  >
-                    <TextInput label={t('access.teamName')} value={teamName} onChange={setTeamName} required placeholder={t('access.teamNamePlaceholder')} />
-                    <TextInput label={t('access.teamDesc')} value={teamDesc} onChange={setTeamDesc} placeholder={t('access.teamDescPlaceholder')} />
-                    <AppSelect
-                      label={t('access.teamRole')}
-                      value={teamRole}
-                      onValueChange={(v) => {
-                        if (v === 'member' || v === 'admin') setTeamRole(v);
-                      }}
-                      options={[
-                        { value: 'member', label: t('access.roleMember') },
-                        { value: 'admin', label: t('access.roleAdmin') },
-                      ]}
-                    />
-                    <TextInput label={t('access.teamExtGroups')} value={teamExtGroups} onChange={setTeamExtGroups} placeholder={t('access.teamExtGroupsPlaceholder')} />
-                    {saveTeamMut.isError && (
-                      <div className="text-xs text-rose-600 dark:text-rose-400">{saveTeamMut.error.message}</div>
-                    )}
-                    <div className="flex justify-end gap-2 pt-1">
-                      <Dialog.Close asChild>
-                        <Button type="button" variant="secondary">{t('common.cancel')}</Button>
-                      </Dialog.Close>
-                      <Button type="submit" variant="primary" disabled={saveTeamMut.isPending}>
-                        {editingTeamId ? t('access.teamSaveBtn') : t('access.teamAddBtn')}
-                      </Button>
-                    </div>
-                  </form>
-                </AccessModal>
-              </Dialog.Root>
+                <Plus className="h-3.5 w-3.5" />
+                {t('access.createTeam')}
+              </Button>
             </div>
 
             <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
               {teams.length === 0 ? (
-                <div className="px-6 py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {t('access.teamEmpty')}
-                </div>
+                <EmptyState
+                  icon={<Users className="h-4 w-4" />}
+                  title={t('access.teamEmpty')}
+                  action={
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={() => {
+                        resetTeamForm();
+                        setTeamDialogOpen(true);
+                      }}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      {t('access.createTeam')}
+                    </Button>
+                  }
+                />
               ) : (
                 teams.map((tm) => (
-                  <div key={tm.id} className="lin-row flex flex-wrap items-center justify-between gap-3 px-6 py-3 text-xs" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <div
+                    key={tm.id}
+                    className="lin-row flex flex-wrap items-center justify-between gap-3 px-6 py-3 text-xs"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
                     <div className="min-w-0 space-y-0.5">
                       <div className="flex items-center gap-2">
-                        <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{tm.name}</span>
-                        <span className="rounded border px-1.5 py-0.5 text-[10px]" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}>
-                          {tm.role}
+                        <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                          {tm.name}
                         </span>
+                        <StatusBadge tone={tm.role === 'admin' ? 'info' : 'neutral'} dot={false}>
+                          {tm.role === 'admin' ? t('access.roleAdmin') : t('access.roleMember')}
+                        </StatusBadge>
                         <span className="tabular-nums text-[11px]" style={{ color: 'var(--text-muted)' }}>
                           {tm.memberCount} {t('access.teamColMembers')}
                         </span>
@@ -445,13 +612,19 @@ export function AccessPage() {
                       <Button size="sm" variant="secondary" onClick={() => setSelectedTeamId(tm.id)}>
                         <Users className="h-3 w-3" /> {t('access.teamMembers')}
                       </Button>
-                      <Button size="sm" variant="secondary" onClick={() => openEditTeam(tm)}>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => openEditTeam(tm)}
+                        aria-label={t('access.editTeam')}
+                        title={t('access.editTeam')}
+                      >
                         <Pencil className="h-3 w-3" />
                       </Button>
                       <button
                         type="button"
                         onClick={() => setPendingDeleteTeam({ id: tm.id, name: tm.name })}
-                        className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
+                        className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--status-danger-bg)]"
                         style={{ color: 'var(--text-muted)' }}
                         title={t('common.delete')}
                         aria-label={t('common.delete')}
@@ -463,135 +636,425 @@ export function AccessPage() {
                 ))
               )}
             </div>
-
-            {/* Team Members Modal */}
-            <Dialog.Root open={Boolean(selectedTeamId)} onOpenChange={(o) => !o && setSelectedTeamId('')}>
-              <AccessModal title={t('access.teamMembersTitle', { team: teamDetailQuery.data?.name ?? '' })}>
-                <div className="space-y-3.5">
-                  <div className="flex items-end gap-2">
-                    <div className="flex-1">
-                      <AppSelect
-                        value={addMemberUserId}
-                        onValueChange={setAddMemberUserId}
-                        placeholder={t('access.teamSelectUser')}
-                        options={addableUsers.map((u) => ({
-                          value: u.id,
-                          label: u.username,
-                          description: u.displayName || u.role,
-                        }))}
-                      />
-                    </div>
-                    <Button size="sm" variant="primary" disabled={!addMemberUserId || addMemberMut.isPending} onClick={() => addMemberMut.mutate()}>
-                      <UserPlus className="h-3.5 w-3.5" /> {t('access.teamAddMember')}
-                    </Button>
-                  </div>
-                  <div className="divide-y rounded-md border" style={{ borderColor: 'var(--border-subtle)' }}>
-                    {teamMembers.length === 0 ? (
-                      <div className="px-4 py-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                        {t('access.teamNoMembers')}
-                      </div>
-                    ) : (
-                      teamMembers.map((m) => (
-                        <div key={m.userId} className="flex items-center justify-between px-3 py-2 text-xs" style={{ borderColor: 'var(--border-subtle)' }}>
-                          <div className="flex items-center gap-2">
-                            <span className="font-medium" style={{ color: 'var(--text-primary)' }}>{m.username}</span>
-                            <span className="rounded border px-1.5 py-0.5 text-[10px]" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}>
-                              {m.source}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setPendingRemoveMember({ userId: m.userId, username: m.username })}
-                            className="cursor-pointer rounded p-1 hover:bg-rose-500/12 hover:text-rose-500"
-                            style={{ color: 'var(--text-muted)' }}
-                            title={t('common.delete')}
-                            aria-label={t('common.delete')}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              </AccessModal>
-            </Dialog.Root>
           </Tabs.Content>
         )}
 
         {/* Tab 3: Platform Users */}
         {isAdmin && (
           <Tabs.Content value="users">
-            <div className="flex items-center justify-between border-b px-6 py-2.5" style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}>
+            <div
+              className="flex items-center justify-between border-b px-6 py-2.5"
+              style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
+            >
               <span className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                <User className="h-3.5 w-3.5" />
+                <UserIcon className="h-3.5 w-3.5" />
                 {t('access.users')} ({users.length})
               </span>
-              <Dialog.Root open={userDialogOpen} onOpenChange={setUserDialogOpen}>
-                <Dialog.Trigger asChild>
-                  <Button size="sm" variant="primary">
-                    <Plus className="h-3.5 w-3.5" />
-                    {t('access.createUser')}
-                  </Button>
-                </Dialog.Trigger>
-                <AccessModal title={t('access.createUser')}>
-                  <form
-                    onSubmit={(e: FormEvent) => {
-                      e.preventDefault();
-                      createUserMut.mutate();
-                    }}
-                    className="space-y-3.5"
-                  >
-                    <TextInput label={t('access.username')} value={newUsername} onChange={setNewUsername} required placeholder={t('access.usernamePlaceholder')} leftIcon={<User className="h-3.5 w-3.5" />} />
-                    <TextInput label={t('access.displayName')} value={newDisplayName} onChange={setNewDisplayName} placeholder={t('access.displayNamePlaceholder')} />
-                    <TextInput label={t('access.password')} type="password" value={newPassword} onChange={setNewPassword} required placeholder={t('access.passwordPlaceholder')} leftIcon={<Lock className="h-3.5 w-3.5" />} />
-                    <AppSelect
-                      label={t('access.role')}
-                      value={newRole}
-                      onValueChange={(v) => {
-                        if (v === 'member' || v === 'admin') setNewRole(v);
-                      }}
-                      options={[
-                        { value: 'member', label: t('access.roleMember') },
-                        { value: 'admin', label: t('access.roleAdmin') },
-                      ]}
-                    />
-                    {createUserMut.isError && (
-                      <div className="text-xs text-rose-600 dark:text-rose-400">{createUserMut.error.message}</div>
-                    )}
-                    <div className="flex justify-end gap-2 pt-1">
-                      <Dialog.Close asChild>
-                        <Button type="button" variant="secondary">{t('common.cancel')}</Button>
-                      </Dialog.Close>
-                      <Button type="submit" variant="primary" disabled={createUserMut.isPending}>
-                        {t('access.addUserBtn')}
-                      </Button>
-                    </div>
-                  </form>
-                </AccessModal>
-              </Dialog.Root>
+              <Button size="sm" variant="primary" onClick={() => setUserDialogOpen(true)}>
+                <Plus className="h-3.5 w-3.5" />
+                {t('access.createUser')}
+              </Button>
             </div>
 
-            <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {users.map((u) => (
-                <div key={u.id} className="lin-row flex flex-wrap items-center justify-between gap-3 px-6 py-3 text-xs" style={{ borderColor: 'var(--border-subtle)' }}>
-                  <div className="flex items-center gap-2.5">
-                    <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{u.username}</span>
-                    <CopyButton value={u.username} />
-                    {u.displayName && <span style={{ color: 'var(--text-muted)' }}>{u.displayName}</span>}
-                    <span className="rounded border px-1.5 py-0.5 text-[10px]" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}>
-                      {u.role}
-                    </span>
-                  </div>
-                  <span className="tabular-nums text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                    {formatDate(u.createdAt)}
-                  </span>
-                </div>
-              ))}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead
+                  className="border-b text-[11px] font-medium uppercase tracking-wider"
+                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+                >
+                  <tr>
+                    <th className="whitespace-nowrap px-6 py-2.5">{t('access.colUser')}</th>
+                    <th className="whitespace-nowrap px-4 py-2.5">{t('access.colEmail')}</th>
+                    <th className="whitespace-nowrap px-4 py-2.5">{t('access.colRole')}</th>
+                    <th className="whitespace-nowrap px-4 py-2.5">{t('access.colStatus')}</th>
+                    <th className="hidden whitespace-nowrap px-4 py-2.5 md:table-cell">{t('access.colCreated')}</th>
+                    <th className="whitespace-nowrap px-6 py-2.5 text-right">{t('repos.colActions')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                  {usersQuery.isLoading ? (
+                    <TableSkeleton rows={4} columns={6} />
+                  ) : (
+                    users.map((u) => (
+                      <tr key={u.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
+                        <td className="px-6 py-2.5">
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                              {u.username}
+                            </span>
+                            <CopyButton value={u.username} />
+                            {u.displayName && (
+                              <span style={{ color: 'var(--text-muted)' }}>{u.displayName}</span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5" style={{ color: 'var(--text-secondary)' }}>
+                          {u.email || '—'}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5">
+                          <StatusBadge tone={u.role === 'admin' ? 'info' : 'neutral'} dot={false}>
+                            {u.role === 'admin' ? t('access.roleAdmin') : t('access.roleMember')}
+                          </StatusBadge>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5">
+                          <StatusBadge tone={u.disabled ? 'danger' : 'success'}>
+                            {u.disabled ? t('access.userStatusDisabled') : t('access.userStatusActive')}
+                          </StatusBadge>
+                        </td>
+                        <td className="tabular-nums hidden whitespace-nowrap px-4 py-2.5 md:table-cell" style={{ color: 'var(--text-muted)' }}>
+                          {formatDate(u.createdAt)}
+                        </td>
+                        <td className="whitespace-nowrap px-6 py-2.5 text-right">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => openEditUser(u)}
+                            aria-label={t('access.editUser')}
+                            title={t('access.editUser')}
+                          >
+                            <Pencil className="h-3 w-3" />
+                            <span className="hidden sm:inline">{t('access.editUser')}</span>
+                          </Button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
           </Tabs.Content>
         )}
       </Tabs.Root>
+
+      {/* Create Token Modal */}
+      <Modal open={tokenDialogOpen} onOpenChange={setTokenDialogOpen} title={t('access.createToken')} size="sm">
+        <form
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            if (!tokenName.trim()) return;
+            createTokMut.mutate();
+          }}
+          className="space-y-3.5"
+        >
+          <TextInput
+            label={t('access.tokenName')}
+            value={tokenName}
+            onChange={setTokenName}
+            required
+            placeholder={t('access.tokenPlaceholder')}
+          />
+          <NumberInput
+            label={t('access.tokenExpiresDays')}
+            value={expiresInDays}
+            onChange={setExpiresInDays}
+            min={1}
+            max={365}
+            unit="d"
+          />
+          {createTokMut.isError && (
+            <div className="text-xs" style={{ color: 'var(--status-danger-text)' }}>
+              {createTokMut.error.message}
+            </div>
+          )}
+          <div className="flex justify-end gap-2 pt-1">
+            <Button type="button" variant="secondary" onClick={() => setTokenDialogOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" variant="primary" disabled={createTokMut.isPending}>
+              {t('access.generate')}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Change Own Password Modal */}
+      <Modal
+        open={passwordDialogOpen}
+        onOpenChange={(open) => {
+          setPasswordDialogOpen(open);
+          if (!open) {
+            setCurrentPassword('');
+            setNextPassword('');
+            setConfirmPassword('');
+            setPasswordFormErr('');
+          }
+        }}
+        title={t('access.changePassword')}
+        size="sm"
+      >
+        <form
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            if (nextPassword !== confirmPassword) {
+              setPasswordFormErr(t('access.passwordMismatch'));
+              return;
+            }
+            setPasswordFormErr('');
+            changePwdMut.mutate();
+          }}
+          className="space-y-3.5"
+        >
+          <TextInput
+            label={t('access.currentPassword')}
+            type="password"
+            value={currentPassword}
+            onChange={setCurrentPassword}
+            required
+            leftIcon={<Lock className="h-3.5 w-3.5" />}
+          />
+          <TextInput
+            label={t('access.newPassword')}
+            type="password"
+            value={nextPassword}
+            onChange={setNextPassword}
+            required
+            leftIcon={<Lock className="h-3.5 w-3.5" />}
+          />
+          <TextInput
+            label={t('access.confirmPassword')}
+            type="password"
+            value={confirmPassword}
+            onChange={setConfirmPassword}
+            required
+            leftIcon={<Lock className="h-3.5 w-3.5" />}
+          />
+          {(passwordFormErr || changePwdMut.isError) && (
+            <div className="text-xs" style={{ color: 'var(--status-danger-text)' }}>
+              {passwordFormErr || changePwdMut.error?.message}
+            </div>
+          )}
+          <div className="flex justify-end gap-2 pt-1">
+            <Button type="button" variant="secondary" onClick={() => setPasswordDialogOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" variant="primary" disabled={changePwdMut.isPending}>
+              {changePwdMut.isPending ? t('common.saving') : t('common.save')}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Create / Edit Team Modal */}
+      <Modal
+        open={teamDialogOpen}
+        onOpenChange={(open) => {
+          setTeamDialogOpen(open);
+          if (!open) resetTeamForm();
+        }}
+        title={editingTeamId ? t('access.editTeam') : t('access.createTeam')}
+        size="md"
+      >
+        <form
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            if (!teamName.trim()) return;
+            saveTeamMut.mutate();
+          }}
+          className="space-y-3.5"
+        >
+          <TextInput label={t('access.teamName')} value={teamName} onChange={setTeamName} required placeholder={t('access.teamNamePlaceholder')} />
+          <TextInput label={t('access.teamDesc')} value={teamDesc} onChange={setTeamDesc} placeholder={t('access.teamDescPlaceholder')} />
+          <AppSelect
+            label={t('access.teamRole')}
+            value={teamRole}
+            onValueChange={(v) => {
+              if (v === 'member' || v === 'admin') setTeamRole(v);
+            }}
+            options={[
+              { value: 'member', label: t('access.roleMember') },
+              { value: 'admin', label: t('access.roleAdmin') },
+            ]}
+          />
+          <TextInput label={t('access.teamExtGroups')} value={teamExtGroups} onChange={setTeamExtGroups} placeholder={t('access.teamExtGroupsPlaceholder')} />
+          {saveTeamMut.isError && (
+            <div className="text-xs" style={{ color: 'var(--status-danger-text)' }}>
+              {saveTeamMut.error.message}
+            </div>
+          )}
+          <div className="flex justify-end gap-2 pt-1">
+            <Button type="button" variant="secondary" onClick={() => setTeamDialogOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" variant="primary" disabled={saveTeamMut.isPending}>
+              {editingTeamId ? t('access.teamSaveBtn') : t('access.teamAddBtn')}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Team Members Modal */}
+      <Modal
+        open={Boolean(selectedTeamId)}
+        onOpenChange={(o) => {
+          if (!o) setSelectedTeamId('');
+        }}
+        title={t('access.teamMembersTitle', { team: teamDetailQuery.data?.name ?? '' })}
+        size="md"
+      >
+        <div className="space-y-3.5">
+          <div className="flex items-end gap-2">
+            <div className="flex-1">
+              <AppSelect
+                searchable
+                value={addMemberUserId}
+                onValueChange={setAddMemberUserId}
+                placeholder={t('access.teamSelectUser')}
+                options={addableUsers.map((u) => ({
+                  value: u.id,
+                  label: u.username,
+                  description: u.displayName || u.role,
+                }))}
+              />
+            </div>
+            <Button size="sm" variant="primary" disabled={!addMemberUserId || addMemberMut.isPending} onClick={() => addMemberMut.mutate()}>
+              <UserPlus className="h-3.5 w-3.5" /> {t('access.teamAddMember')}
+            </Button>
+          </div>
+          <div className="divide-y rounded-md border" style={{ borderColor: 'var(--border-subtle)' }}>
+            {teamMembers.length === 0 ? (
+              <div className="px-4 py-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                {t('access.teamNoMembers')}
+              </div>
+            ) : (
+              teamMembers.map((m) => (
+                <div key={m.userId} className="flex items-center justify-between px-3 py-2 text-xs" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium" style={{ color: 'var(--text-primary)' }}>{m.username}</span>
+                    <span className="rounded border px-1.5 py-0.5 text-[10px]" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}>
+                      {m.source}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPendingRemoveMember({ userId: m.userId, username: m.username })}
+                    className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--status-danger-bg)]"
+                    style={{ color: 'var(--text-muted)' }}
+                    title={t('common.delete')}
+                    aria-label={t('common.delete')}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </Modal>
+
+      {/* Create User Modal */}
+      <Modal open={userDialogOpen} onOpenChange={setUserDialogOpen} title={t('access.createUser')} size="md">
+        <form
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            createUserMut.mutate();
+          }}
+          className="space-y-3.5"
+        >
+          <TextInput label={t('access.username')} value={newUsername} onChange={setNewUsername} required placeholder={t('access.usernamePlaceholder')} leftIcon={<UserIcon className="h-3.5 w-3.5" />} />
+          <TextInput label={t('access.displayName')} value={newDisplayName} onChange={setNewDisplayName} placeholder={t('access.displayNamePlaceholder')} />
+          <TextInput label={t('access.email')} type="email" value={newEmail} onChange={setNewEmail} placeholder={t('access.emailPlaceholder')} leftIcon={<Mail className="h-3.5 w-3.5" />} />
+          <TextInput label={t('access.password')} type="password" value={newPassword} onChange={setNewPassword} required placeholder={t('access.passwordPlaceholder')} leftIcon={<Lock className="h-3.5 w-3.5" />} />
+          <AppSelect
+            label={t('access.role')}
+            value={newRole}
+            onValueChange={(v) => {
+              if (v === 'member' || v === 'admin') setNewRole(v);
+            }}
+            options={[
+              { value: 'member', label: t('access.roleMember') },
+              { value: 'admin', label: t('access.roleAdmin') },
+            ]}
+          />
+          {createUserMut.isError && (
+            <div className="text-xs" style={{ color: 'var(--status-danger-text)' }}>
+              {createUserMut.error.message}
+            </div>
+          )}
+          <div className="flex justify-end gap-2 pt-1">
+            <Button type="button" variant="secondary" onClick={() => setUserDialogOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" variant="primary" disabled={createUserMut.isPending}>
+              {t('access.addUserBtn')}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit User Modal */}
+      <Modal
+        open={Boolean(editingUser)}
+        onOpenChange={(open) => {
+          if (!open) setEditingUser(null);
+        }}
+        title={editingUser ? `${t('access.editUser')} · ${editingUser.username}` : t('access.editUser')}
+        size="md"
+      >
+        <form
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            updateUserMut.mutate();
+          }}
+          className="space-y-3.5"
+        >
+          <TextInput
+            label={t('access.displayName')}
+            value={editDisplayName}
+            onChange={setEditDisplayName}
+            placeholder={t('access.displayNamePlaceholder')}
+          />
+          <TextInput
+            label={t('access.email')}
+            type="email"
+            value={editEmail}
+            onChange={setEditEmail}
+            placeholder={t('access.emailPlaceholder')}
+            leftIcon={<Mail className="h-3.5 w-3.5" />}
+          />
+          <AppSelect
+            label={t('access.role')}
+            value={editRole}
+            disabled={editingUser?.id === principal?.userId}
+            onValueChange={(v) => {
+              if (v === 'member' || v === 'admin') setEditRole(v);
+            }}
+            options={[
+              { value: 'member', label: t('access.roleMember') },
+              { value: 'admin', label: t('access.roleAdmin') },
+            ]}
+          />
+          <TextInput
+            label={t('access.resetPassword')}
+            type="password"
+            value={editResetPassword}
+            onChange={setEditResetPassword}
+            placeholder={t('access.passwordPlaceholder')}
+            leftIcon={<Lock className="h-3.5 w-3.5" />}
+          />
+          <div className="border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
+            <AppSwitch
+              checked={editDisabled}
+              disabled={editingUser?.id === principal?.userId}
+              onCheckedChange={setEditDisabled}
+              label={t('access.userDisableSwitch')}
+              description={t('access.userDisableHint')}
+            />
+          </div>
+          {updateUserMut.isError && (
+            <div className="text-xs" style={{ color: 'var(--status-danger-text)' }}>
+              {updateUserMut.error.message}
+            </div>
+          )}
+          <div className="flex justify-end gap-2 pt-1">
+            <Button type="button" variant="secondary" onClick={() => setEditingUser(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" variant="primary" disabled={updateUserMut.isPending}>
+              {updateUserMut.isPending ? t('common.saving') : t('common.save')}
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       <ConfirmDialog
         open={Boolean(pendingRevokeToken)}
@@ -638,35 +1101,5 @@ export function AccessPage() {
         }}
       />
     </div>
-  );
-}
-
-function AccessTab({ value, children }: { value: string; children: React.ReactNode }) {
-  return (
-    <Tabs.Trigger
-      value={value}
-      className="cursor-pointer border-b-2 border-transparent px-3 py-2.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] data-[state=active]:border-[var(--accent)] data-[state=active]:text-[var(--text-primary)]"
-    >
-      {children}
-    </Tabs.Trigger>
-  );
-}
-
-function AccessModal({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-40 bg-black/45" />
-      <Dialog.Content className="lin-dialog fixed top-1/2 left-1/2 z-50 max-h-[88vh] w-full max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl p-5">
-        <div className="mb-4 flex items-center justify-between">
-          <Dialog.Title className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-            {title}
-          </Dialog.Title>
-          <Dialog.Close className="cursor-pointer rounded p-1 hover:bg-[var(--bg-hover)]" style={{ color: 'var(--text-muted)' }}>
-            <X className="h-4 w-4" />
-          </Dialog.Close>
-        </div>
-        {children}
-      </Dialog.Content>
-    </Dialog.Portal>
   );
 }

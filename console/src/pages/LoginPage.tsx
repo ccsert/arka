@@ -114,7 +114,14 @@ export function LoginPage() {
           />
 
           {loginMutation.isError && (
-            <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-600 dark:text-rose-400">
+            <div
+              className="rounded-md border px-2.5 py-2 text-xs"
+              style={{
+                borderColor: 'var(--status-danger-border)',
+                backgroundColor: 'var(--status-danger-bg)',
+                color: 'var(--status-danger-text)',
+              }}
+            >
               {loginMutation.error.message}
             </div>
           )}
@@ -135,7 +142,14 @@ export function LoginPage() {
             </div>
 
             {ssoMutation.isError && (
-              <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-600 dark:text-rose-400">
+              <div
+                className="rounded-md border px-2.5 py-2 text-xs"
+                style={{
+                  borderColor: 'var(--status-danger-border)',
+                  backgroundColor: 'var(--status-danger-bg)',
+                  color: 'var(--status-danger-text)',
+                }}
+              >
                 {ssoMutation.error.message}
               </div>
             )}
