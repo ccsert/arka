@@ -78,7 +78,8 @@ def compare(a_path, b_path, out):
     if a["results"].keys() != b["results"].keys():
         raise ValueError("scenario sets differ")
     lines = ["# Arka Before / After", "", f"A `{a['sha']}` → B `{b['sha']}`。", "",
-             "| 场景 | A / B 样本 | A p95 ms | B p95 ms | p95 变化 | A ops/s | B ops/s | A / B hit+read |",
+             "延迟倍数为 A p95 / B p95，吞吐倍数为 B ops/s / A ops/s。大于 1 表示 B 改善。", "",
+             "| 场景 | 样本 A / B | p50 ms A / B | p95 ms A / B | p95 倍数 | ops/s A / B | 吞吐倍数 | hit+read A / B |",
              "|---|---:|---:|---:|---:|---:|---:|---:|"]
     pairs = {}
     for name, left in a["results"].items():
@@ -88,12 +89,16 @@ def compare(a_path, b_path, out):
         if left.get("plan", {}).get("rows") != right.get("plan", {}).get("rows"):
             raise ValueError("A/B SQL result cardinality mismatch: " + name)
         delta = 100*(right["p95_ms"]/left["p95_ms"]-1)
-        pairs[name] = dict(before=left, after=right, p95_change_pct=delta)
+        latency_ratio = left["p95_ms"]/right["p95_ms"]
+        throughput_ratio = right["ops_s"]/left["ops_s"]
+        pairs[name] = dict(before=left, after=right, p95_change_pct=delta,
+                           p95_speedup=latency_ratio, throughput_speedup=throughput_ratio)
         def pages(row):
             p = row.get("plan")
             return p["shared_hit"] + p["shared_read"] if p else "—"
-        lines.append(f"| {name} | {left['samples']} / {right['samples']} | {left['p95_ms']:.3f} | "
-                     f"{right['p95_ms']:.3f} | {delta:+.1f}% | {left['ops_s']:.2f} | {right['ops_s']:.2f} | "
+        lines.append(f"| {name} | {left['samples']} / {right['samples']} | {left['p50_ms']:.3f} / {right['p50_ms']:.3f} | "
+                     f"{left['p95_ms']:.3f} / {right['p95_ms']:.3f} | {latency_ratio:.2f}× | "
+                     f"{left['ops_s']:.2f} / {right['ops_s']:.2f} | {throughput_ratio:.2f}× | "
                      f"{pages(left)} / {pages(right)} |")
     lines += ["", "## 分位数与计划明细", "",
               "| 场景 | p50 ms A / B | p99 ms A / B | 执行 ms A / B | A hit / read | B hit / read |",

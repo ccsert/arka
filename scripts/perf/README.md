@@ -13,7 +13,7 @@
 
 首次自动建库、执行 `arka migrate`、灌数并执行 `VACUUM (ANALYZE, PARALLEL 0)`。种子事务提交后保存完成标记，后续复用同一份数据。单次运行会在输出目录生成 `arka-perf-baseline-a.{json,md}` 或 `arka-perf-candidate-b.{json,md}` 及唯一的原始数据目录。对比文件是 `arka-perf-comparison.{json,md}`。保留历次报告可为每轮指定不同输出目录。
 
-`--rebuild` 从头重建，`--clean` 删除压测库并退出。两者仅接受完整库名 `arka_perf_bench`。Baseline 检查业务源码与 `a47ea1162b5f915376f5bdba6e60aecf2dcc6d40` 一致。Candidate 复用 A 数据后执行当前提交的迁移。如果 B 需要从空库启动，脚本先用固定基线的迁移加载相同种子，再运行 B 的迁移，让计数回填等迁移能看到百万行数据。回到旧版本时如隔离库已有新版迁移，可使用 `--rebuild`。
+`--rebuild` 从头重建，`--clean` 删除压测库并退出。两者仅接受完整库名 `arka_perf_bench`。Baseline 检查业务源码与 `a47ea1162b5f915376f5bdba6e60aecf2dcc6d40` 一致。Candidate 复用 A 数据后执行当前提交的迁移，再对隔离库执行 ANALYZE，为回填列和新表达式索引生成统计信息。如果 B 需要从空库启动，脚本先用固定基线的迁移加载相同种子，再运行 B 的迁移，让计数回填等迁移能看到百万行数据。回到旧版本时如隔离库已有新版迁移，可使用 `--rebuild`。
 
 ## 固定数据
 
@@ -45,7 +45,7 @@ SQL 文件中每个 `-- scenario` 定义一个独立语句。运行器在计时�
 
 读 SQL 在 A/B 间保持固定，可用于观察相同查询在不同索引与统计信息下的变化。集合聚合和 quota 差额点查是 SQL 对照样本。逐仓聚合计划包含 1,000 次相关聚合，真实的 N+1 往返计入 `http_repositories`。当前提交的搜索策略和计数策略由 Go 场景实测。配额拒绝探针使用不存在的 Blob ID；误放行也会因外键而中止。成功上传、写入提交、对象存储和多客户端锁竞争需要另设工作负载。
 
-JSON 的 SQL 指标包含完整采样数、p50/p95/p99、ops/s、错误数、临时块和计划摘要。Go 分位数覆盖请求、结果解码与正确性检查。Go JSON 还按语句保存每次操作的 prepared SQL 执行次数，通过对连接池各会话的 `pg_prepared_statements` 前后取差得到。对比会校验运行参数、数据库设置、fixture 和测量脚本摘要、HTTP 结果签名与 SQL 输出基数。p95 变化为 `(B / A - 1) × 100%`。单次短跑适合定位热点，观察尾延迟时同时查看样本数。可用 `--seconds 300 --warmup 60 --clients 16` 调整 SQL 压力，分别保存多轮数据。共享 PG 和 OS 缓存状态未受控。
+JSON 的 SQL 指标包含完整采样数、p50/p95/p99、ops/s、错误数、临时块和计划摘要。Go 分位数覆盖请求、结果解码与正确性检查。Go JSON 还按语句保存每次操作的 prepared SQL 执行次数，通过对连接池各会话的 `pg_prepared_statements` 前后取差得到。对比会校验运行参数、数据库设置、fixture 和测量脚本摘要、HTTP 结果签名与 SQL 输出基数。对比表按场景列出两轮的 p50、p95 和 ops/s。延迟倍数取 A p95 / B p95，吞吐倍数取 B ops/s / A ops/s。单次短跑适合定位热点，观察尾延迟时同时查看样本数。可用 `--seconds 300 --warmup 60 --clients 16` 调整 SQL 压力，分别保存多轮数据。共享 PG 和 OS 缓存状态未受控。
 
 开发库验收计数可单独只读回读。采集脚本本身没有开发库连接。
 

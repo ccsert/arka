@@ -113,7 +113,14 @@ def prepare(mode, rebuild, overlay, raw):
             raise ValueError("snapshot contains group overlay; use --overlay or --rebuild")
     started = time.monotonic()
     migrate(ROOT, env)
-    return env, round(time.monotonic() - started, 3)
+    migration_seconds = round(time.monotonic() - started, 3)
+    if mode == "candidate":
+        # A reused seed has already been vacuumed. Newly backfilled columns
+        # and expression indexes still need statistics for the candidate plans.
+        psql("ANALYZE")
+        with (raw / "seed.log").open("a") as log:
+            log.write("ANALYZE completed after candidate migrations on arka_perf_bench\n")
+    return env, migration_seconds
 
 
 def inventory():
