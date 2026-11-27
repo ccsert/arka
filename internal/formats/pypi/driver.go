@@ -3,8 +3,6 @@ package pypi
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -194,11 +192,12 @@ func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 
 func (d *Driver) serveTwineUpload(w http.ResponseWriter, r *http.Request, repo domain.Repository, rt spi.Runtime) {
 	ctx := r.Context()
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
+	if err := r.ParseMultipartForm(256 << 10); err != nil {
 		http.Error(w, "invalid multipart/form-data payload", http.StatusBadRequest)
 		return
 	}
 
+	defer r.MultipartForm.RemoveAll()
 	rawName := strings.TrimSpace(r.FormValue("name"))
 	normName := NormalizeName(rawName)
 	if !isValidNormalizedName(normName) {
@@ -230,20 +229,6 @@ func (d *Driver) serveTwineUpload(w http.ResponseWriter, r *http.Request, repo d
 		return
 	}
 
-	payload, err := io.ReadAll(file)
-	if err != nil {
-		http.Error(w, "failed to read uploaded file", http.StatusBadRequest)
-		return
-	}
-
-	// Verify SHA-256 explicitly in addition to passing ExpectedSHA256 to runtime.
-	sum256 := sha256.Sum256(payload)
-	gotSHA256 := hex.EncodeToString(sum256[:])
-	if expectedSHA256 != "" && !strings.EqualFold(expectedSHA256, gotSHA256) {
-		writeError(w, domain.ChecksumMismatch(fmt.Sprintf("sha256_digest mismatch: expected %s, got %s", expectedSHA256, gotSHA256)))
-		return
-	}
-
 	relPath := fmt.Sprintf("packages/%s/%s/%s", normName, version, filename)
 	coord := buildCoord(normName, version, filename, filetype, requiresPython)
 
@@ -251,7 +236,7 @@ func (d *Driver) serveTwineUpload(w http.ResponseWriter, r *http.Request, repo d
 		Repository:     repo,
 		RelPath:        relPath,
 		ContentType:    pypiContentType(filename),
-		Body:           bytes.NewReader(payload),
+		Body:           file,
 		Coordinate:     coord,
 		ExpectedSHA256: expectedSHA256,
 		ExpectedMD5:    expectedMD5,

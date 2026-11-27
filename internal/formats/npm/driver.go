@@ -3,11 +3,6 @@ package npm
 import (
 	"bytes"
 	"context"
-	"crypto/sha1"
-	"crypto/sha256"
-	"crypto/sha512"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -202,34 +197,15 @@ func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 	}
 }
 
-type publishAttachment struct {
-	ContentType string `json:"content_type"`
-	Data        string `json:"data"`
-	Length      int64  `json:"length"`
-}
-
 func (d *Driver) servePublish(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, pkg, scope, pkgName string, rt spi.Runtime) {
 	ctx := r.Context()
 
-	rawBody, err := io.ReadAll(r.Body)
+	var payload publishPayload
+	defer payload.close()
+	incoming, attachments, err := payload.parse(r.Body)
 	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, "failed to read publish body")
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
-	}
-
-	var incoming map[string]json.RawMessage
-	if err := json.Unmarshal(rawBody, &incoming); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid npm publish JSON payload")
-		return
-	}
-
-	// Parse _attachments
-	var attachments map[string]publishAttachment
-	if rawAtt, ok := incoming["_attachments"]; ok && len(rawAtt) > 0 {
-		if err := json.Unmarshal(rawAtt, &attachments); err != nil {
-			writeJSONError(w, http.StatusBadRequest, "invalid _attachments payload")
-			return
-		}
 	}
 
 	// Parse incoming versions
@@ -269,12 +245,6 @@ func (d *Driver) servePublish(w http.ResponseWriter, r *http.Request, req spi.Pr
 			return
 		}
 
-		tarballBytes, err := base64.StdEncoding.DecodeString(att.Data)
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid base64 data for attachment %q", attKey))
-			return
-		}
-
 		ver := versionByFile[tarballFilename]
 		if ver == "" {
 			ver = extractVersionFromTarball(pkgName, tarballFilename)
@@ -293,7 +263,7 @@ func (d *Driver) servePublish(w http.ResponseWriter, r *http.Request, req spi.Pr
 				if rawInt, ok := distMap["integrity"]; ok {
 					var integrity string
 					if json.Unmarshal(rawInt, &integrity) == nil && integrity != "" {
-						if err := verifySRI(integrity, tarballBytes); err != nil {
+						if err := att.digests.verifySRI(integrity); err != nil {
 							writeDomainError(w, err)
 							return
 						}
@@ -302,13 +272,13 @@ func (d *Driver) servePublish(w http.ResponseWriter, r *http.Request, req spi.Pr
 			}
 		}
 
-		digests := computeTarballDigests(tarballBytes)
+		digests := att.digests
 		if expectedSHA1 != "" && !strings.EqualFold(expectedSHA1, digests.sha1Hex) {
 			writeDomainError(w, domain.ChecksumMismatch(fmt.Sprintf("shasum mismatch for %s: expected %s, got %s", tarballFilename, expectedSHA1, digests.sha1Hex)))
 			return
 		}
 
-		ct := att.ContentType
+		ct := att.contentType
 		if ct == "" {
 			ct = "application/gzip"
 		}
@@ -317,7 +287,7 @@ func (d *Driver) servePublish(w http.ResponseWriter, r *http.Request, req spi.Pr
 			Repository:   req.Repository,
 			RelPath:      relTarballPath,
 			ContentType:  ct,
-			Body:         bytes.NewReader(tarballBytes),
+			Body:         io.NewSectionReader(payload.file, att.offset, att.size),
 			Coordinate:   publishCoordinate(scope, pkgName, ver, incomingVersions[ver], incoming),
 			ExpectedSHA1: expectedSHA1,
 		})
@@ -878,48 +848,6 @@ func publishCoordinate(scope, pkgName, version string, manifest, packument map[s
 		Version:    version,
 		Attributes: encoded,
 	}
-}
-
-type tarballDigests struct {
-	sha1Hex   string
-	sriSHA512 string
-}
-
-func computeTarballDigests(data []byte) tarballDigests {
-	s1 := sha1.Sum(data)
-	s512 := sha512.Sum512(data)
-	return tarballDigests{
-		sha1Hex:   hex.EncodeToString(s1[:]),
-		sriSHA512: "sha512-" + base64.StdEncoding.EncodeToString(s512[:]),
-	}
-}
-
-func verifySRI(integrity string, data []byte) error {
-	for _, token := range strings.Fields(integrity) {
-		algo, encoded, ok := strings.Cut(token, "-")
-		if !ok {
-			continue
-		}
-		var got string
-		switch strings.ToLower(algo) {
-		case "sha512":
-			sum := sha512.Sum512(data)
-			got = base64.StdEncoding.EncodeToString(sum[:])
-		case "sha256":
-			sum := sha256.Sum256(data)
-			got = base64.StdEncoding.EncodeToString(sum[:])
-		case "sha1":
-			sum := sha1.Sum(data)
-			got = base64.StdEncoding.EncodeToString(sum[:])
-		default:
-			continue
-		}
-		if got == encoded {
-			return nil
-		}
-		return domain.ChecksumMismatch(fmt.Sprintf("integrity %s mismatch", algo))
-	}
-	return nil
 }
 
 func mustMarshalRaw(v any) json.RawMessage {
