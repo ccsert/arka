@@ -12,6 +12,18 @@
 
 ## Quick Start
 
+From a source checkout, start PostgreSQL, RustFS and the Arka Console on an isolated loopback port and verify a Raw upload:
+
+```bash
+./scripts/quickstart.sh --build --verify
+```
+
+Open the [Console](http://127.0.0.1:18080/login) or [public portal](http://127.0.0.1:18080/public). The initial local login is `admin` / `arka-admin-dev`. Use `./scripts/quickstart.sh --stop` to keep the data for your next run. See the [Quickstart](docs/quickstart.md) for release images, upgrades and the four-client acceptance matrix.
+
+Client guides: [Maven](docs/guides/maven.md) · [npm](docs/guides/npm.md) · [PyPI](docs/guides/pypi.md) · [OCI/Docker](docs/guides/oci.md).
+
+### Development setup
+
 ```bash
 # 1. Start PostgreSQL + RustFS (S3-compatible object storage)
 make db-up

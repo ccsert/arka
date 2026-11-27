@@ -1,0 +1,137 @@
+name: arka-quickstart
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: arka
+      POSTGRES_USER: arka
+      POSTGRES_PASSWORD: arka-quickstart-db
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "arka", "-d", "arka"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  rustfs:
+    image: rustfs/rustfs:1.0.4
+    restart: unless-stopped
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_ACCESS_KEY: ${ARKA_S3_ACCESS_KEY:-arka-quickstart}
+      RUSTFS_SECRET_KEY: ${ARKA_S3_SECRET_KEY:-arka-quickstart-storage}
+      RUSTFS_RPC_SECRET: ${RUSTFS_RPC_SECRET:-arka-quickstart-private-rpc-secret-32chars}
+    volumes:
+      - objects:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health/ready"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  bucket-init:
+    image: curlimages/curl:8.16.0
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    environment:
+      ACCESS_KEY: ${ARKA_S3_ACCESS_KEY:-arka-quickstart}
+      SECRET_KEY: ${ARKA_S3_SECRET_KEY:-arka-quickstart-storage}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        bucket() {
+          curl -sS --max-time 15 --aws-sigv4 aws:amz:us-east-1:s3 \
+            -u "$$ACCESS_KEY:$$SECRET_KEY" \
+            -H 'x-amz-content-sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855' \
+            "$$@" http://rustfs:9000/arka-blobs
+        }
+        code=$$(bucket --head -o /dev/null -w '%{http_code}')
+        case "$$code" in
+          200) exit 0 ;;
+          404) bucket --fail -X PUT ;;
+          *) echo "Bucket check returned HTTP $$code" >&2; exit 1 ;;
+        esac
+
+  arka:
+    image: ${ARKA_IMAGE:-ghcr.io/ccsert/arka:latest}
+    build:
+      context: .
+      # Fix the package manager major to match the lockfile and repository CI.
+      dockerfile_inline: |
+        FROM node:24-alpine AS console
+        WORKDIR /src
+        RUN npm install -g pnpm@10.32.1
+        COPY console/package.json console/pnpm-lock.yaml ./
+        RUN pnpm install --frozen-lockfile
+        COPY console/ ./
+        RUN pnpm run build
+
+        FROM golang:1.26-alpine AS binaries
+        WORKDIR /src
+        COPY go.mod go.sum ./
+        RUN go mod download
+        COPY cmd ./cmd
+        COPY pkg ./pkg
+        COPY internal ./internal
+        RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/arka ./cmd/arkactl
+
+        FROM alpine:3.21
+        RUN apk add --no-cache ca-certificates tzdata && addgroup -S arka && adduser -S -G arka -h /app arka \
+          && mkdir -p /app /data && chown arka:arka /app /data
+        COPY --from=console /src/dist /app/console/dist
+        COPY --from=binaries /out/ /usr/local/bin/
+        ENV ARKA_CONSOLE_DIST_DIR=/app/console/dist
+        USER arka
+        WORKDIR /app
+        EXPOSE 8080
+        ENTRYPOINT ["/usr/local/bin/arka"]
+        CMD ["serve"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      bucket-init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${ARKA_PORT:-18080}:8080"
+    environment:
+      ARKA_BASE_URL: http://127.0.0.1:${ARKA_PORT:-18080}
+      ARKA_DATABASE_URL: postgres://arka:arka-quickstart-db@postgres:5432/arka?sslmode=disable
+      ARKA_STORAGE_DRIVER: s3
+      ARKA_S3_ENDPOINT: http://rustfs:9000
+      ARKA_S3_BUCKET: arka-blobs
+      ARKA_S3_ACCESS_KEY: ${ARKA_S3_ACCESS_KEY:-arka-quickstart}
+      ARKA_S3_SECRET_KEY: ${ARKA_S3_SECRET_KEY:-arka-quickstart-storage}
+      ARKA_S3_PATH_STYLE: "true"
+      ARKA_S3_AUTO_CREATE_BUCKET: "false"
+      ARKA_STORAGE_PRESIGN_REDIRECT: "false"
+      ARKA_BOOTSTRAP_ADMIN_USER: ${ARKA_BOOTSTRAP_ADMIN_USER:-admin}
+      ARKA_BOOTSTRAP_ADMIN_PASSWORD: ${ARKA_BOOTSTRAP_ADMIN_PASSWORD:-arka-admin-dev}
+    volumes:
+      - identity:/data
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        if ! test -s /data/signing-key; then
+          head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' >/data/signing-key.tmp
+          test "$$(wc -c </data/signing-key.tmp)" -eq 64
+          mv /data/signing-key.tmp /data/signing-key
+        fi
+        export ARKA_AUTH_SIGNING_KEY="$$(cat /data/signing-key)"
+        exec /usr/local/bin/arka serve
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/v1/ready"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:
+  objects:
+  identity:

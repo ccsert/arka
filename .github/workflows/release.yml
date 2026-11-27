@@ -1,0 +1,217 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and verify artifacts without publishing
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      image: ${{ steps.meta.outputs.image }}
+      created: ${{ steps.meta.outputs.created }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        env:
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            tag=$GITHUB_REF_NAME
+          elif [[ $DRY_RUN == true ]]; then
+            tag=v0.0.0-dryrun
+          else
+            echo 'Select an existing version tag to publish.' >&2
+            exit 1
+          fi
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]
+          {
+            echo "tag=$tag"
+            echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/arka"
+            echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.32.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: console/pnpm-lock.yaml
+      - run: pnpm --dir console install --frozen-lockfile
+      - run: go test -race ./...
+      - run: make console-build
+      - run: pnpm --dir console run test
+      - name: Verify code generation, deployment manifests and binaries
+        run: |
+          python3 -m venv "$RUNNER_TEMP/verify-env"
+          "$RUNNER_TEMP/verify-env/bin/pip" install PyYAML==6.0.3
+          PATH="$RUNNER_TEMP/verify-env/bin:$PATH" make verify
+          git diff --exit-code -- api/openapi.json pkg/client console/src/client
+      - uses: actions/upload-artifact@v4
+        with:
+          name: console-dist
+          path: console/dist/
+          if-no-files-found: error
+
+  package:
+    needs: verify
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.verify.outputs.tag }}
+      CREATED: ${{ needs.verify.outputs.created }}
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: console-dist
+          path: stage/console/dist
+      - name: Build and verify static distributions
+        run: |
+          mkdir -p artifacts
+          build_id="$TAG/$GITHUB_SHA/$CREATED"
+          flags="-s -w -buildid=$build_id -X github.com/ccsert/arka/internal/cli.Version=${TAG#v}"
+          printf 'version=%s\ncommit=%s\nbuilt=%s\n' "$TAG" "$GITHUB_SHA" "$CREATED" > stage/BUILDINFO
+          for os in linux darwin; do
+            for arch in amd64 arm64; do
+              GOOS="$os" GOARCH="$arch" go build -buildvcs=true -trimpath -ldflags "$flags" \
+                -o "$PWD/stage/bin/" ./cmd/arka ./cmd/arkactl
+              for cmd in arka arkactl; do
+                test "$(go tool buildid "stage/bin/$cmd")" = "$build_id"
+              done
+              tar czf "artifacts/arka-$TAG-$os-$arch.tar.gz" -C stage bin console BUILDINFO
+            done
+          done
+          cd artifacts
+          sha256sum ./*.tar.gz > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: distributions
+          path: artifacts/
+          if-no-files-found: error
+
+  image:
+    needs: [verify, package]
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    env:
+      TAG: ${{ needs.verify.outputs.tag }}
+      IMAGE: ${{ needs.verify.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: distributions
+          path: artifacts
+      - name: Assemble image from the verified distribution binaries
+        id: context
+        run: |
+          (cd artifacts && sha256sum -c SHA256SUMS.txt)
+          for arch in amd64 arm64; do
+            mkdir -p "image/$arch"
+            tar xzf "artifacts/arka-$TAG-linux-$arch.tar.gz" -C "image/$arch" bin
+          done
+          tar xzf "artifacts/arka-$TAG-linux-amd64.tar.gz" -C image console
+          # Reuse the repository's non-root runtime stage and health check.
+          cat > image/Dockerfile <<'DOCKERFILE'
+          FROM scratch AS go-builder
+          ARG TARGETARCH
+          COPY ${TARGETARCH}/bin/ /out/
+          FROM scratch AS console-builder
+          COPY console/dist/ /src/console/dist/
+          DOCKERFILE
+          grep -q '^FROM alpine:' Dockerfile
+          sed -n '/^FROM alpine:/,$p' Dockerfile >> image/Dockerfile
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: ${{ !inputs.dry_run }}
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build linux/amd64 and linux/arm64
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: ./image
+          platforms: linux/amd64,linux/arm64
+          outputs: ${{ inputs.dry_run && 'type=oci,dest=/tmp/arka-image.tar' || 'type=registry' }}
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.context.outputs.version }}
+            ${{ env.IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.title=Arka
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.context.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.created=${{ needs.verify.outputs.created }}
+          sbom: true
+          provenance: mode=max
+      - name: Inspect dry-run OCI export
+        if: inputs.dry_run
+        run: tar -tf /tmp/arka-image.tar | grep '^index.json$' >/dev/null
+
+  release:
+    needs: [verify, package, image]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ needs.verify.outputs.tag }}
+      IMAGE: ${{ needs.verify.outputs.image }}
+      DIGEST: ${{ needs.image.outputs.digest }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: distributions
+          path: artifacts
+      - name: Publish archives and checksums
+        working-directory: artifacts
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          {
+            printf 'Container: %s:%s (%s@%s).\n' "$IMAGE" "${TAG#v}" "$IMAGE" "$DIGEST"
+            echo
+            echo 'Each archive contains arka, arkactl, the Console and BUILDINFO.'
+            echo
+            for archive in *.tar.gz; do printf -- '- %s\n' "$archive"; done
+            echo
+            echo 'Download SHA256SUMS.txt and the four archives, then run:'
+            echo
+            echo '    sha256sum -c SHA256SUMS.txt'
+            echo '    # macOS'
+            echo '    shasum -a 256 -c SHA256SUMS.txt'
+          } > "$RUNNER_TEMP/release-notes.md"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Arka $TAG" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" SHA256SUMS.txt ./*.tar.gz
