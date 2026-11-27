@@ -51,6 +51,9 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 	}
 	digest, err := bs.Put(ctx, req.Body)
 	if err != nil {
+		if de, ok := domain.AsError(err); ok && de.Code == domain.ErrCodeChecksumMismatch {
+			return domain.Asset{}, de
+		}
 		return domain.Asset{}, domain.StorageError("store blob bytes", err)
 	}
 	if req.ExpectedSHA256 != "" && !strings.EqualFold(req.ExpectedSHA256, digest.SHA256) {

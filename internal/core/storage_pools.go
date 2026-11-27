@@ -163,7 +163,7 @@ func (k *Kernel) saveStoragePool(ctx context.Context, p domain.StoragePool, patc
 		return StoragePoolView{}, err
 	}
 	k.poolMu.Lock()
-	k.poolCache[p.ID] = cachedBlobStore{bs, p.UpdatedAt, time.Now()}
+	k.poolCache[p.ID] = k.cacheBlobStore(bs, p.UpdatedAt)
 	if p.IsDefault {
 		k.defaultPoolID = p.ID
 	}
@@ -249,7 +249,13 @@ func (k *Kernel) TestStoragePool(ctx context.Context, actor domain.Principal, id
 		LatencyMs: check.LatencyMs, Message: check.Message}, nil
 }
 
+func (k *Kernel) cacheBlobStore(raw spi.BlobStore, updated time.Time) cachedBlobStore {
+	staging, _ := raw.(spi.StagingStore)
+	return cachedBlobStore{store: observability.InstrumentBlobStore(raw, k.metrics, k.tracer), staging: staging, updatedAt: updated, checkedAt: time.Now()}
+}
+
 type cachedBlobStore struct {
+	staging              spi.StagingStore
 	store                spi.BlobStore
 	updatedAt, checkedAt time.Time
 }
@@ -283,7 +289,7 @@ func (k *Kernel) buildBlobStore(ctx context.Context, pool domain.StoragePool) (s
 		// Driver errors may include endpoints or credentials from third-party responses.
 		return nil, domain.StorageError("initialize blob store for pool", err)
 	}
-	return observability.InstrumentBlobStore(built, k.metrics, k.tracer), nil
+	return built, nil
 }
 
 func (k *Kernel) blobStoreForPool(ctx context.Context, id domain.PoolID) (spi.BlobStore, error) {
@@ -309,11 +315,11 @@ func (k *Kernel) blobStoreForPool(ctx context.Context, id domain.PoolID) (spi.Bl
 		return nil, err
 	}
 	if entry.store == nil || !p.UpdatedAt.Equal(entry.updatedAt) {
-		entry.store, err = k.buildBlobStore(ctx, p)
+		raw, err := k.buildBlobStore(ctx, p)
 		if err != nil {
 			return nil, err
 		}
-		entry.updatedAt = p.UpdatedAt
+		entry = k.cacheBlobStore(raw, p.UpdatedAt)
 	}
 	entry.checkedAt = time.Now()
 	k.poolMu.Lock()

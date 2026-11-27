@@ -1,22 +1,14 @@
 package oci
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"path"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -28,32 +20,12 @@ var (
 	tagNameRe   = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
 )
 
-type uploadSession struct {
-	mu        sync.Mutex
-	id        string
-	repoID    domain.RepoID
-	imageName string
-	filePath  string
-	size      int64
-	createdAt time.Time
-}
-
-// Driver implements spi.FormatDriver for OCI Distribution Spec v1.1 / Docker Registry v2
-// (Hosted, Proxy, Group, Nexus 3 /repository/{repo}/v2/ and standard Docker /v2/{repo}/).
-type Driver struct {
-	mu       sync.Mutex
-	uploads  map[string]*uploadSession
-	spoolDir string
-}
+// Driver is stateless. Upload state lives in PostgreSQL and the repository pool.
+type Driver struct{}
 
 var _ spi.FormatDriver = (*Driver)(nil)
 
-func New() *Driver {
-	return &Driver{
-		uploads:  make(map[string]*uploadSession),
-		spoolDir: os.TempDir(),
-	}
-}
+func New() *Driver { return &Driver{} }
 
 func (*Driver) AllowsOverwrite(key string) bool { return strings.HasPrefix(key, "manifests/tags/") }
 
@@ -258,17 +230,7 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 			writeDomainOCIErrorWithChallenge(w, err, baseURL, pushScope)
 			return
 		}
-		switch r.Method {
-		case http.MethodPatch:
-			d.handleBlobUploadPatch(w, r, repo, route.imageName, route.ref, v2Prefix)
-		case http.MethodPut:
-			d.handleBlobUploadComplete(w, r, repo, route.imageName, route.ref, v2Prefix, rt)
-		case http.MethodDelete:
-			d.handleBlobUploadCancel(w, repo, route.ref)
-		default:
-			w.Header().Set("Allow", "PATCH, PUT, DELETE")
-			writeOCIError(w, http.StatusMethodNotAllowed, "UNSUPPORTED", "method not allowed")
-		}
+		d.handleUploadSession(w, r, repo, route, v2Prefix, rt)
 
 	case routeBlobs:
 		switch r.Method {
@@ -359,247 +321,6 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 	default:
 		writeOCIError(w, http.StatusNotFound, "UNSUPPORTED", "unknown OCI v2 endpoint")
 	}
-}
-
-// --- Blob Upload Handlers ---
-
-func (d *Driver) handleBlobUploadStart(w http.ResponseWriter, r *http.Request, repo domain.Repository, imageName, v2Prefix string, rt spi.Runtime) {
-	// Support monolithic upload: POST .../blobs/uploads/?digest=sha256:...
-	if digestParam := strings.TrimSpace(r.URL.Query().Get("digest")); digestParam != "" {
-		hexDigest, ok := parseSHA256Digest(digestParam)
-		if !ok {
-			writeOCIError(w, http.StatusBadRequest, "DIGEST_INVALID", "invalid sha256 digest")
-			return
-		}
-		tmpFile, err := os.CreateTemp(d.getSpoolDir(), "arka-oci-mono-*")
-		if err != nil {
-			writeOCIError(w, http.StatusInternalServerError, "BLOB_UPLOAD_INVALID", "failed to create upload spool")
-			return
-		}
-		tmpPath := tmpFile.Name()
-		defer os.Remove(tmpPath)
-
-		hasher := sha256.New()
-		if _, err := io.Copy(io.MultiWriter(tmpFile, hasher), r.Body); err != nil {
-			_ = tmpFile.Close()
-			writeOCIError(w, http.StatusBadRequest, "BLOB_UPLOAD_INVALID", "failed to read upload body")
-			return
-		}
-		gotHex := hex.EncodeToString(hasher.Sum(nil))
-		if !strings.EqualFold(gotHex, hexDigest) {
-			_ = tmpFile.Close()
-			writeOCIError(w, http.StatusBadRequest, "DIGEST_INVALID", fmt.Sprintf("digest mismatch: expected sha256:%s, got sha256:%s", hexDigest, gotHex))
-			return
-		}
-		if _, err := tmpFile.Seek(0, io.SeekStart); err != nil {
-			_ = tmpFile.Close()
-			writeOCIError(w, http.StatusInternalServerError, "BLOB_UPLOAD_INVALID", "failed to rewind upload spool")
-			return
-		}
-		_, err = rt.PutAsset(r.Context(), spi.PutAssetRequest{
-			Repository:     repo,
-			RelPath:        "blobs/" + hexDigest,
-			ContentType:    "application/octet-stream",
-			Body:           tmpFile,
-			ExpectedSHA256: hexDigest,
-		})
-		_ = tmpFile.Close()
-		if err != nil {
-			writeDomainOCIError(w, err)
-			return
-		}
-
-		w.Header().Set("Location", fmt.Sprintf("%s/%s/blobs/sha256:%s", v2Prefix, imageName, hexDigest))
-		w.Header().Set("Docker-Content-Digest", "sha256:"+hexDigest)
-		w.Header().Set("Content-Length", "0")
-		w.WriteHeader(http.StatusCreated)
-		return
-	}
-
-	// Chunked upload session creation
-	tmpFile, err := os.CreateTemp(d.getSpoolDir(), "arka-oci-upload-*")
-	if err != nil {
-		writeOCIError(w, http.StatusInternalServerError, "BLOB_UPLOAD_INVALID", "failed to create upload spool")
-		return
-	}
-	tmpPath := tmpFile.Name()
-	_ = tmpFile.Close()
-
-	uid := uuid.NewString()
-	sess := &uploadSession{
-		id:        uid,
-		repoID:    repo.ID,
-		imageName: imageName,
-		filePath:  tmpPath,
-		size:      0,
-		createdAt: time.Now().UTC(),
-	}
-
-	d.mu.Lock()
-	if d.uploads == nil {
-		d.uploads = make(map[string]*uploadSession)
-	}
-	d.uploads[uid] = sess
-	d.mu.Unlock()
-
-	w.Header().Set("Location", fmt.Sprintf("%s/%s/blobs/uploads/%s", v2Prefix, imageName, uid))
-	w.Header().Set("Docker-Upload-UUID", uid)
-	w.Header().Set("Range", "0-0")
-	w.Header().Set("Content-Length", "0")
-	w.WriteHeader(http.StatusAccepted)
-}
-
-func (d *Driver) handleBlobUploadPatch(w http.ResponseWriter, r *http.Request, repo domain.Repository, imageName, uid, v2Prefix string) {
-	sess := d.getSession(uid, repo.ID)
-	if sess == nil {
-		writeOCIError(w, http.StatusNotFound, "BLOB_UPLOAD_UNKNOWN", "blob upload session not found")
-		return
-	}
-
-	sess.mu.Lock()
-	defer sess.mu.Unlock()
-
-	f, err := os.OpenFile(sess.filePath, os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		writeOCIError(w, http.StatusInternalServerError, "BLOB_UPLOAD_INVALID", "failed to open upload spool")
-		return
-	}
-	written, copyErr := io.Copy(f, r.Body)
-	closeErr := f.Close()
-	if copyErr != nil || closeErr != nil {
-		writeOCIError(w, http.StatusBadRequest, "BLOB_UPLOAD_INVALID", "failed to append upload chunk")
-		return
-	}
-	sess.size += written
-
-	rangeEnd := int64(0)
-	if sess.size > 0 {
-		rangeEnd = sess.size - 1
-	}
-
-	w.Header().Set("Location", fmt.Sprintf("%s/%s/blobs/uploads/%s", v2Prefix, imageName, uid))
-	w.Header().Set("Docker-Upload-UUID", uid)
-	w.Header().Set("Range", fmt.Sprintf("0-%d", rangeEnd))
-	w.Header().Set("Content-Length", "0")
-	w.WriteHeader(http.StatusAccepted)
-}
-
-func (d *Driver) handleBlobUploadComplete(w http.ResponseWriter, r *http.Request, repo domain.Repository, imageName, uid, v2Prefix string, rt spi.Runtime) {
-	digestParam := strings.TrimSpace(r.URL.Query().Get("digest"))
-	hexDigest, ok := parseSHA256Digest(digestParam)
-	if !ok {
-		writeOCIError(w, http.StatusBadRequest, "DIGEST_INVALID", "invalid or missing sha256 digest query parameter")
-		return
-	}
-
-	sess := d.takeSession(uid, repo.ID)
-	if sess == nil {
-		writeOCIError(w, http.StatusNotFound, "BLOB_UPLOAD_UNKNOWN", "blob upload session not found")
-		return
-	}
-
-	sess.mu.Lock()
-	defer sess.mu.Unlock()
-	defer os.Remove(sess.filePath)
-
-	// Append any final chunk bytes carried by the PUT body.
-	if r.Body != nil {
-		f, err := os.OpenFile(sess.filePath, os.O_WRONLY|os.O_APPEND, 0o600)
-		if err != nil {
-			writeOCIError(w, http.StatusInternalServerError, "BLOB_UPLOAD_INVALID", "failed to open upload spool")
-			return
-		}
-		written, copyErr := io.Copy(f, r.Body)
-		closeErr := f.Close()
-		if copyErr != nil || closeErr != nil {
-			writeOCIError(w, http.StatusBadRequest, "BLOB_UPLOAD_INVALID", "failed to write final upload chunk")
-			return
-		}
-		sess.size += written
-	}
-
-	// Verify SHA-256 of complete spool file before committing.
-	f, err := os.Open(sess.filePath)
-	if err != nil {
-		writeOCIError(w, http.StatusInternalServerError, "BLOB_UPLOAD_INVALID", "failed to read upload spool")
-		return
-	}
-	defer f.Close()
-
-	hasher := sha256.New()
-	if _, err := io.Copy(hasher, f); err != nil {
-		writeOCIError(w, http.StatusInternalServerError, "BLOB_UPLOAD_INVALID", "failed to hash upload spool")
-		return
-	}
-	gotHex := hex.EncodeToString(hasher.Sum(nil))
-	if !strings.EqualFold(gotHex, hexDigest) {
-		writeOCIError(w, http.StatusBadRequest, "DIGEST_INVALID", fmt.Sprintf("digest mismatch: expected sha256:%s, got sha256:%s", hexDigest, gotHex))
-		return
-	}
-
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		writeOCIError(w, http.StatusInternalServerError, "BLOB_UPLOAD_INVALID", "failed to rewind upload spool")
-		return
-	}
-
-	_, err = rt.PutAsset(r.Context(), spi.PutAssetRequest{
-		Repository:     repo,
-		RelPath:        "blobs/" + hexDigest,
-		ContentType:    "application/octet-stream",
-		Body:           f,
-		ExpectedSHA256: hexDigest,
-	})
-	if err != nil {
-		writeDomainOCIError(w, err)
-		return
-	}
-
-	w.Header().Set("Location", fmt.Sprintf("%s/%s/blobs/sha256:%s", v2Prefix, imageName, hexDigest))
-	w.Header().Set("Docker-Content-Digest", "sha256:"+hexDigest)
-	w.Header().Set("Content-Length", "0")
-	w.WriteHeader(http.StatusCreated)
-}
-
-func (d *Driver) handleBlobUploadCancel(w http.ResponseWriter, repo domain.Repository, uid string) {
-	sess := d.takeSession(uid, repo.ID)
-	if sess == nil {
-		writeOCIError(w, http.StatusNotFound, "BLOB_UPLOAD_UNKNOWN", "blob upload session not found")
-		return
-	}
-	sess.mu.Lock()
-	_ = os.Remove(sess.filePath)
-	sess.mu.Unlock()
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (d *Driver) getSpoolDir() string {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.spoolDir == "" {
-		d.spoolDir = os.TempDir()
-	}
-	return d.spoolDir
-}
-
-func (d *Driver) getSession(uid string, repoID domain.RepoID) *uploadSession {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	sess, ok := d.uploads[uid]
-	if !ok || sess.repoID != repoID {
-		return nil
-	}
-	return sess
-}
-
-func (d *Driver) takeSession(uid string, repoID domain.RepoID) *uploadSession {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	sess, ok := d.uploads[uid]
-	if !ok || sess.repoID != repoID {
-		return nil
-	}
-	delete(d.uploads, uid)
-	return sess
 }
 
 func (d *Driver) ClientSnippets(baseURL string, repo domain.Repository) []spi.ClientSnippet {

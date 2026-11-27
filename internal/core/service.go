@@ -78,9 +78,7 @@ func NewKernel(opts KernelOptions) *Kernel {
 		httpClient = &http.Client{Timeout: 2 * time.Minute}
 	}
 	poolCache := make(map[domain.PoolID]cachedBlobStore)
-	if !opts.DefaultPoolID.IsZero() && opts.DefaultBlobStore != nil {
-		poolCache[opts.DefaultPoolID] = cachedBlobStore{store: observability.InstrumentBlobStore(opts.DefaultBlobStore, metrics, opts.Tracer), checkedAt: time.Now()}
-	}
+
 	k := &Kernel{
 		store:            opts.Store,
 		formats:          opts.Formats,
@@ -101,6 +99,13 @@ func NewKernel(opts KernelOptions) *Kernel {
 		poolCache:        poolCache,
 		bgCtx:            bgCtx,
 		bgCancel:         bgCancel,
+	}
+
+	if !opts.DefaultPoolID.IsZero() && opts.DefaultBlobStore != nil {
+		k.poolCache[opts.DefaultPoolID] = k.cacheBlobStore(opts.DefaultBlobStore, time.Time{})
+	}
+	if _, ok := k.store.(uploadStore); ok {
+		k.bgWG.Go(k.cleanAbandonedUploads)
 	}
 
 	// Register live PostgreSQL storage gauge scraper for Prometheus /metrics.

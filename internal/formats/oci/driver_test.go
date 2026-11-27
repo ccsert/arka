@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -168,86 +167,10 @@ func TestVersionCheckBothMounts(t *testing.T) {
 	}
 }
 
-func TestChunkedAndMonolithicBlobUploadAndRead(t *testing.T) {
+func TestMonolithicBlobUpload(t *testing.T) {
 	d := New()
-	d.spoolDir = t.TempDir()
 	rt := newMockRuntime()
 	repo := domain.Repository{ID: domain.NewRepoID(), Name: "oci-hosted", Format: "oci", Type: domain.RepoTypeHosted}
-
-	// 1. Chunked upload: POST -> PATCH -> PATCH -> PUT?digest=sha256:...
-	part1 := []byte("layer-chunk-one-")
-	part2 := []byte("layer-chunk-two-")
-	part3 := []byte("final-bytes")
-	fullBlob := append(append(append([]byte{}, part1...), part2...), part3...)
-	fullHex := sha256Hex(fullBlob)
-
-	startReq := httptest.NewRequest(http.MethodPost, "/v2/oci-hosted/org/app/blobs/uploads/", nil)
-	startRec := httptest.NewRecorder()
-	d.ServeV2(startRec, startReq, repo, "org/app/blobs/uploads/", domain.Principal{}, "https://reg.local", rt)
-	if startRec.Code != http.StatusAccepted {
-		t.Fatalf("start upload failed: %d %s", startRec.Code, startRec.Body.String())
-	}
-	uid := startRec.Header().Get("Docker-Upload-UUID")
-	if uid == "" {
-		t.Fatal("missing Docker-Upload-UUID")
-	}
-
-	// Remember spool file path to verify cleanup after PUT.
-	sess := d.getSession(uid, repo.ID)
-	if sess == nil {
-		t.Fatal("expected active upload session")
-	}
-	spoolFile := sess.filePath
-
-	// PATCH 1
-	p1Req := httptest.NewRequest(http.MethodPatch, "/v2/oci-hosted/org/app/blobs/uploads/"+uid, bytes.NewReader(part1))
-	p1Rec := httptest.NewRecorder()
-	d.ServeV2(p1Rec, p1Req, repo, "org/app/blobs/uploads/"+uid, domain.Principal{}, "https://reg.local", rt)
-	if p1Rec.Code != http.StatusAccepted || p1Rec.Header().Get("Range") != fmt.Sprintf("0-%d", len(part1)-1) {
-		t.Fatalf("patch 1 failed: %d range=%q", p1Rec.Code, p1Rec.Header().Get("Range"))
-	}
-
-	// PATCH 2
-	p2Req := httptest.NewRequest(http.MethodPatch, "/v2/oci-hosted/org/app/blobs/uploads/"+uid, bytes.NewReader(part2))
-	p2Rec := httptest.NewRecorder()
-	d.ServeV2(p2Rec, p2Req, repo, "org/app/blobs/uploads/"+uid, domain.Principal{}, "https://reg.local", rt)
-	if p2Rec.Code != http.StatusAccepted {
-		t.Fatalf("patch 2 failed: %d", p2Rec.Code)
-	}
-
-	// PUT complete with trailing bytes
-	putReq := httptest.NewRequest(http.MethodPut, "/v2/oci-hosted/org/app/blobs/uploads/"+uid+"?digest=sha256:"+fullHex, bytes.NewReader(part3))
-	putRec := httptest.NewRecorder()
-	d.ServeV2(putRec, putReq, repo, "org/app/blobs/uploads/"+uid, domain.Principal{}, "https://reg.local", rt)
-	if putRec.Code != http.StatusCreated {
-		t.Fatalf("put complete failed: %d %s", putRec.Code, putRec.Body.String())
-	}
-	if putRec.Header().Get("Docker-Content-Digest") != "sha256:"+fullHex {
-		t.Fatalf("unexpected digest header: %q", putRec.Header().Get("Docker-Content-Digest"))
-	}
-
-	// Verify temp spool cleaned up and session removed.
-	if _, err := os.Stat(spoolFile); !os.IsNotExist(err) {
-		t.Fatalf("expected temp spool file %s to be deleted", spoolFile)
-	}
-	if d.getSession(uid, repo.ID) != nil {
-		t.Fatal("expected upload session to be removed")
-	}
-
-	// HEAD & GET blob
-	headReq := httptest.NewRequest(http.MethodHead, "/v2/oci-hosted/org/app/blobs/sha256:"+fullHex, nil)
-	headRec := httptest.NewRecorder()
-	d.ServeV2(headRec, headReq, repo, "org/app/blobs/sha256:"+fullHex, domain.Principal{}, "https://reg.local", rt)
-	if headRec.Code != http.StatusOK || headRec.Header().Get("Docker-Content-Digest") != "sha256:"+fullHex || headRec.Header().Get("Content-Length") != fmt.Sprintf("%d", len(fullBlob)) {
-		t.Fatalf("HEAD blob failed: status=%d digest=%q len=%q", headRec.Code, headRec.Header().Get("Docker-Content-Digest"), headRec.Header().Get("Content-Length"))
-	}
-
-	getReq := httptest.NewRequest(http.MethodGet, "/v2/oci-hosted/org/app/blobs/sha256:"+fullHex, nil)
-	getRec := httptest.NewRecorder()
-	d.ServeV2(getRec, getReq, repo, "org/app/blobs/sha256:"+fullHex, domain.Principal{}, "https://reg.local", rt)
-	if getRec.Code != http.StatusOK || !bytes.Equal(getRec.Body.Bytes(), fullBlob) {
-		t.Fatalf("GET blob failed: status=%d body=%q", getRec.Code, getRec.Body.String())
-	}
 
 	// 2. Monolithic upload + digest mismatch check
 	monoBytes := []byte("monolithic-config-json")
