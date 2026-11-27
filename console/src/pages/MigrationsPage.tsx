@@ -6,6 +6,7 @@ import {
   ArrowLeftRight,
   CheckCircle2,
   Globe,
+  KeyRound,
   Lock,
   Play,
   PlugZap,
@@ -37,6 +38,7 @@ import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { CopyButton } from '../components/ui/CopyButton';
+import { CredentialStatusBadge } from '../components/ui/CredentialStatusBadge';
 import { EmptyState } from '../components/ui/EmptyState';
 import { FormatIcon } from '../components/ui/FormatIcon';
 import { TextInput } from '../components/ui/Input';
@@ -63,6 +65,7 @@ export function MigrationsPage() {
   const [baseUrl, setBaseUrl] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [bearerToken, setBearerToken] = useState('');
 
   const [selectedSourceId, setSelectedSourceId] = useState('');
   const [targetByRemote, setTargetByRemote] = useState<Record<string, string>>({});
@@ -108,7 +111,14 @@ export function MigrationsPage() {
     mutationFn: async () =>
       unwrap(
         await createMigrationSource({
-          body: { name: name.trim(), driver, baseUrl: baseUrl.trim(), username: username.trim(), password },
+          body: {
+            name: name.trim(),
+            driver,
+            baseUrl: baseUrl.trim(),
+            username: username.trim() || undefined,
+            password: password || undefined,
+            bearerToken: bearerToken || undefined,
+          },
         }),
       ),
     onSuccess: (created) => {
@@ -116,6 +126,7 @@ export function MigrationsPage() {
       setBaseUrl('');
       setUsername('');
       setPassword('');
+      setBearerToken('');
       setAddDialogOpen(false);
       setSelectedSourceId(created.id);
       toast.success(t('toast.created'));
@@ -410,6 +421,14 @@ export function MigrationsPage() {
               leftIcon={<Lock className="h-3.5 w-3.5" />}
             />
           </div>
+          <TextInput
+            label={t('mig.fieldBearerToken')}
+            type="password"
+            value={bearerToken}
+            onChange={setBearerToken}
+            placeholder={t('mig.fieldBearerTokenPlaceholder')}
+            leftIcon={<KeyRound className="h-3.5 w-3.5" />}
+          />
 
           {createSrcMut.isError && (
             <div
@@ -502,6 +521,27 @@ export function MigrationsPage() {
                           <span className="truncate">{src.baseUrl}</span>
                           <CopyButton value={src.baseUrl} />
                         </span>
+                        {src.hasPassword && (
+                          <CredentialStatusBadge
+                            configured
+                            label={t('cred.passwordEncrypted')}
+                            size="xs"
+                          />
+                        )}
+                        {src.hasBearerToken && (
+                          <CredentialStatusBadge
+                            configured
+                            label={t('cred.bearerTokenEncrypted')}
+                            size="xs"
+                          />
+                        )}
+                        {!src.hasPassword && !src.hasBearerToken && (
+                          <CredentialStatusBadge
+                            configured={false}
+                            unconfiguredLabel={t('cred.noAuthConfigured')}
+                            size="xs"
+                          />
+                        )}
                         {testRes && (
                           <StatusBadge tone={testRes.ok ? 'success' : 'danger'}>
                             {testRes.ok ? t('mig.reachable') : testRes.message}

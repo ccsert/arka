@@ -1,14 +1,17 @@
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
+  Cloud,
   Folder,
   Globe,
   HardDrive,
+  Info,
   Key,
   Pencil,
   PlugZap,
   Plus,
+  ShieldCheck,
   Trash2,
   X,
   XCircle,
@@ -23,6 +26,7 @@ import {
 import type { StoragePool, StoragePoolTestResponse } from '../client/types.gen';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { CredentialStatusBadge } from '../components/ui/CredentialStatusBadge';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ErrorState } from '../components/ui/ErrorState';
 import { TextInput } from '../components/ui/Input';
@@ -33,6 +37,14 @@ import { TableSkeleton } from '../components/ui/TableSkeleton';
 import { useToast } from '../components/ui/Toast';
 import { formatBytes, unwrap, unwrapVoid } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import {
+  buildCreateStoragePoolBody,
+  buildUpdateStoragePoolBody,
+  needsSwitchToAwsDefaultConfirm,
+  resolvePoolAuthMode,
+  validateS3PoolCredentials,
+  type S3AuthMode,
+} from '../lib/m1Payloads';
 
 export function StoragePoolsPage() {
   const { t } = useI18n();
@@ -190,6 +202,7 @@ export function StoragePoolsPage() {
               pools.map((pool) => {
                 const probe = testResults[pool.id];
                 const isS3 = pool.driver === 's3';
+                const authMode = resolvePoolAuthMode(pool.config);
                 return (
                   <tr key={pool.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
                     <td className="px-6 py-3">
@@ -200,7 +213,7 @@ export function StoragePoolsPage() {
                         </span>
                         {pool.isDefault && (
                           <span
-                            className="rounded px-1.5 py-0.5 text-[10px] font-medium"
+                            className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-medium"
                             style={{
                               backgroundColor: 'var(--accent-soft)',
                               color: 'var(--accent-text)',
@@ -233,16 +246,40 @@ export function StoragePoolsPage() {
                       )}
                     </td>
                     <td className="px-4 py-3">
-                      <span
-                        className="inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[11px] uppercase"
-                        style={{
-                          borderColor: 'var(--border-subtle)',
-                          backgroundColor: 'var(--bg-subtle)',
-                          color: 'var(--text-secondary)',
-                        }}
-                      >
-                        {isS3 ? 'S3 / RustFS' : 'FS'}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className="inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[11px] uppercase"
+                          style={{
+                            borderColor: 'var(--border-subtle)',
+                            backgroundColor: 'var(--bg-subtle)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          {isS3 ? 'S3 / RustFS' : 'FS'}
+                        </span>
+                        {isS3 &&
+                          (authMode === 'aws_default' ? (
+                            <span
+                              title={t('pools.authAwsDesc')}
+                              className="inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                              style={{
+                                backgroundColor: 'var(--status-info-bg)',
+                                borderColor: 'var(--status-info-border)',
+                                color: 'var(--status-info-text)',
+                              }}
+                            >
+                              <Cloud className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                              {t('pools.authAwsListBadge')}
+                            </span>
+                          ) : (
+                            <CredentialStatusBadge
+                              configured={Boolean(pool.config.hasAccessKey && pool.config.hasSecretKey)}
+                              label={t('pools.authStaticEncrypted')}
+                              unconfiguredLabel={t('pools.authStaticIncomplete')}
+                              size="xs"
+                            />
+                          ))}
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-xs">
                       {isS3 ? (
@@ -254,12 +291,6 @@ export function StoragePoolsPage() {
                             {pool.config.region && <span>{pool.config.region}</span>}
                             {pool.config.publicEndpoint && (
                               <span className="font-mono">presign: {pool.config.publicEndpoint}</span>
-                            )}
-                            {pool.config.hasAccessKey && pool.config.hasSecretKey && (
-                              <span className="inline-flex items-center gap-1">
-                                <Key className="h-2.5 w-2.5" />
-                                {t('pools.credentialsConfigured')}
-                              </span>
                             )}
                           </div>
                         </div>
@@ -365,7 +396,9 @@ function StoragePoolDialog({
   onSaved: () => void;
 }) {
   const { t } = useI18n();
+  const authModeLabelId = useId();
   const isEdit = Boolean(initial);
+  const initialMode = resolvePoolAuthMode(initial?.config);
 
   const [name, setName] = useState(initial?.name ?? '');
   const [driver, setDriver] = useState<'s3' | 'fs'>(initial?.driver === 'fs' ? 'fs' : 's3');
@@ -375,12 +408,34 @@ function StoragePoolDialog({
   const [publicEndpoint, setPublicEndpoint] = useState(initial?.config.publicEndpoint ?? '');
   const [region, setRegion] = useState(initial?.config.region ?? 'us-east-1');
   const [bucket, setBucket] = useState(initial?.config.bucket ?? '');
+  const [authMode, setAuthMode] = useState<S3AuthMode>(initialMode);
   const [accessKey, setAccessKey] = useState('');
   const [secretKey, setSecretKey] = useState('');
   const [pathStyle, setPathStyle] = useState(initial ? Boolean(initial.config.pathStyle) : true);
   const [autoCreateBucket, setAutoCreateBucket] = useState(
     initial ? Boolean(initial.config.autoCreateBucket) : true,
   );
+  const [formError, setFormError] = useState('');
+  const [confirmAwsSwitchOpen, setConfirmAwsSwitchOpen] = useState(false);
+
+  const switchingBackToStatic = isEdit && initialMode === 'aws_default' && authMode === 'static';
+  const staticKeysRequired = authMode === 'static' && (!isEdit || initialMode === 'aws_default');
+
+  const currentFormValues = {
+    name,
+    driver,
+    isDefault,
+    rootDir,
+    endpoint,
+    publicEndpoint,
+    region,
+    bucket,
+    authMode,
+    accessKey,
+    secretKey,
+    pathStyle,
+    autoCreateBucket,
+  };
 
   const saveMut = useMutation({
     mutationFn: async () => {
@@ -388,56 +443,54 @@ function StoragePoolDialog({
         return unwrap(
           await updateStoragePool({
             path: { id: initial.id },
-            body:
-              driver === 'fs'
-                ? { name, isDefault, rootDir }
-                : {
-                    name,
-                    isDefault,
-                    endpoint,
-                    publicEndpoint,
-                    region,
-                    bucket,
-                    pathStyle,
-                    autoCreateBucket,
-                    ...(accessKey ? { accessKey } : {}),
-                    ...(secretKey ? { secretKey } : {}),
-                  },
+            body: buildUpdateStoragePoolBody(initial, currentFormValues),
           }),
         );
       }
       return unwrap(
         await createStoragePool({
-          body:
-            driver === 'fs'
-              ? { name, driver: 'fs', isDefault, rootDir }
-              : {
-                  name,
-                  driver: 's3',
-                  isDefault,
-                  endpoint,
-                  publicEndpoint: publicEndpoint || undefined,
-                  region,
-                  bucket,
-                  accessKey,
-                  secretKey,
-                  pathStyle,
-                  autoCreateBucket,
-                },
+          body: buildCreateStoragePoolBody(currentFormValues),
         }),
       );
     },
-    onSuccess: onSaved,
+    onSuccess: () => {
+      setConfirmAwsSwitchOpen(false);
+      onSaved();
+    },
+    onError: () => {
+      setConfirmAwsSwitchOpen(false);
+    },
   });
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
+    setFormError('');
+
+    if (driver === 's3') {
+      const validationErr = validateS3PoolCredentials({
+        isEdit,
+        initialMode,
+        authMode,
+        accessKey,
+        secretKey,
+      });
+      if (validationErr === 'missing_static_credentials') {
+        setFormError(t('pools.staticKeysRequired'));
+        return;
+      }
+      if (needsSwitchToAwsDefaultConfirm(isEdit, initial, authMode)) {
+        setConfirmAwsSwitchOpen(true);
+        return;
+      }
+    }
+
     saveMut.mutate();
   };
 
   return (
-    <Modal open={open} onOpenChange={onOpenChange} title={isEdit ? t('pools.edit') : t('pools.new')} size="lg">
-      <form onSubmit={handleSubmit} className="space-y-3.5">
+    <>
+      <Modal open={open} onOpenChange={onOpenChange} title={isEdit ? t('pools.edit') : t('pools.new')} size="lg">
+        <form onSubmit={handleSubmit} className="space-y-3.5">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <TextInput
               label={t('pools.fieldName')}
@@ -451,7 +504,10 @@ function StoragePoolDialog({
               value={driver}
               disabled={isEdit}
               onValueChange={(v) => {
-                if (v === 's3' || v === 'fs') setDriver(v);
+                if (v === 's3' || v === 'fs') {
+                  setDriver(v);
+                  setFormError('');
+                }
               }}
               options={[
                 { value: 's3', label: t('pools.driverS3') },
@@ -470,7 +526,100 @@ function StoragePoolDialog({
               leftIcon={<Folder className="h-3.5 w-3.5" />}
             />
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-3.5">
+              {/* S3 Auth Mode Segmented Cards */}
+              <div>
+                <div
+                  id={authModeLabelId}
+                  className="mb-1.5 text-xs font-medium"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {t('pools.authModeLabel')}
+                </div>
+                <div
+                  role="radiogroup"
+                  aria-labelledby={authModeLabelId}
+                  className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+                >
+                  {(
+                    [
+                      {
+                        value: 'static' as const,
+                        title: t('pools.authStaticTitle'),
+                        desc: t('pools.authStaticDesc'),
+                        icon: Key,
+                      },
+                      {
+                        value: 'aws_default' as const,
+                        title: t('pools.authAwsTitle'),
+                        badge: t('pools.authAwsBadge'),
+                        desc: t('pools.authAwsDesc'),
+                        icon: Cloud,
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const selected = authMode === opt.value;
+                    const Icon = opt.icon;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => {
+                          setAuthMode(opt.value);
+                          setFormError('');
+                        }}
+                        className="flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors"
+                        style={{
+                          borderColor: selected ? 'var(--accent)' : 'var(--border-subtle)',
+                          backgroundColor: selected ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                        }}
+                      >
+                        <span
+                          className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border"
+                          style={{
+                            borderColor: selected ? 'var(--accent)' : 'var(--border-subtle)',
+                            backgroundColor: 'var(--bg-surface)',
+                            color: selected ? 'var(--accent-text)' : 'var(--text-muted)',
+                          }}
+                        >
+                          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className="text-xs font-semibold"
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              {opt.title}
+                            </span>
+                            {'badge' in opt && opt.badge && (
+                              <span
+                                className="rounded border px-1 py-0.25 font-mono text-[10px]"
+                                style={{
+                                  backgroundColor: 'var(--status-info-bg)',
+                                  borderColor: 'var(--status-info-border)',
+                                  color: 'var(--status-info-text)',
+                                }}
+                              >
+                                {opt.badge}
+                              </span>
+                            )}
+                          </div>
+                          <p
+                            className="mt-0.5 text-[11px] leading-relaxed"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            {opt.desc}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <TextInput
                 label={t('pools.fieldEndpoint')}
                 type="url"
@@ -503,27 +652,93 @@ function StoragePoolDialog({
                   placeholder="us-east-1"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <TextInput
-                  label={t('pools.fieldAccessKey')}
-                  value={accessKey}
-                  onChange={setAccessKey}
-                  required={!isEdit}
-                  placeholder={isEdit && initial?.config.hasAccessKey ? '••••••••' : 'arka-rustfs'}
-                  hint={isEdit ? t('pools.secretKeepHint') : undefined}
-                  leftIcon={<Key className="h-3.5 w-3.5" />}
-                />
-                <TextInput
-                  label={t('pools.fieldSecretKey')}
-                  type="password"
-                  value={secretKey}
-                  onChange={setSecretKey}
-                  required={!isEdit}
-                  placeholder={isEdit && initial?.config.hasSecretKey ? '••••••••' : 'secret'}
-                  hint={isEdit ? t('pools.secretKeepHint') : undefined}
-                  leftIcon={<Key className="h-3.5 w-3.5" />}
-                />
-              </div>
+
+              {authMode === 'static' ? (
+                <div className="space-y-2.5">
+                  {switchingBackToStatic && (
+                    <div
+                      className="flex items-start gap-2 rounded-md border px-3 py-2 text-xs leading-relaxed"
+                      style={{
+                        backgroundColor: 'var(--status-info-bg)',
+                        borderColor: 'var(--status-info-border)',
+                        color: 'var(--status-info-text)',
+                      }}
+                    >
+                      <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{t('pools.switchToStaticHint')}</span>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <TextInput
+                      label={t('pools.fieldAccessKey')}
+                      labelExtra={
+                        isEdit && initialMode === 'static' ? (
+                          <CredentialStatusBadge
+                            configured={Boolean(initial?.config.hasAccessKey)}
+                            size="xs"
+                          />
+                        ) : undefined
+                      }
+                      value={accessKey}
+                      onChange={(val) => {
+                        setAccessKey(val);
+                        setFormError('');
+                      }}
+                      required={staticKeysRequired}
+                      placeholder={
+                        isEdit && initialMode === 'static' && initial?.config.hasAccessKey
+                          ? '••••••••'
+                          : 'arka-rustfs'
+                      }
+                      hint={isEdit && initialMode === 'static' ? t('pools.secretKeepHint') : undefined}
+                      leftIcon={<Key className="h-3.5 w-3.5" />}
+                    />
+                    <TextInput
+                      label={t('pools.fieldSecretKey')}
+                      labelExtra={
+                        isEdit && initialMode === 'static' ? (
+                          <CredentialStatusBadge
+                            configured={Boolean(initial?.config.hasSecretKey)}
+                            size="xs"
+                          />
+                        ) : undefined
+                      }
+                      type="password"
+                      value={secretKey}
+                      onChange={(val) => {
+                        setSecretKey(val);
+                        setFormError('');
+                      }}
+                      required={staticKeysRequired}
+                      placeholder={
+                        isEdit && initialMode === 'static' && initial?.config.hasSecretKey
+                          ? '••••••••'
+                          : 'secret'
+                      }
+                      hint={isEdit && initialMode === 'static' ? t('pools.secretKeepHint') : undefined}
+                      leftIcon={<Key className="h-3.5 w-3.5" />}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div
+                  className="flex items-start gap-2.5 rounded-lg border px-3.5 py-3 text-xs"
+                  style={{
+                    backgroundColor: 'var(--status-info-bg)',
+                    borderColor: 'var(--status-info-border)',
+                    color: 'var(--status-info-text)',
+                  }}
+                >
+                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <div className="space-y-0.5">
+                    <div className="font-semibold">{t('pools.authAwsNoticeTitle')}</div>
+                    <p className="text-[11px] leading-relaxed opacity-90">
+                      {t('pools.authAwsNoticeBody')}
+                    </p>
+                  </div>
+                </div>
+              )}
+
               <div className="space-y-2.5 pt-1">
                 <AppSwitch
                   checked={pathStyle}
@@ -549,7 +764,7 @@ function StoragePoolDialog({
             />
           </div>
 
-          {saveMut.isError && (
+          {(formError || saveMut.isError) && (
             <div
               className="rounded-md border px-2.5 py-2 text-xs"
               style={{
@@ -558,7 +773,7 @@ function StoragePoolDialog({
                 color: 'var(--status-danger-text)',
               }}
             >
-              {saveMut.error.message}
+              {formError || saveMut.error?.message}
             </div>
           )}
 
@@ -566,11 +781,29 @@ function StoragePoolDialog({
             <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
               {t('common.cancel')}
             </Button>
-            <Button type="submit" variant="primary" disabled={saveMut.isPending}>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={saveMut.isPending || (staticKeysRequired && (!accessKey.trim() || !secretKey))}
+            >
               {saveMut.isPending ? t('common.saving') : isEdit ? t('common.save') : t('common.create')}
             </Button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={confirmAwsSwitchOpen}
+        onOpenChange={setConfirmAwsSwitchOpen}
+        title={t('confirm.poolSwitchAwsTitle')}
+        description={t('confirm.poolSwitchAwsDesc')}
+        impact={t('confirm.poolSwitchAwsImpact')}
+        targetName={initial?.name}
+        confirmLabel={t('confirm.poolSwitchAwsBtn')}
+        variant="warning"
+        loading={saveMut.isPending}
+        onConfirm={() => saveMut.mutate()}
+      />
+    </>
   );
 }

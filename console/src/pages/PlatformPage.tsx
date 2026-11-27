@@ -35,6 +35,7 @@ import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { CopyButton } from '../components/ui/CopyButton';
+import { CredentialStatusBadge } from '../components/ui/CredentialStatusBadge';
 import { EmptyState } from '../components/ui/EmptyState';
 import { TextInput } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
@@ -486,6 +487,12 @@ export function PlatformPage() {
                           >
                             {k.repoId ? repoNameById.get(k.repoId) ?? k.repoId.slice(0, 8) : t('sec.keyPlatformDefault')}
                           </span>
+                          <CredentialStatusBadge
+                            configured={k.hasPrivateKey}
+                            label={t('cred.privateKeyEscrowed')}
+                            unconfiguredLabel={t('cred.unconfigured')}
+                            size="xs"
+                          />
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
                           <span>{k.fingerprint}</span>
@@ -545,13 +552,19 @@ export function PlatformPage() {
                       style={{ borderColor: 'var(--border-subtle)' }}
                     >
                       <div className="min-w-0 space-y-0.5">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
                             {wh.name}
                           </span>
                           <StatusBadge tone={wh.enabled ? 'success' : 'neutral'} dot={false}>
                             {wh.enabled ? t('common.enabled') : t('common.disabled')}
                           </StatusBadge>
+                          <CredentialStatusBadge
+                            configured={wh.hasSecret}
+                            label={t('cred.hmacSecretEncrypted')}
+                            unconfiguredLabel={t('cred.hmacUnconfigured')}
+                            size="xs"
+                          />
                         </div>
                         <div className="flex items-center gap-1 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
                           <span className="truncate">{wh.url}</span>

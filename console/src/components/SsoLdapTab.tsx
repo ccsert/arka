@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Building2, KeyRound, Pencil, Plug, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, Building2, KeyRound, Lock, Pencil, Plug, Plus, Trash2 } from 'lucide-react';
 import {
   deleteLdapProvider,
   deleteOidcProvider,
@@ -10,10 +10,11 @@ import {
   upsertLdapProvider,
   upsertOidcProvider,
 } from '../client/sdk.gen';
-import type { LdapProvider } from '../client/types.gen';
+import type { LdapProvider, OidcProvider } from '../client/types.gen';
 import { Button } from './ui/Button';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { CopyButton } from './ui/CopyButton';
+import { CredentialStatusBadge } from './ui/CredentialStatusBadge';
 import { EmptyState } from './ui/EmptyState';
 import { TextInput } from './ui/Input';
 import { Modal } from './ui/Modal';
@@ -23,6 +24,11 @@ import { AppSwitch } from './ui/Switch';
 import { useToast } from './ui/Toast';
 import { unwrap, unwrapVoid } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import {
+  buildUpsertOidcBody,
+  findExistingOidcWithSecret,
+  willClearOidcSecretOnSave,
+} from '../lib/m1Payloads';
 
 function parseCommaList(raw: string): string[] {
   return raw
@@ -42,14 +48,19 @@ export function SsoLdapTab() {
   const [pendingDeleteLdap, setPendingDeleteLdap] = useState<{ id: string; name: string } | null>(null);
 
   // OIDC form
+  const [editingOidc, setEditingOidc] = useState<OidcProvider | null>(null);
   const [oidcName, setOidcName] = useState('');
   const [oidcIssuer, setOidcIssuer] = useState('');
   const [oidcClientId, setOidcClientId] = useState('');
+  const [oidcClientSecret, setOidcClientSecret] = useState('');
   const [oidcRedirect, setOidcRedirect] = useState(`${window.location.origin}/auth/oidc/callback`);
   const [oidcDefaultRole, setOidcDefaultRole] = useState<'member' | 'admin'>('member');
+  const [oidcEnabled, setOidcEnabled] = useState(true);
+  const [confirmClearOidcSecretOpen, setConfirmClearOidcSecretOpen] = useState(false);
 
   // LDAP form
   const [editingLdapId, setEditingLdapId] = useState('');
+  const [editingLdapHasBindPassword, setEditingLdapHasBindPassword] = useState(false);
   const [ldapName, setLdapName] = useState('');
   const [ldapUrl, setLdapUrl] = useState('');
   const [ldapUserBaseDn, setLdapUserBaseDn] = useState('');
@@ -83,29 +94,57 @@ export function SsoLdapTab() {
     queryFn: async () => unwrap(await listLdapProviders()),
   });
 
+  const resetOidcForm = () => {
+    setEditingOidc(null);
+    setOidcName('');
+    setOidcIssuer('');
+    setOidcClientId('');
+    setOidcClientSecret('');
+    setOidcRedirect(`${window.location.origin}/auth/oidc/callback`);
+    setOidcDefaultRole('member');
+    setOidcEnabled(true);
+    setConfirmClearOidcSecretOpen(false);
+  };
+
+  const openEditOidc = (p: OidcProvider) => {
+    setEditingOidc(p);
+    setOidcName(p.name);
+    setOidcIssuer(p.issuerUrl);
+    setOidcClientId(p.clientId);
+    setOidcClientSecret('');
+    setOidcRedirect(p.redirectUrl);
+    setOidcDefaultRole(p.defaultRole);
+    setOidcEnabled(p.enabled);
+    setOidcDialogOpen(true);
+  };
+
   const upsertOidcMut = useMutation({
     mutationFn: async () =>
       unwrap(
         await upsertOidcProvider({
-          body: {
-            name: oidcName.trim(),
-            issuerUrl: oidcIssuer.trim(),
-            clientId: oidcClientId.trim(),
-            redirectUrl: oidcRedirect.trim(),
+          body: buildUpsertOidcBody({
+            name: oidcName,
+            issuerUrl: oidcIssuer,
+            clientId: oidcClientId,
+            clientSecret: oidcClientSecret,
+            redirectUrl: oidcRedirect,
             defaultRole: oidcDefaultRole,
-            enabled: true,
-          },
+            enabled: oidcEnabled,
+            adminGroups: editingOidc?.adminGroups ?? undefined,
+            scopes: editingOidc?.scopes ?? undefined,
+          }),
         }),
       ),
     onSuccess: () => {
-      setOidcName('');
-      setOidcIssuer('');
-      setOidcClientId('');
+      resetOidcForm();
       setOidcDialogOpen(false);
       toast.success(t('toast.saved'));
       void qc.invalidateQueries({ queryKey: ['oidc', 'providers'] });
     },
-    onError: (err) => toast.apiError(err),
+    onError: (err) => {
+      setConfirmClearOidcSecretOpen(false);
+      toast.apiError(err);
+    },
   });
 
   const deleteOidcMut = useMutation({
@@ -120,6 +159,7 @@ export function SsoLdapTab() {
 
   const resetLdapForm = () => {
     setEditingLdapId('');
+    setEditingLdapHasBindPassword(false);
     setLdapName('');
     setLdapUrl('');
     setLdapUserBaseDn('');
@@ -142,6 +182,7 @@ export function SsoLdapTab() {
 
   const openEditLdap = (p: LdapProvider) => {
     setEditingLdapId(p.id);
+    setEditingLdapHasBindPassword(p.hasBindPassword);
     setLdapName(p.name);
     setLdapUrl(p.url);
     setLdapUserBaseDn(p.userBaseDn);
@@ -230,6 +271,7 @@ export function SsoLdapTab() {
 
   const oidcList = oidcQuery.data?.items ?? [];
   const ldapList = ldapQuery.data?.items ?? [];
+  const oidcTargetWithSecret = findExistingOidcWithSecret(editingOidc, oidcName, oidcList);
 
   return (
     <div className="max-w-5xl space-y-6 px-6 py-5">
@@ -246,9 +288,16 @@ export function SsoLdapTab() {
             <KeyRound className="h-3.5 w-3.5" />
             {t('platform.oidcTitle')} ({oidcList.length})
           </span>
-          <Button size="sm" variant="primary" onClick={() => setOidcDialogOpen(true)}>
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => {
+              resetOidcForm();
+              setOidcDialogOpen(true);
+            }}
+          >
             <Plus className="h-3.5 w-3.5" />
-            {t('platform.oidcSave')}
+            {t('platform.oidcAdd')}
           </Button>
         </div>
 
@@ -263,29 +312,41 @@ export function SsoLdapTab() {
                 style={{ borderColor: 'var(--border-subtle)' }}
               >
                 <div className="min-w-0 space-y-0.5">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
                       {p.name}
                     </span>
                     <StatusBadge tone={p.enabled ? 'success' : 'neutral'} dot={false}>
                       {p.enabled ? t('common.enabled') : t('common.disabled')}
                     </StatusBadge>
+                    <CredentialStatusBadge
+                      configured={p.hasClientSecret}
+                      label={t('cred.clientSecretEncrypted')}
+                      unconfiguredLabel={t('cred.unconfigured')}
+                      size="xs"
+                    />
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
                     <span className="truncate">{p.issuerUrl}</span>
                     <CopyButton value={p.redirectUrl} label={t('platform.oidcCopyCallback')} />
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setPendingDeleteOidc({ id: p.id, name: p.name })}
-                  className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-text)]"
-                  style={{ color: 'var(--text-muted)' }}
-                  title={t('common.delete')}
-                  aria-label={t('common.delete')}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button size="sm" variant="secondary" onClick={() => openEditOidc(p)}>
+                    <Pencil className="h-3 w-3" />
+                    {t('platform.oidcEdit')}
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingDeleteOidc({ id: p.id, name: p.name })}
+                    className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-text)]"
+                    style={{ color: 'var(--text-muted)' }}
+                    title={t('common.delete')}
+                    aria-label={t('common.delete')}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             ))
           )}
@@ -338,14 +399,12 @@ export function SsoLdapTab() {
                       <StatusBadge tone={p.enabled ? 'success' : 'neutral'} dot={false}>
                         {p.enabled ? t('common.enabled') : t('common.disabled')}
                       </StatusBadge>
-                      {p.hasBindPassword && (
-                        <span
-                          className="rounded border px-1.5 py-0.5 text-[10px]"
-                          style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
-                        >
-                          {t('platform.ldapPasswordStored')}
-                        </span>
-                      )}
+                      <CredentialStatusBadge
+                        configured={p.hasBindPassword}
+                        label={t('cred.bindPasswordEncrypted')}
+                        unconfiguredLabel={t('cred.unconfigured')}
+                        size="xs"
+                      />
                       {tr && (
                         <span
                           style={{
@@ -395,35 +454,106 @@ export function SsoLdapTab() {
       </section>
 
       {/* OIDC Modal */}
-      <Modal open={oidcDialogOpen} onOpenChange={setOidcDialogOpen} title={t('platform.oidcTitle')} size="lg">
+      <Modal
+        open={oidcDialogOpen}
+        onOpenChange={(open) => {
+          setOidcDialogOpen(open);
+          if (!open) resetOidcForm();
+        }}
+        title={editingOidc ? t('platform.oidcEditTitle') : t('platform.oidcTitle')}
+        size="lg"
+      >
         <form
           onSubmit={(e: FormEvent) => {
             e.preventDefault();
+            if (willClearOidcSecretOnSave(editingOidc, oidcName, oidcList, oidcClientSecret)) {
+              setConfirmClearOidcSecretOpen(true);
+              return;
+            }
             upsertOidcMut.mutate();
           }}
           className="space-y-3.5"
         >
-          <TextInput label={t('platform.oidcName')} value={oidcName} onChange={setOidcName} required placeholder="corp-okta" />
+          <TextInput
+            label={t('platform.oidcName')}
+            value={oidcName}
+            onChange={setOidcName}
+            required
+            disabled={Boolean(editingOidc)}
+            placeholder="corp-okta"
+          />
           <TextInput label={t('platform.oidcIssuer')} type="url" value={oidcIssuer} onChange={setOidcIssuer} required placeholder="https://idp.example.com" />
           <TextInput label={t('platform.oidcClientId')} value={oidcClientId} onChange={setOidcClientId} required placeholder="arka-console" />
+
+          <div className="space-y-2">
+            <TextInput
+              label={t('platform.oidcClientSecret')}
+              labelExtra={
+                oidcTargetWithSecret ? (
+                  <CredentialStatusBadge configured label={t('cred.encryptedSaved')} size="xs" />
+                ) : editingOidc ? (
+                  <CredentialStatusBadge configured={false} size="xs" />
+                ) : undefined
+              }
+              type="password"
+              value={oidcClientSecret}
+              onChange={setOidcClientSecret}
+              placeholder={t('platform.oidcClientSecretPlaceholder')}
+              leftIcon={<Lock className="h-3.5 w-3.5" />}
+            />
+            {oidcTargetWithSecret && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-xs"
+                style={{
+                  backgroundColor: 'var(--status-warning-bg)',
+                  borderColor: 'var(--status-warning-border)',
+                  color: 'var(--status-warning-text)',
+                }}
+              >
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <div className="space-y-0.5">
+                  <div className="font-semibold">{t('platform.oidcSecretClearWarningTitle')}</div>
+                  <p className="text-[11px] leading-relaxed">
+                    {t('platform.oidcSecretClearWarningBody')}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+
           <TextInput label={t('platform.oidcRedirect')} type="url" value={oidcRedirect} onChange={setOidcRedirect} required />
-          <AppSelect
-            label={t('platform.ldapDefaultRole')}
-            value={oidcDefaultRole}
-            onValueChange={(v) => {
-              if (v === 'member' || v === 'admin') setOidcDefaultRole(v);
-            }}
-            options={[
-              { value: 'member', label: t('access.roleMember') },
-              { value: 'admin', label: t('access.roleAdmin') },
-            ]}
-          />
+          <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2">
+            <AppSelect
+              label={t('platform.ldapDefaultRole')}
+              value={oidcDefaultRole}
+              onValueChange={(v) => {
+                if (v === 'member' || v === 'admin') setOidcDefaultRole(v);
+              }}
+              options={[
+                { value: 'member', label: t('access.roleMember') },
+                { value: 'admin', label: t('access.roleAdmin') },
+              ]}
+            />
+            <div className="pb-1.5">
+              <AppSwitch
+                checked={oidcEnabled}
+                onCheckedChange={setOidcEnabled}
+                label={t('platform.oidcEnabled')}
+              />
+            </div>
+          </div>
+          {upsertOidcMut.isError && (
+            <div className="text-xs" style={{ color: 'var(--status-danger-text)' }}>
+              {upsertOidcMut.error.message}
+            </div>
+          )}
           <div className="flex justify-end gap-2 pt-1">
             <Button type="button" variant="secondary" onClick={() => setOidcDialogOpen(false)}>
               {t('common.cancel')}
             </Button>
             <Button type="submit" variant="primary" disabled={upsertOidcMut.isPending}>
-              {t('platform.oidcSave')}
+              {upsertOidcMut.isPending ? t('common.saving') : t('platform.oidcSave')}
             </Button>
           </div>
         </form>
@@ -451,14 +581,25 @@ export function SsoLdapTab() {
             <TextInput label={t('platform.ldapUrl')} value={ldapUrl} onChange={setLdapUrl} required placeholder="ldaps://ldap.corp:636" />
           </div>
           <TextInput label={t('platform.ldapUserBaseDn')} value={ldapUserBaseDn} onChange={setLdapUserBaseDn} required placeholder="ou=users,dc=corp,dc=local" />
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <TextInput label={t('platform.ldapBindDn')} value={ldapBindDn} onChange={setLdapBindDn} placeholder="cn=svc,dc=corp,dc=local" />
             <TextInput
               label={t('platform.ldapBindPassword')}
+              labelExtra={
+                editingLdapId ? (
+                  <CredentialStatusBadge configured={editingLdapHasBindPassword} size="xs" />
+                ) : undefined
+              }
               type="password"
               value={ldapBindPassword}
               onChange={setLdapBindPassword}
-              placeholder={editingLdapId ? t('platform.ldapPasswordKeepHint') : '••••••••'}
+              placeholder="••••••••"
+              hint={
+                editingLdapId && editingLdapHasBindPassword
+                  ? t('platform.ldapPasswordEncryptedHint')
+                  : undefined
+              }
+              leftIcon={<Lock className="h-3.5 w-3.5" />}
             />
           </div>
           <AppSelect
@@ -519,6 +660,19 @@ export function SsoLdapTab() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={confirmClearOidcSecretOpen}
+        onOpenChange={setConfirmClearOidcSecretOpen}
+        title={t('confirm.clearOidcSecretTitle')}
+        description={t('confirm.clearOidcSecretDesc')}
+        impact={t('confirm.clearOidcSecretImpact')}
+        targetName={oidcTargetWithSecret?.name ?? oidcName}
+        confirmLabel={t('confirm.clearOidcSecretBtn')}
+        variant="warning"
+        loading={upsertOidcMut.isPending}
+        onConfirm={() => upsertOidcMut.mutate()}
+      />
 
       <ConfirmDialog
         open={Boolean(pendingDeleteOidc)}
