@@ -278,11 +278,7 @@ func (k *Kernel) getAsset(ctx context.Context, repo domain.Repository, relPath s
 }
 
 func (k *Kernel) HeadAsset(ctx context.Context, repo domain.Repository, relPath string) (domain.Asset, error) {
-	for _, group := range repo.GroupAncestors {
-		if err := k.authorizeProtocolRead(ctx, group, relPath, nil); err != nil {
-			return domain.Asset{}, err
-		}
-	}
+
 	if repo.Type == domain.RepoTypeProxy {
 		if err := k.EvaluateProxyPath(ctx, repo.ID, relPath); err != nil {
 			return domain.Asset{}, err
@@ -423,11 +419,7 @@ func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relP
 }
 
 func (k *Kernel) Authorize(ctx context.Context, principal domain.Principal, repo domain.Repository, perm domain.Permission) error {
-	for _, group := range repo.GroupAncestors {
-		if err := k.auth.AuthorizeRepository(ctx, principal, group, perm); err != nil {
-			return err
-		}
-	}
+
 	if err := k.auth.AuthorizeRepository(ctx, principal, repo, perm); err != nil {
 		return err
 	}

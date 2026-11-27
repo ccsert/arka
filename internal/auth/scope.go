@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/security/csel"
 	"github.com/ccsert/arka/internal/spi"
 )
 
@@ -136,6 +137,33 @@ func (s *Service) UsesGrantStore(store spi.RBACGrantStore) bool {
 
 // RepositoryAccess loads grants once for callers that must filter multiple resources.
 func (s *Service) RepositoryAccess(ctx context.Context, p domain.Principal, repo domain.Repository, perm domain.Permission) (func(ResourceScope) bool, error) {
+	if len(repo.GroupAncestors) == 0 {
+		return s.repositoryAccess(ctx, p, repo, perm)
+	}
+	// Discovery and every concrete asset must satisfy all grants along the
+	// selected path, including reads initiated by proxy or metadata helpers.
+	checks := make([]func(ResourceScope) bool, 0, len(repo.GroupAncestors)+1)
+	for _, ancestor := range repo.GroupAncestors {
+		check, err := s.repositoryAccess(ctx, p, ancestor, perm)
+		if err != nil {
+			return nil, err
+		}
+		checks = append(checks, check)
+	}
+	leaf, err := s.repositoryAccess(ctx, p, repo, perm)
+	if err != nil {
+		return nil, err
+	}
+	return func(scope ResourceScope) bool {
+		for _, check := range checks {
+			if !check(scope) {
+				return false
+			}
+		}
+		return leaf(scope)
+	}, nil
+}
+func (s *Service) repositoryAccess(ctx context.Context, p domain.Principal, repo domain.Repository, perm domain.Permission) (func(ResourceScope) bool, error) {
 	if !repo.Online {
 		return nil, domain.InvalidState(fmt.Sprintf("repository %q is offline", repo.Name))
 	}
@@ -164,10 +192,29 @@ func (s *Service) RepositoryAccess(ctx context.Context, p domain.Principal, repo
 			grants = append(grants, grant)
 		}
 	}
+	selectors := make(map[domain.SelectorID]csel.Predicate)
+	for _, g := range grants {
+		if g.SelectorID == nil || selectors[*g.SelectorID] != nil {
+			continue
+		}
+		test, err := csel.Compile(g.SelectorExpression)
+		if err != nil {
+			return nil, domain.InvalidState("invalid stored content selector")
+		}
+		selectors[*g.SelectorID] = test
+	}
 	return func(scope ResourceScope) bool {
 		scope.RepoDiscoveryOnly = scope.RepoDiscoveryOnly && perm == domain.PermRead
 		scope.DeferWriteToPutAsset = scope.DeferWriteToPutAsset && perm == domain.PermWrite
 		for _, grant := range grants {
+			if grant.SelectorID != nil {
+				if perm == domain.PermAdmin {
+					continue
+				}
+				if !scope.RepoDiscoveryOnly && !scope.DeferWriteToPutAsset && (scope.Path == "" || !ValidResourcePath(scope.Path) || !selectors[*grant.SelectorID](repo.Format, scope.Path)) {
+					continue
+				}
+			}
 			if permissionSatisfies(grant.Permission, perm) && (perm != domain.PermAdmin || grant.PathPrefix == "") &&
 				ScopeMatches(grant.PathPrefix, scope) {
 				return true

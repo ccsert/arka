@@ -268,7 +268,7 @@ func (w *statusCaptureWriter) Unwrap() http.ResponseWriter {
 func (s *Server) withMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		ctx := r.Context()
+		ctx := core.WithRoutingQuery(r.Context(), r.URL.RawQuery)
 		reqID := auth.RequestIDFrom(ctx)
 
 		var endSpan func(error)

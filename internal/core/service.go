@@ -351,6 +351,9 @@ func (k *Kernel) CreateRepository(ctx context.Context, actor domain.Principal, i
 }
 
 func (k *Kernel) validateGroupMembers(ctx context.Context, format string, selfID domain.RepoID, memberIDs []domain.RepoID) error {
+	if len(memberIDs) > domain.MaxGroupEdges {
+		return domain.InvalidInput("group edge budget exceeded")
+	}
 	seen := make(map[domain.RepoID]struct{}, len(memberIDs))
 	for _, mid := range memberIDs {
 		if !selfID.IsZero() && mid == selfID {
@@ -390,7 +393,7 @@ type UpdateRepositoryInput struct {
 }
 
 func (k *Kernel) UpdateRepository(ctx context.Context, actor domain.Principal, in UpdateRepositoryInput) (domain.Repository, error) {
-	if err := auth.RequireAdmin(actor); err != nil {
+	if err := k.RequireRepositoryAdmin(ctx, actor, in.ID); err != nil {
 		return domain.Repository{}, err
 	}
 	existing, err := k.store.GetRepository(ctx, in.ID)

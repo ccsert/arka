@@ -73,6 +73,7 @@ type UpstreamConfig struct {
 
 // Repository is the core format-agnostic repository entity.
 type Repository struct {
+	AllowedActions   []string // Per-principal view; never persisted.
 	RoutingRuleID    *RoutingRuleID
 	ProxyPolicy      ProxyPolicy
 	GroupAncestors   []Repository // Ordered entry-to-parent chain on a resolved group member only.
@@ -171,13 +172,15 @@ type APIToken struct {
 
 // Grant binds a User to a Repository with a specific Permission.
 type Grant struct {
-	ID         GrantID
-	UserID     *UserID
-	TeamID     *TeamID
-	PathPrefix string
-	RepoID     RepoID
-	Permission Permission
-	CreatedAt  time.Time
+	SelectorID         *SelectorID
+	SelectorExpression string
+	ID                 GrantID
+	UserID             *UserID
+	TeamID             *TeamID
+	PathPrefix         string
+	RepoID             RepoID
+	Permission         Permission
+	CreatedAt          time.Time
 }
 
 // Principal is the authenticated actor attached to a request context.

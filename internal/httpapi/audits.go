@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/pkg/api"
 	"github.com/danielgtaylor/huma/v2"
@@ -59,7 +58,7 @@ func (s *Server) registerAuditRoutes() {
 		Cursor string `query:"cursor" maxLength:"160" doc:"Continue from the X-Next-Cursor response header"`
 		Offset int    `query:"offset" default:"0" minimum:"0"`
 	}) (*auditListOutput, error) {
-		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
+		if err := s.governancePermission(ctx, domain.CapAuditRead); err != nil {
 			return nil, toAPIError(ctx, err)
 		}
 		filter, err := buildAuditFilter(input.AuditQueryParams, input.Limit, input.Offset)
@@ -111,7 +110,7 @@ func (s *Server) registerAuditRoutes() {
 		Format string `query:"format" default:"csv" enum:"csv,json" doc:"Export format (csv or json)"`
 		Limit  int    `query:"limit" default:"1000" minimum:"1" maximum:"5000"`
 	}) (*struct{ Body api.AuditExportResponse }, error) {
-		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
+		if err := s.governancePermission(ctx, domain.CapAuditRead); err != nil {
 			return nil, toAPIError(ctx, err)
 		}
 		filter, err := buildAuditFilter(input.AuditQueryParams, input.Limit, 0)

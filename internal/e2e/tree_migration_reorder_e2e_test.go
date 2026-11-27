@@ -3,9 +3,12 @@ package e2e
 import (
 	"bytes"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ccsert/arka/internal/domain"
@@ -301,4 +304,156 @@ func TestLivePostgresGroupMemberReorder(t *testing.T) {
 		expectArkaStatus(t, err, http.StatusBadRequest)
 	}
 	checkDownload(contentB)
+}
+
+func TestLiveSelectorSearchTreeDownloadAndDelegation(t *testing.T) {
+	f := newV10Fixture(t, "arka-v10-test")
+	admin := f.server(t)
+	ctx := f.ctx
+	repo, err := admin.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "selectors", Format: "raw", Type: "hosted"})
+	mustV10(t, err)
+	other, err := admin.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "other-scope", Format: "raw", Type: "hosted"})
+	mustV10(t, err)
+	body := []byte("select-" + f.namespace)
+	f.cleanupBlobs(t, body)
+	for _, path := range []string{"allowed/a", "allowed/b", "hidden/c"} {
+		mustV10(t, admin.UploadAsset(ctx, repo.Name, path, bytes.NewReader(body), "text/plain"))
+	}
+	user, err := admin.CreateUser(ctx, api.CreateUserRequest{Username: "scoped", Role: "member", Password: "selector-secret"})
+	mustV10(t, err)
+	login, err := admin.Login(ctx, api.LoginRequest{Username: user.Username, Password: "selector-secret"})
+	mustV10(t, err)
+	member := client.New(admin.BaseURL, login.Token)
+	selector, err := admin.CreateContentSelector(ctx, api.ContentSelectorInput{Name: "allow-team", Expression: `path =~ "/allowed/.*"`})
+	mustV10(t, err)
+	_, err = admin.UpsertRepositoryGrant(ctx, repo.ID, api.UpsertGrantRequest{SelectorID: selector.ID, Permission: "read", UserID: user.ID})
+	mustV10(t, err)
+	expectArkaStatus(t, admin.DeleteContentSelector(ctx, selector.ID), http.StatusConflict)
+	results, err := member.SearchAssets(ctx, &client.SearchAssetsParams{Repo: &repo.Name, Limit: new(1), Offset: new(1)})
+	mustV10(t, err)
+	if results.Total != 2 || len(results.Items) != 1 || results.Items[0].Path != "allowed/b" {
+		t.Fatal(results)
+	}
+	tree, err := member.BrowseRepositoryTree(ctx, repo.ID, nil)
+	mustV10(t, err)
+	if tree.TotalEntries != 1 || len(tree.Directories) != 1 || tree.Directories[0].Name != "allowed" || tree.Directories[0].ItemCount != 2 {
+		t.Fatal(tree)
+	}
+	var out bytes.Buffer
+	mustV10(t, member.DownloadAsset(ctx, repo.Name, "allowed/a", &out))
+	if !bytes.Equal(out.Bytes(), body) {
+		t.Fatal("download bytes")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, admin.BaseURL+"/repository/"+repo.Name+"/hidden/c", nil)
+	mustV10(t, err)
+	req.Header.Set("Authorization", "Bearer "+login.Token)
+	resp, err := http.DefaultClient.Do(req)
+	mustV10(t, err)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("hidden download returned %d", resp.StatusCode)
+	}
+	_, err = member.PreviewContentSelector(ctx, api.SelectorPreviewRequest{SelectorID: selector.ID, RepositoryID: repo.ID})
+	expectArkaStatus(t, err, http.StatusForbidden)
+	team, err := admin.CreateTeam(ctx, api.CreateTeamRequest{Name: "reviewers", Capabilities: []string{domain.CapAuditRead, domain.CapSelectorManage}})
+	mustV10(t, err)
+	mustV10(t, admin.AddTeamMember(ctx, team.ID, user.ID))
+	me, err := member.GetCurrentPrincipal(ctx)
+	mustV10(t, err)
+	if !slices.Contains(me.Capabilities, domain.CapAuditRead) {
+		t.Fatal(me)
+	}
+	preview, err := member.PreviewContentSelector(ctx, api.SelectorPreviewRequest{RepositoryID: repo.ID, Expression: `path =^ "/"`})
+	mustV10(t, err)
+	if preview.Total != 2 || preview.Scanned != 2 || !preview.TotalExact || preview.Truncated || len(preview.Items) != 2 {
+		t.Fatal(preview)
+	}
+	_, err = member.ListAuditEvents(ctx, nil)
+	mustV10(t, err)
+	_, err = member.UpdateContentSelector(ctx, selector.ID, api.ContentSelectorInput{Name: selector.Name, Expression: `path =^ "/"`})
+	expectArkaStatus(t, err, http.StatusForbidden)
+	_, err = admin.UpsertRepositoryGrant(ctx, repo.ID, api.UpsertGrantRequest{UserID: user.ID, Permission: "admin"})
+	mustV10(t, err)
+	updated, err := member.UpdateRepository(ctx, repo.ID, api.UpdateRepositoryRequest{Description: new("managed")})
+	mustV10(t, err)
+	if updated.Description != "managed" {
+		t.Fatal(updated)
+	}
+	_, err = member.UpdateRepository(ctx, other.ID, api.UpdateRepositoryRequest{Description: new("managed")})
+	expectArkaStatus(t, err, http.StatusForbidden)
+	_, err = member.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "no-create", Format: "raw", Type: "hosted"})
+	expectArkaStatus(t, err, http.StatusForbidden)
+	_, err = member.UpsertRepositoryGrant(ctx, other.ID, api.UpsertGrantRequest{UserID: user.ID, Permission: "admin"})
+	expectArkaStatus(t, err, http.StatusForbidden)
+	mustV10(t, admin.RemoveTeamMember(ctx, team.ID, user.ID))
+	_, err = member.ListAuditEvents(ctx, nil)
+	expectArkaStatus(t, err, http.StatusForbidden)
+}
+
+func TestLiveRoutingRulesColdWarmGroupAndQuery(t *testing.T) {
+	f := newV10Fixture(t, "arka-v10-test")
+	admin := f.server(t)
+	ctx := f.ctx
+	var requests atomic.Int64
+	payload := []byte("from upstream " + f.namespace)
+	hosted := []byte("from local " + f.namespace)
+	f.cleanupBlobs(t, payload, hosted)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); _, _ = w.Write(payload) }))
+	defer origin.Close()
+	proxy, err := admin.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "proxy", Type: "proxy", Format: "raw", AnonymousRead: true, Upstream: &api.UpstreamConfigInput{URL: origin.URL}})
+	mustV10(t, err)
+	local, err := admin.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "local", Type: "hosted", Format: "raw", AnonymousRead: true})
+	mustV10(t, err)
+	mustV10(t, admin.UploadAsset(ctx, local.Name, "warm", bytes.NewReader(hosted), "text/plain"))
+	group, err := admin.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "group", Type: "group", Format: "raw", AnonymousRead: true, MemberIDs: []string{proxy.ID, local.ID}})
+	mustV10(t, err)
+	read := func(repo, path string, status int, want []byte) {
+		t.Helper()
+		resp, err := http.Get(admin.BaseURL + "/repository/" + repo + "/" + path)
+		mustV10(t, err)
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		mustV10(t, err)
+		if resp.StatusCode != status || want != nil && !bytes.Equal(want, body) {
+			t.Fatalf("%s/%s: %d %q", repo, path, resp.StatusCode, body)
+		}
+	}
+	read(proxy.Name, "warm", 200, payload)
+	rule, err := admin.CreateRoutingRule(ctx, api.RoutingRuleInput{Name: "private", Mode: "block", Matchers: []string{"/cold", "/warm", `/query\?denied=1`}})
+	mustV10(t, err)
+	_, err = admin.UpdateRepository(ctx, proxy.ID, api.UpdateRepositoryRequest{RoutingRuleID: &rule.ID})
+	mustV10(t, err)
+	_, err = admin.UpdateRepository(ctx, proxy.ID, api.UpdateRepositoryRequest{ProxyPolicy: &api.ProxyPolicy{OutboundProxyMode: "inherit", AllowedRedirectHosts: []string{"*.example.org"}, MinimumReleaseAgeMinutes: 30, RemoteIndexPath: "index/root"}})
+	mustV10(t, err)
+	readBack, err := admin.GetRepository(ctx, proxy.ID)
+	mustV10(t, err)
+	if readBack.ProxyPolicy == nil || readBack.ProxyPolicy.MinimumReleaseAgeMinutes != 30 || readBack.ProxyPolicy.OutboundProxyMode != "inherit" || readBack.RoutingRuleID != rule.ID {
+		t.Fatal(readBack)
+	}
+	secret := "proxy-fixture-" + f.namespace
+	cfg := api.UpdateOutboundProxyRequest{OutboundProxyConfig: api.OutboundProxyConfig{URL: "socks5://proxy.example.org:1080", Username: "svc", BypassHosts: []string{"*.example.org"}}, Password: &secret}
+	saved, err := admin.UpdateOutboundProxy(ctx, cfg)
+	mustV10(t, err)
+	if !saved.HasPassword || saved.RepositoryCount != 1 {
+		t.Fatal(saved)
+	}
+	var ciphertext string
+	mustV10(t, f.store.Pool().QueryRow(ctx, "SELECT value_json::text FROM system_settings WHERE key='outbound_proxy'").Scan(&ciphertext))
+	if strings.Contains(ciphertext, secret) || !strings.Contains(ciphertext, "enc:") {
+		t.Fatal("expected versioned encrypted outbound settings")
+	}
+	cfg.Password = nil
+	saved, err = admin.UpdateOutboundProxy(ctx, cfg)
+	mustV10(t, err)
+	if !saved.HasPassword {
+		t.Fatal("lost unchanged credential")
+	}
+	before := requests.Load()
+	read(proxy.Name, "cold", 403, nil)
+	read(proxy.Name, "warm", 403, nil)
+	read(proxy.Name, "query?denied=1", 403, nil)
+	read(group.Name, "warm", 200, hosted)
+	if requests.Load() != before {
+		t.Fatal("blocked reads contacted upstream")
+	}
 }

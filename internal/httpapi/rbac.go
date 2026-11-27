@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/ccsert/arka/internal/auth"
@@ -120,7 +121,10 @@ func createTeam(ctx context.Context, store spi.TeamStore, input *struct{ Body ap
 	if name == "" {
 		return nil, domain.InvalidInput("team name is required")
 	}
-	team, err := store.CreateTeam(ctx, domain.Team{Name: name, Description: in.Description, Role: domain.Role(in.Role), ExternalGroups: in.ExternalGroups})
+	if err := validateCapabilities(in.Capabilities); err != nil {
+		return nil, err
+	}
+	team, err := store.CreateTeam(ctx, domain.Team{Capabilities: in.Capabilities, Name: name, Description: in.Description, Role: domain.Role(in.Role), ExternalGroups: in.ExternalGroups})
 	if err != nil {
 		return nil, err
 	}
@@ -184,6 +188,12 @@ func updateTeam(ctx context.Context, store spi.TeamStore, input *struct {
 	if input.Body.ExternalGroups != nil {
 		t.ExternalGroups = input.Body.ExternalGroups
 	}
+	if input.Body.Capabilities != nil {
+		if err := validateCapabilities(input.Body.Capabilities); err != nil {
+			return nil, err
+		}
+		t.Capabilities = input.Body.Capabilities
+	}
 	t, err = store.UpdateTeam(ctx, t)
 	if err != nil {
 		return nil, err
@@ -223,7 +233,7 @@ func teamMembership(add bool) func(context.Context, spi.TeamStore, *teamMemberPa
 }
 
 func mapTeam(t domain.Team) api.Team {
-	return api.Team{ID: t.ID.String(), Name: t.Name, Description: t.Description, Role: string(t.Role),
+	return api.Team{Capabilities: t.Capabilities, ID: t.ID.String(), Name: t.Name, Description: t.Description, Role: string(t.Role),
 		ExternalGroups: append([]string{}, t.ExternalGroups...), MemberCount: t.MemberCount, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
 }
 
@@ -313,4 +323,15 @@ func orDefault(value, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func validateCapabilities(caps []string) error {
+	seen := map[string]bool{}
+	for _, c := range caps {
+		if seen[c] || !slices.Contains(domain.PlatformCapabilities(), c) {
+			return domain.InvalidInput("unknown or duplicate capability: " + c)
+		}
+		seen[c] = true
+	}
+	return nil
 }

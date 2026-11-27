@@ -322,6 +322,32 @@ export const zClientSnippetList = z.object({
     total: z.coerce.bigint()
 });
 
+export const zContentSelector = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    createdAt: z.string().datetime(),
+    description: z.string().max(1024).optional(),
+    expression: z.string().min(1).max(8192),
+    id: z.string().uuid(),
+    name: z.string().min(1).max(128),
+    updatedAt: z.string().datetime()
+});
+
+export const zContentSelectorInput = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    description: z.string().max(1024).optional(),
+    expression: z.string().min(1).max(8192),
+    name: z.string().min(1).max(128)
+});
+
+export const zContentSelectorList = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    items: z.union([
+        z.array(zContentSelector),
+        z.null()
+    ]),
+    total: z.coerce.bigint()
+});
+
 export const zCreateApiTokenRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
     expiresInDays: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(3650)).optional(),
@@ -444,6 +470,10 @@ export const zCreateStoragePoolRequest = z.object({
 
 export const zCreateTeamRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
+    capabilities: z.union([
+        z.array(z.string()).max(6),
+        z.null()
+    ]).optional(),
     description: z.string().max(2048).optional(),
     externalGroups: z.union([
         z.array(z.string()).max(256),
@@ -484,6 +514,10 @@ export const zCurrentPrincipal = z.object({
     '$schema': z.string().url().readonly().optional(),
     authMethod: z.string(),
     authenticated: z.boolean(),
+    capabilities: z.union([
+        z.array(z.string()),
+        z.null()
+    ]),
     role: z.string(),
     teams: z.union([
         z.array(z.string()),
@@ -551,6 +585,7 @@ export const zGrant = z.object({
         'admin'
     ]),
     repoId: z.string(),
+    selectorId: z.string().uuid().optional(),
     teamId: z.string().optional(),
     userId: z.string().optional()
 });
@@ -988,6 +1023,10 @@ export const zUpstreamConfigView = z.object({
 
 export const zRepository = z.object({
     '$schema': z.string().url().readonly().optional(),
+    allowedActions: z.union([
+        z.array(z.string()),
+        z.null()
+    ]).optional(),
     anonymousRead: z.boolean(),
     assetCount: z.coerce.bigint(),
     createdAt: z.string().datetime(),
@@ -1178,6 +1217,30 @@ export const zSecurityPolicy = z.object({
     updatedAt: z.string().datetime().optional()
 });
 
+export const zSelectorPreviewAsset = z.object({
+    id: z.string(),
+    path: z.string()
+});
+
+export const zSelectorPreview = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    items: z.union([
+        z.array(zSelectorPreviewAsset),
+        z.null()
+    ]),
+    scanned: z.coerce.bigint(),
+    total: z.coerce.bigint(),
+    totalExact: z.boolean(),
+    truncated: z.boolean()
+});
+
+export const zSelectorPreviewRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    expression: z.string().max(8192).optional(),
+    repositoryId: z.string().uuid(),
+    selectorId: z.string().uuid().optional()
+});
+
 export const zShadowReadFailure = z.object({
     path: z.string(),
     reason: z.string()
@@ -1281,6 +1344,10 @@ export const zStoragePoolTestResponse = z.object({
 
 export const zTeam = z.object({
     '$schema': z.string().url().readonly().optional(),
+    capabilities: z.union([
+        z.array(z.string()).max(6),
+        z.null()
+    ]).optional(),
     createdAt: z.string().datetime(),
     description: z.string(),
     externalGroups: z.union([
@@ -1317,6 +1384,10 @@ export const zTeamMember = z.object({
 
 export const zTeamDetail = z.object({
     '$schema': z.string().url().readonly().optional(),
+    capabilities: z.union([
+        z.array(z.string()).max(6),
+        z.null()
+    ]).optional(),
     createdAt: z.string().datetime(),
     description: z.string(),
     externalGroups: z.union([
@@ -1422,6 +1493,10 @@ export const zUpdateStoragePoolRequest = z.object({
 
 export const zUpdateTeamRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
+    capabilities: z.union([
+        z.array(z.string()).max(6),
+        z.null()
+    ]).optional(),
     description: z.string().max(2048).optional(),
     externalGroups: z.union([
         z.array(z.string()).max(256),
@@ -1453,6 +1528,7 @@ export const zUpsertGrantRequest = z.object({
         'write',
         'admin'
     ]),
+    selectorId: z.string().uuid().optional(),
     teamId: z.string().uuid().optional(),
     userId: z.string().uuid().optional()
 });
@@ -2799,6 +2875,78 @@ export const zSearchAssetsData = z.object({
  * OK
  */
 export const zSearchAssetsResponse = zSearchAssetList;
+
+export const zListContentSelectorsData = z.object({
+    body: z.never().optional(),
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zListContentSelectorsResponse = zContentSelectorList;
+
+export const zCreateContentSelectorData = z.object({
+    body: zContentSelectorInput,
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * Created
+ */
+export const zCreateContentSelectorResponse = zContentSelector;
+
+export const zPreviewContentSelectorData = z.object({
+    body: zSelectorPreviewRequest,
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zPreviewContentSelectorResponse = zSelectorPreview;
+
+export const zDeleteContentSelectorData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * No Content
+ */
+export const zDeleteContentSelectorResponse = z.void();
+
+export const zGetContentSelectorData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zGetContentSelectorResponse = zContentSelector;
+
+export const zUpdateContentSelectorData = z.object({
+    body: zContentSelectorInput,
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zUpdateContentSelectorResponse = zContentSelector;
 
 export const zGetVulnerabilityScanData = z.object({
     body: z.never().optional(),

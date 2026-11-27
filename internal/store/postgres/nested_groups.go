@@ -1,9 +1,11 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/jackc/pgx/v5"
+	"slices"
 )
 
 // Serialize only topology writers. Under READ COMMITTED the query following
@@ -47,6 +49,16 @@ func validateGroupTopology(ctx context.Context, tx pgx.Tx, id domain.RepoID) err
 	for _, id := range roots {
 		if err := domain.WalkGroup(nodes[id], func(id domain.RepoID) (domain.Repository, error) { return nodes[id], nil }, nil, nil); err != nil {
 			return err
+		}
+	}
+	// The repository trigger advances the edited node. A descendant change
+	// also invalidates every enclosing group's scoped generation.
+	slices.SortFunc(roots, func(a, b domain.RepoID) int { return bytes.Compare(a.UUID[:], b.UUID[:]) })
+	for _, ancestor := range roots {
+		if ancestor != id {
+			if _, err := tx.Exec(ctx, "SELECT arka_bump_generation($1)", "repo:"+ancestor.String()); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

@@ -82,3 +82,24 @@ func TestScopedAdminAndPreliminaryChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSelectorGrantsAreScopedAndAdditive(t *testing.T) {
+	id := domain.NewSelectorID()
+	store := &scopedGrantStore{grants: []domain.Grant{{Permission: domain.PermRead, SelectorID: &id, SelectorExpression: `format == "raw" && path =~ "/team/[a-z]+"`}, {Permission: domain.PermRead, PathPrefix: "docs/"}}}
+	svc := NewService(store, "key", 0)
+	p := domain.Principal{UserID: domain.NewUserID(), Authenticated: true}
+	repo := domain.Repository{Online: true, Format: "raw"}
+	check, err := svc.RepositoryAccess(t.Context(), p, repo, domain.PermRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, ok := range map[string]bool{"": false, "team/binary": true, "team/other/file": false, "docs/guide": true, "file": false} {
+		if check(ResourceScope{Path: path}) != ok {
+			t.Fatal(path, ok)
+		}
+	}
+	store.grants[0].SelectorExpression = "unknown()"
+	if _, err := svc.RepositoryAccess(t.Context(), p, repo, domain.PermRead); err == nil {
+		t.Fatal("invalid stored selector accepted")
+	}
+}

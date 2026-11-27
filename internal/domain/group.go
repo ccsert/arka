@@ -20,6 +20,9 @@ func WalkGroup(root Repository, load func(RepoID) (Repository, error), visible f
 			}
 		}
 		chain := append(slices.Clip(ancestors), group)
+		if len(group.MemberIDs) > MaxGroupEdges-edges {
+			return InvalidInput("group edge budget exceeded at " + group.Name)
+		}
 		seen := make(map[RepoID]bool, len(group.MemberIDs))
 		for _, id := range group.MemberIDs {
 			edges++

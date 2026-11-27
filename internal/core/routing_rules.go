@@ -127,6 +127,9 @@ func (k *Kernel) EvaluateProxyPath(ctx context.Context, id domain.RepoID, path s
 		if !ok {
 			return domain.InvalidState("bound routing rule unavailable")
 		}
+		if q, ok := ctx.Value(routingQueryKey{}).(string); ok && !strings.Contains(path, "?") {
+			path += "?" + q
+		}
 		result, err := rule.test(path)
 		if err != nil {
 			return err
@@ -136,4 +139,15 @@ func (k *Kernel) EvaluateProxyPath(ctx context.Context, id domain.RepoID, path s
 		}
 		return nil
 	})
+}
+
+type routingQueryKey struct{}
+
+// WithRoutingQuery carries the original query through the protocol's canonical
+// path parsing. Rules match query order and escaping as sent by the client.
+func WithRoutingQuery(ctx context.Context, query string) context.Context {
+	if query == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, routingQueryKey{}, query)
 }

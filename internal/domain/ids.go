@@ -154,3 +154,14 @@ func ParseRoutingRuleID(s string) (RoutingRuleID, error) {
 func (id RoutingRuleID) IsZero() bool                 { return id.UUID == uuid.Nil }
 func (id *RoutingRuleID) Scan(src any) error          { return scanUUID(&id.UUID, src) }
 func (id RoutingRuleID) Value() (driver.Value, error) { return id.String(), nil }
+
+type SelectorID struct{ uuid.UUID }
+
+func NewSelectorID() SelectorID { return SelectorID{uuid.New()} }
+func ParseSelectorID(s string) (SelectorID, error) {
+	id, err := uuid.Parse(s)
+	return SelectorID{id}, err
+}
+func (id SelectorID) IsZero() bool                 { return id.UUID == uuid.Nil }
+func (id *SelectorID) Scan(src any) error          { return scanUUID(&id.UUID, src) }
+func (id SelectorID) Value() (driver.Value, error) { return id.String(), nil }

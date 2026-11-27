@@ -313,6 +313,38 @@ export type ClientSnippetList = {
     total: number;
 };
 
+export type ContentSelector = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    createdAt: string;
+    description?: string;
+    expression: string;
+    id: string;
+    name: string;
+    updatedAt: string;
+};
+
+export type ContentSelectorInput = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    description?: string;
+    expression: string;
+    name: string;
+};
+
+export type ContentSelectorList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<ContentSelector> | null;
+    total: number;
+};
+
 export type CreateApiTokenRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -447,6 +479,7 @@ export type CreateTeamRequest = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    capabilities?: Array<string> | null;
     description?: string;
     externalGroups?: Array<string> | null;
     name: string;
@@ -487,6 +520,7 @@ export type CurrentPrincipal = {
     readonly $schema?: string;
     authMethod: string;
     authenticated: boolean;
+    capabilities: Array<string> | null;
     role: string;
     teams: Array<string> | null;
     userId?: string;
@@ -557,6 +591,7 @@ export type Grant = {
     pathPrefix?: string;
     permission: 'read' | 'write' | 'admin';
     repoId: string;
+    selectorId?: string;
     teamId?: string;
     userId?: string;
 };
@@ -983,6 +1018,7 @@ export type Repository = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    allowedActions?: Array<string> | null;
     anonymousRead: boolean;
     assetCount: number;
     createdAt: string;
@@ -1172,6 +1208,33 @@ export type SecurityPolicy = {
     updatedAt?: string;
 };
 
+export type SelectorPreview = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<SelectorPreviewAsset> | null;
+    scanned: number;
+    total: number;
+    totalExact: boolean;
+    truncated: boolean;
+};
+
+export type SelectorPreviewAsset = {
+    id: string;
+    path: string;
+};
+
+export type SelectorPreviewRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    expression?: string;
+    repositoryId: string;
+    selectorId?: string;
+};
+
 export type ShadowReadFailure = {
     path: string;
     reason: string;
@@ -1285,6 +1348,7 @@ export type Team = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    capabilities?: Array<string> | null;
     createdAt: string;
     description: string;
     externalGroups: Array<string> | null;
@@ -1300,6 +1364,7 @@ export type TeamDetail = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    capabilities?: Array<string> | null;
     createdAt: string;
     description: string;
     externalGroups: Array<string> | null;
@@ -1402,6 +1467,7 @@ export type UpdateTeamRequest = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    capabilities?: Array<string> | null;
     description?: string;
     externalGroups?: Array<string> | null;
     name?: string;
@@ -1426,6 +1492,7 @@ export type UpsertGrantRequest = {
     readonly $schema?: string;
     pathPrefix?: string;
     permission: 'read' | 'write' | 'admin';
+    selectorId?: string;
     teamId?: string;
     userId?: string;
 };
@@ -3961,6 +4028,162 @@ export type SearchAssetsResponses = {
 };
 
 export type SearchAssetsResponse = SearchAssetsResponses[keyof SearchAssetsResponses];
+
+export type ListContentSelectorsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/security/content-selectors';
+};
+
+export type ListContentSelectorsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListContentSelectorsError = ListContentSelectorsErrors[keyof ListContentSelectorsErrors];
+
+export type ListContentSelectorsResponses = {
+    /**
+     * OK
+     */
+    200: ContentSelectorList;
+};
+
+export type ListContentSelectorsResponse = ListContentSelectorsResponses[keyof ListContentSelectorsResponses];
+
+export type CreateContentSelectorData = {
+    body: ContentSelectorInput;
+    path?: never;
+    query?: never;
+    url: '/api/v1/security/content-selectors';
+};
+
+export type CreateContentSelectorErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type CreateContentSelectorError = CreateContentSelectorErrors[keyof CreateContentSelectorErrors];
+
+export type CreateContentSelectorResponses = {
+    /**
+     * Created
+     */
+    201: ContentSelector;
+};
+
+export type CreateContentSelectorResponse = CreateContentSelectorResponses[keyof CreateContentSelectorResponses];
+
+export type PreviewContentSelectorData = {
+    body: SelectorPreviewRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/security/content-selectors/preview';
+};
+
+export type PreviewContentSelectorErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type PreviewContentSelectorError = PreviewContentSelectorErrors[keyof PreviewContentSelectorErrors];
+
+export type PreviewContentSelectorResponses = {
+    /**
+     * OK
+     */
+    200: SelectorPreview;
+};
+
+export type PreviewContentSelectorResponse = PreviewContentSelectorResponses[keyof PreviewContentSelectorResponses];
+
+export type DeleteContentSelectorData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/security/content-selectors/{id}';
+};
+
+export type DeleteContentSelectorErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type DeleteContentSelectorError = DeleteContentSelectorErrors[keyof DeleteContentSelectorErrors];
+
+export type DeleteContentSelectorResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteContentSelectorResponse = DeleteContentSelectorResponses[keyof DeleteContentSelectorResponses];
+
+export type GetContentSelectorData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/security/content-selectors/{id}';
+};
+
+export type GetContentSelectorErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetContentSelectorError = GetContentSelectorErrors[keyof GetContentSelectorErrors];
+
+export type GetContentSelectorResponses = {
+    /**
+     * OK
+     */
+    200: ContentSelector;
+};
+
+export type GetContentSelectorResponse = GetContentSelectorResponses[keyof GetContentSelectorResponses];
+
+export type UpdateContentSelectorData = {
+    body: ContentSelectorInput;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/security/content-selectors/{id}';
+};
+
+export type UpdateContentSelectorErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type UpdateContentSelectorError = UpdateContentSelectorErrors[keyof UpdateContentSelectorErrors];
+
+export type UpdateContentSelectorResponses = {
+    /**
+     * OK
+     */
+    200: ContentSelector;
+};
+
+export type UpdateContentSelectorResponse = UpdateContentSelectorResponses[keyof UpdateContentSelectorResponses];
 
 export type GetVulnerabilityScanData = {
     body?: never;

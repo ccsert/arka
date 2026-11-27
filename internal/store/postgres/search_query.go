@@ -60,7 +60,7 @@ func catalogSearch(actor domain.Principal, format, repository string, filters sp
 		// just a marker; the kernel evaluates paths and coordinates itself.
 		user := q.arg(actor.UserID)
 		q.with = "WITH targets AS (" + targets + `), grants AS (
-			SELECT repo_id,bool_or(path_prefix='') AS whole FROM repository_grants
+			SELECT repo_id,bool_or(path_prefix='' AND selector_id IS NULL) AS whole FROM repository_grants
 			WHERE repo_id IN (SELECT id FROM targets) AND permission IN ('read','write','admin')
 			AND ` + effectiveGrantSubject(user) + ` GROUP BY repo_id
 		), policy AS (SELECT EXISTS(SELECT FROM targets r JOIN grants g ON g.repo_id=r.id

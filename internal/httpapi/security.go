@@ -91,6 +91,26 @@ func (s *Server) securityRepository(ctx context.Context, raw string, perm domain
 	return repo, s.kernel.Auth().AuthorizeRepositoryScope(ctx, principal, repo, perm, scope)
 }
 
+// A platform capability is global. Without it, retain the route's existing
+// repository and resource checks.
+func (s *Server) securityCapabilityRepository(ctx context.Context, raw, capability string, perm domain.Permission, path string) (domain.Repository, error) {
+	err := s.governancePermission(ctx, capability)
+	if err != nil {
+		if domain.IsCode(err, domain.ErrCodeForbidden) || domain.IsCode(err, domain.ErrCodeUnauthorized) {
+			return s.securityRepository(ctx, raw, perm, path, false)
+		}
+		return domain.Repository{}, err
+	}
+	if err := s.securityAvailable(); err != nil {
+		return domain.Repository{}, err
+	}
+	id, err := parseSecurityID(raw, domain.ParseRepoID)
+	if err != nil {
+		return domain.Repository{}, err
+	}
+	return s.kernel.Store().GetRepository(ctx, id)
+}
+
 func (s *Server) securityAsset(ctx context.Context, repoID, path, sha string, perm domain.Permission) (domain.Asset, error) {
 	repo, err := s.securityRepository(ctx, repoID, perm, path, false)
 	if err != nil {
@@ -138,7 +158,7 @@ func (s *Server) registerSecurityScanRoutes() {
 			Limit  int `query:"limit" default:"50" minimum:"1" maximum:"200"`
 			Offset int `query:"offset" default:"0" minimum:"0"`
 		}) (*securityBody[api.VulnerabilityScanList], error) {
-			repo, err := s.securityRepository(ctx, in.ID, domain.PermRead, in.Path, false)
+			repo, err := s.securityCapabilityRepository(ctx, in.ID, domain.CapScanRead, domain.PermRead, in.Path)
 			if err != nil {
 				return nil, toAPIError(ctx, err)
 			}
@@ -199,7 +219,7 @@ func (s *Server) registerSecurityScanRoutes() {
 			if err != nil {
 				return nil, toAPIError(ctx, err)
 			}
-			if _, err = s.securityRepository(ctx, scan.RepoID.String(), domain.PermRead, scan.AssetPath, false); err != nil {
+			if _, err = s.securityCapabilityRepository(ctx, scan.RepoID.String(), domain.CapScanRead, domain.PermRead, scan.AssetPath); err != nil {
 				if domain.IsCode(err, domain.ErrCodeForbidden) || domain.IsCode(err, domain.ErrCodeNotFound) {
 					return nil, toAPIError(ctx, domain.NotFound("vulnerability scan not found"))
 				}

@@ -19,7 +19,7 @@ func (s *Server) registerSecurityEvidenceRoutes() {
 	path := repositorySecurityPath
 	huma.Register(s.humaAPI, securityOp("listQuarantineAllowlists", http.MethodGet, path+"/allowlists", "List quarantine exceptions", 200),
 		func(ctx context.Context, in *SecurityRepoPath) (*securityBody[api.QuarantineAllowlistList], error) {
-			repo, err := s.securityRepository(ctx, in.ID, domain.PermAdmin, "", false)
+			repo, err := s.securityCapabilityRepository(ctx, in.ID, domain.CapWaiverManage, domain.PermAdmin, "")
 			if err != nil {
 				return nil, toAPIError(ctx, err)
 			}
@@ -31,7 +31,7 @@ func (s *Server) registerSecurityEvidenceRoutes() {
 		})
 	huma.Register(s.humaAPI, securityOp("createQuarantineAllowlist", http.MethodPost, path+"/allowlists", "Create a quarantine exception", 201),
 		func(ctx context.Context, in *securityRepoBody[api.CreateQuarantineAllowlistRequest]) (*securityBody[api.QuarantineAllowlist], error) {
-			repo, err := s.securityRepository(ctx, in.ID, domain.PermAdmin, "", false)
+			repo, err := s.securityCapabilityRepository(ctx, in.ID, domain.CapWaiverManage, domain.PermAdmin, "")
 			if err != nil {
 				return nil, toAPIError(ctx, err)
 			}
@@ -56,7 +56,15 @@ func (s *Server) registerSecurityEvidenceRoutes() {
 			SecurityRepoPath
 			AllowlistID string `path:"allowlistId" format:"uuid"`
 		}) (*struct{}, error) {
-			return deleteSecurityEvidence(ctx, s, in.ID, in.AllowlistID, domain.ParseQuarantineAllowlistID, spi.SecurityStore.DeleteQuarantineAllowlist)
+			repo, err := s.securityCapabilityRepository(ctx, in.ID, domain.CapWaiverManage, domain.PermAdmin, "")
+			if err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+			id, err := parseSecurityID(in.AllowlistID, domain.ParseQuarantineAllowlistID)
+			if err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+			return nil, toAPIError(ctx, s.security.DeleteQuarantineAllowlist(ctx, repo.ID, id))
 		})
 	huma.Register(s.humaAPI, securityOp("listRepositorySBOMs", http.MethodGet, path+"/sboms", "List repository SBOMs", 200),
 		func(ctx context.Context, in *SecurityEvidenceFilter) (*securityBody[api.AssetSBOMList], error) {

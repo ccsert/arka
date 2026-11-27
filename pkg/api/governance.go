@@ -51,3 +51,35 @@ type OutboundProxy struct {
 	HasPassword     bool `json:"hasPassword"`
 	RepositoryCount int  `json:"repositoryCount"`
 }
+
+type ContentSelectorInput struct {
+	Name        string `json:"name" minLength:"1" maxLength:"128"`
+	Description string `json:"description,omitempty" maxLength:"1024"`
+	Expression  string `json:"expression" minLength:"1" maxLength:"8192"`
+}
+type ContentSelector struct {
+	ContentSelectorInput
+	ID        string    `json:"id" format:"uuid"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+type ContentSelectorList struct {
+	Items []ContentSelector `json:"items"`
+	Total int               `json:"total"`
+}
+type SelectorPreviewRequest struct {
+	RepositoryID string `json:"repositoryId" format:"uuid"`
+	Expression   string `json:"expression,omitempty" maxLength:"8192"`
+	SelectorID   string `json:"selectorId,omitempty" format:"uuid"`
+}
+type SelectorPreviewAsset struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
+}
+type SelectorPreview struct {
+	Items      []SelectorPreviewAsset `json:"items"`
+	Total      int                    `json:"total"`
+	TotalExact bool                   `json:"totalExact"`
+	Scanned    int                    `json:"scanned"`
+	Truncated  bool                   `json:"truncated"`
+}

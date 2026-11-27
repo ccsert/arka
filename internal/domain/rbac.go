@@ -29,6 +29,7 @@ func (id TeamID) Value() (driver.Value, error)         { return id.String(), nil
 func (id LDAPProviderID) Value() (driver.Value, error) { return id.String(), nil }
 
 type Team struct {
+	Capabilities         []string
 	ID                   TeamID
 	Name, Description    string
 	Role                 Role

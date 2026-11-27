@@ -53,9 +53,13 @@ func governanceRoute[I, O any](s *Server, op huma.Operation, capability string, 
 	})
 }
 func (s *Server) governancePermission(ctx context.Context, capability string) error {
-	return auth.RequireAdmin(auth.PrincipalFrom(ctx))
+	if s.kernel == nil {
+		return auth.RequireAdmin(auth.PrincipalFrom(ctx))
+	}
+	return s.kernel.RequireCapability(ctx, auth.PrincipalFrom(ctx), capability)
 }
 func (s *Server) registerGovernanceRoutes() {
+	s.registerContentSelectors()
 	const path = "/routing-rules"
 	const manage = "routing:manage"
 	governanceRoute(s, securityOp("listRoutingRules", "GET", path, "List routing rules", 200), manage, func(ctx context.Context, _ *struct{}) (*securityBody[api.RoutingRuleList], error) {

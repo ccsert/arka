@@ -40,12 +40,16 @@ func (s *Server) registerIdentityRoutes() {
 		Tags:        []string{"Auth"},
 	}, func(ctx context.Context, _ *struct{}) (*struct{ Body api.CurrentPrincipal }, error) {
 		p := auth.PrincipalFrom(ctx)
+		caps, err := s.kernel.Capabilities(ctx, p)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
 		uid := ""
 		if !p.UserID.IsZero() {
 			uid = p.UserID.String()
 		}
 		return &struct{ Body api.CurrentPrincipal }{
-			Body: api.CurrentPrincipal{
+			Body: api.CurrentPrincipal{Capabilities: caps,
 				Authenticated: p.Authenticated,
 				UserID:        uid,
 				Username:      p.Username,
@@ -292,12 +296,12 @@ func (s *Server) registerIdentityRoutes() {
 	}, func(ctx context.Context, input *struct {
 		ID string `path:"id" format:"uuid"`
 	}) (*struct{ Body api.GrantList }, error) {
-		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
-			return nil, toAPIError(ctx, err)
-		}
 		id, err := domain.ParseRepoID(input.ID)
 		if err != nil {
 			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
+		}
+		if err := s.kernel.RequireRepositoryAdmin(ctx, auth.PrincipalFrom(ctx), id); err != nil {
+			return nil, toAPIError(ctx, err)
 		}
 		grants, err := s.kernel.Store().ListGrantsByRepo(ctx, id)
 		if err != nil {
@@ -320,9 +324,6 @@ func (s *Server) registerIdentityRoutes() {
 		ID   string `path:"id" format:"uuid"`
 		Body api.UpsertGrantRequest
 	}) (*struct{ Body api.Grant }, error) {
-		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
-			return nil, toAPIError(ctx, err)
-		}
 		repoID, err := domain.ParseRepoID(input.ID)
 		if err != nil {
 			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
@@ -349,9 +350,6 @@ func (s *Server) registerIdentityRoutes() {
 		ID      string `path:"id" format:"uuid"`
 		GrantID string `path:"grantId" format:"uuid"`
 	}) (*struct{}, error) {
-		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
-			return nil, toAPIError(ctx, err)
-		}
 		repoID, err := domain.ParseRepoID(input.ID)
 		if err != nil {
 			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
@@ -406,6 +404,13 @@ func parseGrantInput(repo domain.RepoID, input api.UpsertGrantRequest) (domain.G
 		return domain.Grant{}, err
 	}
 	g := domain.Grant{RepoID: repo, Permission: domain.Permission(input.Permission), PathPrefix: prefix}
+	if input.SelectorID != "" {
+		id, err := parseSecurityID(input.SelectorID, domain.ParseSelectorID)
+		if err != nil {
+			return domain.Grant{}, err
+		}
+		g.SelectorID = &id
+	}
 	if input.UserID != "" {
 		id, err := domain.ParseUserID(input.UserID)
 		if err != nil || id.IsZero() {
@@ -424,6 +429,9 @@ func parseGrantInput(repo domain.RepoID, input api.UpsertGrantRequest) (domain.G
 
 func mapGrant(g domain.Grant) api.Grant {
 	out := api.Grant{ID: g.ID.String(), RepoID: g.RepoID.String(), Permission: string(g.Permission), PathPrefix: g.PathPrefix, CreatedAt: g.CreatedAt}
+	if g.SelectorID != nil {
+		out.SelectorID = g.SelectorID.String()
+	}
 	if g.UserID != nil {
 		out.UserID = g.UserID.String()
 	}

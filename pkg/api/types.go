@@ -120,6 +120,7 @@ type ObservabilityStatus struct {
 }
 
 type Repository struct {
+	AllowedActions    []string            `json:"allowedActions,omitempty"`
 	RoutingRuleID     string              `json:"routingRuleId,omitempty" doc:"Routing rule UUID. An empty string removes a binding."`
 	ProxyPolicy       *ProxyPolicy        `json:"proxyPolicy,omitempty"`
 	WritePolicy       string              `json:"writePolicy" enum:"allow,allow_once,deny" doc:"Hosted repository write policy (default allow)"`
@@ -312,6 +313,7 @@ type LoginResponse struct {
 }
 
 type CurrentPrincipal struct {
+	Capabilities  []string `json:"capabilities"`
 	Authenticated bool     `json:"authenticated"`
 	UserID        string   `json:"userId,omitempty"`
 	Username      string   `json:"username"`
@@ -349,6 +351,7 @@ type APITokenList struct {
 }
 
 type Grant struct {
+	SelectorID string    `json:"selectorId,omitempty" format:"uuid"`
 	ID         string    `json:"id"`
 	UserID     string    `json:"userId,omitempty"`
 	TeamID     string    `json:"teamId,omitempty"`
@@ -364,6 +367,7 @@ type GrantList struct {
 }
 
 type UpsertGrantRequest struct {
+	SelectorID string `json:"selectorId,omitempty" format:"uuid"`
 	UserID     string `json:"userId,omitempty" format:"uuid"`
 	TeamID     string `json:"teamId,omitempty" format:"uuid"`
 	PathPrefix string `json:"pathPrefix,omitempty"`

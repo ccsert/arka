@@ -3,6 +3,7 @@ package api
 import "time"
 
 type Team struct {
+	Capabilities   []string  `json:"capabilities,omitempty" maxItems:"6"`
 	ID             string    `json:"id"`
 	Name           string    `json:"name"`
 	Description    string    `json:"description"`
@@ -35,6 +36,7 @@ type TeamDetail struct {
 }
 
 type CreateTeamRequest struct {
+	Capabilities   []string `json:"capabilities,omitempty" maxItems:"6"`
 	Name           string   `json:"name" minLength:"1" maxLength:"128"`
 	Description    string   `json:"description,omitempty" maxLength:"2048"`
 	Role           string   `json:"role,omitempty" default:"member" enum:"member,admin"`
@@ -42,6 +44,7 @@ type CreateTeamRequest struct {
 }
 
 type UpdateTeamRequest struct {
+	Capabilities   []string `json:"capabilities,omitempty" maxItems:"6"`
 	Name           *string  `json:"name,omitempty" minLength:"1" maxLength:"128"`
 	Description    *string  `json:"description,omitempty" maxLength:"2048"`
 	Role           *string  `json:"role,omitempty" enum:"member,admin"`

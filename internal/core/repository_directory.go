@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"slices"
 
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/domain"
@@ -68,22 +69,34 @@ func (k *Kernel) repositoryDirectory(ctx context.Context, actor domain.Principal
 	if err != nil {
 		return nil, nil, err
 	}
+	caps, err := k.Capabilities(ctx, actor)
+	if err != nil {
+		return nil, nil, err
+	}
 	admin := actor.Authenticated && actor.Role == domain.RoleAdmin
 	visible := make([]domain.Repository, 0, len(all))
 	var full []domain.RepoID
 	for _, repo := range all {
+		repo.AllowedActions, err = k.repoActions(ctx, actor, repo, slices.Contains(caps, domain.CapRepoAdmin))
+		if err != nil {
+			return nil, nil, err
+		}
 		if admin && !withStats {
 			visible = append(visible, repo)
 			continue
 		}
 		check, err := k.auth.RepositoryAccess(ctx, actor, repo, domain.PermRead)
 		if err != nil {
+			if !repo.Online && slices.Contains(repo.AllowedActions, "admin") {
+				visible = append(visible, repo)
+				continue
+			}
 			if !admin && (!repo.Online || domain.IsCode(err, domain.ErrCodeUnauthorized) || domain.IsCode(err, domain.ErrCodeForbidden)) {
 				continue
 			}
 			return nil, nil, err
 		}
-		if check(auth.ResourceScope{RepoDiscoveryOnly: true}) {
+		if check(auth.ResourceScope{RepoDiscoveryOnly: true}) || slices.Contains(repo.AllowedActions, "admin") {
 			visible = append(visible, repo)
 			if withStats && check(auth.ResourceScope{}) {
 				full = append(full, repo.ID)
@@ -101,4 +114,39 @@ func (k *Kernel) withReadSnapshot(ctx context.Context, read func(context.Context
 		return snapshots.WithReadSnapshot(ctx, read)
 	}
 	return read(ctx)
+}
+
+func (k *Kernel) RepositoryActions(ctx context.Context, p domain.Principal, r domain.Repository) ([]string, error) {
+	caps, err := k.Capabilities(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	return k.repoActions(ctx, p, r, slices.Contains(caps, domain.CapRepoAdmin))
+}
+func (k *Kernel) repoActions(ctx context.Context, p domain.Principal, r domain.Repository, platformAdmin bool) ([]string, error) {
+	var actions []string
+
+	for _, perm := range []domain.Permission{domain.PermRead, domain.PermWrite, domain.PermAdmin} {
+		if perm == domain.PermAdmin {
+			r.Online = true
+			if platformAdmin {
+				actions = append(actions, string(perm))
+				continue
+			}
+		}
+		if !r.Online || perm == domain.PermWrite && (r.Type != domain.RepoTypeHosted || r.CheckWrite() != nil) {
+			continue
+		}
+		scope := auth.ResourceScope{RepoDiscoveryOnly: perm == domain.PermRead, DeferWriteToPutAsset: perm == domain.PermWrite}
+		err := k.auth.AuthorizeRepositoryScope(ctx, p, r, perm, scope)
+		if err == nil {
+			actions = append(actions, string(perm))
+			continue
+		}
+		if !(domain.IsCode(err, domain.ErrCodeForbidden) || domain.IsCode(err, domain.ErrCodeUnauthorized)) {
+			return nil, err
+		}
+	}
+
+	return actions, nil
 }

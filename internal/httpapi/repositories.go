@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/core"
@@ -124,12 +125,19 @@ func (s *Server) registerRepositoryRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		if err := s.kernel.Auth().AuthorizeRepositoryScope(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead, auth.ResourceScope{RepoDiscoveryOnly: true}); err != nil {
-			return nil, toAPIError(ctx, err)
-		}
-		cnt, bytes, err := s.visibleRepositoryStats(ctx, repo)
+		repo.AllowedActions, err = s.kernel.RepositoryActions(ctx, auth.PrincipalFrom(ctx), repo)
 		if err != nil {
 			return nil, toAPIError(ctx, err)
+		}
+		if !slices.Contains(repo.AllowedActions, "admin") && !slices.Contains(repo.AllowedActions, "read") {
+			return nil, toAPIError(ctx, domain.Forbidden("repository read permission required"))
+		}
+		var cnt, bytes int64
+		if repo.Online && slices.Contains(repo.AllowedActions, "read") {
+			cnt, bytes, err = s.visibleRepositoryStats(ctx, repo)
+			if err != nil {
+				return nil, toAPIError(ctx, err)
+			}
 		}
 		return &struct{ Body api.Repository }{Body: mapRepository(s.kernel.BaseURL(), repo, cnt, bytes)}, nil
 	})
@@ -431,7 +439,7 @@ func mapRepository(baseURL string, r domain.Repository, assetCount, totalBytes i
 		p := api.ProxyPolicy(r.ProxyPolicy)
 		policy = &p
 	}
-	return api.Repository{RoutingRuleID: rule, ProxyPolicy: policy,
+	return api.Repository{AllowedActions: r.AllowedActions, RoutingRuleID: rule, ProxyPolicy: policy,
 		ID:                r.ID.String(),
 		Name:              r.Name,
 		Format:            r.Format,

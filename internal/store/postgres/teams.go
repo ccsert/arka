@@ -8,12 +8,12 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const teamColumns = "t.id, t.name, t.description, t.role, t.external_groups, t.created_at, t.updated_at"
+const teamColumns = "t.id, t.name, t.description, t.role, t.external_groups, t.created_at, t.updated_at, t.capabilities"
 const teamCount = "(SELECT COUNT(*) FROM team_members WHERE team_id = t.id)"
 
 func scanTeam(row pgx.Row) (domain.Team, error) {
 	var t domain.Team
-	err := row.Scan(&t.ID, &t.Name, &t.Description, &t.Role, &t.ExternalGroups, &t.CreatedAt, &t.UpdatedAt, &t.MemberCount)
+	err := row.Scan(&t.ID, &t.Name, &t.Description, &t.Role, &t.ExternalGroups, &t.CreatedAt, &t.UpdatedAt, &t.Capabilities, &t.MemberCount)
 	return t, err
 }
 
@@ -36,9 +36,9 @@ func (s *Store) CreateTeam(ctx context.Context, t domain.Team) (domain.Team, err
 		t.ID = domain.NewTeamID()
 	}
 	return teamResult(s.pool.QueryRow(ctx, `
-		INSERT INTO teams AS t (id, name, description, role, external_groups)
-		VALUES ($1, $2, $3, COALESCE(NULLIF($4, ''), 'member'), COALESCE($5::text[], '{}'))
-		RETURNING `+teamColumns+`, 0`, t.ID, t.Name, t.Description, t.Role, t.ExternalGroups))
+		INSERT INTO teams AS t (id, name, description, role, external_groups,capabilities)
+		VALUES ($1, $2, $3, COALESCE(NULLIF($4, ''), 'member'), COALESCE($5::text[], '{}'),COALESCE($6::text[],'{}'))
+		RETURNING `+teamColumns+`, 0`, t.ID, t.Name, t.Description, t.Role, t.ExternalGroups, t.Capabilities))
 }
 
 func (s *Store) GetTeam(ctx context.Context, id domain.TeamID) (domain.Team, error) {
@@ -71,8 +71,8 @@ func queryTeams(ctx context.Context, q teamQuerier, join string, args []any) ([]
 
 func (s *Store) UpdateTeam(ctx context.Context, t domain.Team) (domain.Team, error) {
 	return teamResult(s.pool.QueryRow(ctx, `
-		UPDATE teams AS t SET name = $2, description = $3, role = $4, external_groups = COALESCE($5::text[], '{}'), updated_at = NOW()
-		WHERE t.id = $1 RETURNING `+teamColumns+", "+teamCount, t.ID, t.Name, t.Description, t.Role, t.ExternalGroups))
+		UPDATE teams AS t SET name = $2, description = $3, role = $4, external_groups = COALESCE($5::text[], '{}'),capabilities=COALESCE($6::text[],'{}'), updated_at = NOW()
+		WHERE t.id = $1 RETURNING `+teamColumns+", "+teamCount, t.ID, t.Name, t.Description, t.Role, t.ExternalGroups, t.Capabilities))
 }
 
 func (s *Store) DeleteTeam(ctx context.Context, id domain.TeamID) error {
@@ -168,4 +168,12 @@ func syncExternalTeams(ctx context.Context, tx pgx.Tx, user domain.UserID, sourc
 		SELECT id, $1, $2 FROM teams WHERE id::text = ANY($3::text[])
 		ON CONFLICT (team_id, user_id) DO NOTHING`, user, source, matched)
 	return err
+}
+
+func (s *Store) UserCapabilities(ctx context.Context, user domain.UserID) ([]string, error) {
+	rows, err := s.readQueries(ctx).Query(ctx, `SELECT DISTINCT cap FROM team_members m JOIN teams t ON t.id=m.team_id JOIN users u ON u.id=m.user_id CROSS JOIN LATERAL unnest(t.capabilities) cap WHERE m.user_id=$1 AND NOT u.disabled AND cap=ANY($2::text[]) ORDER BY cap`, user, domain.PlatformCapabilities())
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }

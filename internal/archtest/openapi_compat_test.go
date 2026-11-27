@@ -41,10 +41,11 @@ func TestOpenAPIV1GAContract(t *testing.T) {
 
 	for path, value := range paths {
 		segments := strings.Split(path, "/")
-		if !strings.HasPrefix(path, prefix) || slices.Contains(segments, "preview") || slices.Contains(segments, "previews") {
+		operations, _ := value.(openAPIObject)
+		selectorPreview := path == prefix+"security/content-selectors/preview" && len(operations) == 1 && openAPIChild(operations, "post")["operationId"] == "previewContentSelector"
+		if !strings.HasPrefix(path, prefix) || !selectorPreview && (slices.Contains(segments, "preview") || slices.Contains(segments, "previews")) {
 			t.Errorf("path is outside the GA v1 contract: %s", path)
 		}
-		operations, _ := value.(openAPIObject)
 		for method, value := range operations {
 			operation, _ := value.(openAPIObject)
 			// Follow response references even if their schema names look like requests.

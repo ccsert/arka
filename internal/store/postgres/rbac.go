@@ -16,7 +16,7 @@ var (
 	_ spi.FederatedMembershipStore = (*Store)(nil)
 )
 
-const grantColumns = "id, user_id, team_id, repo_id, permission, path_prefix, created_at"
+const grantColumns = "id, user_id, team_id, repo_id, permission, path_prefix, created_at, selector_id"
 
 func effectiveGrantSubject(user string) string {
 	return "(user_id=" + user + " OR team_id IN (SELECT team_id FROM team_members WHERE user_id=" + user + "))"
@@ -24,7 +24,7 @@ func effectiveGrantSubject(user string) string {
 
 func scanGrant(row pgx.Row) (domain.Grant, error) {
 	var g domain.Grant
-	err := row.Scan(&g.ID, &g.UserID, &g.TeamID, &g.RepoID, &g.Permission, &g.PathPrefix, &g.CreatedAt)
+	err := row.Scan(&g.ID, &g.UserID, &g.TeamID, &g.RepoID, &g.Permission, &g.PathPrefix, &g.CreatedAt, &g.SelectorID)
 	return g, err
 }
 
@@ -35,15 +35,15 @@ func (s *Store) UpsertGrant(ctx context.Context, grant domain.Grant) (domain.Gra
 	if grant.ID.IsZero() {
 		grant.ID = domain.NewGrantID()
 	}
-	conflict := "(user_id, repo_id, path_prefix) WHERE user_id IS NOT NULL"
+	conflict := "(user_id, repo_id, path_prefix,selector_id) WHERE user_id IS NOT NULL"
 	if grant.TeamID != nil {
-		conflict = "(team_id, repo_id, path_prefix) WHERE team_id IS NOT NULL"
+		conflict = "(team_id, repo_id, path_prefix,selector_id) WHERE team_id IS NOT NULL"
 	}
 	out, err := scanGrant(s.pool.QueryRow(ctx, `
-		INSERT INTO repository_grants (id, user_id, team_id, repo_id, permission, path_prefix)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO repository_grants (id, user_id, team_id, repo_id, permission, path_prefix,selector_id)
+		VALUES ($1, $2, $3, $4, $5, $6,$7)
 		ON CONFLICT `+conflict+` DO UPDATE SET permission = EXCLUDED.permission
-		RETURNING `+grantColumns, grant.ID, grant.UserID, grant.TeamID, grant.RepoID, grant.Permission, grant.PathPrefix))
+		RETURNING `+grantColumns, grant.ID, grant.UserID, grant.TeamID, grant.RepoID, grant.Permission, grant.PathPrefix, grant.SelectorID))
 	if isForeignKeyViolation(err) {
 		return out, domain.NotFound("grant subject or repository not found")
 	}
@@ -67,16 +67,20 @@ func (s *Store) ListEffectiveUserRepoGrants(ctx context.Context, userID domain.U
 }
 
 func (s *Store) listGrants(ctx context.Context, predicate string, args ...any) ([]domain.Grant, error) {
-	rows, err := s.readQueries(ctx).Query(ctx, "SELECT "+grantColumns+" FROM repository_grants WHERE "+predicate+" ORDER BY created_at, id", args...)
+	rows, err := s.readQueries(ctx).Query(ctx, "SELECT "+grantColumns+",COALESCE((SELECT expression FROM content_selectors WHERE id=selector_id),'') FROM repository_grants WHERE "+predicate+" ORDER BY created_at, id", args...)
 	if err != nil {
 		return nil, domain.Internal("list grants", err)
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Grant, error) { return scanGrant(row) })
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Grant, error) {
+		var g domain.Grant
+		err := row.Scan(&g.ID, &g.UserID, &g.TeamID, &g.RepoID, &g.Permission, &g.PathPrefix, &g.CreatedAt, &g.SelectorID, &g.SelectorExpression)
+		return g, err
+	})
 }
 
 func (s *Store) GetUserRepoGrant(ctx context.Context, userID domain.UserID, repoID domain.RepoID) (domain.Grant, bool, error) {
 	g, err := scanGrant(s.pool.QueryRow(ctx, "SELECT "+grantColumns+
-		" FROM repository_grants WHERE user_id = $1 AND repo_id = $2 AND path_prefix = ''", userID, repoID))
+		" FROM repository_grants WHERE user_id = $1 AND repo_id = $2 AND path_prefix = '' AND selector_id IS NULL", userID, repoID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Grant{}, false, nil
 	}
