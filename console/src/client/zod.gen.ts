@@ -283,6 +283,18 @@ export const zAuditEventList = z.object({
     total: z.coerce.bigint()
 });
 
+export const zAuditExportResponse = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    content: z.string(),
+    contentType: z.string(),
+    count: z.coerce.bigint(),
+    filename: z.string(),
+    format: z.enum([
+        'csv',
+        'json'
+    ])
+});
+
 export const zBlobGcRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
     dryRun: z.boolean(),
@@ -295,6 +307,10 @@ export const zBlobGcResult = z.object({
     dryRun: z.boolean(),
     orphanedBlobs: z.coerce.bigint(),
     reclaimedBytes: z.coerce.bigint()
+});
+
+export const zChangePasswordRequest = z.object({
+    '$schema': z.string().url().readonly().optional()
 });
 
 export const zClientSnippetList = z.object({
@@ -1292,6 +1308,17 @@ export const zUpdateTeamRequest = z.object({
     ]).optional()
 });
 
+export const zUpdateUserRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    disabled: z.boolean().optional(),
+    displayName: z.string().max(128).optional(),
+    email: z.string().max(256).optional(),
+    role: z.enum([
+        'admin',
+        'member'
+    ]).optional()
+});
+
 export const zUpsertGrantRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
     pathPrefix: z.string().optional(),
@@ -1536,6 +1563,11 @@ export const zWebhookList = z.object({
     total: z.coerce.bigint()
 });
 
+export const zChangePasswordRequestWritable = z.object({
+    currentPassword: z.string().min(1),
+    newPassword: z.string().min(8)
+});
+
 export const zCreateRepositoryRequestWritable = z.object({
     anonymousRead: z.boolean().optional(),
     description: z.string().max(512).optional(),
@@ -1569,10 +1601,27 @@ export const zUpdateRepositoryRequestWritable = z.object({
     upstream: zUpstreamConfigInput.optional()
 });
 
+export const zUpdateUserRequestWritable = z.object({
+    disabled: z.boolean().optional(),
+    displayName: z.string().max(128).optional(),
+    email: z.string().max(256).optional(),
+    password: z.string().min(8).optional(),
+    role: z.enum([
+        'admin',
+        'member'
+    ]).optional()
+});
+
 export const zListAuditEventsData = z.object({
     body: z.never().optional(),
     path: z.never().optional(),
     query: z.object({
+        q: z.string().optional(),
+        outcome: z.string().optional(),
+        actor: z.string().optional(),
+        action: z.string().optional(),
+        from: z.string().optional(),
+        to: z.string().optional(),
         limit: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(200)).optional().default(BigInt(50)),
         offset: z.coerce.bigint().gte(BigInt(0)).optional().default(BigInt(0))
     }).optional()
@@ -1582,6 +1631,29 @@ export const zListAuditEventsData = z.object({
  * OK
  */
 export const zListAuditEventsResponse = zAuditEventList;
+
+export const zExportAuditEventsData = z.object({
+    body: z.never().optional(),
+    path: z.never().optional(),
+    query: z.object({
+        q: z.string().optional(),
+        outcome: z.string().optional(),
+        actor: z.string().optional(),
+        action: z.string().optional(),
+        from: z.string().optional(),
+        to: z.string().optional(),
+        format: z.enum([
+            'csv',
+            'json'
+        ]).optional(),
+        limit: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(5000)).optional().default(BigInt(1000))
+    }).optional()
+});
+
+/**
+ * OK
+ */
+export const zExportAuditEventsResponse = zAuditExportResponse;
 
 export const zListLdapProvidersData = z.object({
     body: z.never().optional(),
@@ -1713,6 +1785,17 @@ export const zStartOidcLoginData = z.object({
  * OK
  */
 export const zStartOidcLoginResponse = zOidcStartLoginResponse;
+
+export const zChangeMyPasswordData = z.object({
+    body: zChangePasswordRequestWritable,
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * No Content
+ */
+export const zChangeMyPasswordResponse = z.void();
 
 export const zListFormatsData = z.object({
     body: z.never().optional(),
@@ -2121,6 +2204,7 @@ export const zListRepositoryAssetsData = z.object({
     }),
     query: z.object({
         prefix: z.string().optional(),
+        artifactId: z.string().uuid().optional(),
         limit: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(200)).optional().default(BigInt(50)),
         offset: z.coerce.bigint().gte(BigInt(0)).optional().default(BigInt(0))
     }).optional()
@@ -2762,6 +2846,19 @@ export const zCreateUserData = z.object({
  * Created
  */
 export const zCreateUserResponse = zUser;
+
+export const zUpdateUserData = z.object({
+    body: zUpdateUserRequestWritable,
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zUpdateUserResponse = zUser;
 
 export const zReplayWebhookDeliveryData = z.object({
     body: z.never().optional(),

@@ -53,39 +53,7 @@ func (s *Server) registerSystemRoutes() {
 		}, nil
 	})
 
-	huma.Register(s.humaAPI, huma.Operation{
-		OperationID: "listAuditEvents",
-		Method:      http.MethodGet,
-		Path:        "/api/v1/audits",
-		Summary:     "List audit events (admin only)",
-		Tags:        []string{"System"},
-	}, func(ctx context.Context, input *struct {
-		Limit  int `query:"limit" default:"50" minimum:"1" maximum:"200"`
-		Offset int `query:"offset" default:"0" minimum:"0"`
-	}) (*struct{ Body api.AuditEventList }, error) {
-		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
-			return nil, toAPIError(ctx, err)
-		}
-		evs, total, err := s.kernel.Store().ListAuditEvents(ctx, input.Limit, input.Offset)
-		if err != nil {
-			return nil, toAPIError(ctx, err)
-		}
-		items := make([]api.AuditEvent, 0, len(evs))
-		for _, e := range evs {
-			items = append(items, api.AuditEvent{
-				ID:           e.ID.String(),
-				Actor:        e.Actor,
-				Action:       e.Action,
-				ResourceType: e.ResourceType,
-				ResourceID:   e.ResourceID,
-				Outcome:      e.Outcome,
-				Detail:       e.Detail,
-				RequestID:    e.RequestID,
-				CreatedAt:    e.CreatedAt,
-			})
-		}
-		return &struct{ Body api.AuditEventList }{Body: api.AuditEventList{Items: items, Total: total}}, nil
-	})
+	s.registerAuditRoutes()
 
 	huma.Register(s.humaAPI, huma.Operation{
 		OperationID: "getObservabilityStatus",

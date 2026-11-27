@@ -107,6 +107,96 @@ func (s *Server) registerIdentityRoutes() {
 	})
 
 	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "updateUser",
+		Method:      http.MethodPatch,
+		Path:        "/api/v1/users/{id}",
+		Summary:     "Update a user's profile, role, disabled state, or local password (admin only)",
+		Tags:        []string{"Identity"},
+	}, func(ctx context.Context, input *struct {
+		ID   string `path:"id" format:"uuid"`
+		Body api.UpdateUserRequest
+	}) (*struct{ Body api.User }, error) {
+		p := auth.PrincipalFrom(ctx)
+		if err := auth.RequireAdmin(p); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		id, err := domain.ParseUserID(input.ID)
+		if err != nil || id.IsZero() {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid user id"))
+		}
+		u, err := s.kernel.Store().GetUser(ctx, id)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		if input.Body.DisplayName != nil {
+			u.DisplayName = *input.Body.DisplayName
+		}
+		if input.Body.Email != nil {
+			u.Email = *input.Body.Email
+		}
+		if input.Body.Role != nil {
+			if id == p.UserID && domain.Role(*input.Body.Role) != domain.RoleAdmin {
+				return nil, toAPIError(ctx, domain.InvalidInput("cannot demote your own admin account"))
+			}
+			u.Role = domain.Role(*input.Body.Role)
+		}
+		if input.Body.Disabled != nil {
+			if id == p.UserID && *input.Body.Disabled {
+				return nil, toAPIError(ctx, domain.InvalidInput("cannot disable your own account"))
+			}
+			u.Disabled = *input.Body.Disabled
+		}
+		if input.Body.Password != nil {
+			if auth.IsFederatedPasswordHash(u.PasswordHash) {
+				return nil, toAPIError(ctx, domain.InvalidState("federated accounts do not have local passwords"))
+			}
+			hash, err := auth.HashPassword(*input.Body.Password)
+			if err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+			u.PasswordHash = hash
+		}
+		updated, err := s.kernel.Store().UpdateUser(ctx, u)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		return &struct{ Body api.User }{Body: mapUser(updated)}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID:   "changeMyPassword",
+		Method:        http.MethodPut,
+		Path:          "/api/v1/auth/password",
+		Summary:       "Change the authenticated local user's password",
+		DefaultStatus: http.StatusNoContent,
+		Tags:          []string{"Auth"},
+	}, func(ctx context.Context, input *struct{ Body api.ChangePasswordRequest }) (*struct{}, error) {
+		p := auth.PrincipalFrom(ctx)
+		if !p.Authenticated || p.UserID.IsZero() {
+			return nil, toAPIError(ctx, domain.Unauthorized("authentication required"))
+		}
+		u, err := s.kernel.Store().GetUser(ctx, p.UserID)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		if auth.IsFederatedPasswordHash(u.PasswordHash) {
+			return nil, toAPIError(ctx, domain.InvalidState("federated accounts cannot change local password"))
+		}
+		if !auth.VerifyPassword(u.PasswordHash, input.Body.CurrentPassword) {
+			return nil, toAPIError(ctx, domain.Unauthorized("current password is incorrect"))
+		}
+		hash, err := auth.HashPassword(input.Body.NewPassword)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		u.PasswordHash = hash
+		if _, err := s.kernel.Store().UpdateUser(ctx, u); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		return &struct{}{}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
 		OperationID: "listMyTokens",
 		Method:      http.MethodGet,
 		Path:        "/api/v1/tokens",

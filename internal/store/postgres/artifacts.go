@@ -314,3 +314,36 @@ func (s *Store) ListAssetsByArtifact(ctx context.Context, repoID domain.RepoID, 
 	}
 	return assets, nil
 }
+
+func (s *Store) ListAssetsByArtifactPage(ctx context.Context, repoID domain.RepoID, artifactID domain.ArtifactID, prefix string, limit int, offset int) ([]domain.Asset, int64, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	likePrefix := prefix + "%"
+
+	var total int64
+	if err := s.pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM assets WHERE repo_id = $1 AND artifact_id = $2 AND ($3 = '' OR path LIKE $4)
+	`, repoID, artifactID, prefix, likePrefix).Scan(&total); err != nil {
+		return nil, 0, domain.Internal("count artifact assets", err)
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+assetColumns+`
+		FROM assets
+		WHERE repo_id = $1 AND artifact_id = $2 AND ($3 = '' OR path LIKE $4)
+		ORDER BY path ASC
+		LIMIT $5 OFFSET $6
+	`, repoID, artifactID, prefix, likePrefix, limit, offset)
+	if err != nil {
+		return nil, 0, domain.Internal("list artifact assets page", err)
+	}
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Asset, error) { return scanAsset(row) })
+	if err != nil {
+		return nil, 0, domain.Internal("scan artifact assets page", err)
+	}
+	return items, total, nil
+}

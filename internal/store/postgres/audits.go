@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/ccsert/arka/internal/domain"
 )
@@ -21,23 +23,71 @@ func (s *Store) InsertAuditEvent(ctx context.Context, ev domain.AuditEvent) erro
 }
 
 func (s *Store) ListAuditEvents(ctx context.Context, limit int, offset int) ([]domain.AuditEvent, int64, error) {
-	if limit <= 0 || limit > 200 {
+	return s.QueryAuditEvents(ctx, domain.AuditEventFilter{Limit: limit, Offset: offset})
+}
+
+func (s *Store) QueryAuditEvents(ctx context.Context, filter domain.AuditEventFilter) ([]domain.AuditEvent, int64, error) {
+	limit := filter.Limit
+	if limit <= 0 {
 		limit = 50
 	}
+	if limit > 5000 {
+		limit = 5000
+	}
+	offset := filter.Offset
 	if offset < 0 {
 		offset = 0
 	}
+
+	var clauses []string
+	var args []any
+	addArg := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
+
+	if q := strings.TrimSpace(filter.Query); q != "" {
+		p := addArg("%" + q + "%")
+		clauses = append(clauses, fmt.Sprintf("(actor ILIKE %s OR action ILIKE %s OR resource_type ILIKE %s OR resource_id ILIKE %s OR request_id ILIKE %s)", p, p, p, p, p))
+	}
+	if outcome := strings.TrimSpace(filter.Outcome); outcome != "" {
+		p := addArg(strings.ToLower(outcome))
+		clauses = append(clauses, fmt.Sprintf("LOWER(outcome) = %s", p))
+	}
+	if actor := strings.TrimSpace(filter.Actor); actor != "" {
+		p := addArg("%" + actor + "%")
+		clauses = append(clauses, fmt.Sprintf("actor ILIKE %s", p))
+	}
+	if action := strings.TrimSpace(filter.Action); action != "" {
+		p := addArg("%" + action + "%")
+		clauses = append(clauses, fmt.Sprintf("action ILIKE %s", p))
+	}
+	if filter.From != nil {
+		p := addArg(*filter.From)
+		clauses = append(clauses, fmt.Sprintf("created_at >= %s", p))
+	}
+	if filter.To != nil {
+		p := addArg(*filter.To)
+		clauses = append(clauses, fmt.Sprintf("created_at <= %s", p))
+	}
+
+	where := ""
+	if len(clauses) > 0 {
+		where = " WHERE " + strings.Join(clauses, " AND ")
+	}
+
 	var total int64
-	if err := s.pool.QueryRow(ctx, "SELECT COUNT(*) FROM audit_events").Scan(&total); err != nil {
+	if err := s.pool.QueryRow(ctx, "SELECT COUNT(*) FROM audit_events"+where, args...).Scan(&total); err != nil {
 		return nil, 0, domain.Internal("count audit events", err)
 	}
 
+	limitPlaceholder := addArg(limit)
+	offsetPlaceholder := addArg(offset)
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, actor, action, resource_type, resource_id, outcome, detail, request_id, created_at
-		FROM audit_events
-		ORDER BY created_at DESC
-		LIMIT $1 OFFSET $2
-	`, limit, offset)
+		FROM audit_events`+where+`
+		ORDER BY created_at DESC, id DESC
+		LIMIT `+limitPlaceholder+` OFFSET `+offsetPlaceholder, args...)
 	if err != nil {
 		return nil, 0, domain.Internal("list audit events", err)
 	}

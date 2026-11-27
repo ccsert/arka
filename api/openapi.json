@@ -953,6 +953,48 @@
         ],
         "type": "object"
       },
+      "AuditExportResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/AuditExportResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "format": {
+            "enum": [
+              "csv",
+              "json"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "filename",
+          "contentType",
+          "count",
+          "content"
+        ],
+        "type": "object"
+      },
       "BlobGCRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1013,6 +1055,35 @@
           "orphanedBlobs",
           "deletedBlobs",
           "reclaimedBytes"
+        ],
+        "type": "object"
+      },
+      "ChangePasswordRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/ChangePasswordRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "currentPassword": {
+            "minLength": 1,
+            "type": "string",
+            "writeOnly": true
+          },
+          "newPassword": {
+            "minLength": 8,
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "currentPassword",
+          "newPassword"
         ],
         "type": "object"
       },
@@ -4416,6 +4487,44 @@
         },
         "type": "object"
       },
+      "UpdateUserRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/UpdateUserRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "displayName": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "email": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "password": {
+            "minLength": 8,
+            "type": "string",
+            "writeOnly": true
+          },
+          "role": {
+            "enum": [
+              "admin",
+              "member"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "UpsertGrantRequest": {
         "additionalProperties": false,
         "properties": {
@@ -5512,6 +5621,66 @@
         "operationId": "listAuditEvents",
         "parameters": [
           {
+            "description": "Search across actor, action, resource type/id, and request id",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "Search across actor, action, resource type/id, and request id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter by event outcome (e.g. success, denied, failure)",
+            "explode": false,
+            "in": "query",
+            "name": "outcome",
+            "schema": {
+              "description": "Filter by event outcome (e.g. success, denied, failure)",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter by actor username",
+            "explode": false,
+            "in": "query",
+            "name": "actor",
+            "schema": {
+              "description": "Filter by actor username",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter by audit action",
+            "explode": false,
+            "in": "query",
+            "name": "action",
+            "schema": {
+              "description": "Filter by audit action",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive lower timestamp bound (RFC3339 or YYYY-MM-DD)",
+            "explode": false,
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "description": "Inclusive lower timestamp bound (RFC3339 or YYYY-MM-DD)",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive upper timestamp bound (RFC3339 or YYYY-MM-DD)",
+            "explode": false,
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "description": "Inclusive upper timestamp bound (RFC3339 or YYYY-MM-DD)",
+              "type": "string"
+            }
+          },
+          {
             "explode": false,
             "in": "query",
             "name": "limit",
@@ -5557,7 +5726,127 @@
             "description": "Error"
           }
         },
-        "summary": "List audit events (admin only)",
+        "summary": "List audit events with optional server-side filters (admin only)",
+        "tags": [
+          "System"
+        ]
+      }
+    },
+    "/api/v1/audits/export": {
+      "get": {
+        "operationId": "exportAuditEvents",
+        "parameters": [
+          {
+            "description": "Search across actor, action, resource type/id, and request id",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "Search across actor, action, resource type/id, and request id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter by event outcome (e.g. success, denied, failure)",
+            "explode": false,
+            "in": "query",
+            "name": "outcome",
+            "schema": {
+              "description": "Filter by event outcome (e.g. success, denied, failure)",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter by actor username",
+            "explode": false,
+            "in": "query",
+            "name": "actor",
+            "schema": {
+              "description": "Filter by actor username",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter by audit action",
+            "explode": false,
+            "in": "query",
+            "name": "action",
+            "schema": {
+              "description": "Filter by audit action",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive lower timestamp bound (RFC3339 or YYYY-MM-DD)",
+            "explode": false,
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "description": "Inclusive lower timestamp bound (RFC3339 or YYYY-MM-DD)",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive upper timestamp bound (RFC3339 or YYYY-MM-DD)",
+            "explode": false,
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "description": "Inclusive upper timestamp bound (RFC3339 or YYYY-MM-DD)",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Export format (csv or json)",
+            "explode": false,
+            "in": "query",
+            "name": "format",
+            "schema": {
+              "default": "csv",
+              "description": "Export format (csv or json)",
+              "enum": [
+                "csv",
+                "json"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 1000,
+              "format": "int64",
+              "maximum": 5000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditExportResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Export filtered audit events as CSV or JSON (admin only)",
         "tags": [
           "System"
         ]
@@ -5972,6 +6261,40 @@
           }
         },
         "summary": "Start OIDC Authorization Code + PKCE login flow",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/v1/auth/password": {
+      "put": {
+        "operationId": "changeMyPassword",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Change the authenticated local user's password",
         "tags": [
           "Auth"
         ]
@@ -7297,6 +7620,17 @@
             "in": "query",
             "name": "prefix",
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter assets belonging to a specific logical artifact",
+            "explode": false,
+            "in": "query",
+            "name": "artifactId",
+            "schema": {
+              "description": "Filter assets belonging to a specific logical artifact",
+              "format": "uuid",
               "type": "string"
             }
           },
@@ -9531,6 +9865,58 @@
           }
         },
         "summary": "Create a local user (admin only)",
+        "tags": [
+          "Identity"
+        ]
+      }
+    },
+    "/api/v1/users/{id}": {
+      "patch": {
+        "operationId": "updateUser",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUserRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Update a user's profile, role, disabled state, or local password (admin only)",
         "tags": [
           "Identity"
         ]

@@ -27,7 +27,7 @@ func (o *options) auth() *cobra.Command {
 			return o.done(cmd, "Logged out of "+name)
 		},
 	}
-	return group("auth", "Manage operator authentication", o.login(), o.operation("whoami", "getCurrentPrincipal"), logout)
+	return group("auth", "Manage operator authentication", o.login(), o.operation("whoami", "getCurrentPrincipal"), o.operation("change-password", "changeMyPassword"), logout)
 }
 
 func (o *options) login() *cobra.Command {
@@ -79,7 +79,7 @@ func (o *options) users() *cobra.Command {
 	create.Flags().StringVar(&in.Role, "role", "member", "Account role")
 	create.Flags().StringVar(&in.DisplayName, "display-name", "", "Display name")
 	create.Flags().StringVar(&in.Email, "email", "", "Email address")
-	return group("users", "Manage users", o.operation("list", "listUsers"), create)
+	return group("users", "Manage users", o.operation("list", "listUsers"), create, o.operation("update", "updateUser"))
 }
 
 func (o *options) tokens() *cobra.Command {

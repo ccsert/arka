@@ -253,3 +253,15 @@ type AuditEvent struct {
 	RequestID    string
 	CreatedAt    time.Time
 }
+
+// AuditEventFilter specifies optional server-side filters for querying audit events.
+type AuditEventFilter struct {
+	Query   string
+	Outcome string
+	Actor   string
+	Action  string
+	From    *time.Time
+	To      *time.Time
+	Limit   int
+	Offset  int
+}

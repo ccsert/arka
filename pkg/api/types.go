@@ -283,6 +283,19 @@ type CreateUserRequest struct {
 	Password    string `json:"password" required:"true" minLength:"8"`
 }
 
+type UpdateUserRequest struct {
+	DisplayName *string `json:"displayName,omitempty" maxLength:"128"`
+	Email       *string `json:"email,omitempty" maxLength:"256"`
+	Role        *string `json:"role,omitempty" enum:"admin,member"`
+	Disabled    *bool   `json:"disabled,omitempty"`
+	Password    *string `json:"password,omitempty" minLength:"8" writeOnly:"true"`
+}
+
+type ChangePasswordRequest struct {
+	CurrentPassword string `json:"currentPassword" required:"true" minLength:"1" writeOnly:"true"`
+	NewPassword     string `json:"newPassword" required:"true" minLength:"8" writeOnly:"true"`
+}
+
 type LoginResponse struct {
 	Token     string    `json:"token"`
 	ExpiresAt time.Time `json:"expiresAt"`
@@ -451,4 +464,12 @@ type AuditEvent struct {
 type AuditEventList struct {
 	Items []AuditEvent `json:"items"`
 	Total int64        `json:"total"`
+}
+
+type AuditExportResponse struct {
+	Format      string `json:"format" enum:"csv,json"`
+	Filename    string `json:"filename"`
+	ContentType string `json:"contentType"`
+	Count       int    `json:"count"`
+	Content     string `json:"content"`
 }

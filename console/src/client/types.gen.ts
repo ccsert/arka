@@ -258,6 +258,18 @@ export type AuditEventList = {
     total: number;
 };
 
+export type AuditExportResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    content: string;
+    contentType: string;
+    count: number;
+    filename: string;
+    format: 'csv' | 'json';
+};
+
 export type BlobGcRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -276,6 +288,13 @@ export type BlobGcResult = {
     dryRun: boolean;
     orphanedBlobs: number;
     reclaimedBytes: number;
+};
+
+export type ChangePasswordRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
 };
 
 export type ClientSnippet = {
@@ -1264,6 +1283,17 @@ export type UpdateTeamRequest = {
     role?: 'member' | 'admin';
 };
 
+export type UpdateUserRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    disabled?: boolean;
+    displayName?: string;
+    email?: string;
+    role?: 'admin' | 'member';
+};
+
 export type UpsertGrantRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -1575,6 +1605,11 @@ export type WebhookList = {
     total: number;
 };
 
+export type ChangePasswordRequestWritable = {
+    currentPassword: string;
+    newPassword: string;
+};
+
 export type CreateRepositoryRequestWritable = {
     anonymousRead?: boolean;
     description?: string;
@@ -1604,10 +1639,42 @@ export type UpdateRepositoryRequestWritable = {
     upstream?: UpstreamConfigInput;
 };
 
+export type UpdateUserRequestWritable = {
+    disabled?: boolean;
+    displayName?: string;
+    email?: string;
+    password?: string;
+    role?: 'admin' | 'member';
+};
+
 export type ListAuditEventsData = {
     body?: never;
     path?: never;
     query?: {
+        /**
+         * Search across actor, action, resource type/id, and request id
+         */
+        q?: string;
+        /**
+         * Filter by event outcome (e.g. success, denied, failure)
+         */
+        outcome?: string;
+        /**
+         * Filter by actor username
+         */
+        actor?: string;
+        /**
+         * Filter by audit action
+         */
+        action?: string;
+        /**
+         * Inclusive lower timestamp bound (RFC3339 or YYYY-MM-DD)
+         */
+        from?: string;
+        /**
+         * Inclusive upper timestamp bound (RFC3339 or YYYY-MM-DD)
+         */
+        to?: string;
         limit?: number;
         offset?: number;
     };
@@ -1631,6 +1698,61 @@ export type ListAuditEventsResponses = {
 };
 
 export type ListAuditEventsResponse = ListAuditEventsResponses[keyof ListAuditEventsResponses];
+
+export type ExportAuditEventsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Search across actor, action, resource type/id, and request id
+         */
+        q?: string;
+        /**
+         * Filter by event outcome (e.g. success, denied, failure)
+         */
+        outcome?: string;
+        /**
+         * Filter by actor username
+         */
+        actor?: string;
+        /**
+         * Filter by audit action
+         */
+        action?: string;
+        /**
+         * Inclusive lower timestamp bound (RFC3339 or YYYY-MM-DD)
+         */
+        from?: string;
+        /**
+         * Inclusive upper timestamp bound (RFC3339 or YYYY-MM-DD)
+         */
+        to?: string;
+        /**
+         * Export format (csv or json)
+         */
+        format?: 'csv' | 'json';
+        limit?: number;
+    };
+    url: '/api/v1/audits/export';
+};
+
+export type ExportAuditEventsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ExportAuditEventsError = ExportAuditEventsErrors[keyof ExportAuditEventsErrors];
+
+export type ExportAuditEventsResponses = {
+    /**
+     * OK
+     */
+    200: AuditExportResponse;
+};
+
+export type ExportAuditEventsResponse = ExportAuditEventsResponses[keyof ExportAuditEventsResponses];
 
 export type ListLdapProvidersData = {
     body?: never;
@@ -1916,6 +2038,31 @@ export type StartOidcLoginResponses = {
 };
 
 export type StartOidcLoginResponse = StartOidcLoginResponses[keyof StartOidcLoginResponses];
+
+export type ChangeMyPasswordData = {
+    body: ChangePasswordRequestWritable;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/password';
+};
+
+export type ChangeMyPasswordErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ChangeMyPasswordError = ChangeMyPasswordErrors[keyof ChangeMyPasswordErrors];
+
+export type ChangeMyPasswordResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type ChangeMyPasswordResponse = ChangeMyPasswordResponses[keyof ChangeMyPasswordResponses];
 
 export type ListFormatsData = {
     body?: never;
@@ -2733,6 +2880,10 @@ export type ListRepositoryAssetsData = {
     };
     query?: {
         prefix?: string;
+        /**
+         * Filter assets belonging to a specific logical artifact
+         */
+        artifactId?: string;
         limit?: number;
         offset?: number;
     };
@@ -4075,6 +4226,33 @@ export type CreateUserResponses = {
 };
 
 export type CreateUserResponse = CreateUserResponses[keyof CreateUserResponses];
+
+export type UpdateUserData = {
+    body: UpdateUserRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/users/{id}';
+};
+
+export type UpdateUserErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type UpdateUserError = UpdateUserErrors[keyof UpdateUserErrors];
+
+export type UpdateUserResponses = {
+    /**
+     * OK
+     */
+    200: User;
+};
+
+export type UpdateUserResponse = UpdateUserResponses[keyof UpdateUserResponses];
 
 export type ReplayWebhookDeliveryData = {
     body?: never;

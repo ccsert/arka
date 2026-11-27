@@ -130,6 +130,10 @@ func VerifyPassword(hash, password string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 }
 
+func IsFederatedPasswordHash(hash string) bool {
+	return hash == oidcFederatedPasswordSentinel || hash == ldapFederatedPasswordSentinel
+}
+
 type sessionClaims struct {
 	UserID   string   `json:"uid"`
 	Username string   `json:"sub"`

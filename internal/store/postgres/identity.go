@@ -100,6 +100,32 @@ func (s *Store) CountUsers(ctx context.Context) (int64, error) {
 	return count, nil
 }
 
+func (s *Store) UpdateUser(ctx context.Context, user domain.User) (domain.User, error) {
+	var out domain.User
+	var role string
+	err := s.pool.QueryRow(ctx, `
+		UPDATE users
+		SET display_name = $2,
+		    email = $3,
+		    role = $4,
+		    password_hash = $5,
+		    disabled = $6,
+		    updated_at = NOW()
+		WHERE id = $1
+		RETURNING id, username, display_name, email, role, password_hash, disabled, created_at, updated_at
+	`, user.ID, user.DisplayName, user.Email, string(user.Role), user.PasswordHash, user.Disabled).Scan(
+		&out.ID, &out.Username, &out.DisplayName, &out.Email, &role, &out.PasswordHash, &out.Disabled, &out.CreatedAt, &out.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.User{}, domain.NotFound("user not found")
+	}
+	if err != nil {
+		return domain.User{}, domain.Internal("update user", err)
+	}
+	out.Role = domain.Role(role)
+	return out, nil
+}
+
 func (s *Store) CreateAPIToken(ctx context.Context, token domain.APIToken) (domain.APIToken, error) {
 	if token.ID.IsZero() {
 		token.ID = domain.NewTokenID()

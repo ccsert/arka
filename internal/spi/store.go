@@ -37,6 +37,7 @@ type ArtifactStore interface {
 	RecordAssetDownload(ctx context.Context, id domain.AssetID) error
 	GetArtifactByID(ctx context.Context, repoID domain.RepoID, id domain.ArtifactID) (domain.Artifact, error)
 	ListAssetsByArtifact(ctx context.Context, repoID domain.RepoID, id domain.ArtifactID) ([]domain.Asset, error)
+	ListAssetsByArtifactPage(ctx context.Context, repoID domain.RepoID, artifactID domain.ArtifactID, prefix string, limit int, offset int) ([]domain.Asset, int64, error)
 	DeleteAssetByPath(ctx context.Context, repoID domain.RepoID, path string) error
 	ListAssets(ctx context.Context, repoID domain.RepoID, prefix string, limit int, offset int) ([]domain.Asset, int64, error)
 	ListArtifacts(ctx context.Context, repoID domain.RepoID, query string, limit int, offset int) ([]domain.Artifact, int64, error)
@@ -58,6 +59,7 @@ type IdentityStore interface {
 	GetUserByUsername(ctx context.Context, username string) (domain.User, error)
 	ListUsers(ctx context.Context) ([]domain.User, error)
 	CountUsers(ctx context.Context) (int64, error)
+	UpdateUser(ctx context.Context, user domain.User) (domain.User, error)
 
 	CreateAPIToken(ctx context.Context, token domain.APIToken) (domain.APIToken, error)
 	FindActiveAPITokenByHash(ctx context.Context, hash string) (domain.APIToken, domain.User, error)
@@ -86,6 +88,7 @@ type MigrationStore interface {
 type AuditStore interface {
 	InsertAuditEvent(ctx context.Context, ev domain.AuditEvent) error
 	ListAuditEvents(ctx context.Context, limit int, offset int) ([]domain.AuditEvent, int64, error)
+	QueryAuditEvents(ctx context.Context, filter domain.AuditEventFilter) ([]domain.AuditEvent, int64, error)
 }
 
 // Store composes the core store interfaces cleanly (6 small cohesive interfaces, not 49).

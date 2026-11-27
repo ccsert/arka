@@ -279,14 +279,23 @@ func (s *Server) registerRepositoryRoutes() {
 		Summary:     "List addressable assets in a repository",
 		Tags:        []string{"Artifacts"},
 	}, func(ctx context.Context, input *struct {
-		ID     string `path:"id" format:"uuid"`
-		Prefix string `query:"prefix"`
-		Limit  int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
-		Offset int    `query:"offset" default:"0" minimum:"0"`
+		ID         string `path:"id" format:"uuid"`
+		Prefix     string `query:"prefix"`
+		ArtifactID string `query:"artifactId" format:"uuid" doc:"Filter assets belonging to a specific logical artifact"`
+		Limit      int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
+		Offset     int    `query:"offset" default:"0" minimum:"0"`
 	}) (*struct{ Body api.AssetList }, error) {
 		id, err := domain.ParseRepoID(input.ID)
 		if err != nil {
 			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
+		}
+		var artifactID *domain.ArtifactID
+		if input.ArtifactID != "" {
+			parsed, err := domain.ParseArtifactID(input.ArtifactID)
+			if err != nil || parsed.IsZero() {
+				return nil, toAPIError(ctx, domain.InvalidInput("invalid artifact id"))
+			}
+			artifactID = &parsed
 		}
 		repo, err := s.kernel.Store().GetRepository(ctx, id)
 		if err != nil {
@@ -301,6 +310,9 @@ func (s *Server) registerRepositoryRoutes() {
 		}
 		assets, total, err := scopedPage(input.Limit, input.Offset, check(auth.ResourceScope{}),
 			func(limit, offset int) ([]domain.Asset, int64, error) {
+				if artifactID != nil {
+					return s.kernel.Store().ListAssetsByArtifactPage(ctx, repo.ID, *artifactID, input.Prefix, limit, offset)
+				}
 				return s.kernel.Store().ListAssets(ctx, repo.ID, input.Prefix, limit, offset)
 			}, func(a domain.Asset) bool {
 				return check(s.kernel.AssetScope(repo, a.Path, nil))
