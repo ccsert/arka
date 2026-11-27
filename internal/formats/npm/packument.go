@@ -3,8 +3,10 @@ package npm
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/ccsert/arka/internal/core"
 	"io"
 	"net/http"
 	"slices"
@@ -38,9 +40,14 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 		raw     []byte
 	}
 	var sources []source
+	var withheld error
 	for _, m := range members {
 		rev.Repository(m.Repository)
-		asset, err := m.Lookup(ctx, rt, pkg+"/packument.json", spi.ProxyCacheOptions{Mutable: true, UpstreamPaths: []string{pkg}, ContentType: "application/json"})
+		inputCtx := ctx
+		if core.ReleaseWindow(rt, m.Repository).Minutes != 0 {
+			inputCtx = core.ReleaseEvidenceContext(ctx)
+		}
+		asset, err := m.Lookup(inputCtx, rt, packumentKey(rt, m.Repository, pkg), proxyPackumentOptions(rt, pkg))
 		if err != nil {
 			if domain.IsCode(err, domain.ErrCodeNotFound) || req.Repository.Type == domain.RepoTypeGroup && domain.IsCode(err, domain.ErrCodeForbidden) {
 				continue
@@ -57,7 +64,27 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 				return spi.MetadataFile{}, err
 			}
 		}
+		if age := core.ReleaseWindow(rt, m.Repository); age.Minutes != 0 {
+			if src.raw == nil {
+				src.raw, err = spi.ReadMetadataInput(ctx, rt, m.Repository, asset, 64<<20)
+				if err != nil {
+					return spi.MetadataFile{}, err
+				}
+			}
+			src.raw, err = filterReleases(src.raw, pkg, age)
+			if err != nil {
+				if req.Repository.Type == domain.RepoTypeGroup && domain.IsCode(err, domain.ErrCodeQuarantined) {
+					withheld = err
+					continue
+				}
+				return spi.MetadataFile{}, err
+			}
+			rev.Add(fmt.Sprintf("%x", sha256.Sum256(src.raw)))
+		}
 		sources = append(sources, src)
+	}
+	if len(sources) == 0 && withheld != nil {
+		return spi.MetadataFile{}, withheld
 	}
 	if len(sources) == 0 {
 		return spi.MetadataFile{}, domain.NotFound("Not found")
@@ -73,8 +100,14 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 					return nil, err
 				}
 			}
+			if src.repo.Type == domain.RepoTypeProxy {
+				if req.Repository.Type != domain.RepoTypeGroup && src.allowed == nil {
+					return rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg, true), nil
+				}
+				raw = rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg, true)
+			}
 			if req.Repository.Type != domain.RepoTypeGroup && src.allowed == nil {
-				return rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg), nil
+				return rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg, false), nil
 			}
 			var doc map[string]json.RawMessage
 			if json.Unmarshal(raw, &doc) == nil && doc != nil {
@@ -98,7 +131,7 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 		if err != nil {
 			return nil, err
 		}
-		return rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg), nil
+		return rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg, false), nil
 	})
 }
 
@@ -136,8 +169,8 @@ func (d *Driver) visibleTarballs(ctx context.Context, rt spi.Runtime, m spi.Meta
 		_, name := splitScopeAndName(pkg)
 		var paths []string
 		size := 0
-		for v, obj := range doc.Versions {
-			p := pkg + "/-/" + resolveTarballFilename(name, v, obj)
+		for v := range doc.Versions {
+			p := pkg + "/-/" + defaultTarballFilename(name, v)
 			paths = append(paths, p)
 			size += 16 + len(p)
 		}
@@ -434,7 +467,7 @@ func (d *Driver) loadLocalPackument(ctx context.Context, repo domain.Repository,
 	return io.ReadAll(rc)
 }
 
-func rewritePackumentTarballs(raw []byte, baseURL, repoName, pkg string) []byte {
+func rewritePackumentTarballs(raw []byte, baseURL, repoName, pkg string, canonical bool) []byte {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
 		return raw
@@ -450,6 +483,9 @@ func rewritePackumentTarballs(raw []byte, baseURL, repoName, pkg string) []byte 
 	_, pkgName := splitScopeAndName(pkg)
 	for ver, vObj := range versions {
 		filename := resolveTarballFilename(pkgName, ver, vObj)
+		if canonical {
+			filename = defaultTarballFilename(pkgName, ver)
+		}
 		distMap, _ := parseDistMap(vObj)
 		if distMap == nil {
 			distMap = make(map[string]json.RawMessage)

@@ -3,26 +3,39 @@ package core
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
-	"strings"
-	"time"
 
 	"github.com/ccsert/arka/internal/domain"
 )
 
-var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
-var publicUpstreamTransport = &http.Transport{
-	DialContext:         dialPublicUpstream,
-	TLSHandshakeTimeout: 10 * time.Second,
-	IdleConnTimeout:     30 * time.Second,
+// Special-use ranges that IsGlobalUnicast deliberately includes. Exclude
+// transition prefixes as well: the embedded IPv4 target may be private.
+var specialUpstreamNetworks = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("192.88.99.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("2001::/32"), netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"), netip.MustParsePrefix("3fff::/20"),
 }
 
-func dialPublicUpstream(ctx context.Context, network, addr string) (net.Conn, error) {
-	dialer := net.Dialer{Timeout: 10 * time.Second}
-	return dialPublicTargets(ctx, network, addr, dialer.DialContext)
+func publicUpstreamIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.Zone() != "" {
+		return false
+	}
+	if ip.Is6() && ip.As16()[0]&0xe0 != 0x20 {
+		return false
+	}
+	for _, reserved := range specialUpstreamNetworks {
+		if reserved.Contains(ip) {
+			return false
+		}
+	}
+	return true
 }
 
 func dialPublicTargets(ctx context.Context, network, addr string, dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
@@ -36,10 +49,13 @@ func dialPublicTargets(ctx context.Context, network, addr string, dial func(cont
 	}
 	for _, ip := range addresses {
 		ip = ip.Unmap()
-		if !ip.IsGlobalUnicast() || ip.IsPrivate() || sharedAddressSpace.Contains(ip) {
-			continue
+		if !publicUpstreamIP(ip) {
+			slog.Warn("upstream address denied", "host", host, "reason", "non-public DNS address")
+			return nil, errors.New("non-public upstream address denied")
 		}
-		conn, err := dial(ctx, network, net.JoinHostPort(ip.String(), port))
+	}
+	for _, ip := range addresses {
+		conn, err := dial(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
 		if err == nil {
 			return conn, nil
 		}
@@ -59,19 +75,13 @@ func referenceUpstream(client *http.Client, base, reference string) (string, *ht
 	if err != nil || target.User != nil || target.Host == "" || target.Fragment != "" || (target.Scheme != "https" && target.Scheme != "http") {
 		return "", nil, false, domain.UpstreamError("invalid upstream download reference", err)
 	}
-	sameOrigin := origin.Scheme == target.Scheme && strings.EqualFold(origin.Host, target.Host)
+	same := sameOrigin(origin, target)
 	copy := *client
-	if !sameOrigin {
+	if !same {
 		if target.Scheme != "https" {
-			return "", nil, false, domain.UpstreamError("cross-origin upstream downloads require HTTPS", nil)
+			return "", nil, false, rejectOutbound(target, "cross-origin upstream downloads require HTTPS")
 		}
 		copy.Jar = nil
 	}
-	copy.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 10 || req.URL.User != nil || req.URL.Scheme != target.Scheme || !strings.EqualFold(req.URL.Host, target.Host) {
-			return errors.New("upstream download redirected outside its origin")
-		}
-		return nil
-	}
-	return target.String(), &copy, sameOrigin, nil
+	return target.String(), &copy, same, nil
 }

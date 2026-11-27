@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -73,7 +74,7 @@ func patchUpstream(previous *domain.UpstreamConfig, in UpdateRepositoryInput) (*
 	if upstream.URL == "" {
 		originOptions := upstream
 		originOptions.ProxyURL, originOptions.ProxyUsername, originOptions.ProxyPassword = "", "", ""
-		if originOptions != (domain.UpstreamConfig{}) {
+		if !reflect.DeepEqual(originOptions, domain.UpstreamConfig{}) {
 			return nil, domain.InvalidInput("upstream.url is required when setting origin options")
 		}
 		if previous == nil || previous.URL == "" {
@@ -112,6 +113,8 @@ type outboundProxyTransportKey struct {
 }
 
 type outboundProxyPool struct {
+	policy     ProxyPolicyProvider
+	system     SystemProxyProvider
 	mu         sync.Mutex
 	transports map[outboundProxyTransportKey]*http.Transport
 	closed     bool
@@ -128,15 +131,44 @@ func (p *outboundProxyPool) close() {
 }
 
 func (p *outboundProxyPool) client(base *http.Client, u *domain.UpstreamConfig, publicOnly bool) (*http.Client, error) {
-	if u.ProxyURL == "" {
-		if publicOnly {
-			client := *base
-			client.Transport = publicUpstreamTransport
-			return &client, nil
-		}
-		return base, nil
+	return p.clientForRepository(base, domain.Repository{Type: domain.RepoTypeProxy, Upstream: u}, publicOnly)
+}
+
+// clientForRepository accepts a full policy snapshot when the repository reader supplies it.
+func (p *outboundProxyPool) clientForRepository(base *http.Client, repo domain.Repository, publicOnly bool) (*http.Client, error) {
+	u := repo.Upstream
+	policy := p.settings(repo)
+	if policy.OutboundBlocked {
+		return nil, blockedError()
 	}
-	config := outboundProxyConfig{u.ProxyURL, u.ProxyUsername, u.ProxyPassword}
+	if err := policy.Validate(); err != nil {
+		return nil, err
+	}
+	origin, err := url.Parse(u.URL)
+	if err != nil || origin.Hostname() == "" || origin.User != nil || (origin.Scheme != "https" && origin.Scheme != "http") {
+		return nil, domain.InvalidInput("invalid upstream URL")
+	}
+	client := *base
+	if client.Jar != nil {
+		client.Jar = originJar{origin, client.Jar}
+	}
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := redirectPolicy(policy.AllowedRedirectHosts, req, via); err != nil {
+			return err
+		}
+		if !sameOrigin(via[len(via)-1].URL, req.URL) || via[len(via)-1].Context().Value(outboundHop{}) == true {
+			*req = *req.WithContext(context.WithValue(req.Context(), outboundHop{}, true))
+		}
+		if base.CheckRedirect != nil {
+			return base.CheckRedirect(req, via)
+		}
+		return nil
+	}
+	client.Transport = &egressTransport{pool: p, base: base, origin: origin, upstream: u, policy: policy, publicReference: publicOnly}
+	return &client, nil
+}
+
+func (p *outboundProxyPool) transport(base *http.Client, config outboundProxyConfig, publicOnly bool) (http.RoundTripper, error) {
 	key := outboundProxyTransportKey{config, publicOnly}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -145,34 +177,57 @@ func (p *outboundProxyPool) client(base *http.Client, u *domain.UpstreamConfig, 
 	}
 	transport := p.transports[key]
 	if transport == nil {
-		proxy, err := config.parse()
-		if err != nil {
-			return nil, err
+		var proxy *url.URL
+		if config.url != "" {
+			var err error
+			proxy, err = config.parse()
+			if err != nil {
+				return nil, err
+			}
 		}
 		template, ok := base.Transport.(*http.Transport)
 		if !ok {
+			if base.Transport != nil && proxy == nil && !publicOnly {
+				return base.Transport, nil
+			}
 			template = http.DefaultTransport.(*http.Transport)
 		}
 		transport = template.Clone()
 		transport.MaxIdleConns = 8
 		transport.IdleConnTimeout = 60 * time.Second
-		switch proxy.Scheme {
-		case "http", "https":
-			if config.hasAuth() {
-				// net/http uses the proxy URL's userinfo to authenticate forward requests.
-				proxy.User = url.UserPassword(config.username, config.password)
-				transport.ProxyConnectHeader = config.authorizationHeader()
-				transport.GetProxyConnectHeader = nil
+		transport.Proxy = nil
+		roots, err := outboundRoots()
+		if err != nil {
+			return nil, err
+		}
+		if roots != nil {
+			if transport.TLSClientConfig == nil {
+				transport.TLSClientConfig = &tls.Config{}
 			}
-			transport.Proxy = http.ProxyURL(proxy)
-		case "socks5", "socks5h":
-			transport.Proxy = nil
-			transport.DialContext = config.socksDialer(proxyAddress(proxy, "1080"))
-			transport.DialTLS, transport.DialTLSContext = nil, nil
+			transport.TLSClientConfig.RootCAs = roots
+		}
+		if proxy != nil {
+			switch proxy.Scheme {
+			case "http", "https":
+				if config.hasAuth() {
+					// net/http uses the proxy URL's userinfo to authenticate forward requests.
+					proxy.User = url.UserPassword(config.username, config.password)
+					transport.ProxyConnectHeader = config.authorizationHeader()
+					transport.GetProxyConnectHeader = nil
+				}
+				transport.Proxy = http.ProxyURL(proxy)
+			case "socks5", "socks5h":
+				transport.Proxy = nil
+				transport.DialContext = config.socksDialer(proxyAddress(proxy, "1080"))
+				transport.DialTLS, transport.DialTLSContext = nil, nil
+			}
 		}
 		if publicOnly {
 			// Keep transport TLS tied to the original URL, while forcing CONNECT to use a vetted IP.
 			dial := transport.DialContext
+			if dial == nil {
+				dial = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
+			}
 			if transport.Proxy != nil {
 				dial = config.httpTunnelDialer(proxy, transport.TLSClientConfig)
 			}
@@ -196,9 +251,7 @@ func (p *outboundProxyPool) client(base *http.Client, u *domain.UpstreamConfig, 
 		}
 		p.transports[key] = transport
 	}
-	client := *base
-	client.Transport = transport
-	return &client, nil
+	return transport, nil
 }
 
 func (c outboundProxyConfig) authorizationHeader() http.Header {

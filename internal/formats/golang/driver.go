@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 )
@@ -397,7 +398,16 @@ func (d *Driver) serveList(w http.ResponseWriter, r *http.Request, req spi.Proto
 			case domain.RepoTypeHosted:
 				vers = d.readMemberVersions(ctx, m, parsed, rt)
 			case domain.RepoTypeProxy:
-				vers = d.readProxyVersions(ctx, m, parsed, rt)
+				if age := core.ReleaseWindow(rt, m); age.Minutes != 0 {
+					vers, err = matureVersions(ctx, rt, m, parsed.escapedModule, age)
+					if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+						core.NoStore(w)
+						writeError(w, err)
+						return
+					}
+				} else {
+					vers = d.readProxyVersions(ctx, m, parsed, rt)
+				}
 			}
 			for _, v := range vers {
 				versionSet[v] = struct{}{}
@@ -449,8 +459,22 @@ func (d *Driver) serveLatest(w http.ResponseWriter, r *http.Request, req spi.Pro
 		}
 		var bestVer string
 		var bestRaw []byte
+		var withheld bool
 		for _, m := range members {
-			raw, ok := d.getMemberLatest(ctx, m, parsed, rt)
+			var raw []byte
+			var ok bool
+			if age := core.ReleaseWindow(rt, m); age.Minutes != 0 {
+				raw, err = matureLatest(ctx, rt, m, parsed.escapedModule, age)
+				withheld = withheld || domain.IsCode(err, domain.ErrCodeQuarantined)
+				if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) && !domain.IsCode(err, domain.ErrCodeQuarantined) {
+					core.NoStore(w)
+					writeError(w, err)
+					return
+				}
+				ok = err == nil
+			} else {
+				raw, ok = d.getMemberLatest(ctx, m, parsed, rt)
+			}
 			if !ok {
 				continue
 			}
@@ -464,6 +488,9 @@ func (d *Driver) serveLatest(w http.ResponseWriter, r *http.Request, req spi.Pro
 			}
 		}
 		if len(bestRaw) == 0 {
+			if withheld {
+				core.NoStore(w)
+			}
 			http.Error(w, "go module not found", http.StatusNotFound)
 			return
 		}
@@ -645,11 +672,25 @@ func (d *Driver) getOrFetchProxyBytes(ctx context.Context, repo domain.Repositor
 }
 
 func (d *Driver) tryProxy(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, coord *spi.Coordinate, rt spi.Runtime) bool {
+	if age := core.ReleaseWindow(rt, repo); age.Minutes != 0 {
+		p, err := parseGoRoute(cleanPath)
+		if err != nil {
+			writeError(w, err)
+			return true
+		}
+		if serveGatedProxy(w, r, repo, p, rt, age) {
+			return true
+		}
+	}
 	_, found, err := spi.ResolveProxyAsset(r.Context(), rt, repo, cleanPath, spi.ProxyCacheOptions{
 		Coordinate:  coord,
 		ContentType: goContentType(cleanPath),
 	})
-	if err != nil || !found {
+	if err != nil {
+		writeError(w, err)
+		return true
+	}
+	if !found {
 		return false
 	}
 	d.serveLocal(w, r, repo, cleanPath, rt)
@@ -875,6 +916,9 @@ func writeJSONBytes(w http.ResponseWriter, r *http.Request, body []byte) {
 }
 
 func writeError(w http.ResponseWriter, err error) {
+	if domain.IsCode(err, domain.ErrCodeQuarantined) {
+		core.NoStore(w)
+	}
 	if spi.WritePolicyProblem(w, err) {
 		return
 	}

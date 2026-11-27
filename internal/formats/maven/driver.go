@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 )
@@ -272,7 +273,12 @@ func (d *Driver) serveMetadata(w http.ResponseWriter, r *http.Request, req spi.P
 	case domain.RepoTypeHosted:
 		xmlBytes, _, ok = d.resolveHostedMetadata(ctx, req.Repository, metaPath, rt)
 	case domain.RepoTypeProxy:
-		xmlBytes, _, ok = d.resolveProxyMetadata(ctx, req.Repository, metaPath, rt)
+		var err error
+		xmlBytes, _, err = d.resolveProxyMetadata(ctx, req.Repository, metaPath, rt)
+		if err != nil {
+			return err
+		}
+		ok = true
 	case domain.RepoTypeGroup:
 		var err error
 		xmlBytes, err = d.resolveGroupMetadata(ctx, req.Repository, req.Principal, metaPath, rt)
@@ -372,15 +378,15 @@ func (d *Driver) resolveHostedMetadata(ctx context.Context, repo domain.Reposito
 	return nil, nil, false
 }
 
-func (d *Driver) resolveProxyMetadata(ctx context.Context, repo domain.Repository, metaPath string, rt spi.Runtime) ([]byte, *MavenMetadata, bool) {
+func (d *Driver) resolveProxyMetadata(ctx context.Context, repo domain.Repository, metaPath string, rt spi.Runtime) ([]byte, *MavenMetadata, error) {
 	raw, err := spi.ReadProxyAsset(ctx, rt, repo, metaPath, spi.ProxyCacheOptions{
-		Mutable: true, ContentType: "application/xml",
+		Mutable: true, ContentType: "application/xml", MaxBytes: 16 << 20,
 	})
-	if err != nil || len(raw) == 0 {
-		return nil, nil, false
+	if err != nil {
+		return nil, nil, err
 	}
 	parsed, _ := ParseMavenMetadata(raw)
-	return raw, parsed, true
+	return filteredMetadata(ctx, rt, repo, metaPath, raw, parsed, core.ReleaseWindow(rt, repo))
 }
 
 func (d *Driver) resolveGroupMetadata(ctx context.Context, group domain.Repository, principal domain.Principal, metaPath string, rt spi.Runtime) ([]byte, error) {
@@ -401,7 +407,11 @@ func (d *Driver) resolveGroupMetadata(ctx context.Context, group domain.Reposito
 		case domain.RepoTypeHosted:
 			raw, meta, ok = d.resolveHostedMetadata(ctx, m, metaPath, rt)
 		case domain.RepoTypeProxy:
-			raw, meta, ok = d.resolveProxyMetadata(ctx, m, metaPath, rt)
+			raw, meta, err = d.resolveProxyMetadata(ctx, m, metaPath, rt)
+			if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+				return nil, err
+			}
+			ok = err == nil
 		default:
 			continue
 		}
@@ -482,6 +492,14 @@ func (d *Driver) serveLocal(w http.ResponseWriter, r *http.Request, repo domain.
 
 func (d *Driver) tryProxy(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, coord *spi.Coordinate, rt spi.Runtime) bool {
 	ctx := r.Context()
+	if age := core.ReleaseWindow(rt, repo); age.Minutes != 0 {
+		dir := path.Dir(cleanPath)
+		if err := checkRelease(ctx, rt, repo, path.Dir(dir), path.Base(dir), cleanPath, age); err != nil {
+			core.NoStore(w)
+			writeError(w, err)
+			return true
+		}
+	}
 	if basePath, algo, ok := splitChecksumSuffix(cleanPath); ok {
 		if _, sidecarErr := rt.HeadAsset(ctx, repo, cleanPath); domain.IsCode(sidecarErr, domain.ErrCodeNotFound) {
 			if _, primaryErr := rt.HeadAsset(ctx, repo, basePath); primaryErr == nil {
@@ -502,7 +520,11 @@ func (d *Driver) tryProxy(w http.ResponseWriter, r *http.Request, repo domain.Re
 		ContentType: mavenContentType(cleanPath),
 		Mutable:     strings.HasSuffix(path.Base(path.Dir(cleanPath)), "-SNAPSHOT"),
 	})
-	if err != nil || !found {
+	if err != nil {
+		writeError(w, err)
+		return true
+	}
+	if !found {
 		return false
 	}
 	d.serveLocal(w, r, repo, cleanPath, rt)
@@ -558,7 +580,7 @@ func isChecksumFile(name string) bool {
 }
 
 func splitChecksumSuffix(p string) (basePath, algo string, ok bool) {
-	for _, suf := range []string{".sha256", ".sha1", ".md5"} {
+	for _, suf := range []string{".sha512", ".sha256", ".sha1", ".md5"} {
 		if strings.HasSuffix(p, suf) {
 			return strings.TrimSuffix(p, suf), strings.TrimPrefix(suf, "."), true
 		}
@@ -568,6 +590,8 @@ func splitChecksumSuffix(p string) (basePath, algo string, ok bool) {
 
 func checksumForAlgo(asset domain.Asset, algo string) string {
 	switch algo {
+	case "sha512":
+		return asset.SHA512
 	case "sha256":
 		return asset.SHA256
 	case "sha1":
@@ -601,6 +625,9 @@ func mavenContentType(p string) string {
 }
 
 func writeError(w http.ResponseWriter, err error) {
+	if domain.IsCode(err, domain.ErrCodeQuarantined) {
+		core.NoStore(w)
+	}
 	if spi.WritePolicyProblem(w, err) {
 		return
 	}

@@ -32,13 +32,18 @@ type proxyFlight struct {
 }
 
 type proxyCacheManager struct {
-	mu      sync.Mutex
-	neg     map[string]negCacheEntry
-	flights map[string]*proxyFlight
-	now     func() time.Time
+	releaseTimes releaseTimeCache
+	mu           sync.Mutex
+	neg          map[string]negCacheEntry
+	flights      map[string]*proxyFlight
+	now          func() time.Time
 }
 
 func newProxyCacheManager() *proxyCacheManager {
+	// NewKernel has no error return. Refuse to start with a broken trust configuration.
+	if _, err := outboundRoots(); err != nil {
+		panic(err)
+	}
 	return &proxyCacheManager{
 		neg:     make(map[string]negCacheEntry),
 		flights: make(map[string]*proxyFlight),
@@ -138,12 +143,26 @@ func (k *Kernel) ResolveProxyAsset(ctx context.Context, repo domain.Repository, 
 
 	cached, headErr := k.store.GetAssetByPath(ctx, repo.ID, relPath)
 	hasCached := headErr == nil
+	if k.outboundProxies.settings(repo).OutboundBlocked {
+		if hasCached {
+			k.metrics.RecordProxyCache(repo.Format, "hit")
+			return cached, true, nil
+		}
+		if headErr != nil && !domain.IsCode(headErr, domain.ErrCodeNotFound) {
+			return domain.Asset{}, false, headErr
+		}
+		return domain.Asset{}, false, blockedError()
+	}
 	if hasCached && isAssetFresh(cached, ttl, k.proxyCache.now()) {
 		k.metrics.RecordProxyCache(repo.Format, "hit")
 		return cached, true, nil
 	}
 
-	negativeEnabled := repo.Upstream != nil && repo.Upstream.NegativeCacheTTLSec > 0
+	evidence := ctx.Value(releaseEvidenceKey{}) == true
+	if evidence {
+		cacheKey = "evidence:" + cacheKey
+	}
+	negativeEnabled := !evidence && repo.Upstream != nil && repo.Upstream.NegativeCacheTTLSec > 0
 	if negativeEnabled && k.proxyCache.isNegativeCached(cacheKey) {
 		k.metrics.RecordProxyCache(repo.Format, "negative_hit")
 		return domain.Asset{}, false, nil
@@ -179,7 +198,7 @@ func (k *Kernel) ResolveProxyAsset(ctx context.Context, repo domain.Repository, 
 			return k.fetchUpstream(ctx, repo, path, fetchOpts)
 		})
 		if err != nil {
-			if hasCached {
+			if hasCached && !evidence {
 				k.metrics.RecordProxyCache(repo.Format, "stale")
 				return cached, true, nil
 			}

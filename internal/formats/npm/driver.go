@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 )
@@ -231,7 +232,7 @@ func (d *Driver) servePublish(w http.ResponseWriter, r *http.Request, req spi.Pr
 				if rawTB, ok := distMap["tarball"]; ok {
 					var tbURL string
 					if json.Unmarshal(rawTB, &tbURL) == nil && tbURL != "" {
-						if base := path.Base(tbURL); base != "" && base != "." && base != "/" {
+						if base := remoteFilename(tbURL); base != "" {
 							versionByFile[base] = ver
 						}
 					}
@@ -508,6 +509,12 @@ func (d *Driver) serveSearch(w http.ResponseWriter, r *http.Request, req spi.Pro
 			if err != nil || len(raw) == 0 {
 				continue
 			}
+			if age := core.ReleaseWindow(rt, target); age.Minutes != 0 {
+				raw, err = filterReleases(raw, pkgPath, age)
+				if err != nil {
+					continue
+				}
+			}
 			summary, ok := extractSearchPackage(pkgPath, raw)
 			if !ok {
 				continue
@@ -658,11 +665,40 @@ func (d *Driver) serveTarballRead(w http.ResponseWriter, r *http.Request, req sp
 }
 
 func (d *Driver) tryProxyTarball(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, coord *spi.Coordinate, rt spi.Runtime) bool {
-	_, found, err := spi.ResolveProxyAsset(r.Context(), rt, repo, cleanPath, spi.ProxyCacheOptions{
-		Coordinate:  coord,
-		ContentType: "application/gzip",
-	})
-	if err != nil || !found {
+	age := core.ReleaseWindow(rt, repo)
+	var reference string
+	if age.Minutes != 0 {
+		var published time.Time
+		var err error
+		_, reference, published, err = tarballManifest(r.Context(), rt, repo, cleanPath)
+		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+			core.NoStore(w)
+			writeDomainError(w, err)
+			return true
+		}
+		if err := age.Check(cleanPath, published, http.StatusNotFound); err != nil {
+			writeDomainError(w, err)
+			return true
+		}
+	}
+	opts := spi.ProxyCacheOptions{Coordinate: coord, ContentType: "application/gzip"}
+	opts.Fetch = func(ctx context.Context, repo domain.Repository, rel string) (*spi.UpstreamResponse, error) {
+		ref := reference
+		if age.Minutes == 0 {
+			var err error
+			_, ref, _, err = tarballManifest(ctx, rt, repo, rel)
+			if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+				return nil, err
+			}
+		}
+		return fetchTarball(rt, ctx, repo, rel, ref)
+	}
+	_, found, err := spi.ResolveProxyAsset(r.Context(), rt, repo, cleanPath, opts)
+	if err != nil {
+		writeDomainError(w, err)
+		return true
+	}
+	if !found {
 		return false
 	}
 	d.serveLocal(w, r, repo, cleanPath, rt)
@@ -793,7 +829,7 @@ func resolveTarballFilename(pkgName, version string, vObj map[string]json.RawMes
 		if rawTB, ok := distMap["tarball"]; ok {
 			var tbURL string
 			if json.Unmarshal(rawTB, &tbURL) == nil && tbURL != "" {
-				if base := path.Base(tbURL); base != "" && base != "." && base != "/" {
+				if base := remoteFilename(tbURL); base != "" {
 					return base
 				}
 			}
@@ -804,7 +840,7 @@ func resolveTarballFilename(pkgName, version string, vObj map[string]json.RawMes
 
 func buildTarballURL(baseURL, repoName, pkg, filename string) string {
 	base := strings.TrimRight(baseURL, "/")
-	return fmt.Sprintf("%s/repository/%s/%s/-/%s", base, repoName, pkg, filename)
+	return fmt.Sprintf("%s/repository/%s/%s/-/%s", base, repoName, pkg, url.PathEscape(filename))
 }
 
 func splitScopeAndName(pkg string) (scope, name string) {
@@ -891,6 +927,9 @@ func writeJSONError(w http.ResponseWriter, status int, msg string) {
 }
 
 func writeDomainError(w http.ResponseWriter, err error) {
+	if domain.IsCode(err, domain.ErrCodeQuarantined) {
+		core.NoStore(w)
+	}
 	if spi.WritePolicyProblem(w, err) {
 		return
 	}
