@@ -300,7 +300,7 @@ func testLDAPProvider(ctx context.Context, svc *auth.LDAPService, input *ldapPat
 
 func mapLDAPProvider(p domain.LDAPProvider) api.LDAPProvider {
 	return api.LDAPProvider{
-		ID: p.ID.String(), Name: p.Name, URL: p.URL, StartTLS: p.StartTLS, InsecureSkipVerify: p.InsecureSkipVerify,
+		ID: p.ID.String(), Name: p.Name, URL: publicConfigURL(p.URL), StartTLS: p.StartTLS, InsecureSkipVerify: p.InsecureSkipVerify,
 		BindDN: p.BindDN, HasBindPassword: p.BindPassword != "", UserBaseDN: p.UserBaseDN, UserFilter: p.UserFilter,
 		UsernameAttr: p.UsernameAttr, DisplayNameAttr: p.DisplayNameAttr, EmailAttr: p.EmailAttr, GroupBaseDN: p.GroupBaseDN,
 		GroupFilter: p.GroupFilter, GroupNameAttr: p.GroupNameAttr, DefaultRole: string(p.DefaultRole), AdminGroups: append([]string{}, p.AdminGroups...),

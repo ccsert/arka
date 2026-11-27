@@ -17,7 +17,7 @@ func (s *Store) CreateMigrationSource(ctx context.Context, src domain.MigrationS
 		INSERT INTO migration_sources (id, name, driver, base_url, username, password, bearer_token, config)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
 		RETURNING id, name, driver, base_url, username, password, bearer_token, config, created_at, updated_at
-	`, src.ID, src.Name, src.Driver, src.BaseURL, src.Username, src.Password, src.BearerToken, ensureJSON(src.Config)).Scan(
+	`, src.ID, src.Name, src.Driver, src.BaseURL, s.seal(migrationUsername, src.ID.String(), src.Username), s.seal(migrationPassword, src.ID.String(), src.Password), s.seal(migrationToken, src.ID.String(), src.BearerToken), s.seal(migrationConfig, src.ID.String(), string(ensureJSON(src.Config)))).Scan(
 		&out.ID, &out.Name, &out.Driver, &out.BaseURL, &out.Username, &out.Password, &out.BearerToken, &out.Config, &out.CreatedAt, &out.UpdatedAt,
 	)
 	if isUniqueViolation(err) {
@@ -26,7 +26,7 @@ func (s *Store) CreateMigrationSource(ctx context.Context, src domain.MigrationS
 	if err != nil {
 		return domain.MigrationSource{}, domain.Internal("create migration source", err)
 	}
-	return out, nil
+	return s.decodeSource(out)
 }
 
 func (s *Store) GetMigrationSource(ctx context.Context, id domain.MigrationSourceID) (domain.MigrationSource, error) {
@@ -43,7 +43,7 @@ func (s *Store) GetMigrationSource(ctx context.Context, id domain.MigrationSourc
 	if err != nil {
 		return domain.MigrationSource{}, domain.Internal("get migration source", err)
 	}
-	return out, nil
+	return s.decodeSource(out)
 }
 
 func (s *Store) ListMigrationSources(ctx context.Context) ([]domain.MigrationSource, error) {
@@ -61,11 +61,30 @@ func (s *Store) ListMigrationSources(ctx context.Context) ([]domain.MigrationSou
 		if err := rows.Scan(&m.ID, &m.Name, &m.Driver, &m.BaseURL, &m.Username, &m.Password, &m.BearerToken, &m.Config, &m.CreatedAt, &m.UpdatedAt); err != nil {
 			return nil, domain.Internal("scan migration source", err)
 		}
+		m, err = s.decodeSource(m)
+		if err != nil {
+			return nil, err
+		}
 		items = append(items, m)
 	}
 	return items, rows.Err()
 }
 
+func (s *Store) decodeSource(v domain.MigrationSource) (domain.MigrationSource, error) {
+	id := v.ID.String()
+	if err := s.reveal(migrationUsername, id, &v.Username); err != nil {
+		return domain.MigrationSource{}, err
+	}
+	if err := s.reveal(migrationPassword, id, &v.Password); err != nil {
+		return domain.MigrationSource{}, err
+	}
+	if err := s.reveal(migrationToken, id, &v.BearerToken); err != nil {
+		return domain.MigrationSource{}, err
+	}
+	var err error
+	v.Config, err = s.revealJSON(migrationConfig, id, v.Config)
+	return v, err
+}
 func (s *Store) DeleteMigrationSource(ctx context.Context, id domain.MigrationSourceID) error {
 	tag, err := s.pool.Exec(ctx, "DELETE FROM migration_sources WHERE id = $1", id)
 	if err != nil {

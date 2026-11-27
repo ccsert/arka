@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/ccsert/arka/internal/auth"
+	"github.com/ccsert/arka/internal/config"
 	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/events"
@@ -163,11 +164,21 @@ func TestLivePostgresRustFSV04SupplyChain(t *testing.T) {
 	if strings.Contains(redactedKey.PrivateKeyPEM, "BEGIN") {
 		t.Fatal("GetSigningKey must not load private key material")
 	}
-	var privPEM string
-	if err := pg.Pool().QueryRow(ctx, "SELECT private_key_pem FROM signing_keys WHERE id=$1", id).Scan(&privPEM); err != nil {
-		t.Fatalf("load test private key: %v", err)
+	var envelope string
+	if err := pg.Pool().QueryRow(ctx, "SELECT private_key_pem FROM signing_keys WHERE id=$1", id).Scan(&envelope); err != nil {
+		t.Fatalf("load encrypted signing key: %v", err)
 	}
+	keys, err := config.CredentialKeys()
+	mustOperations(t, err)
+	if !strings.HasPrefix(envelope, "enc:v1:"+keys.ActiveID()+":") || strings.Contains(envelope, "PRIVATE KEY") {
+		t.Fatal("signing key was not stored using the active credential envelope")
+	}
+	privPEM, _, err := keys.Open("signing_keys.private_key_pem/"+id.String(), envelope)
+	mustOperations(t, err)
 	pemKey, _ := pem.Decode([]byte(privPEM))
+	if pemKey == nil {
+		t.Fatal("decrypted signing key must be PEM-encoded")
+	}
 	private, err := x509.ParsePKCS8PrivateKey(pemKey.Bytes)
 	mustOperations(t, err)
 	payload := fmt.Appendf(nil, `{ "critical": { "type": "cosign container image signature", "image": { "docker-manifest-digest": "sha256:%s" } } }`, sha256Hex([]byte(cleanBody)))

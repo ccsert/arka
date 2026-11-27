@@ -116,6 +116,8 @@ func storagePoolOutput(ctx context.Context, pool core.StoragePoolView, err error
 }
 
 func mapStoragePool(p core.StoragePoolView) api.StoragePool {
+	p.Config.Endpoint = publicConfigURL(p.Config.Endpoint)
+	p.Config.PublicEndpoint = publicConfigURL(p.Config.PublicEndpoint)
 	return api.StoragePool{ID: p.ID.String(), Name: p.Name, Driver: p.Driver, IsDefault: p.IsDefault,
 		RepositoryCount: p.Usage.RepositoryCount, BlobCount: p.Usage.BlobCount, TotalBytes: p.Usage.TotalBytes,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Config: api.StoragePoolConfigView(p.Config)}

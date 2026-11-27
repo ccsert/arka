@@ -10,7 +10,7 @@ import (
 
 const poolColumns = "id, name, driver, config, is_default, created_at, updated_at"
 
-func scanPool(row pgx.Row) (domain.StoragePool, error) {
+func (s *Store) scanPool(row pgx.Row) (domain.StoragePool, error) {
 	var p domain.StoragePool
 	err := row.Scan(&p.ID, &p.Name, &p.Driver, &p.Config, &p.IsDefault, &p.CreatedAt, &p.UpdatedAt)
 	switch {
@@ -21,7 +21,8 @@ func scanPool(row pgx.Row) (domain.StoragePool, error) {
 	case err != nil:
 		return p, domain.Internal("write storage pool", err)
 	default:
-		return p, nil
+		p.Config, err = s.revealJSON(poolConfig, p.ID.String(), p.Config)
+		return p, err
 	}
 }
 
@@ -47,25 +48,25 @@ func (s *Store) poolTransaction(ctx context.Context, fn func(pgx.Tx) error) erro
 
 func (s *Store) EnsureDefaultPool(ctx context.Context, pool domain.StoragePool) (out domain.StoragePool, err error) {
 	err = s.poolTransaction(ctx, func(tx pgx.Tx) error {
-		out, err = scanPool(tx.QueryRow(ctx, "SELECT "+poolColumns+" FROM storage_pools WHERE is_default LIMIT 1"))
+		out, err = s.scanPool(tx.QueryRow(ctx, "SELECT "+poolColumns+" FROM storage_pools WHERE is_default LIMIT 1"))
 		if !domain.IsCode(err, domain.ErrCodeNotFound) {
 			return err
 		}
 		pool.IsDefault = true
-		out, err = insertPool(ctx, tx, pool)
+		out, err = s.insertPool(ctx, tx, pool)
 		return err
 	})
 	return out, err
 }
 
-func insertPool(ctx context.Context, tx pgx.Tx, pool domain.StoragePool) (domain.StoragePool, error) {
+func (s *Store) insertPool(ctx context.Context, tx pgx.Tx, pool domain.StoragePool) (domain.StoragePool, error) {
 	if pool.ID.IsZero() {
 		pool.ID = domain.NewPoolID()
 	}
-	return scanPool(tx.QueryRow(ctx, `
+	return s.scanPool(tx.QueryRow(ctx, `
 		INSERT INTO storage_pools (id, name, driver, config, is_default)
 		VALUES ($1, $2, $3, $4::jsonb, $5) RETURNING `+poolColumns,
-		pool.ID, pool.Name, pool.Driver, ensureJSON(pool.Config), pool.IsDefault))
+		pool.ID, pool.Name, pool.Driver, s.seal(poolConfig, pool.ID.String(), string(ensureJSON(pool.Config))), pool.IsDefault))
 }
 
 func clearOtherDefaults(ctx context.Context, tx pgx.Tx, id domain.PoolID) error {
@@ -82,7 +83,7 @@ func (s *Store) CreatePool(ctx context.Context, pool domain.StoragePool) (out do
 				return err
 			}
 		}
-		out, err = insertPool(ctx, tx, pool)
+		out, err = s.insertPool(ctx, tx, pool)
 		return err
 	})
 	return out, err
@@ -90,7 +91,7 @@ func (s *Store) CreatePool(ctx context.Context, pool domain.StoragePool) (out do
 
 func (s *Store) UpdatePool(ctx context.Context, pool domain.StoragePool) (out domain.StoragePool, err error) {
 	err = s.poolTransaction(ctx, func(tx pgx.Tx) error {
-		current, err := scanPool(tx.QueryRow(ctx, "SELECT "+poolColumns+" FROM storage_pools WHERE id = $1", pool.ID))
+		current, err := s.scanPool(tx.QueryRow(ctx, "SELECT "+poolColumns+" FROM storage_pools WHERE id = $1", pool.ID))
 		if err != nil {
 			return err
 		}
@@ -105,9 +106,9 @@ func (s *Store) UpdatePool(ctx context.Context, pool domain.StoragePool) (out do
 				return err
 			}
 		}
-		out, err = scanPool(tx.QueryRow(ctx, `
+		out, err = s.scanPool(tx.QueryRow(ctx, `
 			UPDATE storage_pools SET name = $2, config = $3::jsonb, is_default = $4, updated_at = NOW()
-			WHERE id = $1 RETURNING `+poolColumns, pool.ID, pool.Name, ensureJSON(pool.Config), pool.IsDefault))
+			WHERE id = $1 RETURNING `+poolColumns, pool.ID, pool.Name, s.seal(poolConfig, pool.ID.String(), string(ensureJSON(pool.Config))), pool.IsDefault))
 		return err
 	})
 	return out, err
@@ -115,7 +116,7 @@ func (s *Store) UpdatePool(ctx context.Context, pool domain.StoragePool) (out do
 
 func (s *Store) DeletePool(ctx context.Context, id domain.PoolID) error {
 	return s.poolTransaction(ctx, func(tx pgx.Tx) error {
-		pool, err := scanPool(tx.QueryRow(ctx, "SELECT "+poolColumns+" FROM storage_pools WHERE id = $1", id))
+		pool, err := s.scanPool(tx.QueryRow(ctx, "SELECT "+poolColumns+" FROM storage_pools WHERE id = $1", id))
 		if err != nil {
 			return err
 		}
@@ -134,7 +135,7 @@ func (s *Store) DeletePool(ctx context.Context, id domain.PoolID) error {
 }
 
 func (s *Store) GetDefaultPool(ctx context.Context) (domain.StoragePool, error) {
-	return scanPool(s.pool.QueryRow(ctx, "SELECT "+poolColumns+" FROM storage_pools WHERE is_default LIMIT 1"))
+	return s.scanPool(s.pool.QueryRow(ctx, "SELECT "+poolColumns+" FROM storage_pools WHERE is_default LIMIT 1"))
 }
 
 func (s *Store) StoragePoolUsageStats(ctx context.Context, id domain.PoolID) (domain.StoragePoolUsage, error) {

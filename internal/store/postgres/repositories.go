@@ -25,11 +25,11 @@ type upstreamRow struct {
 	PullThroughPersist  bool   `json:"pullThroughPersist,omitempty"`
 }
 
-func encodeUpstream(u *domain.UpstreamConfig) ([]byte, error) {
+func (s *Store) encodeUpstream(id domain.RepoID, u *domain.UpstreamConfig) ([]byte, error) {
 	if u == nil {
 		return nil, nil
 	}
-	return json.Marshal(upstreamRow{
+	b, err := json.Marshal(upstreamRow{
 		URL:                 u.URL,
 		ProxyURL:            u.ProxyURL,
 		ProxyUsername:       u.ProxyUsername,
@@ -42,11 +42,19 @@ func encodeUpstream(u *domain.UpstreamConfig) ([]byte, error) {
 		NegativeCacheTTLSec: u.NegativeCacheTTLSec,
 		PullThroughPersist:  u.PullThroughPersist,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return []byte(s.seal(repositoryConfig, id.String(), string(b))), nil
 }
 
-func decodeUpstream(raw []byte) (*domain.UpstreamConfig, error) {
+func (s *Store) decodeUpstream(id domain.RepoID, raw []byte) (*domain.UpstreamConfig, error) {
 	if len(raw) == 0 {
 		return nil, nil
+	}
+	raw, err := s.revealJSON(repositoryConfig, id.String(), raw)
+	if err != nil {
+		return nil, err
 	}
 	var r upstreamRow
 	if err := json.Unmarshal(raw, &r); err != nil {
@@ -71,7 +79,7 @@ func (s *Store) CreateRepository(ctx context.Context, repo domain.Repository) (d
 	if repo.ID.IsZero() {
 		repo.ID = domain.NewRepoID()
 	}
-	upstreamJSON, err := encodeUpstream(repo.Upstream)
+	upstreamJSON, err := s.encodeUpstream(repo.ID, repo.Upstream)
 	if err != nil {
 		return domain.Repository{}, domain.Internal("encode upstream config", err)
 	}
@@ -100,7 +108,7 @@ func (s *Store) CreateRepository(ctx context.Context, repo domain.Repository) (d
 		return domain.Repository{}, domain.Internal("insert repository", err)
 	}
 	out.Type = domain.RepoType(repoType)
-	out.Upstream, err = decodeUpstream(rawUpstream)
+	out.Upstream, err = s.decodeUpstream(out.ID, rawUpstream)
 	if err != nil {
 		return domain.Repository{}, domain.Internal("decode upstream", err)
 	}
@@ -156,7 +164,7 @@ func (s *Store) scanRepository(ctx context.Context, row pgx.Row) (domain.Reposit
 		return domain.Repository{}, domain.Internal("query repository", err)
 	}
 	out.Type = domain.RepoType(repoType)
-	out.Upstream, err = decodeUpstream(rawUpstream)
+	out.Upstream, err = s.decodeUpstream(out.ID, rawUpstream)
 	if err != nil {
 		return domain.Repository{}, domain.Internal("decode upstream", err)
 	}
@@ -210,7 +218,7 @@ func (s *Store) ListRepositories(ctx context.Context, formatFilter string, typeF
 			return nil, domain.Internal("scan repository", err)
 		}
 		r.Type = domain.RepoType(repoType)
-		r.Upstream, err = decodeUpstream(rawUpstream)
+		r.Upstream, err = s.decodeUpstream(r.ID, rawUpstream)
 		if err != nil {
 			return nil, domain.Internal("decode upstream", err)
 		}
@@ -249,7 +257,7 @@ func (s *Store) ListRepositories(ctx context.Context, formatFilter string, typeF
 }
 
 func (s *Store) UpdateRepository(ctx context.Context, repo domain.Repository) (domain.Repository, error) {
-	upstreamJSON, err := encodeUpstream(repo.Upstream)
+	upstreamJSON, err := s.encodeUpstream(repo.ID, repo.Upstream)
 	if err != nil {
 		return domain.Repository{}, domain.Internal("encode upstream", err)
 	}
@@ -298,7 +306,7 @@ func (s *Store) UpdateRepository(ctx context.Context, repo domain.Repository) (d
 		return domain.Repository{}, domain.Internal("update repository", err)
 	}
 	out.Type = domain.RepoType(repoType)
-	out.Upstream, err = decodeUpstream(rawUpstream)
+	out.Upstream, err = s.decodeUpstream(out.ID, rawUpstream)
 	if err != nil {
 		return domain.Repository{}, domain.Internal("decode upstream", err)
 	}

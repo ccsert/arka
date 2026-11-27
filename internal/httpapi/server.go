@@ -59,8 +59,10 @@ func init() {
 		if len(errs) > 0 && errs[0] != nil {
 			detail = errs[0].Error()
 			var field *huma.ErrorDetail
-			if errors.As(errs[0], &field) && strings.HasPrefix(field.Location, "body.bindPassword") {
-				detail = "invalid LDAP bind password"
+			if errors.As(errs[0], &field) {
+				// ErrorDetail.Error includes the rejected value, which can be a whole
+				// credential-bearing object. Only expose the field name and constraint.
+				detail = field.Location + " " + field.Message
 			}
 		}
 		return &problemDetail{

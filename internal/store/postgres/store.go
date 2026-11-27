@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ccsert/arka/internal/config"
+	credentialcrypto "github.com/ccsert/arka/internal/security/crypto"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -15,6 +17,7 @@ import (
 
 // Store implements spi.Store backed by a single shared pgxpool.Pool.
 type Store struct {
+	keys            *credentialcrypto.Keyring
 	pool            *pgxpool.Pool
 	downloads       writeGroups[domain.AssetID, *downloadWrite]
 	migrationWrites writeGroups[domain.RepoID, *migrationWrite]
@@ -24,6 +27,10 @@ type Store struct {
 var _ spi.Store = (*Store)(nil)
 
 func Open(ctx context.Context, databaseURL string) (*Store, error) {
+	keys, err := config.CredentialKeys()
+	if err != nil {
+		return nil, err
+	}
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
@@ -38,13 +45,20 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 	}
 	// Keep a quarter of query connections (at least one) available for normal
 	// requests and heartbeats while callbacks hold session-level advisory locks.
-	return &Store{pool: pool, advisorySlots: make(chan struct{}, max(0, int(cfg.MaxConns)-max(1, int(cfg.MaxConns)/4)))}, nil
+	return &Store{keys: keys, pool: pool, advisorySlots: make(chan struct{}, max(0, int(cfg.MaxConns)-max(1, int(cfg.MaxConns)/4)))}, nil
 }
 
 func (s *Store) Pool() *pgxpool.Pool { return s.pool }
 
 func (s *Store) Migrate(ctx context.Context) error {
-	return Migrate(ctx, s.pool)
+	if err := Migrate(ctx, s.pool); err != nil {
+		return err
+	}
+	rotate, err := config.CredentialReencrypt()
+	if err != nil {
+		return err
+	}
+	return s.upgradeCredentials(ctx, rotate)
 }
 
 func (s *Store) Health(ctx context.Context) error {
@@ -73,33 +87,10 @@ func ensureJSON(raw json.RawMessage) []byte {
 }
 
 func (s *Store) GetPool(ctx context.Context, id domain.PoolID) (domain.StoragePool, error) {
-	var out domain.StoragePool
-	err := s.pool.QueryRow(ctx, `
-		SELECT id, name, driver, config, is_default, created_at, updated_at
-		FROM storage_pools WHERE id = $1
-	`, id).Scan(&out.ID, &out.Name, &out.Driver, &out.Config, &out.IsDefault, &out.CreatedAt, &out.UpdatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.StoragePool{}, domain.NotFound("storage pool not found")
-	}
-	if err != nil {
-		return domain.StoragePool{}, domain.Internal("get storage pool", err)
-	}
-	return out, nil
+	return s.scanPool(s.pool.QueryRow(ctx, "SELECT "+poolColumns+" FROM storage_pools WHERE id=$1", id))
 }
-
 func (s *Store) GetPoolByName(ctx context.Context, name string) (domain.StoragePool, error) {
-	var out domain.StoragePool
-	err := s.pool.QueryRow(ctx, `
-		SELECT id, name, driver, config, is_default, created_at, updated_at
-		FROM storage_pools WHERE name = $1
-	`, name).Scan(&out.ID, &out.Name, &out.Driver, &out.Config, &out.IsDefault, &out.CreatedAt, &out.UpdatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.StoragePool{}, domain.NotFound("storage pool not found")
-	}
-	if err != nil {
-		return domain.StoragePool{}, domain.Internal("get storage pool by name", err)
-	}
-	return out, nil
+	return s.scanPool(s.pool.QueryRow(ctx, "SELECT "+poolColumns+" FROM storage_pools WHERE name=$1", name))
 }
 
 func (s *Store) ListPools(ctx context.Context) ([]domain.StoragePool, error) {
@@ -112,13 +103,5 @@ func (s *Store) ListPools(ctx context.Context) ([]domain.StoragePool, error) {
 	}
 	defer rows.Close()
 
-	var out []domain.StoragePool
-	for rows.Next() {
-		var p domain.StoragePool
-		if err := rows.Scan(&p.ID, &p.Name, &p.Driver, &p.Config, &p.IsDefault, &p.CreatedAt, &p.UpdatedAt); err != nil {
-			return nil, domain.Internal("scan storage pool", err)
-		}
-		out = append(out, p)
-	}
-	return out, rows.Err()
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.StoragePool, error) { return s.scanPool(row) })
 }

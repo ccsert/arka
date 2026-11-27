@@ -414,7 +414,7 @@ func mapWebhook(wh domain.Webhook) api.Webhook {
 	return api.Webhook{
 		ID:        wh.ID.String(),
 		Name:      wh.Name,
-		URL:       wh.URL,
+		URL:       publicConfigURL(wh.URL),
 		HasSecret: wh.Secret != "",
 		Events:    evs,
 		Enabled:   wh.Enabled,
@@ -466,10 +466,10 @@ func mapOIDCProvider(p domain.OIDCProvider) api.OIDCProvider {
 	return api.OIDCProvider{
 		ID:              p.ID.String(),
 		Name:            p.Name,
-		IssuerURL:       p.IssuerURL,
+		IssuerURL:       publicConfigURL(p.IssuerURL),
 		ClientID:        p.ClientID,
 		HasClientSecret: p.ClientSecret != "",
-		RedirectURL:     p.RedirectURL,
+		RedirectURL:     publicConfigURL(p.RedirectURL),
 		Scopes:          scopes,
 		DefaultRole:     string(p.DefaultRole),
 		AdminGroups:     groups,

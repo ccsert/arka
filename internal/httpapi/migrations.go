@@ -501,7 +501,7 @@ func mapMigrationSource(src domain.MigrationSource) api.MigrationSource {
 		ID:             src.ID.String(),
 		Name:           src.Name,
 		Driver:         src.Driver,
-		BaseURL:        src.BaseURL,
+		BaseURL:        publicConfigURL(src.BaseURL),
 		Username:       src.Username,
 		HasPassword:    src.Password != "",
 		HasBearerToken: src.BearerToken != "",

@@ -3,9 +3,12 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	credentialcrypto "github.com/ccsert/arka/internal/security/crypto"
 )
 
 // Config holds all runtime settings for the Arka server.
@@ -159,4 +162,37 @@ func envInt64Or(key string, fallback int64) (int64, error) {
 		return fallback, nil
 	}
 	return strconv.ParseInt(v, 10, 64)
+}
+
+// CredentialKeys is shared by server startup and standalone migration commands.
+// Production (the default) requires an independent persistent master key.
+func CredentialKeys() (*credentialcrypto.Keyring, error) {
+	key := os.Getenv("ARKA_CREDENTIAL_KEY")
+	id := envOr("ARKA_CREDENTIAL_KEY_ID", "primary")
+	if key == "" {
+		if os.Getenv("ARKA_ENV") != "development" {
+			return nil, fmt.Errorf("ARKA_CREDENTIAL_KEY is required (set ARKA_ENV=development only for a local installation)")
+		}
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			return nil, err
+		}
+		key, err = credentialcrypto.DevelopmentKey(filepath.Join(dir, "arka"))
+		if err != nil {
+			return nil, fmt.Errorf("load local development credential key: %w", err)
+		}
+	}
+	return credentialcrypto.New(id, key, os.Getenv("ARKA_CREDENTIAL_PREVIOUS_KEYS"))
+}
+
+func CredentialReencrypt() (bool, error) {
+	val := os.Getenv("ARKA_CREDENTIAL_REENCRYPT")
+	if val == "" {
+		return false, nil
+	}
+	enabled, err := strconv.ParseBool(val)
+	if err != nil {
+		return false, fmt.Errorf("invalid ARKA_CREDENTIAL_REENCRYPT")
+	}
+	return enabled, nil
 }

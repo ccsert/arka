@@ -28,7 +28,7 @@ func (s *Store) CreateWebhook(ctx context.Context, wh domain.Webhook) (domain.We
 		INSERT INTO webhooks (id, name, url, secret, events, enabled)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id, name, url, secret, events, enabled, created_at, updated_at
-	`, wh.ID, wh.Name, wh.URL, wh.Secret, wh.Events, wh.Enabled).Scan(
+	`, wh.ID, wh.Name, wh.URL, s.seal(webhookSecret, wh.ID.String(), wh.Secret), wh.Events, wh.Enabled).Scan(
 		&out.ID, &out.Name, &out.URL, &out.Secret, &out.Events, &out.Enabled, &out.CreatedAt, &out.UpdatedAt,
 	)
 	if isUniqueViolation(err) {
@@ -36,6 +36,9 @@ func (s *Store) CreateWebhook(ctx context.Context, wh domain.Webhook) (domain.We
 	}
 	if err != nil {
 		return domain.Webhook{}, domain.Internal("create webhook", err)
+	}
+	if err := s.reveal(webhookSecret, out.ID.String(), &out.Secret); err != nil {
+		return domain.Webhook{}, err
 	}
 	if out.Events == nil {
 		out.Events = []string{}
@@ -56,6 +59,9 @@ func (s *Store) GetWebhook(ctx context.Context, id domain.WebhookID) (domain.Web
 	}
 	if err != nil {
 		return domain.Webhook{}, domain.Internal("get webhook", err)
+	}
+	if err := s.reveal(webhookSecret, out.ID.String(), &out.Secret); err != nil {
+		return domain.Webhook{}, err
 	}
 	if out.Events == nil {
 		out.Events = []string{}
@@ -85,6 +91,9 @@ func (s *Store) listWebhooks(ctx context.Context, enabledOnly bool) ([]domain.We
 		var w domain.Webhook
 		if err := rows.Scan(&w.ID, &w.Name, &w.URL, &w.Secret, &w.Events, &w.Enabled, &w.CreatedAt, &w.UpdatedAt); err != nil {
 			return nil, domain.Internal("scan webhook", err)
+		}
+		if err := s.reveal(webhookSecret, w.ID.String(), &w.Secret); err != nil {
+			return nil, err
 		}
 		if w.Events == nil {
 			w.Events = []string{}
@@ -355,12 +364,15 @@ func (s *Store) UpsertOIDCProvider(ctx context.Context, p domain.OIDCProvider) (
 			enabled = EXCLUDED.enabled,
 			updated_at = NOW()
 		RETURNING id, name, issuer_url, client_id, client_secret, redirect_url, scopes, default_role, admin_groups, enabled, created_at, updated_at
-	`, p.ID, p.Name, p.IssuerURL, p.ClientID, p.ClientSecret, p.RedirectURL, p.Scopes, string(p.DefaultRole), p.AdminGroups, p.Enabled).Scan(
+	`, p.ID, p.Name, p.IssuerURL, p.ClientID, s.seal(oidcSecret, p.Name, p.ClientSecret), p.RedirectURL, p.Scopes, string(p.DefaultRole), p.AdminGroups, p.Enabled).Scan(
 		&out.ID, &out.Name, &out.IssuerURL, &out.ClientID, &out.ClientSecret, &out.RedirectURL,
 		&out.Scopes, &role, &out.AdminGroups, &out.Enabled, &out.CreatedAt, &out.UpdatedAt,
 	)
 	if err != nil {
 		return domain.OIDCProvider{}, domain.Internal("upsert oidc provider", err)
+	}
+	if err := s.reveal(oidcSecret, out.Name, &out.ClientSecret); err != nil {
+		return domain.OIDCProvider{}, err
 	}
 	out.DefaultRole = domain.Role(role)
 	if out.Scopes == nil {
@@ -384,6 +396,9 @@ func (s *Store) scanOIDCProvider(row pgx.Row) (domain.OIDCProvider, error) {
 	}
 	if err != nil {
 		return domain.OIDCProvider{}, domain.Internal("query oidc provider", err)
+	}
+	if err := s.reveal(oidcSecret, out.Name, &out.ClientSecret); err != nil {
+		return domain.OIDCProvider{}, err
 	}
 	out.DefaultRole = domain.Role(role)
 	if out.Scopes == nil {
@@ -430,6 +445,9 @@ func (s *Store) ListOIDCProviders(ctx context.Context) ([]domain.OIDCProvider, e
 			&p.Scopes, &role, &p.AdminGroups, &p.Enabled, &p.CreatedAt, &p.UpdatedAt,
 		); err != nil {
 			return nil, domain.Internal("scan oidc provider", err)
+		}
+		if err := s.reveal(oidcSecret, p.Name, &p.ClientSecret); err != nil {
+			return nil, err
 		}
 		p.DefaultRole = domain.Role(role)
 		if p.Scopes == nil {

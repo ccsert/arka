@@ -379,8 +379,8 @@ func mapRepository(baseURL string, r domain.Repository, assetCount, totalBytes i
 	var upstream *api.UpstreamConfigView
 	if r.Upstream != nil {
 		upstream = &api.UpstreamConfigView{
-			URL:                 r.Upstream.URL,
-			ProxyURL:            r.Upstream.ProxyURL,
+			URL:                 publicConfigURL(r.Upstream.URL),
+			ProxyURL:            publicConfigURL(r.Upstream.ProxyURL),
 			ProxyUsername:       r.Upstream.ProxyUsername,
 			HasProxyPassword:    r.Upstream.ProxyPassword != "",
 			Username:            r.Upstream.Username,

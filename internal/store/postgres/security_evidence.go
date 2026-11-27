@@ -103,10 +103,10 @@ func (s *Store) ListSigningKeys(ctx context.Context) ([]domain.SigningKey, error
 }
 
 func (s *Store) CreateSigningKey(ctx context.Context, v domain.SigningKey) (domain.SigningKey, error) {
-	return readSigningKey(s.pool.QueryRow(ctx, `INSERT INTO signing_keys
+	return s.readPrivateKey(s.pool.QueryRow(ctx, `INSERT INTO signing_keys
  (id,name,repo_id,algorithm,fingerprint,key_id,public_key_armored,private_key_pem,enabled)
  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING `+keyColumns,
-		v.ID, v.Name, v.RepoID, v.Algorithm, v.Fingerprint, v.KeyID, v.PublicKeyArmored, v.PrivateKeyPEM, v.Enabled))
+		v.ID, v.Name, v.RepoID, v.Algorithm, v.Fingerprint, v.KeyID, v.PublicKeyArmored, s.seal(signingPrivate, v.ID.String(), v.PrivateKeyPEM), v.Enabled))
 }
 
 func (s *Store) GetSigningKey(ctx context.Context, id domain.SigningKeyID) (domain.SigningKey, error) {
@@ -115,8 +115,15 @@ func (s *Store) GetSigningKey(ctx context.Context, id domain.SigningKeyID) (doma
  FROM signing_keys WHERE id=$1`, id))
 }
 
+func (s *Store) readPrivateKey(row pgx.Row) (domain.SigningKey, error) {
+	v, err := readSigningKey(row)
+	if err == nil {
+		err = s.reveal(signingPrivate, v.ID.String(), &v.PrivateKeyPEM)
+	}
+	return v, err
+}
 func (s *Store) GetActiveSigningKeyForRepo(ctx context.Context, id domain.RepoID) (domain.SigningKey, error) {
-	return readSigningKey(s.pool.QueryRow(ctx, `SELECT `+keyColumns+` FROM signing_keys
+	return s.readPrivateKey(s.pool.QueryRow(ctx, `SELECT `+keyColumns+` FROM signing_keys
  WHERE (repo_id=$1 OR repo_id IS NULL) AND enabled AND algorithm IN ('rsa-2048','rsa-4096')
  ORDER BY repo_id IS NULL, created_at DESC,id DESC LIMIT 1`, id))
 }
