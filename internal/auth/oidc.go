@@ -24,6 +24,8 @@ import (
 const oidcFederatedPasswordSentinel = "!oidc-federated!"
 
 type oidcDiscoveryDoc struct {
+	JWKSURI               string `json:"jwks_uri"`
+	keys                  *keySet
 	Issuer                string `json:"issuer"`
 	AuthorizationEndpoint string `json:"authorization_endpoint"`
 	TokenEndpoint         string `json:"token_endpoint"`
@@ -60,10 +62,15 @@ type oidcClaims struct {
 	Nonce             string   `json:"nonce"`
 }
 
+type oidcLoginStore interface {
+	spi.OIDCStore
+	ConsumeOIDCNonce(context.Context, [32]byte, time.Time) (bool, error)
+}
+
 // OIDCService implements a pure standard-library OpenID Connect Authorization Code + PKCE (S256) client.
 type OIDCService struct {
 	auth       *Service
-	oidcStore  spi.OIDCStore
+	oidcStore  oidcLoginStore
 	idStore    spi.IdentityStore
 	teamStore  spi.TeamStore
 	httpClient *http.Client
@@ -74,7 +81,7 @@ type OIDCService struct {
 	discCache map[string]cachedDiscovery
 }
 
-func NewOIDCService(authSvc *Service, oidcStore spi.OIDCStore, idStore spi.IdentityStore, httpClient *http.Client) *OIDCService {
+func NewOIDCService(authSvc *Service, oidcStore oidcLoginStore, idStore spi.IdentityStore, httpClient *http.Client) *OIDCService {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 15 * time.Second}
 	}
@@ -82,13 +89,17 @@ func NewOIDCService(authSvc *Service, oidcStore spi.OIDCStore, idStore spi.Ident
 	if authSvc != nil {
 		key = authSvc.signingKey
 	}
+	// Discovery, token and key requests can carry secrets or establish trust.
+	// Follow only endpoints explicitly supplied by the configured provider.
+	client := *httpClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	teams, _ := idStore.(spi.TeamStore)
 	return &OIDCService{
 		auth:       authSvc,
 		oidcStore:  oidcStore,
 		idStore:    idStore,
 		teamStore:  teams,
-		httpClient: httpClient,
+		httpClient: &client,
 		signingKey: key,
 		stateTTL:   10 * time.Minute,
 		discCache:  make(map[string]cachedDiscovery),
@@ -170,6 +181,13 @@ func (s *OIDCService) CompleteCallback(ctx context.Context, providerName, code, 
 		return domain.User{}, "", time.Time{}, err
 	}
 
+	consumed, err := s.oidcStore.ConsumeOIDCNonce(ctx, sha256.Sum256([]byte(stateClaims.Nonce)), time.Unix(stateClaims.Exp, 0))
+	if err != nil {
+		return domain.User{}, "", time.Time{}, err
+	}
+	if !consumed {
+		return domain.User{}, "", time.Time{}, domain.Unauthorized("unknown or consumed oidc nonce")
+	}
 	provider, err := s.oidcStore.GetOIDCProviderByName(ctx, providerName)
 	if err != nil {
 		return domain.User{}, "", time.Time{}, err
@@ -188,7 +206,7 @@ func (s *OIDCService) CompleteCallback(ctx context.Context, providerName, code, 
 		return domain.User{}, "", time.Time{}, err
 	}
 
-	claims, err := s.resolveClaims(ctx, disc.UserInfoEndpoint, tokResp, stateClaims.Nonce)
+	claims, err := s.resolveClaims(ctx, disc, provider, tokResp, stateClaims.Nonce)
 	if err != nil {
 		return domain.User{}, "", time.Time{}, err
 	}
@@ -223,9 +241,9 @@ func (s *OIDCService) CompleteCallback(ctx context.Context, providerName, code, 
 func (s *OIDCService) SetTeamStore(store spi.TeamStore) { s.teamStore = store }
 
 func (s *OIDCService) discover(ctx context.Context, issuerURL string) (oidcDiscoveryDoc, error) {
-	issuer := strings.TrimRight(strings.TrimSpace(issuerURL), "/")
-	if issuer == "" {
-		return oidcDiscoveryDoc{}, domain.InvalidInput("oidc issuer_url is required")
+	issuer := issuerURL
+	if !validOIDCEndpoint(issuer) {
+		return oidcDiscoveryDoc{}, domain.InvalidInput("invalid oidc issuer_url")
 	}
 
 	s.mu.RLock()
@@ -235,7 +253,7 @@ func (s *OIDCService) discover(ctx context.Context, issuerURL string) (oidcDisco
 	}
 	s.mu.RUnlock()
 
-	wellKnown := issuer + "/.well-known/openid-configuration"
+	wellKnown := strings.TrimRight(issuer, "/") + "/.well-known/openid-configuration"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, wellKnown, nil)
 	if err != nil {
 		return oidcDiscoveryDoc{}, domain.UpstreamError("build oidc discovery request", err)
@@ -256,16 +274,28 @@ func (s *OIDCService) discover(ctx context.Context, issuerURL string) (oidcDisco
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&doc); err != nil {
 		return oidcDiscoveryDoc{}, domain.UpstreamError("decode oidc discovery document", err)
 	}
-	if doc.AuthorizationEndpoint == "" || doc.TokenEndpoint == "" {
-		return oidcDiscoveryDoc{}, domain.UpstreamError("oidc discovery missing authorization_endpoint or token_endpoint", nil)
+	if doc.Issuer != issuer || !validOIDCEndpoint(doc.AuthorizationEndpoint) || !validOIDCEndpoint(doc.TokenEndpoint) || !validOIDCEndpoint(doc.JWKSURI) || doc.UserInfoEndpoint != "" && !validOIDCEndpoint(doc.UserInfoEndpoint) {
+		return oidcDiscoveryDoc{}, domain.UpstreamError("invalid oidc discovery issuer or endpoints", nil)
 	}
 
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, entry := range s.discCache {
+		if !time.Now().Before(entry.expiresAt) {
+			delete(s.discCache, k)
+		}
+	}
+	if entry, ok := s.discCache[issuer]; ok {
+		return entry.doc, nil
+	}
+	if len(s.discCache) >= issuerCacheLimit {
+		return oidcDiscoveryDoc{}, domain.UpstreamError("oidc issuer cache capacity reached", nil)
+	}
+	doc.keys = &keySet{}
 	s.discCache[issuer] = cachedDiscovery{
 		doc:       doc,
 		expiresAt: time.Now().UTC().Add(15 * time.Minute),
 	}
-	s.mu.Unlock()
 
 	return doc, nil
 }
@@ -319,32 +349,22 @@ func (s *OIDCService) exchangeCode(ctx context.Context, tokenEndpoint string, pr
 	return tok, nil
 }
 
-func (s *OIDCService) resolveClaims(ctx context.Context, userInfoEndpoint string, tok oidcTokenResponse, expectedNonce string) (oidcClaims, error) {
-	var merged oidcClaims
-
-	if tok.IDToken != "" {
-		idClaims, err := decodeJWTPayload(tok.IDToken)
-		if err != nil {
-			return oidcClaims{}, domain.Unauthorized("invalid oidc id_token payload")
-		}
-		if expectedNonce != "" && idClaims.Nonce != "" && idClaims.Nonce != expectedNonce {
-			return oidcClaims{}, domain.Unauthorized("oidc id_token nonce mismatch")
-		}
-		merged = idClaims
+func (s *OIDCService) resolveClaims(ctx context.Context, doc oidcDiscoveryDoc, provider domain.OIDCProvider, tok oidcTokenResponse, expectedNonce string) (oidcClaims, error) {
+	claims, err := s.verifyIDToken(ctx, tok.IDToken, doc, provider, expectedNonce)
+	if err != nil {
+		return oidcClaims{}, err
 	}
-
-	if userInfoEndpoint != "" && tok.AccessToken != "" {
-		uiClaims, err := s.fetchUserInfo(ctx, userInfoEndpoint, tok.AccessToken)
+	if doc.UserInfoEndpoint != "" && tok.AccessToken != "" {
+		info, err := s.fetchUserInfo(ctx, doc.UserInfoEndpoint, tok.AccessToken)
 		if err != nil {
-			if merged.Subject == "" && merged.PreferredUsername == "" && merged.Email == "" {
-				return oidcClaims{}, err
-			}
-		} else {
-			merged = mergeOIDCClaims(merged, uiClaims)
+			return oidcClaims{}, err
 		}
+		if info.Subject != claims.Subject {
+			return oidcClaims{}, domain.Unauthorized("oidc userinfo subject mismatch")
+		}
+		claims = mergeOIDCClaims(claims, info)
 	}
-
-	return merged, nil
+	return claims, nil
 }
 
 func (s *OIDCService) fetchUserInfo(ctx context.Context, endpoint, accessToken string) (oidcClaims, error) {
@@ -435,7 +455,7 @@ func (s *OIDCService) verifyStateToken(raw, expectedProvider string) (oidcStateC
 	if err := json.Unmarshal(payload, &claims); err != nil {
 		return oidcStateClaims{}, "", domain.Unauthorized("invalid oidc state token claims")
 	}
-	if time.Now().UTC().Unix() > claims.Exp {
+	if claims.Nonce == "" || time.Now().UTC().Unix() >= claims.Exp {
 		return oidcStateClaims{}, "", domain.Unauthorized("oidc state token expired")
 	}
 	if claims.Provider != expectedProvider {
@@ -510,22 +530,6 @@ func randomURLToken(numBytes int) (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(buf), nil
-}
-
-func decodeJWTPayload(jwt string) (oidcClaims, error) {
-	parts := strings.Split(jwt, ".")
-	if len(parts) < 2 {
-		return oidcClaims{}, fmt.Errorf("malformed jwt")
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return oidcClaims{}, err
-	}
-	var claims oidcClaims
-	if err := json.Unmarshal(raw, &claims); err != nil {
-		return oidcClaims{}, err
-	}
-	return claims, nil
 }
 
 func mergeOIDCClaims(base, overlay oidcClaims) oidcClaims {

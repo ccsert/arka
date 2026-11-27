@@ -2,7 +2,8 @@ package auth
 
 import (
 	"context"
-	"encoding/base64"
+	"crypto/rand"
+	"crypto/rsa"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -20,10 +21,21 @@ import (
 type memOIDCStore struct {
 	mu        sync.RWMutex
 	providers map[string]domain.OIDCProvider
+	used      map[[32]byte]bool
 }
 
 func newMemOIDCStore() *memOIDCStore {
-	return &memOIDCStore{providers: make(map[string]domain.OIDCProvider)}
+	return &memOIDCStore{providers: make(map[string]domain.OIDCProvider), used: make(map[[32]byte]bool)}
+}
+
+func (m *memOIDCStore) ConsumeOIDCNonce(_ context.Context, digest [32]byte, expires time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.used[digest] || !time.Now().Before(expires) {
+		return false, nil
+	}
+	m.used[digest] = true
+	return true, nil
 }
 
 func (m *memOIDCStore) UpsertOIDCProvider(_ context.Context, p domain.OIDCProvider) (domain.OIDCProvider, error) {
@@ -112,17 +124,11 @@ func (m *memIdentityStore) GetUserByUsername(_ context.Context, username string)
 	return u, nil
 }
 
-func makeUnsignedTestJWT(t *testing.T, payload any) string {
-	t.Helper()
-	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		t.Fatalf("marshal jwt payload: %v", err)
-	}
-	return header + "." + base64.RawURLEncoding.EncodeToString(raw) + ".sig"
-}
-
 func TestOIDCFullFlowPKCEAndAdminGroupMapping(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var mu sync.Mutex
 	var expectedChallenge string
 	var expectedNonce string
@@ -135,10 +141,13 @@ func TestOIDCFullFlowPKCEAndAdminGroupMapping(t *testing.T) {
 		case "/.well-known/openid-configuration":
 			_ = json.NewEncoder(w).Encode(oidcDiscoveryDoc{
 				Issuer:                srv.URL,
+				JWKSURI:               srv.URL + "/jwks",
 				AuthorizationEndpoint: srv.URL + "/authorize",
 				TokenEndpoint:         srv.URL + "/token",
 				UserInfoEndpoint:      srv.URL + "/userinfo",
 			})
+		case "/jwks":
+			_ = json.NewEncoder(w).Encode(testKeySet(key, "k1"))
 		case "/token":
 			if err := r.ParseForm(); err != nil {
 				http.Error(w, "bad form", http.StatusBadRequest)
@@ -164,10 +173,9 @@ func TestOIDCFullFlowPKCEAndAdminGroupMapping(t *testing.T) {
 				return
 			}
 
-			idTok := makeUnsignedTestJWT(t, oidcClaims{
-				Subject: "sub-" + uname,
-				Nonce:   nonce,
-			})
+			claims := validTestClaims(srv.URL, "arka-web", nonce)
+			claims["sub"] = "sub-" + uname
+			idTok := signedIDToken(t, key, "RS256", "k1", claims)
 			_ = json.NewEncoder(w).Encode(oidcTokenResponse{
 				AccessToken: "at-" + uname,
 				TokenType:   "Bearer",
@@ -316,6 +324,7 @@ func TestOIDCRejectsTamperedStateAndProviderMismatch(t *testing.T) {
 		if r.URL.Path == "/.well-known/openid-configuration" {
 			_ = json.NewEncoder(w).Encode(oidcDiscoveryDoc{
 				Issuer:                srv.URL,
+				JWKSURI:               srv.URL + "/jwks",
 				AuthorizationEndpoint: srv.URL + "/authorize",
 				TokenEndpoint:         srv.URL + "/token",
 			})
