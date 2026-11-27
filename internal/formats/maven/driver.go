@@ -272,7 +272,12 @@ func (d *Driver) serveMetadata(w http.ResponseWriter, r *http.Request, req spi.P
 	case domain.RepoTypeHosted:
 		xmlBytes, _, ok = d.resolveHostedMetadata(ctx, req.Repository, metaPath, rt)
 	case domain.RepoTypeProxy:
-		xmlBytes, _, ok = d.resolveProxyMetadata(ctx, req.Repository, metaPath, rt)
+		var err error
+		xmlBytes, _, err = d.resolveProxyMetadata(ctx, req.Repository, metaPath, rt)
+		if err != nil {
+			return err
+		}
+		ok = true
 	case domain.RepoTypeGroup:
 		var err error
 		xmlBytes, err = d.resolveGroupMetadata(ctx, req.Repository, req.Principal, metaPath, rt)
@@ -372,15 +377,15 @@ func (d *Driver) resolveHostedMetadata(ctx context.Context, repo domain.Reposito
 	return nil, nil, false
 }
 
-func (d *Driver) resolveProxyMetadata(ctx context.Context, repo domain.Repository, metaPath string, rt spi.Runtime) ([]byte, *MavenMetadata, bool) {
+func (d *Driver) resolveProxyMetadata(ctx context.Context, repo domain.Repository, metaPath string, rt spi.Runtime) ([]byte, *MavenMetadata, error) {
 	raw, err := spi.ReadProxyAsset(ctx, rt, repo, metaPath, spi.ProxyCacheOptions{
 		Mutable: true, ContentType: "application/xml",
 	})
-	if err != nil || len(raw) == 0 {
-		return nil, nil, false
+	if err != nil {
+		return nil, nil, err
 	}
 	parsed, _ := ParseMavenMetadata(raw)
-	return raw, parsed, true
+	return raw, parsed, nil
 }
 
 func (d *Driver) resolveGroupMetadata(ctx context.Context, group domain.Repository, principal domain.Principal, metaPath string, rt spi.Runtime) ([]byte, error) {
@@ -401,7 +406,11 @@ func (d *Driver) resolveGroupMetadata(ctx context.Context, group domain.Reposito
 		case domain.RepoTypeHosted:
 			raw, meta, ok = d.resolveHostedMetadata(ctx, m, metaPath, rt)
 		case domain.RepoTypeProxy:
-			raw, meta, ok = d.resolveProxyMetadata(ctx, m, metaPath, rt)
+			raw, meta, err = d.resolveProxyMetadata(ctx, m, metaPath, rt)
+			if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+				return nil, err
+			}
+			ok = err == nil
 		default:
 			continue
 		}
@@ -502,7 +511,11 @@ func (d *Driver) tryProxy(w http.ResponseWriter, r *http.Request, repo domain.Re
 		ContentType: mavenContentType(cleanPath),
 		Mutable:     strings.HasSuffix(path.Base(path.Dir(cleanPath)), "-SNAPSHOT"),
 	})
-	if err != nil || !found {
+	if err != nil {
+		writeError(w, err)
+		return true
+	}
+	if !found {
 		return false
 	}
 	d.serveLocal(w, r, repo, cleanPath, rt)

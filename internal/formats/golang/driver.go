@@ -649,7 +649,11 @@ func (d *Driver) tryProxy(w http.ResponseWriter, r *http.Request, repo domain.Re
 		Coordinate:  coord,
 		ContentType: goContentType(cleanPath),
 	})
-	if err != nil || !found {
+	if err != nil {
+		writeError(w, err)
+		return true
+	}
+	if !found {
 		return false
 	}
 	d.serveLocal(w, r, repo, cleanPath, rt)

@@ -662,7 +662,11 @@ func (d *Driver) tryProxyTarball(w http.ResponseWriter, r *http.Request, repo do
 		Coordinate:  coord,
 		ContentType: "application/gzip",
 	})
-	if err != nil || !found {
+	if err != nil {
+		writeDomainError(w, err)
+		return true
+	}
+	if !found {
 		return false
 	}
 	d.serveLocal(w, r, repo, cleanPath, rt)

@@ -39,6 +39,10 @@ type proxyCacheManager struct {
 }
 
 func newProxyCacheManager() *proxyCacheManager {
+	// NewKernel has no error return. Refuse to start with a broken trust configuration.
+	if _, err := outboundRoots(); err != nil {
+		panic(err)
+	}
 	return &proxyCacheManager{
 		neg:     make(map[string]negCacheEntry),
 		flights: make(map[string]*proxyFlight),
@@ -138,6 +142,16 @@ func (k *Kernel) ResolveProxyAsset(ctx context.Context, repo domain.Repository, 
 
 	cached, headErr := k.store.GetAssetByPath(ctx, repo.ID, relPath)
 	hasCached := headErr == nil
+	if k.outboundProxies.settings(repo.Upstream).OutboundBlocked {
+		if hasCached {
+			k.metrics.RecordProxyCache(repo.Format, "hit")
+			return cached, true, nil
+		}
+		if headErr != nil && !domain.IsCode(headErr, domain.ErrCodeNotFound) {
+			return domain.Asset{}, false, headErr
+		}
+		return domain.Asset{}, false, blockedError()
+	}
 	if hasCached && isAssetFresh(cached, ttl, k.proxyCache.now()) {
 		k.metrics.RecordProxyCache(repo.Format, "hit")
 		return cached, true, nil
