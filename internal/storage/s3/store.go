@@ -26,16 +26,17 @@ const (
 
 // Config configures an S3-compatible BlobStore (RustFS, AWS S3, MinIO, Ceph RGW).
 type Config struct {
-	Endpoint           string `json:"endpoint"`
-	PublicEndpoint     string `json:"publicEndpoint,omitempty"` // Optional external endpoint used for 302 presigned GET URLs
-	Region             string `json:"region"`
-	Bucket             string `json:"bucket"`
-	AccessKey          string `json:"accessKey"`
-	SecretKey          string `json:"secretKey"`
-	PathStyle          bool   `json:"pathStyle"`
-	AutoCreateBucket   *bool  `json:"autoCreateBucket,omitempty"`
-	MultipartThreshold int64  `json:"multipartThreshold,omitempty"`
-	PartSize           int64  `json:"partSize,omitempty"`
+	Endpoint             string `json:"endpoint"`
+	PublicEndpoint       string `json:"publicEndpoint,omitempty"` // Optional external endpoint used for 302 presigned GET URLs
+	Region               string `json:"region"`
+	Bucket               string `json:"bucket"`
+	AccessKey            string `json:"accessKey"`
+	SecretKey            string `json:"secretKey"`
+	PathStyle            bool   `json:"pathStyle"`
+	AutoCreateBucket     *bool  `json:"autoCreateBucket,omitempty"`
+	MultipartThreshold   int64  `json:"multipartThreshold,omitempty"`
+	PartSize             int64  `json:"partSize,omitempty"`
+	MultipartConcurrency int    `json:"multipartConcurrency,omitempty"`
 }
 
 // Store implements spi.BlobStore, spi.PresignableBlobStore, and spi.RangeBlobStore against any
@@ -47,6 +48,7 @@ type Store struct {
 	client             *http.Client
 	multipartThreshold int64
 	partSize           int64
+	partSlots          chan struct{}
 }
 
 var (
@@ -105,6 +107,13 @@ func New(cfg Config) (*Store, error) {
 		partSize = defaultPartSize
 	}
 
+	concurrency := cfg.MultipartConcurrency
+	if concurrency == 0 {
+		concurrency = 4
+	}
+	if concurrency < 1 || concurrency > cap(globalPartSlots) {
+		return nil, fmt.Errorf("multipartConcurrency must be between 1 and %d", cap(globalPartSlots))
+	}
 	transport := &http.Transport{
 		MaxIdleConns:        100,
 		MaxIdleConnsPerHost: 32,
@@ -117,6 +126,7 @@ func New(cfg Config) (*Store, error) {
 		client:             &http.Client{Transport: transport, Timeout: 10 * time.Minute},
 		multipartThreshold: threshold,
 		partSize:           partSize,
+		partSlots:          make(chan struct{}, concurrency),
 	}, nil
 }
 
@@ -206,7 +216,7 @@ func (s *Store) Put(ctx context.Context, r io.Reader) (spi.BlobDigest, error) {
 	h512 := sha512.New()
 	h1 := sha1.New()
 	hmd5 := md5.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h256, h512, h1, hmd5), r)
+	parts, n, err := spoolParts(ctx, io.MultiWriter(tmp, h256, h512, h1, hmd5), r, s.partSize, s.multipartThreshold)
 	if err != nil {
 		return spi.BlobDigest{}, err
 	}
@@ -226,7 +236,7 @@ func (s *Store) Put(ctx context.Context, r io.Reader) (spi.BlobDigest, error) {
 
 	key := blobKey(digest.SHA256)
 	if n >= s.multipartThreshold {
-		if err := s.putMultipart(ctx, key, tmp, n); err != nil {
+		if err := s.putMultipart(ctx, key, tmp, parts); err != nil {
 			return spi.BlobDigest{}, err
 		}
 		return digest, nil
