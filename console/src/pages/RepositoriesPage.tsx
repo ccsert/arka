@@ -395,7 +395,7 @@ export function RepositoriesPage() {
                     <tr key={repo.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
                       <td className="px-6 py-2.5">
                         <div className="flex min-w-0 items-center gap-2.5">
-                          <FormatIcon format={repo.format} size="sm" />
+                          <FormatIcon format={repo.format} size="sm" framed />
                           <Link
                             to={`/repositories/${repo.id}`}
                             className="truncate font-medium hover:underline"

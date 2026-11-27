@@ -1,6 +1,10 @@
 @import "tailwindcss";
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
+@theme inline {
+  --font-mono: "JetBrains Mono", "IBM Plex Mono", "SFMono-Regular", ui-monospace, Menlo, Monaco, Consolas, monospace;
+}
+
 :root,
 [data-theme="light"] {
   --bg-app: #f4f5f7;
@@ -17,12 +21,16 @@
 
   --text-primary: #101318;
   --text-secondary: #474d59;
-  --text-muted: #767d8b;
+  --text-muted: #6c7482;
 
-  --accent: #5e6ad2;
-  --accent-hover: #4f5bc2;
-  --accent-soft: rgba(94, 106, 210, 0.1);
-  --accent-text: #4c57bc;
+  /* Cloud-Native Precision Vault — Cobalt / Precision Blue */
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-btn: #2563eb;
+  --accent-btn-hover: #1d4ed8;
+  --accent-soft: rgba(37, 99, 235, 0.10);
+  --accent-border: rgba(37, 99, 235, 0.28);
+  --accent-text: #1d4ed8;
 
   --status-success-base: #10b981;
   --status-success-text: #047857;
@@ -41,7 +49,7 @@
 
   --status-info-base: #2563eb;
   --status-info-text: #1d4ed8;
-  --status-info-bg: rgba(59, 130, 246, 0.10);
+  --status-info-bg: rgba(37, 99, 235, 0.10);
   --status-info-border: rgba(37, 99, 235, 0.28);
 
   --shadow-canvas: 0 1px 2px rgba(15, 23, 42, 0.04);
@@ -68,10 +76,14 @@
   --text-secondary: #b4bac7;
   --text-muted: #8b93a4;
 
-  --accent: #6875e3;
-  --accent-hover: #7682eb;
-  --accent-soft: rgba(104, 117, 227, 0.18);
-  --accent-text: #a2abfa;
+  /* Cloud-Native Precision Vault — Precision Blue (Dark) */
+  --accent: #4f83ff;
+  --accent-hover: #6b97ff;
+  --accent-btn: #2563eb;
+  --accent-btn-hover: #3570f4;
+  --accent-soft: rgba(79, 131, 255, 0.16);
+  --accent-border: rgba(79, 131, 255, 0.34);
+  --accent-text: #8ab4ff;
 
   --status-success-base: #34d399;
   --status-success-text: #34d399;
@@ -88,10 +100,10 @@
   --status-danger-bg: rgba(244, 63, 94, 0.16);
   --status-danger-border: rgba(251, 113, 133, 0.32);
 
-  --status-info-base: #60a5fa;
-  --status-info-text: #93c5fd;
-  --status-info-bg: rgba(59, 130, 246, 0.16);
-  --status-info-border: rgba(96, 165, 250, 0.32);
+  --status-info-base: #4f83ff;
+  --status-info-text: #93bbfd;
+  --status-info-bg: rgba(79, 131, 255, 0.16);
+  --status-info-border: rgba(79, 131, 255, 0.34);
 
   --shadow-canvas: 0 1px 2px rgba(0, 0, 0, 0.35);
   --shadow-popover: 0 14px 36px -4px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);

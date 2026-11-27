@@ -68,49 +68,94 @@ const BRAND_ICONS: Record<string, BrandEntry> = {
 
 /**
  * Official brand vector marks from simple-icons (tree-shaken), with theme-aware contrast
- * and Lucide geometric fallback for generic Raw / custom formats.
+ * and optional Precision Vault framed micro-container (24px / 28px / 32px) for optical centering.
  */
 export function FormatIcon({
   format,
   size = 'md',
+  framed = false,
+  monochrome = false,
 }: {
   format: string;
   size?: 'sm' | 'md' | 'lg';
+  framed?: boolean;
+  monochrome?: boolean;
 }) {
   const { resolved } = useTheme();
   const key = format.toLowerCase();
-  const svgCls = size === 'sm' ? 'h-3.5 w-3.5' : size === 'lg' ? 'h-5 w-5' : 'h-4 w-4';
+  const svgCls = framed
+    ? size === 'sm'
+      ? 'h-3.5 w-3.5'
+      : size === 'lg'
+        ? 'h-4.5 w-4.5'
+        : 'h-4 w-4'
+    : size === 'sm'
+      ? 'h-3.5 w-3.5'
+      : size === 'lg'
+        ? 'h-5 w-5'
+        : 'h-4 w-4';
+  const frameCls =
+    size === 'sm'
+      ? 'h-6 w-6 rounded-[6px]'
+      : size === 'lg'
+        ? 'h-8 w-8 rounded-[7px]'
+        : 'h-7 w-7 rounded-[6px]';
   const entry = BRAND_ICONS[key];
 
-  if (entry) {
-    const fill = resolved === 'dark' ? entry.darkColor : entry.lightColor;
-    return (
-      <span
-        className="inline-flex shrink-0 items-center justify-center"
-        title={entry.icon.title}
-        style={{ color: fill }}
-      >
-        <svg viewBox="0 0 24 24" className={svgCls} fill="currentColor" aria-hidden="true">
-          <path d={entry.icon.path} />
-        </svg>
-      </span>
-    );
-  }
+  const renderInner = () => {
+    if (entry) {
+      const fill = monochrome
+        ? 'currentColor'
+        : resolved === 'dark'
+          ? entry.darkColor
+          : entry.lightColor;
+      return (
+        <span
+          className="inline-flex shrink-0 items-center justify-center"
+          title={entry.icon.title}
+          style={{ color: fill }}
+        >
+          <svg viewBox="0 0 24 24" className={svgCls} fill="currentColor" aria-hidden="true">
+            <path d={entry.icon.path} />
+          </svg>
+        </span>
+      );
+    }
 
-  if (key === 'raw') {
+    if (key === 'raw') {
+      return (
+        <span
+          className="inline-flex shrink-0 items-center justify-center"
+          style={{ color: monochrome ? 'currentColor' : 'var(--status-success-text)' }}
+        >
+          <FolderArchive className={svgCls} />
+        </span>
+      );
+    }
+
     return (
       <span
         className="inline-flex shrink-0 items-center justify-center"
-        style={{ color: 'var(--status-success-text)' }}
+        style={{ color: monochrome ? 'currentColor' : 'var(--accent)' }}
       >
-        <FolderArchive className={svgCls} />
+        <Box className={svgCls} />
       </span>
     );
+  };
+
+  if (!framed) {
+    return renderInner();
   }
 
   return (
-    <span className="inline-flex shrink-0 items-center justify-center" style={{ color: 'var(--accent)' }}>
-      <Box className={svgCls} />
+    <span
+      className={`inline-flex shrink-0 items-center justify-center border ${frameCls}`}
+      style={{
+        backgroundColor: 'var(--bg-subtle)',
+        borderColor: 'var(--border-subtle)',
+      }}
+    >
+      {renderInner()}
     </span>
   );
 }

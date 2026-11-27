@@ -194,7 +194,7 @@ export function PublicPortalPage() {
                 style={{ borderColor: 'var(--border-subtle)' }}
               >
                 <div className="flex min-w-0 flex-1 items-center gap-3">
-                  <FormatIcon format={repo.format} size="md" />
+                  <FormatIcon format={repo.format} size="md" framed />
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <Link

@@ -22,12 +22,11 @@ export function Button({
 
   const variantStyles: Record<ButtonVariant, { cls: string; style?: React.CSSProperties }> = {
     primary: {
-      cls: 'text-white hover:brightness-110',
-      style: { backgroundColor: 'var(--accent)' },
+      cls: 'text-white bg-[var(--accent-btn)] hover:bg-[var(--accent-btn-hover)]',
     },
     success: {
       cls: 'text-white hover:brightness-110',
-      style: { backgroundColor: 'var(--status-success-base)' },
+      style: { backgroundColor: 'var(--status-success-text)' },
     },
     danger: {
       cls: 'border hover:brightness-95',
