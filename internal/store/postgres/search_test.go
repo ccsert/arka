@@ -1,0 +1,81 @@
+package postgres
+
+import (
+	"testing"
+
+	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
+)
+
+func TestCatalogSearchPageSemantics(t *testing.T) {
+	s, repo, base := usageFixture(t)
+	ctx := t.Context()
+	art, err := s.UpsertArtifact(ctx, domain.Artifact{RepoID: repo.ID, Namespace: "edge", Name: "match", Version: "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"a-match", "b%_literal", "c-other"} {
+		a := base
+		a.Path = path
+		a.SHA256 = "digest"
+		if path != "c-other" {
+			a.ArtifactID = &art.ID
+		}
+		if _, err = s.UpsertAsset(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	admin := domain.Principal{Authenticated: true, Role: domain.RoleAdmin}
+	check := func(actor domain.Principal, filters spi.AssetSearchFilters, offset int, total int64, path string, scoped bool) {
+		t.Helper()
+		page, err := s.SearchCatalogPage(ctx, actor, "", repo.Name, filters, 1, offset)
+		if err != nil || page.Total != total || page.RequiresPathAuth != scoped {
+			t.Fatal(filters, page, err)
+		}
+		if path == "" {
+			if len(page.Items) != 0 {
+				t.Fatal(page.Items)
+			}
+			return
+		}
+		if len(page.Items) != 1 || page.Items[0].Asset.Path != path || page.Items[0].Repository.ID != repo.ID || page.Items[0].Repository.Name != repo.Name {
+			t.Fatal(page)
+		}
+	}
+	check(admin, spi.AssetSearchFilters{Query: "MATCH"}, 1, 2, "b%_literal", false)
+	check(admin, spi.AssetSearchFilters{Query: "%_"}, 0, 1, "b%_literal", false)
+	check(admin, spi.AssetSearchFilters{Query: "e\x1fm"}, 0, 0, "", false)
+	check(admin, spi.AssetSearchFilters{SHA256: "digest"}, 9, 3, "", false)
+	check(admin, spi.AssetSearchFilters{Query: repo.Name}, 0, 3, "a-match", false)
+	check(admin, spi.AssetSearchFilters{Query: "match", Version: "2"}, 0, 0, "", false)
+	check(domain.Principal{Role: domain.RoleAdmin}, spi.AssetSearchFilters{}, 0, 0, "", false)
+	user, err := s.CreateUser(ctx, domain.User{ID: domain.NewUserID(), Username: repo.Name, Role: domain.RoleMember})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.pool.Exec(ctx, "DELETE FROM users WHERE id=$1", user.ID)
+	actor := domain.Principal{Authenticated: true, Role: domain.RoleMember, UserID: user.ID}
+	check(actor, spi.AssetSearchFilters{}, 0, 0, "", false)
+	if _, err = s.UpsertGrant(ctx, domain.Grant{UserID: &user.ID, RepoID: repo.ID, Permission: domain.PermRead, PathPrefix: "a-*"}); err != nil {
+		t.Fatal(err)
+	}
+	check(actor, spi.AssetSearchFilters{SHA256: "digest"}, 0, 0, "", true)
+	team, err := s.CreateTeam(ctx, domain.Team{Name: repo.Name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DeleteTeam(ctx, team.ID)
+	if _, err = s.UpsertGrant(ctx, domain.Grant{TeamID: &team.ID, RepoID: repo.ID, Permission: domain.PermWrite}); err != nil {
+		t.Fatal(err)
+	}
+	check(actor, spi.AssetSearchFilters{SHA256: "digest"}, 0, 0, "", true)
+	if err = s.AddTeamMember(ctx, team.ID, user.ID, "manual"); err != nil {
+		t.Fatal(err)
+	}
+	check(actor, spi.AssetSearchFilters{SHA256: "digest"}, 2, 3, "c-other", false)
+	repo.Online = false
+	if _, err = s.UpdateRepository(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+	check(admin, spi.AssetSearchFilters{SHA256: "digest"}, 0, 0, "", false)
+}

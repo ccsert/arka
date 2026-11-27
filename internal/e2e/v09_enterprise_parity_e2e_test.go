@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/cli"
 	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
@@ -122,6 +123,17 @@ func TestLivePostgresRustFSV09EnterpriseParity(t *testing.T) {
 		runCLI(t, &viaCLI, "search", "--q", q, "--format", "maven", "--limit", "1", "--offset", "0")
 		if viaCLI.Total != 1 || len(viaCLI.Items) != 1 || viaCLI.Items[0].AssetID != coordinates.AssetID {
 			t.Fatalf("CLI search returned %+v", viaCLI)
+		}
+		_, err = admin.UpsertRepositoryGrant(f.ctx, private.ID, api.UpsertGrantRequest{UserID: member.ID.String(), Permission: "read"})
+		mustV10(t, err)
+		search(memberClient, &client.SearchAssetsParams{Repo: &private.ID, Sha256: &coordinates.SHA256}, 1, 1)
+		// Grants used in a search must belong to the configured identity service.
+		isolatedAuth := core.NewKernel(core.KernelOptions{Store: f.store, Auth: auth.NewService(nil, "test", time.Hour), Formats: f.kernel.Formats()})
+		t.Cleanup(func() { mustV10(t, isolatedAuth.Shutdown(context.Background())) })
+		_, total, err := isolatedAuth.SearchAssets(f.ctx, domain.Principal{Authenticated: true, Role: domain.RoleMember, UserID: member.ID}, core.SearchAssetsQuery{Repository: private.ID})
+		mustV10(t, err)
+		if total != 0 {
+			t.Fatalf("search consulted a different grant store: total=%d", total)
 		}
 	})
 

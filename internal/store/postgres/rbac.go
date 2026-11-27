@@ -18,6 +18,10 @@ var (
 
 const grantColumns = "id, user_id, team_id, repo_id, permission, path_prefix, created_at"
 
+func effectiveGrantSubject(user string) string {
+	return "(user_id=" + user + " OR team_id IN (SELECT team_id FROM team_members WHERE user_id=" + user + "))"
+}
+
 func scanGrant(row pgx.Row) (domain.Grant, error) {
 	var g domain.Grant
 	err := row.Scan(&g.ID, &g.UserID, &g.TeamID, &g.RepoID, &g.Permission, &g.PathPrefix, &g.CreatedAt)
@@ -59,8 +63,7 @@ func (s *Store) ListEffectiveUserRepoGrants(ctx context.Context, userID domain.U
 			return grants, nil
 		}
 	}
-	return s.listGrants(ctx, `repo_id = $1 AND (user_id = $2 OR team_id IN (
-		SELECT team_id FROM team_members WHERE user_id = $2))`, repoID, userID)
+	return s.listGrants(ctx, "repo_id = $1 AND "+effectiveGrantSubject("$2"), repoID, userID)
 }
 
 func (s *Store) listGrants(ctx context.Context, predicate string, args ...any) ([]domain.Grant, error) {
@@ -128,8 +131,7 @@ type effectiveGrantCache struct {
 
 // WithEffectiveRepoGrants gives this directory/search request a single authorization snapshot.
 func (s *Store) WithEffectiveRepoGrants(ctx context.Context, user domain.UserID, ids []domain.RepoID) (context.Context, error) {
-	grants, err := s.listGrants(ctx, `repo_id=ANY($1::uuid[]) AND (user_id=$2 OR team_id IN
-		(SELECT team_id FROM team_members WHERE user_id=$2))`, ids, user)
+	grants, err := s.listGrants(ctx, "repo_id=ANY($1::uuid[]) AND "+effectiveGrantSubject("$2"), ids, user)
 	if err != nil {
 		return ctx, err
 	}

@@ -15,10 +15,7 @@ type SearchAssetsQuery struct {
 	Limit, Offset      int
 }
 
-type SearchAssetResult struct {
-	spi.AssetSearchMatch
-	Repository domain.Repository
-}
+type SearchAssetResult = spi.AssetSearchMatch
 
 func (k *Kernel) SearchAssets(ctx context.Context, actor domain.Principal, q SearchAssetsQuery) ([]SearchAssetResult, int64, error) {
 	if q.Limit == 0 {
@@ -26,6 +23,19 @@ func (k *Kernel) SearchAssets(ctx context.Context, actor domain.Principal, q Sea
 	}
 	if q.Limit < 1 || q.Limit > 200 || q.Offset < 0 {
 		return nil, 0, domain.InvalidInput("limit must be between 1 and 200 and offset must be non-negative")
+	}
+	q.SHA256, q.SHA1, q.MD5 = strings.ToLower(q.SHA256), strings.ToLower(q.SHA1), strings.ToLower(q.MD5)
+	if catalog, ok := k.store.(spi.CatalogSearchStore); ok {
+		grants, _ := k.store.(spi.RBACGrantStore)
+		if auth.RequireAdmin(actor) == nil || !actor.Authenticated || k.auth.UsesGrantStore(grants) {
+			page, err := catalog.SearchCatalogPage(ctx, actor, q.Format, q.Repository, q.AssetSearchFilters, q.Limit, q.Offset)
+			if err != nil {
+				return nil, 0, err
+			}
+			if !page.RequiresPathAuth {
+				return page.Items, page.Total, nil
+			}
+		}
 	}
 	var result []SearchAssetResult
 	var total int64
@@ -73,10 +83,14 @@ func (k *Kernel) searchAssets(ctx context.Context, actor domain.Principal, q Sea
 	}
 	items := make([]SearchAssetResult, 0, q.Limit)
 	var total int64
-	q.SHA256, q.SHA1, q.MD5 = strings.ToLower(q.SHA256), strings.ToLower(q.SHA1), strings.ToLower(q.MD5)
 	allowed := func(id domain.RepoID, path string) bool {
 		a, ok := access[id]
 		return ok && (a.unscoped || a.check(k.AssetScope(a.repo, path, nil)))
+	}
+	withRepository := func(match spi.AssetSearchMatch) spi.AssetSearchMatch {
+		repo := access[match.Asset.RepoID].repo
+		match.Repository = spi.AssetSearchRepository{ID: repo.ID, Name: repo.Name, Format: repo.Format, Type: repo.Type}
+		return match
 	}
 	if pager, ok := k.store.(interface {
 		SearchAssetsPage(context.Context, []domain.RepoID, spi.AssetSearchFilters, int, int, func(domain.RepoID, string) bool) ([]spi.AssetSearchMatch, int64, error)
@@ -88,18 +102,17 @@ func (k *Kernel) searchAssets(ctx context.Context, actor domain.Principal, q Sea
 		if err != nil {
 			return nil, 0, err
 		}
-		for _, m := range matches {
-			items = append(items, SearchAssetResult{m, access[m.Asset.RepoID].repo})
+		for i := range matches {
+			matches[i] = withRepository(matches[i])
 		}
-		return items, total, nil
+		return matches, total, nil
 	}
 	err = k.store.SearchAssets(ctx, ids, q.AssetSearchFilters, func(match spi.AssetSearchMatch) {
-		a, ok := access[match.Asset.RepoID]
-		if !ok || !allowed(match.Asset.RepoID, match.Asset.Path) {
+		if !allowed(match.Asset.RepoID, match.Asset.Path) {
 			return
 		}
 		if total >= int64(q.Offset) && len(items) < q.Limit {
-			items = append(items, SearchAssetResult{match, a.repo})
+			items = append(items, withRepository(match))
 		}
 		total++
 	})

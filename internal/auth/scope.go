@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"reflect"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
 )
 
 type ResourceScope struct {
@@ -123,6 +125,13 @@ func (s *Service) AuthorizeRepository(ctx context.Context, p domain.Principal, r
 
 func (s *Service) AuthorizeRepositoryScope(ctx context.Context, p domain.Principal, repo domain.Repository, perm domain.Permission, scope ResourceScope) error {
 	return s.AuthorizeRepository(WithResourceScope(ctx, scope), p, repo, perm)
+}
+
+// UsesGrantStore lets a search query enforce whole-repository grants in SQL
+// only when it will consult the same authority as RepositoryAccess.
+func (s *Service) UsesGrantStore(store spi.RBACGrantStore) bool {
+	return s != nil && s.store != nil && s.grants != nil &&
+		reflect.ValueOf(s.grants).Comparable() && s.grants == store
 }
 
 // RepositoryAccess loads grants once for callers that must filter multiple resources.
