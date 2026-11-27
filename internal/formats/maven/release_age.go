@@ -36,15 +36,7 @@ func checkRelease(ctx context.Context, rt spi.Runtime, repo domain.Repository, d
 		stamp, _ := http.ParseTime(up.Header.Get("Last-Modified"))
 		return stamp, nil
 	}
-	var published time.Time
-	var err error
-	if verifier, ok := rt.(interface {
-		VerifiedReleaseTime(context.Context, domain.Repository, string, func() (time.Time, error)) (time.Time, error)
-	}); ok {
-		published, err = verifier.VerifiedReleaseTime(ctx, repo, pom, lookup)
-	} else {
-		published, err = lookup()
-	}
+	published, err := core.VerifyReleaseTime(ctx, rt, repo, pom, lookup)
 	if err != nil {
 		if de, ok := domain.AsError(err); ok && (de.Status == 503 || de.Code == domain.ErrCodeForbidden) {
 			return err

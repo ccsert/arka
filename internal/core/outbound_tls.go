@@ -20,6 +20,12 @@ const caBundleEnv = "ARKA_TLS_CA_CERTIFICATES"
 
 var outboundRoots = sync.OnceValues(LoadOutboundTLS)
 
+// ValidateOutboundTLS loads and validates the trust bundle once before serving requests.
+func ValidateOutboundTLS() error {
+	_, err := outboundRoots()
+	return err
+}
+
 // LoadOutboundTLS validates the optional bundle without mutating the process-wide trust store.
 func LoadOutboundTLS() (*x509.CertPool, error) {
 	filename, set := os.LookupEnv(caBundleEnv)

@@ -6,13 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"github.com/ccsert/arka/internal/core"
 	"io"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 )
@@ -43,11 +43,12 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 	var withheld error
 	for _, m := range members {
 		rev.Repository(m.Repository)
-		inputCtx := ctx
+		key := packumentKey(rt, m.Repository, pkg)
+		inputCtx := core.WithProxyResourcePath(ctx, key, pkg)
 		if core.ReleaseWindow(rt, m.Repository).Minutes != 0 {
-			inputCtx = core.ReleaseEvidenceContext(ctx)
+			inputCtx = core.ReleaseEvidenceContext(inputCtx)
 		}
-		asset, err := m.Lookup(inputCtx, rt, packumentKey(rt, m.Repository, pkg), proxyPackumentOptions(rt, pkg))
+		asset, err := m.Lookup(inputCtx, rt, key, proxyPackumentOptions(rt, pkg))
 		if err != nil {
 			if domain.IsCode(err, domain.ErrCodeNotFound) || req.Repository.Type == domain.RepoTypeGroup && domain.IsCode(err, domain.ErrCodeForbidden) {
 				continue
@@ -59,14 +60,14 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 		if !m.Full {
 			// A packument is one stored asset but can advertise differently authorized tarballs.
 			rev.Add("scoped-tarballs")
-			src.allowed, src.raw, err = d.visibleTarballs(ctx, rt, m, pkg, asset, rev)
+			src.allowed, src.raw, err = d.visibleTarballs(inputCtx, rt, m, pkg, asset, rev)
 			if err != nil {
 				return spi.MetadataFile{}, err
 			}
 		}
 		if age := core.ReleaseWindow(rt, m.Repository); age.Minutes != 0 {
 			if src.raw == nil {
-				src.raw, err = spi.ReadMetadataInput(ctx, rt, m.Repository, asset, 64<<20)
+				src.raw, err = spi.ReadMetadataInput(inputCtx, rt, m.Repository, asset, 64<<20)
 				if err != nil {
 					return spi.MetadataFile{}, err
 				}
@@ -95,7 +96,8 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 			raw := src.raw
 			if raw == nil {
 				var err error
-				raw, err = spi.ReadMetadataInput(ctx, rt, src.repo, src.asset, 0)
+				inputCtx := core.WithProxyResourcePath(ctx, src.asset.Path, pkg)
+				raw, err = spi.ReadMetadataInput(inputCtx, rt, src.repo, src.asset, 0)
 				if err != nil {
 					return nil, err
 				}

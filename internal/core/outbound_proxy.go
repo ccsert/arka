@@ -130,10 +130,6 @@ func (p *outboundProxyPool) close() {
 	p.transports = nil
 }
 
-func (p *outboundProxyPool) client(base *http.Client, u *domain.UpstreamConfig, publicOnly bool) (*http.Client, error) {
-	return p.clientForRepository(base, domain.Repository{Type: domain.RepoTypeProxy, Upstream: u}, publicOnly)
-}
-
 // clientForRepository accepts a full policy snapshot when the repository reader supplies it.
 func (p *outboundProxyPool) clientForRepository(base *http.Client, repo domain.Repository, publicOnly bool) (*http.Client, error) {
 	u := repo.Upstream

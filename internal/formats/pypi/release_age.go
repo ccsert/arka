@@ -55,7 +55,8 @@ func releaseFile(ctx context.Context, rt spi.Runtime, repo domain.Repository, cl
 	if err != nil {
 		return empty, err
 	}
-	raw, err := spi.ReadProxyAsset(core.ReleaseEvidenceContext(ctx), rt, repo, key, opts)
+	evidence := core.WithProxyResourcePath(core.ReleaseEvidenceContext(ctx), key, simpleIndexPath(project))
+	raw, err := spi.ReadProxyAsset(evidence, rt, repo, key, opts)
 	if err != nil {
 		if domain.IsCode(err, domain.ErrCodeNotFound) {
 			return empty, missing()
@@ -83,6 +84,12 @@ func releaseFile(ctx context.Context, rt spi.Runtime, repo domain.Repository, cl
 		return empty, missing()
 	}
 	published, _ := time.Parse(time.RFC3339Nano, match.Uploaded)
+	if age.Minutes != 0 {
+		published, err = core.ObserveReleaseTime(ctx, rt, repo, cleanPath, published)
+		if err != nil {
+			return empty, err
+		}
+	}
 	return *match, age.Check(cleanPath, published, 403)
 }
 

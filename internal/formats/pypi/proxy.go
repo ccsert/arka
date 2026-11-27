@@ -39,6 +39,13 @@ func remoteIndexPath(setting, project string) (string, error) {
 	return root, nil
 }
 
+func simpleIndexPath(project string) string {
+	if project == "" {
+		return "simple/"
+	}
+	return "simple/" + project + "/"
+}
+
 func indexOptions(rt spi.Runtime, repo domain.Repository, project string, requireJSON bool) (string, spi.ProxyCacheOptions, error) {
 	settings := core.PolicyFor(rt, repo)
 	remote, err := remoteIndexPath(settings.RemoteIndexPath, project)
@@ -49,10 +56,8 @@ func indexOptions(rt spi.Runtime, repo domain.Repository, project string, requir
 	if repo.Upstream != nil {
 		origin = strings.TrimRight(repo.Upstream.URL, "/") + "/"
 	}
-	key := "simple/" + project + "/"
-	if project == "" {
-		key = "simple/"
-	}
+	canonical := simpleIndexPath(project)
+	key := canonical
 	if requireJSON || settings.RemoteIndexPath != "" {
 		key += fmt.Sprintf(".arka-index-%x", sha256.Sum256([]byte(fmt.Sprintf("%t %s", requireJSON, origin+remote))))
 	}
@@ -67,7 +72,7 @@ func indexOptions(rt spi.Runtime, repo domain.Repository, project string, requir
 			if requireJSON {
 				accept = "application/vnd.pypi.simple.v1+json"
 			}
-			up, err = spi.FetchPackageUpstream(ctx, rt, repo, p, spi.UpstreamFetchOptions{ResourcePath: key, Headers: http.Header{"Accept": {accept}}})
+			up, err = spi.FetchPackageUpstream(ctx, rt, repo, p, spi.UpstreamFetchOptions{ResourcePath: canonical, Headers: http.Header{"Accept": {accept}}})
 		} else {
 			up, err = rt.FetchUpstream(ctx, repo, p)
 		}

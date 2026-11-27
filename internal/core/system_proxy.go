@@ -2,56 +2,23 @@ package core
 
 import (
 	"context"
+	"strings"
 
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/domain"
-	"net"
-	"regexp"
-	"strings"
 )
 
-var dnsLabel = regexp.MustCompile("^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$")
-
-func validateHosts(hosts []string, anyPublic bool) error {
-	if len(hosts) > 64 {
-		return domain.InvalidInput("at most 64 hosts are allowed")
-	}
-	for _, entry := range hosts {
-		if anyPublic && entry == "*" {
-			continue
-		}
-		h := strings.TrimSuffix(entry, ".")
-		suffix, wild := strings.CutPrefix(h, "*.")
-		if net.ParseIP(suffix) != nil && !wild {
-			continue
-		}
-		if len(suffix) > 253 || wild && (!strings.Contains(suffix, ".") || net.ParseIP(suffix) != nil) {
-			return domain.InvalidInput("invalid wildcard host")
-		}
-		for _, label := range strings.Split(suffix, ".") {
-			if !dnsLabel.MatchString(label) {
-				return domain.InvalidInput("invalid hostname: " + entry)
-			}
-		}
-	}
-	return nil
-}
 func validateProxyPolicy(kind domain.RepoType, rule *domain.RoutingRuleID, p domain.ProxyPolicy) error {
 	if kind != domain.RepoTypeProxy && (rule != nil || p.OutboundBlocked || p.OutboundProxyMode != "" || len(p.AllowedRedirectHosts) > 0 || p.MinimumReleaseAgeMinutes != 0 || p.RemoteIndexPath != "") {
 		return domain.InvalidInput("proxy policy requires a proxy repository")
 	}
-	switch p.OutboundProxyMode {
-	case "", "inherit", "repo", "direct":
-	default:
-		return domain.InvalidInput("unknown outbound proxy mode")
-	}
-	if p.MinimumReleaseAgeMinutes < 0 || p.MinimumReleaseAgeMinutes > 5256000 {
+	if p.MinimumReleaseAgeMinutes > 5256000 {
 		return domain.InvalidInput("invalid minimum release age")
 	}
-	if p.RemoteIndexPath != "" && (!auth.ValidResourcePath(p.RemoteIndexPath) || strings.ContainsAny(p.RemoteIndexPath, "?#:") || strings.HasPrefix(p.RemoteIndexPath, "//")) {
+	if p.RemoteIndexPath != "" && (!auth.ValidResourcePath(p.RemoteIndexPath) || strings.ContainsAny(p.RemoteIndexPath, "?#:%") || strings.HasPrefix(p.RemoteIndexPath, "//")) {
 		return domain.InvalidInput("invalid remote index path")
 	}
-	return validateHosts(p.AllowedRedirectHosts, true)
+	return ProxyPolicy(p).Validate()
 }
 
 type SystemProxyStore interface {
@@ -75,5 +42,5 @@ func ValidateSystemProxy(p domain.SystemProxy) error {
 	} else if p.Password != "" || p.Username != "" {
 		return domain.InvalidInput("proxy URL required with credentials")
 	}
-	return validateHosts(p.BypassHosts, false)
+	return validateHostPatterns(p.BypassHosts, false)
 }

@@ -274,10 +274,9 @@ func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.Pro
 		writeError(w, err)
 		return
 	}
-	prefix, upstreamPath := "packages/", "simple/"
+	prefix, upstreamPath := "packages/", simpleIndexPath(project)
 	if project != "" {
 		prefix += project + "/"
-		upstreamPath += project + "/"
 	}
 	rev := spi.NewMetadataRevision(req.Repository, upstreamPath)
 	var sources []simpleSource
@@ -301,8 +300,9 @@ func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.Pro
 				writeError(w, err)
 				return
 			}
-			asset, err := m.Lookup(core.ReleaseEvidenceContext(ctx), rt, key, opts)
-			if domain.IsCode(err, domain.ErrCodeNotFound) {
+			inputCtx := core.WithProxyResourcePath(core.ReleaseEvidenceContext(ctx), key, upstreamPath)
+			asset, err := m.Lookup(inputCtx, rt, key, opts)
+			if domain.IsCode(err, domain.ErrCodeNotFound) || req.Repository.Type == domain.RepoTypeGroup && domain.IsCode(err, domain.ErrCodeForbidden) {
 				continue
 			}
 			if err != nil {
@@ -310,7 +310,7 @@ func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.Pro
 				writeError(w, err)
 				return
 			}
-			raw, err := spi.ReadMetadataInput(ctx, rt, m.Repository, asset, 16<<20)
+			raw, err := spi.ReadMetadataInput(inputCtx, rt, m.Repository, asset, 16<<20)
 			if err != nil {
 				writeError(w, err)
 				return
@@ -343,11 +343,12 @@ func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.Pro
 				writeError(w, err)
 				return
 			}
-			a, err := m.Lookup(ctx, rt, key, opts)
+			a, err := m.Lookup(core.WithProxyResourcePath(ctx, key, upstreamPath), rt, key, opts)
 			if err == nil {
 				rev.Asset(a)
 				src.index = &a
-			} else if !domain.IsCode(err, domain.ErrCodeNotFound) {
+			} else if !domain.IsCode(err, domain.ErrCodeNotFound) &&
+				!(req.Repository.Type == domain.RepoTypeGroup && domain.IsCode(err, domain.ErrCodeForbidden)) {
 				writeError(w, err)
 				return
 			}
@@ -378,7 +379,8 @@ func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.Pro
 			if src.index == nil {
 				continue
 			}
-			raw, err := spi.ReadMetadataInput(ctx, rt, src.repo, *src.index, 16<<20)
+			inputCtx := core.WithProxyResourcePath(ctx, src.index.Path, upstreamPath)
+			raw, err := spi.ReadMetadataInput(inputCtx, rt, src.repo, *src.index, 16<<20)
 			if err != nil {
 				return nil, err
 			}

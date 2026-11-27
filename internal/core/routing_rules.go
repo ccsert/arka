@@ -2,10 +2,11 @@ package core
 
 import (
 	"context"
-	"github.com/ccsert/arka/internal/auth"
-	"github.com/ccsert/arka/internal/domain"
 	"regexp"
 	"strings"
+
+	"github.com/ccsert/arka/internal/auth"
+	"github.com/ccsert/arka/internal/domain"
 )
 
 type RoutingStore interface {
@@ -150,4 +151,34 @@ func WithRoutingQuery(ctx context.Context, query string) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, routingQueryKey{}, query)
+}
+
+type proxyResourcePathKey struct{}
+type proxyResourcePath struct{ cache, canonical string }
+
+// WithProxyResourcePath binds a protocol's private cache key to the public
+// resource path that routing rules should evaluate.
+func WithProxyResourcePath(ctx context.Context, cachePath, canonicalPath string) context.Context {
+	return context.WithValue(ctx, proxyResourcePathKey{}, proxyResourcePath{cachePath, canonicalPath})
+}
+
+func (k *Kernel) authorizeProxyPath(ctx context.Context, repo domain.Repository, path string) error {
+	if repo.Type != domain.RepoTypeProxy {
+		return nil
+	}
+	if resource, ok := ctx.Value(proxyResourcePathKey{}).(proxyResourcePath); ok && path == resource.cache {
+		path = resource.canonical
+	}
+	if k.formats != nil {
+		if driver, ok := k.formats.Get(repo.Format); ok {
+			rel, query, hasQuery := strings.Cut(path, "?")
+			if canonical, _, err := driver.ParsePath(rel); err == nil {
+				path = canonical
+				if hasQuery {
+					path += "?" + query
+				}
+			}
+		}
+	}
+	return k.EvaluateProxyPath(ctx, repo.ID, path)
 }

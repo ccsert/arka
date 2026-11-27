@@ -72,6 +72,28 @@ type ReleaseAgeStore interface {
 	PutReleaseTime(context.Context, domain.RepoID, string, string, time.Time) error
 }
 
+// VerifyReleaseTime lets formats reuse positive evidence when the runtime
+// supports it. Minimal runtimes can still verify against their upstream.
+func VerifyReleaseTime(ctx context.Context, rt spi.Runtime, repo domain.Repository, path string, lookup func() (time.Time, error)) (time.Time, error) {
+	if verifier, ok := rt.(interface {
+		VerifiedReleaseTime(context.Context, domain.Repository, string, func() (time.Time, error)) (time.Time, error)
+	}); ok {
+		return verifier.VerifiedReleaseTime(ctx, repo, path, lookup)
+	}
+	return lookup()
+}
+
+// ObserveReleaseTime records a timestamp supplied by verified cached metadata.
+// A changed timestamp for the same package must be evaluated as new evidence.
+func ObserveReleaseTime(ctx context.Context, rt spi.Runtime, repo domain.Repository, path string, published time.Time) (time.Time, error) {
+	if published.IsZero() {
+		return published, nil
+	}
+	return VerifyReleaseTime(ctx, rt, repo, path+"\n"+published.UTC().Format(time.RFC3339Nano), func() (time.Time, error) {
+		return published, nil
+	})
+}
+
 type releaseTimeKey struct {
 	repo         domain.RepoID
 	origin, path string

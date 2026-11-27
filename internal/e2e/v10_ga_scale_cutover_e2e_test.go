@@ -120,6 +120,7 @@ func newV10Kernel(t testing.TB, ctx context.Context, store *postgres.Store, conf
 		Store: store, Formats: formats, BlobStores: blobs, MigrationDrivers: migrations,
 		Auth: authn, Events: events.NewBus(), DefaultPoolID: pool.ID, DefaultBlobStore: blob,
 	})
+	kernel.ConfigureStoredEgress(store)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()

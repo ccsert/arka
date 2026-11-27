@@ -69,7 +69,9 @@ func tarballManifest(ctx context.Context, rt spi.Runtime, repo domain.Repository
 	if !ok {
 		return "", "", time.Time{}, domain.NotFound("invalid tarball path")
 	}
-	raw, err := spi.ReadProxyAsset(core.ReleaseEvidenceContext(ctx), rt, repo, packumentKey(rt, repo, pkg), proxyPackumentOptions(rt, pkg))
+	key := packumentKey(rt, repo, pkg)
+	evidence := core.WithProxyResourcePath(core.ReleaseEvidenceContext(ctx), key, pkg)
+	raw, err := spi.ReadProxyAsset(evidence, rt, repo, key, proxyPackumentOptions(rt, pkg))
 	if err != nil {
 		return "", "", time.Time{}, err
 	}

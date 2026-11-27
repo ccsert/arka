@@ -60,3 +60,48 @@ func TestRawDownloadUsesSharedAssetServing(t *testing.T) {
 		}
 	}
 }
+
+type rawProxyRuntime struct {
+	rawDownloadRuntime
+	spi.SmartProxyRuntime
+	members []domain.Repository
+	err     error
+}
+
+func (r rawProxyRuntime) ResolveProxyAsset(context.Context, domain.Repository, string, spi.ProxyCacheOptions) (domain.Asset, bool, error) {
+	return domain.Asset{}, false, r.err
+}
+
+func (r rawProxyRuntime) ResolveGroupMembers(context.Context, domain.Repository, domain.Principal) ([]domain.Repository, error) {
+	return r.members, nil
+}
+
+func TestRawProxyErrorStatusAndGroupFallback(t *testing.T) {
+	offline := &domain.Error{Code: domain.ErrCodeUpstreamError, Status: http.StatusServiceUnavailable}
+	proxy := domain.Repository{Type: domain.RepoTypeProxy}
+	hosted := domain.Repository{Type: domain.RepoTypeHosted}
+	for _, tc := range []struct {
+		name    string
+		kind    domain.RepoType
+		members []domain.Repository
+		err     error
+		want    int
+	}{
+		{"direct miss", domain.RepoTypeProxy, nil, nil, http.StatusNotFound},
+		{"direct offline", domain.RepoTypeProxy, nil, offline, http.StatusServiceUnavailable},
+		{"direct blocked", domain.RepoTypeProxy, nil, domain.Forbidden("blocked path"), http.StatusForbidden},
+		{"group offline", domain.RepoTypeGroup, []domain.Repository{proxy}, offline, http.StatusServiceUnavailable},
+		{"group offline fallback", domain.RepoTypeGroup, []domain.Repository{proxy, hosted}, offline, http.StatusOK},
+		{"group blocked fallback", domain.RepoTypeGroup, []domain.Repository{proxy, hosted}, domain.Forbidden("blocked path"), http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := rawProxyRuntime{members: tc.members, err: tc.err}
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodGet, "/release.bin", nil)
+			New().Serve(w, r, spi.ProtocolRequest{Repository: domain.Repository{Type: tc.kind}, RelPath: "release.bin"}, rt)
+			if w.Code != tc.want {
+				t.Fatalf("status %d, want %d, body %q", w.Code, tc.want, w.Body.String())
+			}
+		})
+	}
+}

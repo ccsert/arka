@@ -130,6 +130,9 @@ func runServer() error {
 	if err != nil {
 		return err
 	}
+	if err := core.ValidateOutboundTLS(); err != nil {
+		return err
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -257,6 +260,7 @@ func runServer() error {
 			MinBytes: cfg.StoragePresignMinBytes,
 		},
 	})
+	kernel.ConfigureStoredEgress(pgStore)
 
 	securitySvc.Attach(bus)
 	retentionSvc := retention.NewService(pgStore, pgStore, pgStore, kernel.ResolveBlobStore, bus)

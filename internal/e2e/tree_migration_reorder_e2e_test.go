@@ -399,7 +399,18 @@ func TestLiveRoutingRulesColdWarmGroupAndQuery(t *testing.T) {
 	payload := []byte("from upstream " + f.namespace)
 	hosted := []byte("from local " + f.namespace)
 	f.cleanupBlobs(t, payload, hosted)
-	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); _, _ = w.Write(payload) }))
+	var revoke atomic.Pointer[func()]
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.URL.Path == "/in-flight" {
+			w.WriteHeader(http.StatusOK)
+			if err := http.NewResponseController(w).Flush(); err != nil {
+				t.Error(err)
+			}
+			(*revoke.Load())()
+		}
+		_, _ = w.Write(payload)
+	}))
 	defer origin.Close()
 	proxy, err := admin.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "proxy", Type: "proxy", Format: "raw", AnonymousRead: true, Upstream: &api.UpstreamConfigInput{URL: origin.URL}})
 	mustV10(t, err)
@@ -422,15 +433,22 @@ func TestLiveRoutingRulesColdWarmGroupAndQuery(t *testing.T) {
 	read(proxy.Name, "warm", 200, payload)
 	rule, err := admin.CreateRoutingRule(ctx, api.RoutingRuleInput{Name: "private", Mode: "block", Matchers: []string{"/cold", "/warm", `/query\?denied=1`}})
 	mustV10(t, err)
+	revoke.Store(new(func() {
+		_, err := admin.UpdateRoutingRule(ctx, rule.ID, api.RoutingRuleInput{Name: rule.Name, Mode: rule.Mode, Matchers: append(slices.Clone(rule.Matchers), "/in-flight")})
+		if err != nil {
+			t.Error(err)
+		}
+	}))
 	_, err = admin.UpdateRepository(ctx, proxy.ID, api.UpdateRepositoryRequest{RoutingRuleID: &rule.ID})
 	mustV10(t, err)
-	_, err = admin.UpdateRepository(ctx, proxy.ID, api.UpdateRepositoryRequest{ProxyPolicy: &api.ProxyPolicyPatch{OutboundProxyMode: new("inherit"), AllowedRedirectHosts: new([]string{"*.example.org"}), MinimumReleaseAgeMinutes: new(30)}})
+	_, err = admin.UpdateRepository(ctx, proxy.ID, api.UpdateRepositoryRequest{ProxyPolicy: &api.ProxyPolicyPatch{OutboundProxyMode: new("inherit"), AllowedRedirectHosts: new([]string{"*", "*.example.org"}), MinimumReleaseAgeMinutes: new(30)}})
 	mustV10(t, err)
 	_, err = admin.UpdateRepository(ctx, proxy.ID, api.UpdateRepositoryRequest{ProxyPolicy: &api.ProxyPolicyPatch{RemoteIndexPath: new("index/root")}})
 	mustV10(t, err)
 	readBack, err := admin.GetRepository(ctx, proxy.ID)
 	mustV10(t, err)
-	if readBack.ProxyPolicy == nil || readBack.ProxyPolicy.MinimumReleaseAgeMinutes != 30 || readBack.ProxyPolicy.OutboundProxyMode != "inherit" || readBack.RoutingRuleID != rule.ID {
+	if readBack.ProxyPolicy == nil || readBack.ProxyPolicy.MinimumReleaseAgeMinutes != 30 || readBack.ProxyPolicy.OutboundProxyMode != "inherit" || readBack.RoutingRuleID != rule.ID ||
+		!slices.Equal(readBack.ProxyPolicy.AllowedRedirectHosts, []string{"*", "*.example.org"}) {
 		t.Fatal(readBack)
 	}
 	secret := "proxy-fixture-" + f.namespace
@@ -467,5 +485,14 @@ func TestLiveRoutingRulesColdWarmGroupAndQuery(t *testing.T) {
 	read(group.Name, "warm", 200, hosted)
 	if requests.Load() != before {
 		t.Fatal("blocked reads contacted upstream")
+	}
+
+	_, err = admin.UpdateRepository(ctx, proxy.ID, api.UpdateRepositoryRequest{ProxyPolicy: &api.ProxyPolicyPatch{OutboundProxyMode: new("direct")}})
+	mustV10(t, err)
+	read(proxy.Name, "in-flight", 403, nil)
+	proxyID, err := domain.ParseRepoID(proxy.ID)
+	mustV10(t, err)
+	if _, err := f.store.GetAssetByPath(ctx, proxyID, "in-flight"); !domain.IsCode(err, domain.ErrCodeNotFound) {
+		t.Fatalf("blocked in-flight asset was published: %v", err)
 	}
 }

@@ -66,6 +66,11 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 		return domain.Asset{}, domain.ChecksumMismatch(fmt.Sprintf("md5 mismatch: expected %s, got %s", req.ExpectedMD5, digest.MD5))
 	}
 
+	if req.IsProxyCache {
+		if err := k.authorizeProxyPath(ctx, req.Repository, req.RelPath); err != nil {
+			return domain.Asset{}, err
+		}
+	}
 	blob, err := k.store.UpsertBlob(ctx, domain.Blob{
 		ID:        domain.NewBlobID(),
 		PoolID:    req.Repository.PoolID,
@@ -278,11 +283,8 @@ func (k *Kernel) getAsset(ctx context.Context, repo domain.Repository, relPath s
 }
 
 func (k *Kernel) HeadAsset(ctx context.Context, repo domain.Repository, relPath string) (domain.Asset, error) {
-
-	if repo.Type == domain.RepoTypeProxy {
-		if err := k.EvaluateProxyPath(ctx, repo.ID, relPath); err != nil {
-			return domain.Asset{}, err
-		}
+	if err := k.authorizeProxyPath(ctx, repo, relPath); err != nil {
+		return domain.Asset{}, err
 	}
 	if err := k.authorizeProtocolRead(ctx, repo, relPath, nil); err != nil {
 		return domain.Asset{}, err
@@ -341,11 +343,6 @@ func (k *Kernel) FetchUpstreamWithOptions(ctx context.Context, repo domain.Repos
 	if resource == "" {
 		resource = relPath
 	}
-	if repo.Type == domain.RepoTypeProxy {
-		if err := k.EvaluateProxyPath(ctx, repo.ID, resource); err != nil {
-			return nil, err
-		}
-	}
 	if err := k.authorizeProtocolRead(ctx, repo, resource, nil); err != nil {
 		return nil, err
 	}
@@ -353,6 +350,13 @@ func (k *Kernel) FetchUpstreamWithOptions(ctx context.Context, repo domain.Repos
 }
 
 func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relPath string, opts spi.UpstreamFetchOptions) (*spi.UpstreamResponse, error) {
+	resource := opts.ResourcePath
+	if resource == "" {
+		resource = relPath
+	}
+	if err := k.authorizeProxyPath(ctx, repo, resource); err != nil {
+		return nil, err
+	}
 	if repo.Upstream == nil || repo.Upstream.URL == "" {
 		return nil, domain.InvalidState("proxy repository has no upstream url configured")
 	}
@@ -374,7 +378,7 @@ func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relP
 			return nil, spanErr
 		}
 	}
-	client, err := k.outboundProxies.client(client, repo.Upstream, !credentials)
+	client, err := k.outboundProxies.clientForRepository(client, repo, !credentials)
 	if err != nil {
 		spanErr = err
 		return nil, err
@@ -419,12 +423,11 @@ func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relP
 }
 
 func (k *Kernel) Authorize(ctx context.Context, principal domain.Principal, repo domain.Repository, perm domain.Permission) error {
-
 	if err := k.auth.AuthorizeRepository(ctx, principal, repo, perm); err != nil {
 		return err
 	}
-	if perm == domain.PermRead && repo.Type == domain.RepoTypeProxy && auth.HasResourceScope(ctx) {
-		return k.EvaluateProxyPath(ctx, repo.ID, auth.ResourceScopeFrom(ctx).Path)
+	if scope := auth.ResourceScopeFrom(ctx); perm == domain.PermRead && scope.Path != "" && !scope.RepoDiscoveryOnly {
+		return k.authorizeProxyPath(ctx, repo, scope.Path)
 	}
 	if perm == domain.PermWrite {
 		return repo.CheckWrite()

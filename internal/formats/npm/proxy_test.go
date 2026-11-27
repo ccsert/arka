@@ -22,6 +22,15 @@ type networkRuntime struct {
 	network *core.Kernel
 }
 
+type networkRoutingStore struct{ spi.Store }
+
+func (networkRoutingStore) RoutingBinding(context.Context, domain.RepoID) (*domain.RoutingRuleID, int64, error) {
+	return nil, 0, nil
+}
+func (networkRoutingStore) ListRoutingRules(context.Context) ([]domain.RoutingRule, error) {
+	return nil, nil
+}
+
 func (rt *networkRuntime) FetchUpstream(ctx context.Context, repo domain.Repository, p string) (*spi.UpstreamResponse, error) {
 	return rt.network.FetchUpstream(ctx, repo, p)
 }
@@ -50,7 +59,7 @@ func TestScopedColdProxyUsesAdvertisedURLVerbatim(t *testing.T) {
 		}
 		return (&net.Dialer{Timeout: time.Second}).DialContext(ctx, network, addr)
 	}
-	k := core.NewKernel(core.KernelOptions{UpstreamHTTPClient: &http.Client{Transport: tr}})
+	k := core.NewKernel(core.KernelOptions{Store: networkRoutingStore{}, UpstreamHTTPClient: &http.Client{Transport: tr}})
 	defer k.Shutdown(context.Background())
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.EscapedPath() != "/private/@org%2fpkg" || r.Header.Get("Authorization") != "Bearer origin-only" {

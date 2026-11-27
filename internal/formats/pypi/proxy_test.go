@@ -19,6 +19,15 @@ type privateIndexRuntime struct {
 	kernel *core.Kernel
 }
 
+type indexRoutingStore struct{ spi.Store }
+
+func (indexRoutingStore) RoutingBinding(context.Context, domain.RepoID) (*domain.RoutingRuleID, int64, error) {
+	return nil, 0, nil
+}
+func (indexRoutingStore) ListRoutingRules(context.Context) ([]domain.RoutingRule, error) {
+	return nil, nil
+}
+
 func (rt *privateIndexRuntime) FetchUpstreamWithOptions(ctx context.Context, repo domain.Repository, p string, opts spi.UpstreamFetchOptions) (*spi.UpstreamResponse, error) {
 	return rt.kernel.FetchUpstreamWithOptions(ctx, repo, p, opts)
 }
@@ -61,7 +70,7 @@ func TestPrivateIndexRootAndNestedFileReferences(t *testing.T) {
 			}))
 			defer origin.Close()
 			repo := domain.Repository{ID: domain.NewRepoID(), Name: "python", Type: domain.RepoTypeProxy, Upstream: &domain.UpstreamConfig{URL: origin.URL + "/private", BearerToken: "internal"}}
-			rt := &privateIndexRuntime{&ageRuntime{newMockRuntime(), core.ProxyPolicy{RemoteIndexPath: tc.setting, MinimumReleaseAgeMinutes: tc.age}}, core.NewKernel(core.KernelOptions{})}
+			rt := &privateIndexRuntime{&ageRuntime{newMockRuntime(), core.ProxyPolicy{RemoteIndexPath: tc.setting, MinimumReleaseAgeMinutes: tc.age}}, core.NewKernel(core.KernelOptions{Store: indexRoutingStore{}})}
 			defer rt.kernel.Shutdown(context.Background())
 			d := New()
 			root := ageRequest(d, rt, repo, "simple/")

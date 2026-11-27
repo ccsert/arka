@@ -228,7 +228,7 @@ func (m MetadataMember) visible(ctx context.Context, rt Runtime, path string) (b
 			return false, err
 		}
 	}
-	if !m.memberFull {
+	if !m.memberFull || m.Repository.Type == domain.RepoTypeProxy {
 		return check(m.Repository)
 	}
 	return true, nil

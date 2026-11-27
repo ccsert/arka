@@ -150,6 +150,7 @@ func (d *Driver) serveRead(w http.ResponseWriter, r *http.Request, req spi.Proto
 			writeProtocolError(w, err)
 			return
 		}
+		var firstError error
 		for _, m := range members {
 			if m.Type == domain.RepoTypeHosted {
 				if _, err := rt.HeadAsset(ctx, m, cleanPath); err == nil {
@@ -157,10 +158,18 @@ func (d *Driver) serveRead(w http.ResponseWriter, r *http.Request, req spi.Proto
 					return
 				}
 			} else if m.Type == domain.RepoTypeProxy {
-				if d.tryProxyServe(w, r, m, cleanPath, coord, rt) {
+				found, err := d.tryProxyServe(w, r, m, cleanPath, coord, rt)
+				if found && err == nil {
 					return
 				}
+				if firstError == nil && err != nil && !domain.IsCode(err, domain.ErrCodeForbidden) && !domain.IsCode(err, domain.ErrCodeNotFound) {
+					firstError = err
+				}
 			}
+		}
+		if firstError != nil {
+			writeProtocolError(w, firstError)
+			return
 		}
 		http.Error(w, "asset not found", http.StatusNotFound)
 	}
@@ -173,21 +182,23 @@ func (d *Driver) serveLocal(w http.ResponseWriter, r *http.Request, repo domain.
 }
 
 func (d *Driver) serveProxy(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, coord *spi.Coordinate, rt spi.Runtime) {
-	if !d.tryProxyServe(w, r, repo, cleanPath, coord, rt) {
+	found, err := d.tryProxyServe(w, r, repo, cleanPath, coord, rt)
+	if err != nil {
+		writeProtocolError(w, err)
+	} else if !found {
 		http.Error(w, "asset not found", http.StatusNotFound)
 	}
 }
 
-func (d *Driver) tryProxyServe(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, coord *spi.Coordinate, rt spi.Runtime) bool {
+func (d *Driver) tryProxyServe(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, coord *spi.Coordinate, rt spi.Runtime) (bool, error) {
 	_, found, err := spi.ResolveProxyAsset(r.Context(), rt, repo, cleanPath, spi.ProxyCacheOptions{
 		Coordinate:  coord,
 		ContentType: detectContentType(cleanPath),
 	})
 	if err != nil || !found {
-		return false
+		return false, err
 	}
-	d.serveLocal(w, r, repo, cleanPath, rt)
-	return true
+	return true, spi.ServeAsset(w, r, rt, repo, cleanPath, spi.ServeAssetOptions{AllowPresignRedirect: true})
 }
 
 func (d *Driver) ClientSnippets(baseURL string, repo domain.Repository) []spi.ClientSnippet {

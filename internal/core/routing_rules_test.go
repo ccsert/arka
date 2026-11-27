@@ -2,14 +2,21 @@ package core
 
 import (
 	"context"
-	"github.com/ccsert/arka/internal/domain"
 	"testing"
+
+	"github.com/ccsert/arka/internal/domain"
 )
 
 func (*runtimeAssetStore) RoutingBinding(context.Context, domain.RepoID) (*domain.RoutingRuleID, int64, error) {
 	return nil, 0, nil
 }
 func (*runtimeAssetStore) ListRoutingRules(context.Context) ([]domain.RoutingRule, error) {
+	return nil, nil
+}
+func (*memStore) RoutingBinding(context.Context, domain.RepoID) (*domain.RoutingRuleID, int64, error) {
+	return nil, 0, nil
+}
+func (*memStore) ListRoutingRules(context.Context) ([]domain.RoutingRule, error) {
 	return nil, nil
 }
 func TestRoutingMatchersFullIdentity(t *testing.T) {

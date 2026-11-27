@@ -13,13 +13,7 @@ import (
 // Install providers before the kernel starts serving.
 type ProxyPolicyProvider func(domain.Repository) ProxyPolicy
 
-type ProxyPolicy struct {
-	OutboundBlocked          bool
-	OutboundProxyMode        string
-	AllowedRedirectHosts     []string
-	MinimumReleaseAgeMinutes int
-	RemoteIndexPath          string
-}
+type ProxyPolicy domain.ProxyPolicy
 
 type SystemProxy struct {
 	URL, Username, Password string
@@ -32,6 +26,20 @@ type SystemProxyProvider interface {
 func (k *Kernel) ConfigureEgress(policy ProxyPolicyProvider, system SystemProxyProvider) {
 	k.outboundProxies.policy = policy
 	k.outboundProxies.system = system
+}
+
+// ConfigureStoredEgress wires the data plane to the same settings as the management API.
+func (k *Kernel) ConfigureStoredEgress(store SystemProxyStore) {
+	k.ConfigureEgress(func(repo domain.Repository) ProxyPolicy {
+		return ProxyPolicy(repo.ProxyPolicy)
+	}, storedSystemProxy{store})
+}
+
+type storedSystemProxy struct{ store SystemProxyStore }
+
+func (s storedSystemProxy) SystemOutboundProxy(ctx context.Context) (SystemProxy, error) {
+	cfg, err := s.store.GetSystemProxy(ctx)
+	return SystemProxy{URL: cfg.URL, Username: cfg.Username, Password: cfg.Password, Bypass: cfg.BypassHosts}, err
 }
 
 func (p *outboundProxyPool) settings(repo domain.Repository) ProxyPolicy {

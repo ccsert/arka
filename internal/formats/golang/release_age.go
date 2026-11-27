@@ -21,14 +21,20 @@ func matureInfo(ctx context.Context, rt spi.Runtime, repo domain.Repository, mod
 	var raw []byte
 	if spi.ValidPackageSemver(strings.TrimPrefix(version, "v")) && strings.HasPrefix(version, "v") {
 		p := module + "/@v/" + EscapePath(version) + ".info"
+		key := core.ReleaseEvidencePath(repo, p)
+		evidence := core.WithProxyResourcePath(core.ReleaseEvidenceContext(ctx), key, p)
 		var err error
-		raw, err = spi.ReadProxyAsset(core.ReleaseEvidenceContext(ctx), rt, repo, core.ReleaseEvidencePath(repo, p), spi.ProxyCacheOptions{UpstreamPaths: []string{p}, ContentType: "application/json", MaxBytes: 1 << 20})
+		raw, err = spi.ReadProxyAsset(evidence, rt, repo, key, spi.ProxyCacheOptions{UpstreamPaths: []string{p}, ContentType: "application/json", MaxBytes: 1 << 20})
 		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
 			return nil, err
 		}
 		var info versionInfo
 		if json.Unmarshal(raw, &info) == nil && info.Version == version {
 			published, _ = time.Parse(time.RFC3339Nano, info.Time)
+			published, err = core.ObserveReleaseTime(ctx, rt, repo, p, published)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	return raw, age.Check(module+"@"+version, published, http.StatusForbidden)
