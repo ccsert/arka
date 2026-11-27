@@ -286,8 +286,18 @@ func (s *Service) listAllAssets(ctx context.Context, repoID domain.RepoID, prefi
 	const pageSize = 200
 	var all []domain.Asset
 	offset := 0
+	var after string
+	scanner, ok := s.artifacts.(interface {
+		ScanAssetsAfter(context.Context, domain.RepoID, string, string, int) ([]domain.Asset, error)
+	})
 	for {
-		page, total, err := s.artifacts.ListAssets(ctx, repoID, prefix, pageSize, offset)
+		var page []domain.Asset
+		var err error
+		if ok {
+			page, err = scanner.ScanAssetsAfter(ctx, repoID, prefix, after, pageSize)
+		} else {
+			page, _, err = s.artifacts.ListAssets(ctx, repoID, prefix, pageSize, offset)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -298,9 +308,10 @@ func (s *Service) listAllAssets(ctx context.Context, repoID domain.RepoID, prefi
 			all = append(all, a)
 		}
 		offset += len(page)
-		if len(page) == 0 || int64(offset) >= total || len(page) < pageSize {
+		if len(page) < pageSize {
 			break
 		}
+		after = page[len(page)-1].Path
 	}
 	return all, nil
 }

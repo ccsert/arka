@@ -27,7 +27,11 @@ func (k *Kernel) SearchAssets(ctx context.Context, actor domain.Principal, q Sea
 	if q.Limit < 1 || q.Limit > 200 || q.Offset < 0 {
 		return nil, 0, domain.InvalidInput("limit must be between 1 and 200 and offset must be non-negative")
 	}
-	repos, err := k.store.ListRepositories(ctx, q.Format, "")
+	repos, err := k.searchRepositories(ctx, q)
+	if err != nil {
+		return nil, 0, err
+	}
+	ctx, err = k.directoryContext(ctx, actor, repos)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -38,9 +42,9 @@ func (k *Kernel) SearchAssets(ctx context.Context, actor domain.Principal, q Sea
 	}
 	access := make(map[domain.RepoID]repositoryAccess, len(repos))
 	ids := make([]domain.RepoID, 0, len(repos))
-	repoID, _ := domain.ParseRepoID(q.Repository)
+	allFull := true
 	for _, repo := range repos {
-		if !repo.Online || q.Repository != "" && q.Repository != repo.Name && repoID != repo.ID {
+		if !repo.Online || q.Format != "" && q.Format != repo.Format {
 			continue
 		}
 		check, err := k.auth.RepositoryAccess(ctx, actor, repo, domain.PermRead)
@@ -53,14 +57,34 @@ func (k *Kernel) SearchAssets(ctx context.Context, actor domain.Principal, q Sea
 		if check(auth.ResourceScope{RepoDiscoveryOnly: true}) {
 			access[repo.ID] = repositoryAccess{repo, check, check(auth.ResourceScope{})}
 			ids = append(ids, repo.ID)
+			allFull = allFull && access[repo.ID].unscoped
 		}
 	}
 	items := make([]SearchAssetResult, 0, q.Limit)
 	var total int64
 	q.SHA256, q.SHA1, q.MD5 = strings.ToLower(q.SHA256), strings.ToLower(q.SHA1), strings.ToLower(q.MD5)
+	allowed := func(id domain.RepoID, path string) bool {
+		a, ok := access[id]
+		return ok && (a.unscoped || a.check(k.AssetScope(a.repo, path, nil)))
+	}
+	if pager, ok := k.store.(interface {
+		SearchAssetsPage(context.Context, []domain.RepoID, spi.AssetSearchFilters, int, int, func(domain.RepoID, string) bool) ([]spi.AssetSearchMatch, int64, error)
+	}); ok {
+		if allFull {
+			allowed = nil
+		}
+		matches, total, err := pager.SearchAssetsPage(ctx, ids, q.AssetSearchFilters, q.Limit, q.Offset, allowed)
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, m := range matches {
+			items = append(items, SearchAssetResult{m, access[m.Asset.RepoID].repo})
+		}
+		return items, total, nil
+	}
 	err = k.store.SearchAssets(ctx, ids, q.AssetSearchFilters, func(match spi.AssetSearchMatch) {
 		a, ok := access[match.Asset.RepoID]
-		if !ok || !a.unscoped && !a.check(k.AssetScope(a.repo, match.Asset.Path, nil)) {
+		if !ok || !allowed(match.Asset.RepoID, match.Asset.Path) {
 			return
 		}
 		if total >= int64(q.Offset) && len(items) < q.Limit {
@@ -72,4 +96,27 @@ func (k *Kernel) SearchAssets(ctx context.Context, actor domain.Principal, q Sea
 		return nil, 0, err
 	}
 	return items, total, nil
+}
+
+func (k *Kernel) searchRepositories(ctx context.Context, q SearchAssetsQuery) ([]domain.Repository, error) {
+	if q.Repository == "" {
+		return k.store.ListRepositories(ctx, q.Format, "")
+	}
+	var repos []domain.Repository
+	repo, err := k.store.GetRepositoryByName(ctx, q.Repository)
+	if err == nil {
+		repos = append(repos, repo)
+	} else if !domain.IsCode(err, domain.ErrCodeNotFound) {
+		return nil, err
+	}
+	// A legal repository name can itself be another repository's UUID.
+	if id, err := domain.ParseRepoID(q.Repository); err == nil && id != repo.ID {
+		other, err := k.store.GetRepository(ctx, id)
+		if err == nil {
+			repos = append(repos, other)
+		} else if !domain.IsCode(err, domain.ErrCodeNotFound) {
+			return nil, err
+		}
+	}
+	return repos, nil
 }

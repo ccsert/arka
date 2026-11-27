@@ -106,20 +106,35 @@ func (k *Kernel) reindexRepository(ctx context.Context, actor domain.Principal, 
 }
 
 func (k *Kernel) WalkRepositoryAssets(ctx context.Context, id domain.RepoID, prefix string, visit func(domain.Asset) error) error {
-	const pageSize = 200
+	return k.walkAssetPages(ctx, id, prefix, 200, func(a domain.Asset) (bool, error) { return true, visit(a) })
+}
+
+func (k *Kernel) walkAssetPages(ctx context.Context, id domain.RepoID, prefix string, pageSize int, visit func(domain.Asset) (bool, error)) error {
+	scanner, ok := k.store.(interface {
+		ScanAssetsAfter(context.Context, domain.RepoID, string, string, int) ([]domain.Asset, error)
+	})
+	var after string
 	for offset := 0; ; {
-		assets, total, err := k.store.ListAssets(ctx, id, prefix, pageSize, offset)
+		var page []domain.Asset
+		var err error
+		if ok {
+			page, err = scanner.ScanAssetsAfter(ctx, id, prefix, after, pageSize)
+		} else {
+			page, _, err = k.store.ListAssets(ctx, id, prefix, pageSize, offset)
+		}
 		if err != nil {
 			return err
 		}
-		for _, asset := range assets {
-			if err := visit(asset); err != nil {
+		for _, a := range page {
+			more, err := visit(a)
+			if !more || err != nil {
 				return err
 			}
 		}
-		offset += len(assets)
-		if len(assets) < pageSize || int64(offset) >= total {
+		if len(page) < pageSize {
 			return nil
 		}
+		after = page[len(page)-1].Path
+		offset += len(page)
 	}
 }

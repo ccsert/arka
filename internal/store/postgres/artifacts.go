@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -177,7 +178,7 @@ func (s *Store) DeleteAssetIfUnchanged(ctx context.Context, a domain.Asset) (boo
 }
 
 func (s *Store) ListAssets(ctx context.Context, repoID domain.RepoID, prefix string, limit int, offset int) ([]domain.Asset, int64, error) {
-	if limit <= 0 || limit > 200 {
+	if limit <= 0 {
 		limit = 50
 	}
 	if offset < 0 {
@@ -364,4 +365,26 @@ func (s *Store) RepositoryStatsBatch(ctx context.Context, ids []domain.RepoID) (
 		result[id] = st
 	}
 	return result, rows.Err()
+}
+
+// ScanAssetsAfter reads an ordered internal page without counting or skipping earlier rows.
+func (s *Store) ScanAssetsAfter(ctx context.Context, id domain.RepoID, prefix, afterPath string, limit int) ([]domain.Asset, error) {
+	if limit <= 0 {
+		return nil, domain.InvalidInput("positive scan limit required")
+	}
+	query := "SELECT " + assetColumns + " FROM assets WHERE repo_id=$1"
+	args := []any{id, limit}
+	if prefix != "" {
+		query += " AND path LIKE $3"
+		args = append(args, prefix+"%")
+	}
+	if afterPath != "" {
+		query += fmt.Sprintf(" AND path > $%d", len(args)+1)
+		args = append(args, afterPath)
+	}
+	rows, err := s.pool.Query(ctx, query+" ORDER BY path LIMIT $2", args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Asset, error) { return scanAsset(row) })
 }

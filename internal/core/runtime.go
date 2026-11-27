@@ -244,44 +244,34 @@ func (k *Kernel) DeleteAsset(ctx context.Context, repo domain.Repository, relPat
 }
 
 func (k *Kernel) ListAssets(ctx context.Context, repoID domain.RepoID, prefix string, limit int) ([]domain.Asset, error) {
-	if !auth.HasResourceScope(ctx) {
-		items, _, err := k.store.ListAssets(ctx, repoID, prefix, limit, 0)
-		return items, err
+	if limit <= 0 {
+		limit = 50
 	}
-	repo, err := k.store.GetRepository(ctx, repoID)
-	if err != nil {
-		return nil, err
-	}
-	check, err := k.auth.RepositoryAccess(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead)
-	if err != nil {
-		return nil, err
-	}
-	if !check(auth.ResourceScope{RepoDiscoveryOnly: true}) {
-		return nil, domain.Forbidden("insufficient repository permission")
-	}
-	if check(auth.ResourceScope{}) {
-		items, _, err := k.store.ListAssets(ctx, repoID, prefix, limit, 0)
-		return items, err
-	}
-	items := make([]domain.Asset, 0)
-	for offset := 0; len(items) < limit; offset += 200 {
-		page, _, err := k.store.ListAssets(ctx, repoID, prefix, 200, offset)
+	var allowed func(domain.Asset) bool
+	if auth.HasResourceScope(ctx) {
+		repo, err := k.store.GetRepository(ctx, repoID)
 		if err != nil {
 			return nil, err
 		}
-		for _, asset := range page {
-			if check(k.AssetScope(repo, asset.Path, nil)) {
-				items = append(items, asset)
-				if len(items) == limit {
-					break
-				}
-			}
+		check, err := k.auth.RepositoryAccess(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead)
+		if err != nil {
+			return nil, err
 		}
-		if len(page) < 200 {
-			break
+		if !check(auth.ResourceScope{RepoDiscoveryOnly: true}) {
+			return nil, domain.Forbidden("insufficient repository permission")
+		}
+		if !check(auth.ResourceScope{}) {
+			allowed = func(a domain.Asset) bool { return check(k.AssetScope(repo, a.Path, nil)) }
 		}
 	}
-	return items, nil
+	var items []domain.Asset
+	err := k.walkAssetPages(ctx, repoID, prefix, min(limit, 256), func(a domain.Asset) (bool, error) {
+		if allowed == nil || allowed(a) {
+			items = append(items, a)
+		}
+		return len(items) < limit, nil
+	})
+	return items, err
 }
 
 // ResolveGroupMembers returns ordered, online, and read-authorized member repositories (fail-closed).
