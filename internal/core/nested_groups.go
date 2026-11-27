@@ -45,6 +45,12 @@ func (k *Kernel) ResolveGroupMembers(ctx context.Context, group domain.Repositor
 			if domain.IsCode(err, domain.ErrCodeForbidden) || domain.IsCode(err, domain.ErrCodeUnauthorized) {
 				return false, nil
 			}
+			if err == nil && r.Type == domain.RepoTypeProxy {
+				err = k.EvaluateProxyPath(ctx, r.ID, auth.ResourceScopeFrom(ctx).Path)
+				if domain.IsCode(err, domain.ErrCodeForbidden) {
+					return false, nil
+				}
+			}
 			return err == nil, err
 		}
 		seen := make(map[domain.RepoID]bool)

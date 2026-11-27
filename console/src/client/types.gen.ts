@@ -371,6 +371,7 @@ export type CreateRepositoryRequest = {
     memberIds?: Array<string> | null;
     name: string;
     poolId?: string;
+    proxyPolicy?: ProxyPolicy;
     /**
      * Hard capacity quota in bytes (0 = unlimited)
      */
@@ -379,6 +380,10 @@ export type CreateRepositoryRequest = {
      * Soft warning percentage (default 80)
      */
     quotaWarnPercent?: number;
+    /**
+     * Routing rule UUID. An empty string removes a binding.
+     */
+    routingRuleId?: string;
     type: 'hosted' | 'proxy' | 'group';
     upstream?: UpstreamConfigInput;
     /**
@@ -815,6 +820,18 @@ export type ObservabilityStatus = {
     tracingEnabled: boolean;
 };
 
+export type OutboundProxy = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    bypassHosts?: Array<string> | null;
+    hasPassword: boolean;
+    repositoryCount: number;
+    url: string;
+    username?: string;
+};
+
 export type OverviewStats = {
     /**
      * A URL to the JSON Schema for this object.
@@ -887,6 +904,15 @@ export type ProvisionedRepository = {
     sourceRepoName: string;
     targetRepoName: string;
     upstreamUrl?: string;
+};
+
+export type ProxyPolicy = {
+    allowedRedirectHosts?: Array<string> | null;
+    minimumReleaseAgeMinutes?: number;
+    outboundBlocked?: boolean;
+    outboundProxyMode?: 'inherit' | 'repo' | 'direct';
+    remoteIndexPath?: string;
+    trustedCaPem?: string;
 };
 
 export type QuarantineAllowlist = {
@@ -971,6 +997,7 @@ export type Repository = {
     name: string;
     online: boolean;
     poolId: string;
+    proxyPolicy?: ProxyPolicy;
     /**
      * Hard capacity quota in bytes (0 = unlimited)
      */
@@ -981,6 +1008,10 @@ export type Repository = {
      * Soft warning threshold percentage (0-100)
      */
     quotaWarnPercent: number;
+    /**
+     * Routing rule UUID. An empty string removes a binding.
+     */
+    routingRuleId?: string;
     totalBytes: number;
     type: 'hosted' | 'proxy' | 'group';
     updatedAt: string;
@@ -1038,6 +1069,61 @@ export type RetentionRunResult = {
     evaluatedCount: number;
     reclaimedBytes: number;
     repoId: string;
+};
+
+export type RoutingRule = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    createdAt: string;
+    description?: string;
+    id: string;
+    matchers: Array<string> | null;
+    mode: 'allow' | 'block';
+    name: string;
+    updatedAt: string;
+};
+
+export type RoutingRuleInput = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    description?: string;
+    matchers: Array<string> | null;
+    mode: 'allow' | 'block';
+    name: string;
+};
+
+export type RoutingRuleList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<RoutingRule> | null;
+    total: number;
+};
+
+export type RoutingRuleTestRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    draft?: RoutingRuleInput;
+    path: string;
+    ruleId?: string;
+};
+
+export type RoutingRuleTestResult = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    allowed: boolean;
+    matched: boolean;
+    matcher?: string;
+    normalizedPath: string;
 };
 
 export type SearchAssetItem = {
@@ -1256,6 +1342,16 @@ export type TriggerScanRequest = {
     sha256?: string;
 };
 
+export type UpdateOutboundProxyRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    bypassHosts?: Array<string> | null;
+    url: string;
+    username?: string;
+};
+
 export type UpdateRepositoryRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -1265,8 +1361,13 @@ export type UpdateRepositoryRequest = {
     description?: string;
     memberIds?: Array<string> | null;
     online?: boolean;
+    proxyPolicy?: ProxyPolicy;
     quotaBytes?: number;
     quotaWarnPercent?: number;
+    /**
+     * Routing rule UUID. An empty string removes a binding.
+     */
+    routingRuleId?: string;
     upstream?: UpstreamConfigInput;
     /**
      * Hosted repository write policy (default allow)
@@ -1641,6 +1742,7 @@ export type CreateRepositoryRequestWritable = {
     memberIds?: Array<string> | null;
     name: string;
     poolId?: string;
+    proxyPolicy?: ProxyPolicy;
     /**
      * Hard capacity quota in bytes (0 = unlimited)
      */
@@ -1649,6 +1751,10 @@ export type CreateRepositoryRequestWritable = {
      * Soft warning percentage (default 80)
      */
     quotaWarnPercent?: number;
+    /**
+     * Routing rule UUID. An empty string removes a binding.
+     */
+    routingRuleId?: string;
     type: 'hosted' | 'proxy' | 'group';
     upstream?: UpstreamConfigInput;
     /**
@@ -1657,13 +1763,28 @@ export type CreateRepositoryRequestWritable = {
     writePolicy?: 'allow' | 'allow_once' | 'deny';
 };
 
+export type UpdateOutboundProxyRequestWritable = {
+    bypassHosts?: Array<string> | null;
+    /**
+     * Omit to retain the current password. An empty string removes it.
+     */
+    password?: string;
+    url: string;
+    username?: string;
+};
+
 export type UpdateRepositoryRequestWritable = {
     anonymousRead?: boolean;
     description?: string;
     memberIds?: Array<string> | null;
     online?: boolean;
+    proxyPolicy?: ProxyPolicy;
     quotaBytes?: number;
     quotaWarnPercent?: number;
+    /**
+     * Routing rule UUID. An empty string removes a binding.
+     */
+    routingRuleId?: string;
     upstream?: UpstreamConfigInput;
     /**
      * Hosted repository write policy (default allow)
@@ -2680,6 +2801,56 @@ export type GetOverviewResponses = {
 
 export type GetOverviewResponse = GetOverviewResponses[keyof GetOverviewResponses];
 
+export type GetOutboundProxyData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/platform/outbound-proxy';
+};
+
+export type GetOutboundProxyErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetOutboundProxyError = GetOutboundProxyErrors[keyof GetOutboundProxyErrors];
+
+export type GetOutboundProxyResponses = {
+    /**
+     * OK
+     */
+    200: OutboundProxy;
+};
+
+export type GetOutboundProxyResponse = GetOutboundProxyResponses[keyof GetOutboundProxyResponses];
+
+export type UpdateOutboundProxyData = {
+    body: UpdateOutboundProxyRequestWritable;
+    path?: never;
+    query?: never;
+    url: '/api/v1/platform/outbound-proxy';
+};
+
+export type UpdateOutboundProxyErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type UpdateOutboundProxyError = UpdateOutboundProxyErrors[keyof UpdateOutboundProxyErrors];
+
+export type UpdateOutboundProxyResponses = {
+    /**
+     * OK
+     */
+    200: OutboundProxy;
+};
+
+export type UpdateOutboundProxyResponse = UpdateOutboundProxyResponses[keyof UpdateOutboundProxyResponses];
+
 export type GetReadinessData = {
     body?: never;
     path?: never;
@@ -3591,6 +3762,162 @@ export type GetRepositorySnippetsResponses = {
 };
 
 export type GetRepositorySnippetsResponse = GetRepositorySnippetsResponses[keyof GetRepositorySnippetsResponses];
+
+export type ListRoutingRulesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/routing-rules';
+};
+
+export type ListRoutingRulesErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListRoutingRulesError = ListRoutingRulesErrors[keyof ListRoutingRulesErrors];
+
+export type ListRoutingRulesResponses = {
+    /**
+     * OK
+     */
+    200: RoutingRuleList;
+};
+
+export type ListRoutingRulesResponse = ListRoutingRulesResponses[keyof ListRoutingRulesResponses];
+
+export type CreateRoutingRuleData = {
+    body: RoutingRuleInput;
+    path?: never;
+    query?: never;
+    url: '/api/v1/routing-rules';
+};
+
+export type CreateRoutingRuleErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type CreateRoutingRuleError = CreateRoutingRuleErrors[keyof CreateRoutingRuleErrors];
+
+export type CreateRoutingRuleResponses = {
+    /**
+     * Created
+     */
+    201: RoutingRule;
+};
+
+export type CreateRoutingRuleResponse = CreateRoutingRuleResponses[keyof CreateRoutingRuleResponses];
+
+export type TestRoutingRuleData = {
+    body: RoutingRuleTestRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/routing-rules/test';
+};
+
+export type TestRoutingRuleErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type TestRoutingRuleError = TestRoutingRuleErrors[keyof TestRoutingRuleErrors];
+
+export type TestRoutingRuleResponses = {
+    /**
+     * OK
+     */
+    200: RoutingRuleTestResult;
+};
+
+export type TestRoutingRuleResponse = TestRoutingRuleResponses[keyof TestRoutingRuleResponses];
+
+export type DeleteRoutingRuleData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/routing-rules/{id}';
+};
+
+export type DeleteRoutingRuleErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type DeleteRoutingRuleError = DeleteRoutingRuleErrors[keyof DeleteRoutingRuleErrors];
+
+export type DeleteRoutingRuleResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteRoutingRuleResponse = DeleteRoutingRuleResponses[keyof DeleteRoutingRuleResponses];
+
+export type GetRoutingRuleData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/routing-rules/{id}';
+};
+
+export type GetRoutingRuleErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetRoutingRuleError = GetRoutingRuleErrors[keyof GetRoutingRuleErrors];
+
+export type GetRoutingRuleResponses = {
+    /**
+     * OK
+     */
+    200: RoutingRule;
+};
+
+export type GetRoutingRuleResponse = GetRoutingRuleResponses[keyof GetRoutingRuleResponses];
+
+export type UpdateRoutingRuleData = {
+    body: RoutingRuleInput;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/routing-rules/{id}';
+};
+
+export type UpdateRoutingRuleErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type UpdateRoutingRuleError = UpdateRoutingRuleErrors[keyof UpdateRoutingRuleErrors];
+
+export type UpdateRoutingRuleResponses = {
+    /**
+     * OK
+     */
+    200: RoutingRule;
+};
+
+export type UpdateRoutingRuleResponse = UpdateRoutingRuleResponses[keyof UpdateRoutingRuleResponses];
 
 export type SearchAssetsData = {
     body?: never;

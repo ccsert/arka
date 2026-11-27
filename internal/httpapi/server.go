@@ -191,6 +191,7 @@ func NewServer(opts ServerOptions) *Server {
 	s.registerRepositoryRoutes()
 	s.registerSearchRoutes()
 	s.registerStoragePoolRoutes()
+	s.registerGovernanceRoutes()
 	s.registerOperationsRoutes()
 	s.registerSecurityRoutes()
 	s.registerMigrationRoutes()

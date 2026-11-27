@@ -73,6 +73,8 @@ type UpstreamConfig struct {
 
 // Repository is the core format-agnostic repository entity.
 type Repository struct {
+	RoutingRuleID    *RoutingRuleID
+	ProxyPolicy      ProxyPolicy
 	GroupAncestors   []Repository // Ordered entry-to-parent chain on a resolved group member only.
 	WritePolicy      WritePolicy
 	ID               RepoID

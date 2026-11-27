@@ -85,7 +85,25 @@ func (s *Store) upgradeCredentials(ctx context.Context, rotate bool) error {
 			return fmt.Errorf("upgrade %s.%s: %w", c.table, c.column, err)
 		}
 	}
-	return nil
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var value string
+		err := tx.QueryRow(ctx, "SELECT value_json::text FROM system_settings WHERE key=$1 FOR UPDATE", proxyKey).Scan(&value)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		plain, kid, err := s.open(systemProxyColumn, proxyKey, value)
+		if err != nil {
+			return err
+		}
+		if kid == s.keys.ActiveID() || kid != "" && !rotate {
+			return nil
+		}
+		_, err = tx.Exec(ctx, "UPDATE system_settings SET value_json=$2 WHERE key=$1", proxyKey, s.seal(systemProxyColumn, proxyKey, plain))
+		return err
+	})
 }
 func (s *Store) upgradeColumn(ctx context.Context, c protectedColumn, rotate bool) error {
 	var after *uuid.UUID

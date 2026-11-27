@@ -21,24 +21,24 @@ var validRepoNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
 // Kernel is the format-agnostic micro-kernel orchestrating repositories, assets, auth, events, and migrations.
 type Kernel struct {
-	routingGeneration atomic.Int64
-	store             spi.Store
-	formats           *spi.FormatRegistry
-	blobStores        *spi.BlobStoreRegistry
-	migrationDrivers  *spi.MigrationSourceRegistry
-	auth              *auth.Service
-	events            spi.EventBus
-	httpClient        *http.Client
-	outboundProxies   outboundProxyPool
-	baseURL           string
-	defaultPoolID     domain.PoolID
-	metrics           *observability.Metrics
-	tracer            *observability.Tracer
-	presign           PresignConfig
-	proxyCache        *proxyCacheManager
-	jobEnqueuer       spi.AsyncJobEnqueuer
-	downloadGuard     spi.DownloadGuard
-	metadataSigner    spi.MetadataSigner
+	routingSnapshot  atomic.Pointer[routingSnapshot]
+	store            spi.Store
+	formats          *spi.FormatRegistry
+	blobStores       *spi.BlobStoreRegistry
+	migrationDrivers *spi.MigrationSourceRegistry
+	auth             *auth.Service
+	events           spi.EventBus
+	httpClient       *http.Client
+	outboundProxies  outboundProxyPool
+	baseURL          string
+	defaultPoolID    domain.PoolID
+	metrics          *observability.Metrics
+	tracer           *observability.Tracer
+	presign          PresignConfig
+	proxyCache       *proxyCacheManager
+	jobEnqueuer      spi.AsyncJobEnqueuer
+	downloadGuard    spi.DownloadGuard
+	metadataSigner   spi.MetadataSigner
 
 	poolMu    sync.RWMutex
 	poolCache map[domain.PoolID]cachedBlobStore
@@ -241,6 +241,8 @@ func (k *Kernel) BootstrapAdmin(ctx context.Context, username, password string) 
 }
 
 type CreateRepositoryInput struct {
+	RoutingRuleID    *domain.RoutingRuleID
+	ProxyPolicy      domain.ProxyPolicy
 	WritePolicy      domain.WritePolicy
 	ClearProxyAuth   bool
 	Name             string
@@ -298,6 +300,9 @@ func (k *Kernel) CreateRepository(ctx context.Context, actor domain.Principal, i
 			in.Upstream.CacheTTLSeconds = 3600
 		}
 	}
+	if err := validateProxyPolicy(in.Type, in.RoutingRuleID, in.ProxyPolicy); err != nil {
+		return domain.Repository{}, err
+	}
 	if in.Type == domain.RepoTypeGroup {
 		if err := k.validateGroupMembers(ctx, in.Format, domain.RepoID{}, in.MemberIDs); err != nil {
 			return domain.Repository{}, err
@@ -317,7 +322,8 @@ func (k *Kernel) CreateRepository(ctx context.Context, actor domain.Principal, i
 		return domain.Repository{}, err
 	}
 	repo, err := k.store.CreateRepository(ctx, domain.Repository{
-		ID:               domain.NewRepoID(),
+		ID:            domain.NewRepoID(),
+		RoutingRuleID: in.RoutingRuleID, ProxyPolicy: in.ProxyPolicy,
 		Name:             in.Name,
 		WritePolicy:      in.WritePolicy,
 		Format:           in.Format,
@@ -366,6 +372,8 @@ func (k *Kernel) validateGroupMembers(ctx context.Context, format string, selfID
 }
 
 type UpdateRepositoryInput struct {
+	RoutingRuleID         *domain.RoutingRuleID // A zero ID clears the binding.
+	ProxyPolicy           *domain.ProxyPolicy
 	WritePolicy           *string
 	ClearProxyAuth        bool
 	PreserveProxyURL      bool
@@ -387,6 +395,18 @@ func (k *Kernel) UpdateRepository(ctx context.Context, actor domain.Principal, i
 	}
 	existing, err := k.store.GetRepository(ctx, in.ID)
 	if err != nil {
+		return domain.Repository{}, err
+	}
+	if in.RoutingRuleID != nil {
+		existing.RoutingRuleID = in.RoutingRuleID
+		if in.RoutingRuleID.IsZero() {
+			existing.RoutingRuleID = nil
+		}
+	}
+	if in.ProxyPolicy != nil {
+		existing.ProxyPolicy = *in.ProxyPolicy
+	}
+	if err := validateProxyPolicy(existing.Type, existing.RoutingRuleID, existing.ProxyPolicy); err != nil {
 		return domain.Repository{}, err
 	}
 	previousPolicy := existing.WritePolicy

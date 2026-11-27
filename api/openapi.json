@@ -1330,6 +1330,9 @@
           "poolId": {
             "type": "string"
           },
+          "proxyPolicy": {
+            "$ref": "#/components/schemas/ProxyPolicy"
+          },
           "quotaBytes": {
             "description": "Hard capacity quota in bytes (0 = unlimited)",
             "format": "int64",
@@ -1342,6 +1345,10 @@
             "maximum": 100,
             "minimum": 0,
             "type": "integer"
+          },
+          "routingRuleId": {
+            "description": "Routing rule UUID. An empty string removes a binding.",
+            "type": "string"
           },
           "type": {
             "enum": [
@@ -2804,6 +2811,51 @@
         ],
         "type": "object"
       },
+      "OutboundProxy": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/OutboundProxy.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "bypassHosts": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "hasPassword": {
+            "type": "boolean"
+          },
+          "repositoryCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "url": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "username": {
+            "maxLength": 255,
+            "type": "string"
+          }
+        },
+        "required": [
+          "hasPassword",
+          "repositoryCount",
+          "url"
+        ],
+        "type": "object"
+      },
       "OverviewStats": {
         "additionalProperties": false,
         "properties": {
@@ -3055,6 +3107,47 @@
           "repoType",
           "outcome"
         ],
+        "type": "object"
+      },
+      "ProxyPolicy": {
+        "additionalProperties": false,
+        "properties": {
+          "allowedRedirectHosts": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "minimumReleaseAgeMinutes": {
+            "format": "int64",
+            "maximum": 5256000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "outboundBlocked": {
+            "type": "boolean"
+          },
+          "outboundProxyMode": {
+            "enum": [
+              "inherit",
+              "repo",
+              "direct"
+            ],
+            "type": "string"
+          },
+          "remoteIndexPath": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "trustedCaPem": {
+            "maxLength": 65536,
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "QuarantineAllowlist": {
@@ -3341,6 +3434,9 @@
           "poolId": {
             "type": "string"
           },
+          "proxyPolicy": {
+            "$ref": "#/components/schemas/ProxyPolicy"
+          },
           "quotaBytes": {
             "description": "Hard capacity quota in bytes (0 = unlimited)",
             "format": "int64",
@@ -3363,6 +3459,10 @@
             "description": "Soft warning threshold percentage (0-100)",
             "format": "int64",
             "type": "integer"
+          },
+          "routingRuleId": {
+            "description": "Routing rule UUID. An empty string removes a binding.",
+            "type": "string"
           },
           "totalBytes": {
             "format": "int64",
@@ -3583,6 +3683,208 @@
           "deletedAssets",
           "reclaimedBytes",
           "deletedPaths"
+        ],
+        "type": "object"
+      },
+      "RoutingRule": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RoutingRule.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "matchers": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 128,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "mode": {
+            "enum": [
+              "allow",
+              "block"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "createdAt",
+          "updatedAt",
+          "name",
+          "mode",
+          "matchers"
+        ],
+        "type": "object"
+      },
+      "RoutingRuleInput": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RoutingRuleInput.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "matchers": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 128,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "mode": {
+            "enum": [
+              "allow",
+              "block"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "mode",
+          "matchers"
+        ],
+        "type": "object"
+      },
+      "RoutingRuleList": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RoutingRuleList.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RoutingRule"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "RoutingRuleTestRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RoutingRuleTestRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/RoutingRuleInput"
+          },
+          "path": {
+            "maxLength": 8192,
+            "type": "string"
+          },
+          "ruleId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "RoutingRuleTestResult": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RoutingRuleTestResult.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "allowed": {
+            "type": "boolean"
+          },
+          "matched": {
+            "type": "boolean"
+          },
+          "matcher": {
+            "type": "string"
+          },
+          "normalizedPath": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "normalizedPath",
+          "allowed",
+          "matched"
         ],
         "type": "object"
       },
@@ -4386,6 +4688,48 @@
         ],
         "type": "object"
       },
+      "UpdateOutboundProxyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/UpdateOutboundProxyRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "bypassHosts": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "password": {
+            "description": "Omit to retain the current password. An empty string removes it.",
+            "maxLength": 1024,
+            "type": "string",
+            "writeOnly": true
+          },
+          "url": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "username": {
+            "maxLength": 255,
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
       "UpdateRepositoryRequest": {
         "additionalProperties": false,
         "properties": {
@@ -4417,6 +4761,9 @@
           "online": {
             "type": "boolean"
           },
+          "proxyPolicy": {
+            "$ref": "#/components/schemas/ProxyPolicy"
+          },
           "quotaBytes": {
             "format": "int64",
             "minimum": 0,
@@ -4427,6 +4774,10 @@
             "maximum": 100,
             "minimum": 0,
             "type": "integer"
+          },
+          "routingRuleId": {
+            "description": "Routing rule UUID. An empty string removes a binding.",
+            "type": "string"
           },
           "upstream": {
             "$ref": "#/components/schemas/UpstreamConfigInput"
@@ -7297,6 +7648,76 @@
         ]
       }
     },
+    "/api/v1/platform/outbound-proxy": {
+      "get": {
+        "operationId": "getOutboundProxy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutboundProxy"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get system outbound proxy",
+        "tags": [
+          "Security"
+        ]
+      },
+      "put": {
+        "operationId": "updateOutboundProxy",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOutboundProxyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutboundProxy"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Update system outbound proxy",
+        "tags": [
+          "Security"
+        ]
+      }
+    },
     "/api/v1/ready": {
       "get": {
         "operationId": "getReadiness",
@@ -8892,6 +9313,242 @@
         "summary": "Get format-specific client configuration snippets",
         "tags": [
           "Repositories"
+        ]
+      }
+    },
+    "/api/v1/routing-rules": {
+      "get": {
+        "operationId": "listRoutingRules",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingRuleList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List routing rules",
+        "tags": [
+          "Security"
+        ]
+      },
+      "post": {
+        "operationId": "createRoutingRule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoutingRuleInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingRule"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Create a routing rule",
+        "tags": [
+          "Security"
+        ]
+      }
+    },
+    "/api/v1/routing-rules/test": {
+      "post": {
+        "operationId": "testRoutingRule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoutingRuleTestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingRuleTestResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Test a saved or draft rule against a canonical path",
+        "tags": [
+          "Security"
+        ]
+      }
+    },
+    "/api/v1/routing-rules/{id}": {
+      "delete": {
+        "operationId": "deleteRoutingRule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete an unbound routing rule",
+        "tags": [
+          "Security"
+        ]
+      },
+      "get": {
+        "operationId": "getRoutingRule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingRule"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get routing rule",
+        "tags": [
+          "Security"
+        ]
+      },
+      "put": {
+        "operationId": "updateRoutingRule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoutingRuleInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingRule"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Replace a routing rule",
+        "tags": [
+          "Security"
         ]
       }
     },

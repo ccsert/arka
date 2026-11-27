@@ -121,25 +121,36 @@ func scanUUID(dst *uuid.UUID, src any) error {
 	}
 }
 
-func (id *UserID) Scan(src any) error            { return scanUUID(&id.UUID, src) }
-func (id UserID) Value() (driver.Value, error)   { return id.UUID.String(), nil }
-func (id *TokenID) Scan(src any) error           { return scanUUID(&id.UUID, src) }
-func (id TokenID) Value() (driver.Value, error)  { return id.UUID.String(), nil }
-func (id *PoolID) Scan(src any) error            { return scanUUID(&id.UUID, src) }
-func (id PoolID) Value() (driver.Value, error)   { return id.UUID.String(), nil }
-func (id *RepoID) Scan(src any) error            { return scanUUID(&id.UUID, src) }
-func (id RepoID) Value() (driver.Value, error)   { return id.UUID.String(), nil }
-func (id *BlobID) Scan(src any) error            { return scanUUID(&id.UUID, src) }
-func (id BlobID) Value() (driver.Value, error)   { return id.UUID.String(), nil }
-func (id *ArtifactID) Scan(src any) error        { return scanUUID(&id.UUID, src) }
-func (id ArtifactID) Value() (driver.Value, error) { return id.UUID.String(), nil }
-func (id *AssetID) Scan(src any) error           { return scanUUID(&id.UUID, src) }
-func (id AssetID) Value() (driver.Value, error)  { return id.UUID.String(), nil }
-func (id *GrantID) Scan(src any) error           { return scanUUID(&id.UUID, src) }
-func (id GrantID) Value() (driver.Value, error)  { return id.UUID.String(), nil }
-func (id *AuditEventID) Scan(src any) error      { return scanUUID(&id.UUID, src) }
-func (id AuditEventID) Value() (driver.Value, error) { return id.UUID.String(), nil }
-func (id *MigrationSourceID) Scan(src any) error { return scanUUID(&id.UUID, src) }
+func (id *UserID) Scan(src any) error                     { return scanUUID(&id.UUID, src) }
+func (id UserID) Value() (driver.Value, error)            { return id.UUID.String(), nil }
+func (id *TokenID) Scan(src any) error                    { return scanUUID(&id.UUID, src) }
+func (id TokenID) Value() (driver.Value, error)           { return id.UUID.String(), nil }
+func (id *PoolID) Scan(src any) error                     { return scanUUID(&id.UUID, src) }
+func (id PoolID) Value() (driver.Value, error)            { return id.UUID.String(), nil }
+func (id *RepoID) Scan(src any) error                     { return scanUUID(&id.UUID, src) }
+func (id RepoID) Value() (driver.Value, error)            { return id.UUID.String(), nil }
+func (id *BlobID) Scan(src any) error                     { return scanUUID(&id.UUID, src) }
+func (id BlobID) Value() (driver.Value, error)            { return id.UUID.String(), nil }
+func (id *ArtifactID) Scan(src any) error                 { return scanUUID(&id.UUID, src) }
+func (id ArtifactID) Value() (driver.Value, error)        { return id.UUID.String(), nil }
+func (id *AssetID) Scan(src any) error                    { return scanUUID(&id.UUID, src) }
+func (id AssetID) Value() (driver.Value, error)           { return id.UUID.String(), nil }
+func (id *GrantID) Scan(src any) error                    { return scanUUID(&id.UUID, src) }
+func (id GrantID) Value() (driver.Value, error)           { return id.UUID.String(), nil }
+func (id *AuditEventID) Scan(src any) error               { return scanUUID(&id.UUID, src) }
+func (id AuditEventID) Value() (driver.Value, error)      { return id.UUID.String(), nil }
+func (id *MigrationSourceID) Scan(src any) error          { return scanUUID(&id.UUID, src) }
 func (id MigrationSourceID) Value() (driver.Value, error) { return id.UUID.String(), nil }
-func (id *MigrationJobID) Scan(src any) error    { return scanUUID(&id.UUID, src) }
-func (id MigrationJobID) Value() (driver.Value, error) { return id.UUID.String(), nil }
+func (id *MigrationJobID) Scan(src any) error             { return scanUUID(&id.UUID, src) }
+func (id MigrationJobID) Value() (driver.Value, error)    { return id.UUID.String(), nil }
+
+type RoutingRuleID struct{ uuid.UUID }
+
+func NewRoutingRuleID() RoutingRuleID { return RoutingRuleID{uuid.New()} }
+func ParseRoutingRuleID(s string) (RoutingRuleID, error) {
+	id, err := uuid.Parse(s)
+	return RoutingRuleID{id}, err
+}
+func (id RoutingRuleID) IsZero() bool                 { return id.UUID == uuid.Nil }
+func (id *RoutingRuleID) Scan(src any) error          { return scanUUID(&id.UUID, src) }
+func (id RoutingRuleID) Value() (driver.Value, error) { return id.String(), nil }

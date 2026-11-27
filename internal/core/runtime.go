@@ -283,6 +283,11 @@ func (k *Kernel) HeadAsset(ctx context.Context, repo domain.Repository, relPath 
 			return domain.Asset{}, err
 		}
 	}
+	if repo.Type == domain.RepoTypeProxy {
+		if err := k.EvaluateProxyPath(ctx, repo.ID, relPath); err != nil {
+			return domain.Asset{}, err
+		}
+	}
 	if err := k.authorizeProtocolRead(ctx, repo, relPath, nil); err != nil {
 		return domain.Asset{}, err
 	}
@@ -339,6 +344,11 @@ func (k *Kernel) FetchUpstreamWithOptions(ctx context.Context, repo domain.Repos
 	resource := opts.ResourcePath
 	if resource == "" {
 		resource = relPath
+	}
+	if repo.Type == domain.RepoTypeProxy {
+		if err := k.EvaluateProxyPath(ctx, repo.ID, resource); err != nil {
+			return nil, err
+		}
 	}
 	if err := k.authorizeProtocolRead(ctx, repo, resource, nil); err != nil {
 		return nil, err
@@ -420,6 +430,9 @@ func (k *Kernel) Authorize(ctx context.Context, principal domain.Principal, repo
 	}
 	if err := k.auth.AuthorizeRepository(ctx, principal, repo, perm); err != nil {
 		return err
+	}
+	if perm == domain.PermRead && repo.Type == domain.RepoTypeProxy && auth.HasResourceScope(ctx) {
+		return k.EvaluateProxyPath(ctx, repo.ID, auth.ResourceScopeFrom(ctx).Path)
 	}
 	if perm == domain.PermWrite {
 		return repo.CheckWrite()

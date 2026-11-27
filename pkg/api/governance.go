@@ -1,0 +1,53 @@
+package api
+
+import "time"
+
+type RoutingRuleInput struct {
+	Name        string   `json:"name" minLength:"1" maxLength:"128"`
+	Description string   `json:"description,omitempty" maxLength:"1024"`
+	Mode        string   `json:"mode" enum:"allow,block"`
+	Matchers    []string `json:"matchers" minItems:"1" maxItems:"128"`
+}
+type RoutingRule struct {
+	RoutingRuleInput
+	ID        string    `json:"id" format:"uuid"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+type RoutingRuleList struct {
+	Items []RoutingRule `json:"items"`
+	Total int           `json:"total"`
+}
+type RoutingRuleTestRequest struct {
+	RuleID string            `json:"ruleId,omitempty" format:"uuid"`
+	Draft  *RoutingRuleInput `json:"draft,omitempty"`
+	Path   string            `json:"path" maxLength:"8192"`
+}
+type RoutingRuleTestResult struct {
+	Path    string `json:"normalizedPath"`
+	Allowed bool   `json:"allowed"`
+	Matched bool   `json:"matched"`
+	Matcher string `json:"matcher,omitempty"`
+}
+type ProxyPolicy struct {
+	OutboundBlocked          bool     `json:"outboundBlocked,omitempty"`
+	OutboundProxyMode        string   `json:"outboundProxyMode,omitempty" enum:"inherit,repo,direct"`
+	AllowedRedirectHosts     []string `json:"allowedRedirectHosts,omitempty" maxItems:"64"`
+	MinimumReleaseAgeMinutes int      `json:"minimumReleaseAgeMinutes,omitempty" minimum:"0" maximum:"5256000"`
+	RemoteIndexPath          string   `json:"remoteIndexPath,omitempty" maxLength:"2048"`
+	TrustedCAPEM             string   `json:"trustedCaPem,omitempty" maxLength:"65536"`
+}
+type OutboundProxyConfig struct {
+	URL         string   `json:"url" maxLength:"2048"`
+	Username    string   `json:"username,omitempty" maxLength:"255"`
+	BypassHosts []string `json:"bypassHosts,omitempty" maxItems:"64"`
+}
+type UpdateOutboundProxyRequest struct {
+	OutboundProxyConfig
+	Password *string `json:"password,omitempty" writeOnly:"true" maxLength:"1024" doc:"Omit to retain the current password. An empty string removes it."`
+}
+type OutboundProxy struct {
+	OutboundProxyConfig
+	HasPassword     bool `json:"hasPassword"`
+	RepositoryCount int  `json:"repositoryCount"`
+}

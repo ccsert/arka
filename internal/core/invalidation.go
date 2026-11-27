@@ -46,4 +46,8 @@ func (k *Kernel) watchPolicies(store policyChangeSource) {
 func policyReconcileDelay() time.Duration {
 	return 15*time.Second + time.Duration(rand.Int64N(int64(2*time.Second))) - time.Second
 }
-func (k *Kernel) invalidateRouting(gen int64) { k.routingGeneration.Store(gen) }
+func (k *Kernel) invalidateRouting(gen int64) {
+	if old := k.routingSnapshot.Load(); old != nil && old.generation != gen {
+		k.routingSnapshot.CompareAndSwap(old, nil)
+	}
+}

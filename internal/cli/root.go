@@ -51,6 +51,7 @@ func NewRootCmd() *cobra.Command {
 	root.PersistentFlags().DurationVar(&opts.timeout, "timeout", 60*time.Second, "Request timeout")
 
 	root.AddCommand(
+		opts.routingCommands(), opts.outboundProxyCommands(),
 		opts.auth(), opts.login(), opts.apiCommands(), opts.completion(),
 		opts.operation("health", "getHealth"), opts.ready(),
 		opts.operation("overview", "getOverview"), opts.operation("observability", "getObservabilityStatus"),

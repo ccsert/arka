@@ -79,7 +79,15 @@ func (s *Server) registerRepositoryRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
+		rule, err := parseRuleBinding(&input.Body.RoutingRuleID)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		if rule != nil && rule.IsZero() {
+			rule = nil
+		}
 		repo, err := s.kernel.CreateRepository(ctx, auth.PrincipalFrom(ctx), core.CreateRepositoryInput{
+			RoutingRuleID: rule, ProxyPolicy: domain.ProxyPolicy(*proxyPolicyOrEmpty(input.Body.ProxyPolicy)),
 			Name:             input.Body.Name,
 			Format:           input.Body.Format,
 			Type:             domain.RepoType(input.Body.Type),
@@ -147,7 +155,12 @@ func (s *Server) registerRepositoryRoutes() {
 				return nil, toAPIError(ctx, err)
 			}
 		}
+		rule, err := parseRuleBinding(input.Body.RoutingRuleID)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
 		repo, err := s.kernel.UpdateRepository(ctx, auth.PrincipalFrom(ctx), core.UpdateRepositoryInput{
+			RoutingRuleID: rule, ProxyPolicy: (*domain.ProxyPolicy)(input.Body.ProxyPolicy),
 			ID:                    id,
 			PreserveProxyURL:      input.Body.Upstream != nil && input.Body.Upstream.ProxyURL == nil,
 			PreserveProxyUsername: input.Body.Upstream != nil && input.Body.Upstream.ProxyUsername == nil,
@@ -409,7 +422,16 @@ func mapRepository(baseURL string, r domain.Repository, assetCount, totalBytes i
 		}
 	}
 
-	return api.Repository{
+	var rule string
+	var policy *api.ProxyPolicy
+	if r.RoutingRuleID != nil {
+		rule = r.RoutingRuleID.String()
+	}
+	if r.Type == domain.RepoTypeProxy {
+		p := api.ProxyPolicy(r.ProxyPolicy)
+		policy = &p
+	}
+	return api.Repository{RoutingRuleID: rule, ProxyPolicy: policy,
 		ID:                r.ID.String(),
 		Name:              r.Name,
 		Format:            r.Format,

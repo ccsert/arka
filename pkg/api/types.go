@@ -120,6 +120,8 @@ type ObservabilityStatus struct {
 }
 
 type Repository struct {
+	RoutingRuleID     string              `json:"routingRuleId,omitempty" doc:"Routing rule UUID. An empty string removes a binding."`
+	ProxyPolicy       *ProxyPolicy        `json:"proxyPolicy,omitempty"`
 	WritePolicy       string              `json:"writePolicy" enum:"allow,allow_once,deny" doc:"Hosted repository write policy (default allow)"`
 	ID                string              `json:"id"`
 	Name              string              `json:"name"`
@@ -148,6 +150,8 @@ type RepositoryList struct {
 }
 
 type CreateRepositoryRequest struct {
+	RoutingRuleID    string               `json:"routingRuleId,omitempty" doc:"Routing rule UUID. An empty string removes a binding."`
+	ProxyPolicy      *ProxyPolicy         `json:"proxyPolicy,omitempty"`
 	WritePolicy      string               `json:"writePolicy,omitempty" enum:"allow,allow_once,deny" doc:"Hosted repository write policy (default allow)"`
 	Name             string               `json:"name" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"`
 	Format           string               `json:"format" required:"true" minLength:"1"`
@@ -162,6 +166,8 @@ type CreateRepositoryRequest struct {
 }
 
 type UpdateRepositoryRequest struct {
+	RoutingRuleID    *string              `json:"routingRuleId,omitempty" doc:"Routing rule UUID. An empty string removes a binding."`
+	ProxyPolicy      *ProxyPolicy         `json:"proxyPolicy,omitempty"`
 	WritePolicy      *string              `json:"writePolicy,omitempty" enum:"allow,allow_once,deny" doc:"Hosted repository write policy (default allow)"`
 	Description      *string              `json:"description,omitempty" maxLength:"512"`
 	AnonymousRead    *bool                `json:"anonymousRead,omitempty"`
