@@ -57,7 +57,7 @@ func (m *mockRuntime) PutAsset(_ context.Context, req spi.PutAssetRequest) (doma
 		return domain.Asset{}, domain.ChecksumMismatch("sha256 mismatch")
 	}
 	now := time.Now().UTC()
-	asset := domain.Asset{
+	asset := domain.Asset{UpstreamETag: req.UpstreamETag,
 		ID:          domain.NewAssetID(),
 		RepoID:      req.Repository.ID,
 		Path:        req.RelPath,
@@ -142,7 +142,7 @@ func (m *mockRuntime) Authorize(_ context.Context, _ domain.Principal, _ domain.
 
 func (m *mockRuntime) PublishEvent(_ context.Context, _ spi.Event) {}
 
-func buildChartTgz(t *testing.T, chartDir, chartYAML string) []byte {
+func buildChartTgz(t testing.TB, chartDir, chartYAML string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	gzw := gzip.NewWriter(&buf)

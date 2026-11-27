@@ -23,7 +23,7 @@ const maxChartArchiveBytes = 128 << 20 // 128 MiB
 var chartNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 
 // Driver implements spi.FormatDriver for Helm Chart repositories (index.yaml, PUT /charts/*.tgz, ChartMuseum POST /api/charts, Hosted/Proxy/Group, Nexus 3 compatible).
-type Driver struct{}
+type Driver struct{ cache spi.MetadataFileCache }
 
 var _ spi.FormatDriver = (*Driver)(nil)
 
@@ -476,7 +476,10 @@ curl -fS -u <user>:<token> -F "chart=@mychart-0.1.0.tgz" %s/api/charts`, endpoin
 
 // ExtractChartMeta inspects a gzipped tar (.tgz) Helm chart archive and extracts its root Chart.yaml metadata.
 func ExtractChartMeta(tgzBytes []byte) (ChartMeta, error) {
-	gzr, err := gzip.NewReader(bytes.NewReader(tgzBytes))
+	return extractChartMeta(bytes.NewReader(tgzBytes))
+}
+func extractChartMeta(src io.Reader) (ChartMeta, error) {
+	gzr, err := gzip.NewReader(src)
 	if err != nil {
 		return ChartMeta{}, fmt.Errorf("open gzip stream: %w", err)
 	}

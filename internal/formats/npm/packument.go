@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,73 +16,172 @@ import (
 )
 
 func (d *Driver) servePackumentRead(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, pkg string, rt spi.Runtime) {
-	raw, err := d.loadPackumentBytes(r.Context(), req, pkg, rt)
+	file, err := d.packument(r.Context(), req, pkg, rt)
 	if err != nil {
 		writeDomainError(w, err)
 		return
 	}
-	rewritten := rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg)
-	writeJSONBytes(w, r, rewritten)
+	file.Serve(w, r, "application/json")
 }
 
-func (d *Driver) loadPackumentBytes(ctx context.Context, req spi.ProtocolRequest, pkg string, rt spi.Runtime) ([]byte, error) {
-	switch req.Repository.Type {
-	case domain.RepoTypeHosted:
-		raw, err := d.loadLocalPackument(ctx, req.Repository, pkg, rt)
+func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg string, rt spi.Runtime) (spi.MetadataFile, error) {
+	members, err := spi.MetadataMembers(ctx, rt, req)
+	if err != nil {
+		return spi.MetadataFile{}, err
+	}
+	rev := spi.NewMetadataRevision(req.Repository, "packument")
+	rev.Add(pkg, req.BaseURL)
+	type source struct {
+		repo    domain.Repository
+		asset   domain.Asset
+		allowed map[string]bool
+		raw     []byte
+	}
+	var sources []source
+	for _, m := range members {
+		rev.Repository(m.Repository)
+		asset, err := m.Lookup(ctx, rt, pkg+"/packument.json", spi.ProxyCacheOptions{Mutable: true, UpstreamPaths: []string{pkg}, ContentType: "application/json"})
 		if err != nil {
-			return nil, domain.NotFound("Not found")
-		}
-		return raw, nil
-
-	case domain.RepoTypeProxy:
-		raw, err := d.loadProxyPackument(ctx, req.Repository, pkg, rt)
-		if err != nil {
-			return nil, domain.NotFound("Not found")
-		}
-		return raw, nil
-
-	case domain.RepoTypeGroup:
-		members, err := rt.ResolveGroupMembers(ctx, req.Repository, req.Principal)
-		if err != nil {
-			return nil, err
-		}
-		var merged map[string]json.RawMessage
-		for _, m := range members {
-			var memberBytes []byte
-			var mErr error
-			switch m.Type {
-			case domain.RepoTypeHosted:
-				memberBytes, mErr = d.loadLocalPackument(ctx, m, pkg, rt)
-			case domain.RepoTypeProxy:
-				memberBytes, mErr = d.loadProxyPackument(ctx, m, pkg, rt)
-			default:
+			if domain.IsCode(err, domain.ErrCodeNotFound) || req.Repository.Type == domain.RepoTypeGroup && domain.IsCode(err, domain.ErrCodeForbidden) {
 				continue
 			}
-			if mErr != nil || len(memberBytes) == 0 {
-				continue
+			return spi.MetadataFile{}, err
+		}
+		rev.Asset(asset)
+		src := source{repo: m.Repository, asset: asset}
+		if !m.Full {
+			// A packument is one stored asset but can advertise differently authorized tarballs.
+			rev.Add("scoped-tarballs")
+			src.allowed, src.raw, err = d.visibleTarballs(ctx, rt, m, pkg, asset, rev)
+			if err != nil {
+				return spi.MetadataFile{}, err
+			}
+		}
+		sources = append(sources, src)
+	}
+	if len(sources) == 0 {
+		return spi.MetadataFile{}, domain.NotFound("Not found")
+	}
+	return d.cache.File(ctx, rev.Key(), func() ([]byte, error) {
+		var merged map[string]json.RawMessage
+		for _, src := range sources {
+			raw := src.raw
+			if raw == nil {
+				var err error
+				raw, err = spi.ReadMetadataInput(ctx, rt, src.repo, src.asset, 0)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if req.Repository.Type != domain.RepoTypeGroup && src.allowed == nil {
+				return rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg), nil
 			}
 			var doc map[string]json.RawMessage
-			if json.Unmarshal(memberBytes, &doc) != nil || doc == nil {
-				continue
-			}
-			if merged == nil {
-				merged = doc
-			} else {
-				// Earlier group members have higher priority; do not overwrite existing versions/dist-tags.
-				merged = mergePackuments(merged, doc, false)
+			if json.Unmarshal(raw, &doc) == nil && doc != nil {
+				if src.allowed != nil {
+					doc = scopedPackument(pkg, doc, src.allowed)
+					if doc == nil {
+						continue
+					}
+				}
+				if merged == nil {
+					merged = doc
+				} else {
+					merged = mergePackuments(merged, doc, false)
+				}
 			}
 		}
 		if merged == nil {
 			return nil, domain.NotFound("Not found")
 		}
-		out, err := json.Marshal(merged)
+		raw, err := json.Marshal(merged)
 		if err != nil {
 			return nil, err
 		}
-		return out, nil
-	default:
-		return nil, domain.NotFound("Not found")
+		return rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg), nil
+	})
+}
+
+type proxyTarballs struct {
+	raw   []byte
+	paths []string
+}
+
+func (d *Driver) visibleTarballs(ctx context.Context, rt spi.Runtime, m spi.MetadataMember, pkg string, asset domain.Asset, rev *spi.MetadataRevision) (map[string]bool, []byte, error) {
+	allowed := make(map[string]bool)
+	if m.Repository.Type != domain.RepoTypeProxy {
+		archives, err := m.Inventory(ctx, rt, pkg+"/-/", nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, a := range archives {
+			rev.Asset(a)
+			allowed[a.Path] = true
+		}
+		return allowed, nil, nil
 	}
+	input := spi.NewMetadataRevision(m.Repository, pkg)
+	input.Asset(asset)
+	catalog, err := d.proxyPaths.Get(ctx, input.Key(), func() (proxyTarballs, int, error) {
+		raw, err := spi.ReadMetadataInput(ctx, rt, m.Repository, asset, 0)
+		if err != nil {
+			return proxyTarballs{}, 0, err
+		}
+		var doc struct {
+			Versions map[string]map[string]json.RawMessage
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			return proxyTarballs{}, 0, err
+		}
+		_, name := splitScopeAndName(pkg)
+		var paths []string
+		size := 0
+		for v, obj := range doc.Versions {
+			p := pkg + "/-/" + resolveTarballFilename(name, v, obj)
+			paths = append(paths, p)
+			size += 16 + len(p)
+		}
+		slices.Sort(paths)
+		return proxyTarballs{raw: raw, paths: paths}, size + len(raw), nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, path := range catalog.paths {
+		ok, err := m.ProxyEntryVisible(ctx, rt, path)
+		if err != nil {
+			return nil, nil, err
+		}
+		if ok {
+			rev.Add("visible", path)
+			allowed[path] = true
+		}
+	}
+	return allowed, catalog.raw, nil
+}
+
+func scopedPackument(pkg string, doc map[string]json.RawMessage, allowed map[string]bool) map[string]json.RawMessage {
+	var versions map[string]map[string]json.RawMessage
+	if json.Unmarshal(doc["versions"], &versions) != nil {
+		return nil
+	}
+	_, name := splitScopeAndName(pkg)
+	for version, manifest := range versions {
+		if !allowed[pkg+"/-/"+resolveTarballFilename(name, version, manifest)] {
+			delete(versions, version)
+		}
+	}
+	if len(versions) == 0 {
+		return nil
+	}
+	var tags map[string]string
+	_ = json.Unmarshal(doc["dist-tags"], &tags)
+	for tag, version := range tags {
+		if _, ok := versions[version]; !ok {
+			delete(tags, tag)
+		}
+	}
+	return map[string]json.RawMessage{"_id": mustMarshalRaw(pkg), "name": mustMarshalRaw(pkg), "versions": mustMarshalRaw(versions), "dist-tags": mustMarshalRaw(tags)}
 }
 
 func parseDistTagsRoute(segs []string) (pkg, tag string, ok bool) {
@@ -123,13 +223,13 @@ func (d *Driver) serveDistTags(w http.ResponseWriter, r *http.Request, req spi.P
 			writeDomainError(w, err)
 			return
 		}
-		raw, err := d.loadPackumentBytes(ctx, req, pkg, rt)
+		file, err := d.packument(ctx, req, pkg, rt)
 		if err != nil {
 			writeDomainError(w, err)
 			return
 		}
 		var doc map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &doc); err != nil {
+		if err := json.Unmarshal(file.Data, &doc); err != nil {
 			writeJSONError(w, http.StatusInternalServerError, "invalid stored packument")
 			return
 		}
@@ -332,12 +432,6 @@ func (d *Driver) loadLocalPackument(ctx context.Context, repo domain.Repository,
 	}
 	defer rc.Close()
 	return io.ReadAll(rc)
-}
-
-func (d *Driver) loadProxyPackument(ctx context.Context, repo domain.Repository, pkg string, rt spi.Runtime) ([]byte, error) {
-	return spi.ReadProxyAsset(ctx, rt, repo, pkg+"/packument.json", spi.ProxyCacheOptions{
-		Mutable: true, UpstreamPaths: []string{pkg}, ContentType: "application/json",
-	})
 }
 
 func rewritePackumentTarballs(raw []byte, baseURL, repoName, pkg string) []byte {

@@ -44,7 +44,7 @@ func (rt *testRuntime) PutAsset(_ context.Context, r spi.PutAssetRequest) (domai
 	if err != nil {
 		return domain.Asset{}, err
 	}
-	a := domain.Asset{Path: r.RelPath, RepoID: r.Repository.ID, ContentType: r.ContentType, SizeBytes: int64(len(raw)),
+	a := domain.Asset{UpstreamETag: r.UpstreamETag, Path: r.RelPath, RepoID: r.Repository.ID, ContentType: r.ContentType, SizeBytes: int64(len(raw)),
 		SHA256: fmt.Sprintf("%x", sha256.Sum256(raw)), SHA1: fmt.Sprintf("%x", sha1.Sum(raw)), MD5: fmt.Sprintf("%x", md5.Sum(raw)),
 		UpdatedAt: time.Unix(1_700_000_000, 0)}
 	if r.ExpectedSHA256 != "" && r.ExpectedSHA256 != a.SHA256 {

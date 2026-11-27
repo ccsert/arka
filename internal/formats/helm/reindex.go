@@ -14,12 +14,18 @@ func (d *Driver) ReindexRepository(ctx context.Context, rt spi.Runtime, repo dom
 	if repo.Type != domain.RepoTypeHosted {
 		return spi.ReindexResult{}, domain.InvalidState("Helm metadata reindex requires a hosted repository")
 	}
-	entries, err := d.collectHostedEntries(ctx, repo, rt)
+	rev := spi.NewMetadataRevision(repo, "helm-index-v1")
+	rev.Repository(repo)
+	charts, err := chartInventory(ctx, rt, spi.MaintenanceMetadataMember(repo), rev)
+	if err != nil {
+		return spi.ReindexResult{}, err
+	}
+	entries, err := collectHostedEntries(ctx, repo, rt, charts)
 	if err != nil {
 		return spi.ReindexResult{}, err
 	}
 	_, err = rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: "index.yaml",
-		ContentType: "application/yaml", Body: bytes.NewReader(renderIndexYAML(entries))})
+		ContentType: "application/yaml", UpstreamETag: rev.Key(), Body: bytes.NewReader(renderIndexYAML(entries))})
 	if err != nil {
 		return spi.ReindexResult{}, err
 	}

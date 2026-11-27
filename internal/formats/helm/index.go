@@ -30,88 +30,110 @@ type indexEntry struct {
 
 func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, rt spi.Runtime) {
 	ctx := r.Context()
-
-	switch req.Repository.Type {
-	case domain.RepoTypeHosted:
-		entries, err := d.collectHostedEntries(ctx, req.Repository, rt)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		yamlBytes := renderIndexYAML(entries)
-		writeYAML(w, r, yamlBytes)
-
-	case domain.RepoTypeProxy:
-		raw, ok := d.getOrFetchProxyIndex(ctx, req.Repository, rt)
-		if !ok {
-			http.Error(w, "upstream helm index.yaml not found", http.StatusNotFound)
-			return
-		}
-		// Normalize URLs so clients download through Arka proxy.
-		entries := parseIndexYAML(raw)
-		if len(entries) > 0 {
-			yamlBytes := renderIndexYAML(entries)
-			writeYAML(w, r, yamlBytes)
-			return
-		}
-		writeYAML(w, r, raw)
-
-	case domain.RepoTypeGroup:
-		members, err := rt.ResolveGroupMembers(ctx, req.Repository, req.Principal)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		merged := make(map[string][]indexEntry)
-		seen := make(map[string]struct{})
-		addEntries := func(src map[string][]indexEntry) {
-			for chartName, list := range src {
-				for _, e := range list {
-					if e.Name == "" {
-						e.Name = chartName
-					}
-					key := e.Name + "@" + e.Version
-					if _, exists := seen[key]; exists {
-						continue
-					}
-					seen[key] = struct{}{}
-					merged[e.Name] = append(merged[e.Name], e)
-				}
-			}
-		}
-
-		for _, m := range members {
-			switch m.Type {
-			case domain.RepoTypeHosted:
-				if entries, err := d.collectHostedEntries(ctx, m, rt); err == nil {
-					addEntries(entries)
-				}
-			case domain.RepoTypeProxy:
-				if raw, ok := d.getOrFetchProxyIndex(ctx, m, rt); ok {
-					addEntries(parseIndexYAML(raw))
-				}
-			}
-		}
-		writeYAML(w, r, renderIndexYAML(merged))
+	members, err := spi.MetadataMembers(ctx, rt, req)
+	if err != nil {
+		writeError(w, err)
+		return
 	}
-}
-
-func (d *Driver) collectHostedEntries(ctx context.Context, repo domain.Repository, rt spi.Runtime) (map[string][]indexEntry, error) {
-	entries := make(map[string][]indexEntry)
-	err := spi.WalkRepositoryAssets(ctx, rt, repo.ID, "charts/", func(a domain.Asset) error {
-		if !strings.HasPrefix(a.Path, "charts/") || !strings.HasSuffix(a.Path, ".tgz") {
-			return nil
+	rev := spi.NewMetadataRevision(req.Repository, "helm-index-v1")
+	type source struct {
+		repo   domain.Repository
+		charts []domain.Asset
+		index  *domain.Asset
+	}
+	var sources []source
+	for _, m := range members {
+		rev.Repository(m.Repository)
+		src := source{repo: m.Repository}
+		if m.Repository.Type == domain.RepoTypeHosted {
+			src.charts, err = chartInventory(ctx, rt, m, rev)
+		} else if m.Repository.Type == domain.RepoTypeProxy && m.Full {
+			a, lookupErr := m.Lookup(ctx, rt, "index.yaml", spi.ProxyCacheOptions{Mutable: true, ContentType: "application/x-yaml", MaxBytes: 32 << 20})
+			if lookupErr != nil && req.Repository.Type == domain.RepoTypeGroup && domain.IsCode(lookupErr, domain.ErrCodeNotFound) {
+				continue
+			}
+			err = lookupErr
+			if err == nil {
+				rev.Asset(a)
+				src.index = &a
+			}
 		}
-		var meta ChartMeta
-		if _, rc, err := rt.GetAsset(ctx, repo, a.Path); err == nil {
-			raw, readErr := io.ReadAll(io.LimitReader(rc, maxChartArchiveBytes))
-			_ = rc.Close()
-			if readErr == nil {
-				if extracted, parseErr := ExtractChartMeta(raw); parseErr == nil {
-					meta = extracted
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		sources = append(sources, src)
+	}
+	key := rev.Key()
+	if req.Repository.Type == domain.RepoTypeHosted {
+		asset, ok, err := spi.ReindexedAsset(ctx, rt, req.Repository, "index.yaml", key)
+		if err == nil && ok {
+			err = d.cache.ServeStored(w, r, rt, req.Repository, asset, "application/x-yaml", 0)
+		}
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if ok {
+			return
+		}
+	}
+	file, err := d.cache.File(ctx, key, func() ([]byte, error) {
+		merged := make(map[string][]indexEntry)
+		seen := make(map[string]bool)
+		for _, src := range sources {
+			var entries map[string][]indexEntry
+			if src.index != nil {
+				raw, err := spi.ReadMetadataInput(ctx, rt, src.repo, *src.index, 32<<20)
+				if err != nil {
+					return nil, err
+				}
+				entries = parseIndexYAML(raw)
+				if len(entries) == 0 && req.Repository.Type == domain.RepoTypeProxy {
+					return raw, nil
+				}
+			} else {
+				var err error
+				entries, err = collectHostedEntries(ctx, src.repo, rt, src.charts)
+				if err != nil {
+					return nil, err
+				}
+			}
+			for name, list := range entries {
+				for _, entry := range list {
+					key := name + "@" + entry.Version
+					if !seen[key] {
+						merged[name] = append(merged[name], entry)
+						seen[key] = true
+					}
 				}
 			}
 		}
+		return renderIndexYAML(merged), nil
+	})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	file.Serve(w, r, "application/x-yaml")
+}
+func chartInventory(ctx context.Context, rt spi.Runtime, m spi.MetadataMember, rev *spi.MetadataRevision) ([]domain.Asset, error) {
+	charts, err := m.Inventory(ctx, rt, "charts/", func(p string) bool { return strings.HasSuffix(p, ".tgz") })
+	for _, a := range charts {
+		rev.Asset(a)
+	}
+	return charts, err
+}
+func collectHostedEntries(ctx context.Context, repo domain.Repository, rt spi.Runtime, charts []domain.Asset) (map[string][]indexEntry, error) {
+	entries := make(map[string][]indexEntry)
+	for _, a := range charts {
+		var meta ChartMeta
+		rc, err := spi.OpenMetadataInput(ctx, rt, repo, a)
+		if err != nil {
+			return nil, err
+		}
+		meta, _ = extractChartMeta(io.LimitReader(rc, maxChartArchiveBytes))
+		rc.Close()
 		if meta.Name == "" || meta.Version == "" {
 			name, ver := splitChartFilename(path.Base(a.Path))
 			if meta.Name == "" {
@@ -122,14 +144,14 @@ func (d *Driver) collectHostedEntries(ctx context.Context, repo domain.Repositor
 			}
 		}
 		if meta.Name == "" || meta.Version == "" {
-			return nil
+			continue
 		}
 		if meta.APIVersion == "" {
 			meta.APIVersion = "v2"
 		}
 		created := a.CreatedAt
 		if created.IsZero() {
-			created = time.Now().UTC()
+			created = time.Unix(0, 0)
 		}
 		entries[meta.Name] = append(entries[meta.Name], indexEntry{
 			APIVersion:  meta.APIVersion,
@@ -141,16 +163,8 @@ func (d *Driver) collectHostedEntries(ctx context.Context, repo domain.Repositor
 			URLs:        []string{a.Path},
 			Version:     meta.Version,
 		})
-		return nil
-	})
-	return entries, err
-}
-
-func (d *Driver) getOrFetchProxyIndex(ctx context.Context, repo domain.Repository, rt spi.Runtime) ([]byte, bool) {
-	raw, err := spi.ReadProxyAsset(ctx, rt, repo, "index.yaml", spi.ProxyCacheOptions{
-		Mutable: true, ContentType: "application/x-yaml", MaxBytes: 32 << 20,
-	})
-	return raw, err == nil
+	}
+	return entries, nil
 }
 
 func parseIndexYAML(raw []byte) map[string][]indexEntry {
@@ -287,6 +301,7 @@ func normalizeIndexChartURL(u string) string {
 
 func renderIndexYAML(entries map[string][]indexEntry) []byte {
 	var buf bytes.Buffer
+	generated := time.Unix(0, 0)
 	buf.WriteString("apiVersion: v1\n")
 	if len(entries) == 0 {
 		buf.WriteString("entries: {}\n")
@@ -306,6 +321,9 @@ func renderIndexYAML(entries map[string][]indexEntry) []byte {
 			})
 			fmt.Fprintf(&buf, "  %s:\n", formatYAMLKey(name))
 			for _, e := range list {
+				if t, err := time.Parse(time.RFC3339, e.Created); err == nil && t.After(generated) {
+					generated = t
+				}
 				apiVer := e.APIVersion
 				if apiVer == "" {
 					apiVer = "v2"
@@ -336,7 +354,7 @@ func renderIndexYAML(entries map[string][]indexEntry) []byte {
 			}
 		}
 	}
-	fmt.Fprintf(&buf, "generated: %s\n", yamlQuote(time.Now().UTC().Format(time.RFC3339)))
+	fmt.Fprintf(&buf, "generated: %s\n", yamlQuote(generated.UTC().Format(time.RFC3339)))
 	return buf.Bytes()
 }
 
@@ -382,13 +400,4 @@ func countLeadingSpaces(s string) int {
 		}
 	}
 	return n
-}
-
-func writeYAML(w http.ResponseWriter, r *http.Request, body []byte) {
-	w.Header().Set("Content-Type", "application/x-yaml")
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	w.WriteHeader(http.StatusOK)
-	if r.Method != http.MethodHead {
-		_, _ = w.Write(body)
-	}
 }

@@ -18,7 +18,11 @@ import (
 
 const debType = "application/vnd.debian.binary-package"
 
-type Driver struct{}
+type Driver struct {
+	cache    spi.MetadataFileCache
+	controls spi.RevisionCache[control]
+	axes     spi.RevisionCache[releaseAxes]
+}
 
 var (
 	_ spi.FormatDriver      = (*Driver)(nil)
