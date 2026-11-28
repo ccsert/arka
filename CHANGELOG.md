@@ -4,15 +4,9 @@ All notable changes to Arka are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
-### Added
-
-- Contribution, private vulnerability reporting, and community conduct policies, plus GitHub issue forms and a PR template.
-- Dependabot version updates for Go modules, Console dependencies, and GitHub Actions. A strict MkDocs build and GitHub Pages workflow cover the 26-format docs site.
-- Light and dark README banners and architecture and Nexus 3 cutover diagrams, plus a GitHub social preview.
-
 ## [1.0.0-rc.1]
 
-Release candidate notes. The date will be recorded when the version is tagged.
+Release candidate pending publication. The date will be recorded when the version is tagged.
 
 ### Added
 
@@ -20,11 +14,16 @@ Release candidate notes. The date will be recorded when the version is tagged.
 - **M2 · Proxy governance and replica consistency.** Added per-repository routing rules, HTTP/HTTPS/SOCKS5 egress options, release-age cooldown for Maven, npm, PyPI, and Go, and cache-only operation. Added bounded nested groups, delegated capabilities, Portable CSEL, and PostgreSQL policy generations and `LISTEN/NOTIFY` invalidation across replicas.
 - **M3 · Nexus 3 cutover and native clients.** Added preflight and topology preservation, resumable checksum-verified import, governance reconciliation, per-item retry, incremental watermarks, and the `arkactl migration cutover-check` CI gate. The disabled-by-default Nexus REST adapter exposes 12 allowlisted CI routes when enabled. The native matrix passed all 26 formats, with a [guide for each format](README.md#26-format-matrix-and-native-cli-verification) and a read-only demo.
 - **M4 · Scanner, retention, and storage.** Shipped a standalone Syft/Grype scanner with CycloneDX and SPDX SBOMs, offline vulnerability data, digest evidence reuse, and queue/disk backpressure. Added Maven build and OCI graph-aware retention, opted-in Raw and OCI streaming with scan-gated buffering, Azure Blob pools, and trusted reverse-proxy offload for local filesystem downloads.
+- Added Scanner Prometheus gauges for database readiness, build timestamp, age, configured age limit, and validation state. Scrapes stay available when an expired or unavailable database makes Scanner unready.
+- Added contribution, private vulnerability reporting, and community conduct policies, plus GitHub issue forms and a PR template. Dependabot tracks Go modules, Console dependencies, and GitHub Actions.
+- Added light and dark README banners, architecture and Nexus 3 cutover diagrams, and a GitHub social preview.
 
 ### Changed
 
 - Split the React 19 Console into route-level chunks and updated the Precision Vault Cobalt light and dark presentation. Added real Console screenshots, reproducible benchmark tables, and direct links to black-box suites in the README.
 - Expanded operational Console views for migration readiness, proxy governance, storage pools, scanner state, and download policies.
+- Unified build version reporting across `arka`, `arkactl`, and `arka-scanner`. OpenAPI `info.version` identifies the stable `/api/v1` contract as `1.0.0` across builds.
+- Moved the English and Simplified Chinese documentation site to VitePress 1.6.4, with a strict dead-link check in the GitHub Pages build. The site covers all 26 native formats and generates its API reference from OpenAPI.
 
 ### Fixed
 
