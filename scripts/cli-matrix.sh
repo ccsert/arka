@@ -34,10 +34,11 @@ if [[ $mode == docker ]]; then
     -e ARKA_S3_ACCESS_KEY -e ARKA_S3_SECRET_KEY -e ARKA_S3_PUBLIC_ENDPOINT \
     -e ARKA_MATRIX_USER -e ARKA_MATRIX_PASSWORD -e ARKA_MATRIX_MAVEN_CENTRAL \
     -e ARKA_STORAGE_PRESIGN_REDIRECT \
-    -v "$root:/source:ro" "$image" bash -c '
+    -v "$root:/source:ro" "$image" bash -ec '
       if [[ -z ${ARKA_URL:-} ]]; then
         cd /source
-        go build -o /tmp/arka ./cmd/arka
+        # The mounted checkout can belong to a different UID than the container user.
+        go build -buildvcs=false -o /tmp/arka ./cmd/arka
         export ARKA_MATRIX_BIN=/tmp/arka
       fi
       exec /source/scripts/cli-matrix.sh "--clients=$1"
