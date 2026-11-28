@@ -15,7 +15,7 @@ func readAllowlist(row pgx.Row) (v domain.QuarantineAllowlist, err error) {
 }
 
 func (s *Store) ListQuarantineAllowlists(ctx context.Context, id domain.RepoID) ([]domain.QuarantineAllowlist, error) {
-	rows, err := s.pool.Query(ctx, "SELECT "+allowlistColumns+" FROM quarantine_allowlists WHERE repo_id=$1 ORDER BY created_at DESC,id DESC", id)
+	rows, err := s.readQueries(ctx).Query(ctx, "SELECT "+allowlistColumns+" FROM quarantine_allowlists WHERE repo_id=$1 ORDER BY created_at DESC,id DESC", id)
 	return securityRows(rows, err, readAllowlist)
 }
 
@@ -55,7 +55,7 @@ func (s *Store) DeleteQuarantineAllowlist(ctx context.Context, id domain.RepoID,
 }
 
 func bumpSecurityPolicyRevision(ctx context.Context, tx pgx.Tx, id domain.RepoID) error {
-	_, err := tx.Exec(ctx, `INSERT INTO security_policies (id,repo_id,policy_revision) VALUES ($1,$2,2)
+	_, err := tx.Exec(ctx, `INSERT INTO security_policies (id,repo_id,policy_revision) VALUES ($1,$2,1)
  ON CONFLICT (repo_id) DO UPDATE SET policy_revision=security_policies.policy_revision+1,updated_at=NOW()`,
 		domain.NewSecurityPolicyID(), id)
 	return securityRowError("increment security policy revision", err)
@@ -114,7 +114,7 @@ func (s *Store) DeleteAssetSignature(ctx context.Context, id domain.RepoID, entr
 
 func (s *Store) HasVerifiedSignature(ctx context.Context, id domain.RepoID, path, sha string) (bool, error) {
 	var verified bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM asset_signatures sig LEFT JOIN signing_keys key
+	err := s.readQueries(ctx).QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM asset_signatures sig LEFT JOIN signing_keys key
  ON key.fingerprint=sig.key_id AND key.enabled AND (key.repo_id=sig.repo_id OR key.repo_id IS NULL)
  WHERE sig.repo_id=$1 AND sig.asset_path=$2 AND sig.sha256=$3 AND sig.verified AND (key.id IS NOT NULL OR sig.trusted_by<>''))`, id, path, sha).Scan(&verified)
 	return verified, securityRowError("check trusted signature", err)

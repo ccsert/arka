@@ -14,6 +14,8 @@ import (
 
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/domain"
+	scannerclient "github.com/ccsert/arka/internal/scanner/client"
+	"github.com/ccsert/arka/internal/scanner/wire"
 	"github.com/ccsert/arka/internal/spi"
 )
 
@@ -26,6 +28,7 @@ type Service struct {
 	source  Source
 	resolve func(context.Context, domain.PoolID) (spi.BlobStore, error)
 	events  spi.EventBus
+	sidecar *scannerclient.Client
 }
 
 var _ spi.DownloadGuard = (*Service)(nil)
@@ -33,6 +36,8 @@ var _ spi.DownloadGuard = (*Service)(nil)
 func NewService(store spi.SecurityStore, source Source, resolve func(context.Context, domain.PoolID) (spi.BlobStore, error), events spi.EventBus) *Service {
 	return &Service{store: store, source: source, resolve: resolve, events: events}
 }
+
+func (s *Service) SetSidecar(client *scannerclient.Client) { s.sidecar = client }
 
 func DefaultPolicy(repo domain.RepoID) domain.SecurityPolicy {
 	return domain.SecurityPolicy{RepoID: repo, BlockSeverity: domain.SeverityCritical, ScannerDriver: "builtin"}
@@ -70,12 +75,20 @@ func (s *Service) Attach(bus spi.EventBus) {
 }
 
 func ValidScanner(scanner string) bool {
-	return scanner == "builtin" || scanner == "trivy" || scanner == "grype"
+	return scanner == "builtin" || scanner == "trivy" || scanner == "grype" || scanner == wire.SidecarDriver
 }
 
 func (s *Service) SubmitScan(ctx context.Context, asset domain.Asset, scanner string, findings []domain.VulnerabilityFinding) (domain.VulnerabilityScan, error) {
 	scan := domain.VulnerabilityScan{ID: domain.NewVulnerabilityScanID(), RepoID: asset.RepoID, AssetID: &asset.ID, AssetPath: asset.Path, SHA256: asset.SHA256, Scanner: scanner, Status: "pending"}
+	policy, err := s.Policy(ctx, asset.RepoID)
+	if err != nil {
+		return scan, err
+	}
+	scan.PolicyRevision = policy.PolicyRevision
 	if findings != nil {
+		if scanner == wire.SidecarDriver {
+			return scan, domain.InvalidInput("sidecar findings must come from a scanner job")
+		}
 		if scanner == "" {
 			scan.Scanner = "external"
 		}
@@ -85,6 +98,9 @@ func (s *Service) SubmitScan(ctx context.Context, asset domain.Asset, scanner st
 			}
 		}
 		return s.complete(ctx, scan, findings)
+	}
+	if scanner == wire.SidecarDriver && s.sidecar == nil {
+		return scan, domain.InvalidState("sidecar scanner is not configured")
 	}
 	if !ValidScanner(scanner) {
 		return scan, domain.InvalidInput("unsupported scanner driver")
@@ -114,13 +130,30 @@ func (s *Service) ExecuteScanJob(ctx context.Context, p spi.ScanJobPayload) (dom
 	if err != nil {
 		return scan, err
 	}
-	findings, err := s.scan(ctx, p)
+	var evidence *domain.ScannerEvidence
+	var findings []domain.VulnerabilityFinding
+	if p.Scanner == wire.SidecarDriver {
+		result, reused, scanErr := s.scanSidecar(ctx, p, scan)
+		err = scanErr
+		if err == nil {
+			evidence, findings = &result, result.Findings
+			scan.ScannerEngine, scan.ScannerEngineVersion, scan.ScannerDBVersion = result.Engine, result.EngineVersion, result.DBVersion
+			scan.ScannerInputProfile, scan.Reused = result.InputProfile, reused
+		}
+	} else {
+		findings, err = s.scan(ctx, p)
+	}
+	if err == nil {
+		var policy domain.SecurityPolicy
+		policy, err = s.Policy(ctx, p.RepoID)
+		scan.PolicyRevision = policy.PolicyRevision
+	}
 	if err != nil {
 		scan.Status, scan.ErrorMessage = "failed", err.Error()
 		saved, saveErr := s.store.SaveVulnerabilityScan(ctx, scan)
 		return saved, errors.Join(err, saveErr)
 	}
-	return s.complete(ctx, scan, findings)
+	return s.completeWithEvidence(ctx, scan, findings, evidence)
 }
 
 type contextReader struct {
@@ -183,6 +216,10 @@ func (s *Service) scan(ctx context.Context, p spi.ScanJobPayload) ([]domain.Vuln
 }
 
 func (s *Service) complete(ctx context.Context, scan domain.VulnerabilityScan, findings []domain.VulnerabilityFinding) (domain.VulnerabilityScan, error) {
+	return s.completeWithEvidence(ctx, scan, findings, nil)
+}
+
+func (s *Service) completeWithEvidence(ctx context.Context, scan domain.VulnerabilityScan, findings []domain.VulnerabilityFinding, evidence *domain.ScannerEvidence) (domain.VulnerabilityScan, error) {
 	now := time.Now().UTC()
 	scan.Status, scan.ScannedAt, scan.Findings = "completed", &now, findings
 	for _, finding := range findings {
@@ -199,7 +236,17 @@ func (s *Service) complete(ctx context.Context, scan domain.VulnerabilityScan, f
 			scan.UnknownCount++
 		}
 	}
-	saved, err := s.store.SaveVulnerabilityScan(ctx, scan)
+	var saved domain.VulnerabilityScan
+	var err error
+	if evidence != nil {
+		store, ok := s.store.(spi.ScannerEvidenceStore)
+		if !ok {
+			return scan, domain.InvalidState("scanner evidence storage unavailable")
+		}
+		saved, err = store.CompleteScannerScan(ctx, scan, *evidence)
+	} else {
+		saved, err = s.store.SaveVulnerabilityScan(ctx, scan)
+	}
 	if err == nil {
 		s.emit(ctx, "security.scan.completed", "vulnerability_scan", saved.ID.String(), "success", struct {
 			RepoID  domain.RepoID `json:"repoId"`

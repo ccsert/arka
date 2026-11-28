@@ -19,12 +19,12 @@ func getScannerEvidence(ctx context.Context, db rowQuerier, sha, profile, engine
 }
 
 func (s *Store) GetScannerEvidence(ctx context.Context, sha, profile, engine, version string) (domain.ScannerEvidence, error) {
-	return getScannerEvidence(ctx, s.pool, sha, profile, engine, version)
+	return getScannerEvidence(ctx, s.readQueries(ctx), sha, profile, engine, version)
 }
 
 func (s *Store) GetScannerFindings(ctx context.Context, sha, profile string) ([]domain.VulnerabilityFinding, error) {
 	var findings []domain.VulnerabilityFinding
-	err := s.pool.QueryRow(ctx, `SELECT findings FROM scanner_artifact_evidence
+	err := s.readQueries(ctx).QueryRow(ctx, `SELECT findings FROM scanner_artifact_evidence
  WHERE sha256=$1 AND input_profile=$2 ORDER BY database_built_at DESC, created_at DESC LIMIT 1`, sha, profile).Scan(&findings)
 	return findings, securityRowError("read scanner findings", err)
 }

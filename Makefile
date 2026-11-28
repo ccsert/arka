@@ -9,6 +9,7 @@ help:
 build:
 	@mkdir -p $(BIN_DIR)
 	@go build -o $(BIN_DIR)/arka ./cmd/arka
+	@go build -o $(BIN_DIR)/arka-scanner ./cmd/arka-scanner
 	@go build -ldflags "-X github.com/ccsert/arka/internal/cli.Version=$(VERSION)" -o $(BIN_DIR)/arkactl ./cmd/arkactl
 
 test:

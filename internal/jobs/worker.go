@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -209,7 +210,12 @@ func (w *Worker) run(job domain.AsyncJob) {
 		return
 	}
 	if err != nil {
-		err = w.opts.Store.FailAsyncJob(ctx, job.ID, err.Error(), time.Now().Add(retryDelay(job.Attempts)), job.Attempts >= job.MaxAttempts)
+		delay := retryDelay(job.Attempts)
+		var throttled interface{ RetryAfter() time.Duration }
+		if errors.As(err, &throttled) {
+			delay = max(delay, throttled.RetryAfter())
+		}
+		err = w.opts.Store.FailAsyncJob(ctx, job.ID, err.Error(), time.Now().Add(delay), job.Attempts >= job.MaxAttempts)
 	} else {
 		err = w.opts.Store.CompleteAsyncJob(ctx, job.ID, result)
 	}

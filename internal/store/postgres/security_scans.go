@@ -39,7 +39,7 @@ func readSecurityPolicy(row pgx.Row) (v domain.SecurityPolicy, err error) {
 }
 
 func (s *Store) GetSecurityPolicyByRepo(ctx context.Context, id domain.RepoID) (domain.SecurityPolicy, error) {
-	return readSecurityPolicy(s.pool.QueryRow(ctx, "SELECT "+policyColumns+" FROM security_policies WHERE repo_id=$1", id))
+	return readSecurityPolicy(s.readQueries(ctx).QueryRow(ctx, "SELECT "+policyColumns+" FROM security_policies WHERE repo_id=$1", id))
 }
 
 func (s *Store) UpsertSecurityPolicy(ctx context.Context, v domain.SecurityPolicy) (domain.SecurityPolicy, error) {
@@ -129,7 +129,7 @@ func (s *Store) GetVulnerabilityScan(ctx context.Context, id domain.Vulnerabilit
 }
 
 func (s *Store) GetLatestCompletedScan(ctx context.Context, id domain.RepoID, path, sha string, scanners []string) (domain.VulnerabilityScan, error) {
-	return readVulnerabilityScan(s.pool.QueryRow(ctx, `SELECT `+scanColumns+` FROM vulnerability_scans
+	return readVulnerabilityScan(s.readQueries(ctx).QueryRow(ctx, `SELECT `+scanColumns+` FROM vulnerability_scans
  WHERE repo_id=$1 AND asset_path=$2 AND sha256=$3 AND status='completed'
    AND (COALESCE(array_length($4::text[], 1), 0) = 0 OR scanner = ANY($4::text[]))
  ORDER BY scanned_at DESC, created_at DESC, id DESC LIMIT 1`, id, path, sha, scanners))

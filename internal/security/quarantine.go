@@ -3,10 +3,13 @@ package security
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/scanner/wire"
+	"github.com/ccsert/arka/internal/spi"
 )
 
 func (s *Service) AllowPresignedDownload(ctx context.Context, repo domain.Repository) (bool, error) {
@@ -37,6 +40,17 @@ func (s *Service) AssetSummary(ctx context.Context, repo domain.Repository, asse
 }
 
 func (s *Service) evaluateDownloadPolicy(ctx context.Context, repo domain.Repository, asset domain.Asset) error {
+	if snapshots, ok := s.store.(interface {
+		WithReadSnapshot(context.Context, func(context.Context) error) error
+	}); ok {
+		return snapshots.WithReadSnapshot(ctx, func(snapshot context.Context) error {
+			return s.evaluatePolicyAtSnapshot(snapshot, repo, asset)
+		})
+	}
+	return s.evaluatePolicyAtSnapshot(ctx, repo, asset)
+}
+
+func (s *Service) evaluatePolicyAtSnapshot(ctx context.Context, repo domain.Repository, asset domain.Asset) error {
 	policy, err := s.Policy(ctx, repo.ID)
 	if err != nil || !policy.QuarantineEnabled {
 		return err
@@ -60,7 +74,11 @@ func (s *Service) evaluateDownloadPolicy(ctx context.Context, repo domain.Reposi
 		active = append(active, rule)
 	}
 	if policy.RequireSignature {
-		ok, err := s.store.HasVerifiedSignature(ctx, repo.ID, asset.Path, asset.SHA256)
+		signatureRepo := repo.ID
+		if repo.Type == domain.RepoTypeGroup {
+			signatureRepo = asset.RepoID
+		}
+		ok, err := s.store.HasVerifiedSignature(ctx, signatureRepo, asset.Path, asset.SHA256)
 		if err != nil {
 			return err
 		}
@@ -68,48 +86,90 @@ func (s *Service) evaluateDownloadPolicy(ctx context.Context, repo domain.Reposi
 			return domain.Quarantined("download blocked: verified signature required by repository security policy")
 		}
 	}
-	scan, err := s.store.GetLatestCompletedScan(ctx, repo.ID, asset.Path, asset.SHA256, acceptedScanners(policy.ScannerDriver))
-	if domain.IsCode(err, domain.ErrCodeNotFound) {
-		if policy.BlockUnscanned {
-			return domain.Quarantined("download blocked: asset has not passed vulnerability scanning yet")
-		}
-		return nil
-	}
+	findings, found, err := s.policyFindings(ctx, policy, repo, asset)
 	if err != nil {
 		return err
+	}
+	if !found && policy.BlockUnscanned {
+		return domain.Quarantined("download blocked: asset has not passed vulnerability scanning yet")
+	}
+	if !found {
+		return nil
 	}
 	threshold := policy.BlockSeverity.Rank()
 	if threshold == 0 {
 		return domain.Internal("invalid repository block severity", nil)
 	}
-	var count int
-	for _, finding := range scan.Findings {
+	ignored := make(map[string]struct{}, len(policy.IgnoredVulnerabilityIDs)+len(active))
+	for _, id := range policy.IgnoredVulnerabilityIDs {
+		ignored[strings.ToUpper(id)] = struct{}{}
+	}
+	for _, rule := range active {
+		ignored[strings.ToUpper(rule.CVEID)] = struct{}{}
+	}
+	blocked := make(map[domain.VulnerabilityFinding]struct{})
+	for _, finding := range findings {
 		if finding.Severity.Rank() < threshold {
 			continue
 		}
-		exempt := false
-		for _, rule := range active {
-			if strings.EqualFold(rule.CVEID, finding.ID) {
-				exempt = true
-				break
-			}
-		}
-		if !exempt {
-			count++
+		if _, exempt := ignored[strings.ToUpper(finding.ID)]; !exempt {
+			blocked[finding] = struct{}{}
 		}
 	}
-	if count > 0 {
-		return domain.Quarantined(fmt.Sprintf("download blocked: %d vulnerabilities meet the %s threshold", count, policy.BlockSeverity))
+	if len(blocked) > 0 {
+		return domain.Quarantined(fmt.Sprintf("download blocked: %d vulnerabilities meet the %s threshold", len(blocked), policy.BlockSeverity))
 	}
 	return nil
 }
 
+// Reuse only raw, digest-bound sidecar findings. Every group and source
+// repository evaluates them independently using its own policy and exceptions.
+func (s *Service) policyFindings(ctx context.Context, policy domain.SecurityPolicy, repo domain.Repository, asset domain.Asset) ([]domain.VulnerabilityFinding, bool, error) {
+	accepted := acceptedScanners(policy.ScannerDriver)
+	scan, err := s.store.GetLatestCompletedScan(ctx, repo.ID, asset.Path, asset.SHA256, accepted)
+	found := err == nil
+	if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+		return nil, false, err
+	}
+	if !slices.Contains(accepted, wire.SidecarDriver) {
+		return scan.Findings, found, nil
+	}
+	reuse := repo.Type == domain.RepoTypeGroup && policy.GroupScanReuse
+	for _, group := range repo.GroupAncestors {
+		if reuse {
+			break
+		}
+		ancestor, err := s.Policy(ctx, group.ID)
+		if err != nil {
+			return nil, false, err
+		}
+		reuse = ancestor.GroupScanReuse
+	}
+	store, ok := s.store.(spi.ScannerEvidenceStore)
+	if !reuse || !ok {
+		return scan.Findings, found, nil
+	}
+	shared, err := store.GetScannerFindings(ctx, asset.SHA256, wire.InputProfile(asset.Path))
+	if domain.IsCode(err, domain.ErrCodeNotFound) {
+		return scan.Findings, found, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if scan.Scanner == wire.SidecarDriver {
+		return shared, true, nil
+	}
+	return append(scan.Findings, shared...), true, nil
+}
+
 func acceptedScanners(driver string) []string {
 	switch driver {
+	case wire.SidecarDriver:
+		return []string{wire.SidecarDriver}
 	case "trivy", "grype":
 		return []string{driver, "external"}
 	default:
-		return []string{"builtin", "trivy", "grype", "external"}
+		return []string{"builtin", "trivy", "grype", "external", wire.SidecarDriver}
 	}
 }
 

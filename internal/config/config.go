@@ -45,6 +45,7 @@ type Config struct {
 	ShutdownTimeout           time.Duration
 	MaxUploadBytes            int64
 	ReplicaID                 string
+	ScannerURL, ScannerToken  string
 	JobWorkerEnabled          bool
 	JobConcurrency            int
 	JobPollInterval           time.Duration
@@ -137,6 +138,8 @@ func Load() (Config, error) {
 		ShutdownTimeout:           15 * time.Second,
 		MaxUploadBytes:            512 << 20, // 512 MiB default per-request cap
 		ReplicaID:                 envOr("ARKA_REPLICA_ID", defaultReplicaID),
+		ScannerURL:                strings.TrimSpace(os.Getenv("ARKA_SCANNER_URL")),
+		ScannerToken:              os.Getenv("ARKA_SCANNER_TOKEN"),
 		JobWorkerEnabled:          envOr("ARKA_JOB_WORKER_ENABLED", "true") == "true",
 		JobConcurrency:            jobConcurrency,
 		JobPollInterval:           jobPollInterval,

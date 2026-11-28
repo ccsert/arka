@@ -49,6 +49,7 @@ import (
 	"github.com/ccsert/arka/internal/migration/nexus3"
 	"github.com/ccsert/arka/internal/observability"
 	"github.com/ccsert/arka/internal/retention"
+	scannerclient "github.com/ccsert/arka/internal/scanner/client"
 	"github.com/ccsert/arka/internal/security"
 	"github.com/ccsert/arka/internal/signing"
 	"github.com/ccsert/arka/internal/spi"
@@ -131,6 +132,11 @@ func runServer() error {
 		return err
 	}
 	if err := core.ValidateOutboundTLS(); err != nil {
+		return err
+	}
+
+	sidecar, err := scannerclient.New(cfg.ScannerURL, cfg.ScannerToken)
+	if err != nil {
 		return err
 	}
 
@@ -238,6 +244,7 @@ func runServer() error {
 	securitySvc := security.NewService(pgStore, pgStore, func(ctx context.Context, id domain.PoolID) (spi.BlobStore, error) {
 		return kernel.ResolveBlobStore(ctx, id)
 	}, bus)
+	securitySvc.SetSidecar(sidecar)
 	signingSvc := signing.NewService(pgStore)
 	kernel = core.NewKernel(core.KernelOptions{
 		DownloadGuard:    securitySvc,

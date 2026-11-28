@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/scanner/wire"
 )
 
 const scannerOutputLimit = 32 << 20
@@ -91,31 +92,20 @@ func parseTrivy(raw []byte) ([]domain.VulnerabilityFinding, error) {
 }
 
 func parseGrype(raw []byte) ([]domain.VulnerabilityFinding, error) {
-	var result struct {
-		Matches []struct {
-			Vulnerability struct {
-				ID, Severity, Description, DataSource string
-				Fix                                   struct{ Versions []string }
-			}
-			Artifact struct{ Name, Version string }
-		}
+	findings, _, err := wire.DecodeGrype(raw)
+	if err != nil {
+		return nil, err
 	}
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return nil, fmt.Errorf("parse Grype findings: %w", err)
+	return scannerFindings(findings), nil
+}
+
+func scannerFindings(findings []wire.Finding) []domain.VulnerabilityFinding {
+	out := make([]domain.VulnerabilityFinding, 0, len(findings))
+	for _, v := range findings {
+		out = append(out, domain.VulnerabilityFinding{ID: v.ID, Severity: severity(v.Severity),
+			Package: v.Package, InstalledVersion: v.InstalledVersion, FixedVersion: v.FixedVersion, Title: v.Title, URL: v.URL})
 	}
-	if result.Matches == nil {
-		return nil, errors.New("invalid Grype report")
-	}
-	findings := make([]domain.VulnerabilityFinding, 0, len(result.Matches))
-	for _, match := range result.Matches {
-		v := match.Vulnerability
-		if v.ID == "" {
-			return nil, errors.New("Grype vulnerability is missing its identifier")
-		}
-		findings = append(findings, domain.VulnerabilityFinding{ID: v.ID, Severity: severity(v.Severity), Package: match.Artifact.Name, InstalledVersion: match.Artifact.Version,
-			FixedVersion: strings.Join(v.Fix.Versions, ", "), Title: v.Description, URL: v.DataSource})
-	}
-	return findings, nil
+	return out
 }
 
 var fixtureMarker = regexp.MustCompile(`ARKA-TEST-CVE-(CRITICAL|HIGH|MEDIUM|LOW|UNKNOWN)-([0-9]{4}-[0-9]{4,12})\b`)
