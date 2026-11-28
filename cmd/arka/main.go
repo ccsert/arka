@@ -52,6 +52,7 @@ import (
 	"github.com/ccsert/arka/internal/security"
 	"github.com/ccsert/arka/internal/signing"
 	"github.com/ccsert/arka/internal/spi"
+	azurestore "github.com/ccsert/arka/internal/storage/azure"
 	fsstore "github.com/ccsert/arka/internal/storage/fs"
 	s3store "github.com/ccsert/arka/internal/storage/s3"
 	"github.com/ccsert/arka/internal/store/postgres"
@@ -152,9 +153,19 @@ func runServer() error {
 	blobRegistry := spi.NewBlobStoreRegistry()
 	blobRegistry.MustRegister("fs", fsstore.Factory)
 	blobRegistry.MustRegister("s3", s3store.Factory)
+	blobRegistry.MustRegister("azure_blob", azurestore.Factory)
 
 	var poolCfg []byte
-	if cfg.StorageDriver == "s3" {
+	switch cfg.StorageDriver {
+	case "azure_blob":
+		poolCfg, _ = json.Marshal(azurestore.Config{
+			AuthMode: cfg.AzureAuthMode, AccountName: cfg.AzureAccountName, Container: cfg.AzureContainer,
+			Endpoint: cfg.AzureEndpoint, Prefix: cfg.AzurePrefix, AccountKey: cfg.AzureAccountKey, SASToken: cfg.AzureSASToken,
+		})
+		if _, err := blobRegistry.Build(ctx, cfg.StorageDriver, poolCfg); err != nil {
+			return fmt.Errorf("configure default Azure Blob pool: %w", err)
+		}
+	case "s3":
 		autoCreate := cfg.S3AutoCreateBucket
 		poolCfg, _ = json.Marshal(s3store.Config{
 			AuthMode:         cfg.S3AuthMode,
@@ -167,7 +178,7 @@ func runServer() error {
 			PathStyle:        cfg.S3PathStyle,
 			AutoCreateBucket: &autoCreate,
 		})
-	} else {
+	default:
 		poolCfg, _ = json.Marshal(fsstore.Config{RootDir: cfg.StorageFSRoot})
 	}
 

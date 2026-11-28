@@ -1507,11 +1507,23 @@
             "description": "S3/RustFS access key ID",
             "type": "string"
           },
+          "accountKey": {
+            "description": "Azure shared key",
+            "type": "string",
+            "writeOnly": true
+          },
+          "accountName": {
+            "description": "Azure storage account name",
+            "type": "string"
+          },
           "authMode": {
-            "description": "S3 credential source (default static)",
+            "description": "Defaults to static for S3 and shared_key for Azure Blob",
             "enum": [
               "static",
-              "aws_default"
+              "aws_default",
+              "shared_key",
+              "sas",
+              "default_credential"
             ],
             "type": "string"
           },
@@ -1523,15 +1535,20 @@
             "description": "S3/RustFS bucket name (when driver=s3)",
             "type": "string"
           },
+          "container": {
+            "description": "Existing Azure Blob container",
+            "type": "string"
+          },
           "driver": {
             "enum": [
               "fs",
-              "s3"
+              "s3",
+              "azure_blob"
             ],
             "type": "string"
           },
           "endpoint": {
-            "description": "S3/RustFS internal endpoint URL (when driver=s3)",
+            "description": "S3 service endpoint or optional Azure account endpoint (including the account path for Azurite)",
             "type": "string"
           },
           "isDefault": {
@@ -1547,6 +1564,10 @@
             "description": "Use path-style S3 addressing (default true for RustFS/MinIO)",
             "type": "boolean"
           },
+          "prefix": {
+            "description": "Optional Azure Blob object prefix",
+            "type": "string"
+          },
           "publicEndpoint": {
             "description": "Optional external endpoint URL used for 302 presigned GET URLs",
             "type": "string"
@@ -1558,6 +1579,11 @@
           "rootDir": {
             "description": "Filesystem root directory (when driver=fs)",
             "type": "string"
+          },
+          "sasToken": {
+            "description": "Azure SAS credential",
+            "type": "string",
+            "writeOnly": true
           },
           "secretKey": {
             "description": "S3/RustFS secret access key",
@@ -5271,11 +5297,17 @@
       "StoragePoolConfigView": {
         "additionalProperties": false,
         "properties": {
+          "accountName": {
+            "type": "string"
+          },
           "authMode": {
-            "description": "S3 credential source, omitted for filesystem pools",
+            "description": "Credential source for object storage pools",
             "enum": [
               "static",
-              "aws_default"
+              "aws_default",
+              "shared_key",
+              "sas",
+              "default_credential"
             ],
             "type": "string"
           },
@@ -5285,10 +5317,19 @@
           "bucket": {
             "type": "string"
           },
+          "container": {
+            "type": "string"
+          },
           "endpoint": {
             "type": "string"
           },
           "hasAccessKey": {
+            "type": "boolean"
+          },
+          "hasAccountKey": {
+            "type": "boolean"
+          },
+          "hasSasToken": {
             "type": "boolean"
           },
           "hasSecretKey": {
@@ -5296,6 +5337,9 @@
           },
           "pathStyle": {
             "type": "boolean"
+          },
+          "prefix": {
+            "type": "string"
           },
           "publicEndpoint": {
             "type": "string"
@@ -5836,11 +5880,21 @@
           "accessKey": {
             "type": "string"
           },
+          "accountKey": {
+            "type": "string",
+            "writeOnly": true
+          },
+          "accountName": {
+            "type": "string"
+          },
           "authMode": {
-            "description": "S3 credential source; switching to aws_default removes stored static credentials",
+            "description": "Changing credential source removes incompatible stored credentials",
             "enum": [
               "static",
-              "aws_default"
+              "aws_default",
+              "shared_key",
+              "sas",
+              "default_credential"
             ],
             "type": "string"
           },
@@ -5848,6 +5902,9 @@
             "type": "boolean"
           },
           "bucket": {
+            "type": "string"
+          },
+          "container": {
             "type": "string"
           },
           "endpoint": {
@@ -5865,6 +5922,9 @@
           "pathStyle": {
             "type": "boolean"
           },
+          "prefix": {
+            "type": "string"
+          },
           "publicEndpoint": {
             "type": "string"
           },
@@ -5873,6 +5933,10 @@
           },
           "rootDir": {
             "type": "string"
+          },
+          "sasToken": {
+            "type": "string",
+            "writeOnly": true
           },
           "secretKey": {
             "type": "string"

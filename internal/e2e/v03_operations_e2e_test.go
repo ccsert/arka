@@ -27,6 +27,7 @@ import (
 	"github.com/ccsert/arka/internal/jobs"
 	"github.com/ccsert/arka/internal/retention"
 	"github.com/ccsert/arka/internal/spi"
+	azurestore "github.com/ccsert/arka/internal/storage/azure"
 	fsstore "github.com/ccsert/arka/internal/storage/fs"
 	s3store "github.com/ccsert/arka/internal/storage/s3"
 	"github.com/ccsert/arka/internal/store/postgres"
@@ -74,6 +75,7 @@ func newOperationsFixture(t *testing.T) operationsFixture {
 	blobs := spi.NewBlobStoreRegistry()
 	blobs.MustRegister("fs", fsstore.Factory)
 	blobs.MustRegister("s3", s3store.Factory)
+	blobs.MustRegister("azure_blob", azurestore.Factory)
 	formats := spi.NewFormatRegistry()
 	formats.MustRegister(raw.New())
 	formats.MustRegister(maven.New())
