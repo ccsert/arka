@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ccsert/arka/internal/auth"
+	"github.com/ccsert/arka/internal/buildinfo"
 	"github.com/ccsert/arka/internal/config"
 	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
@@ -27,7 +28,8 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 )
 
-const Version = "0.5.0"
+// managementAPIVersion identifies the /api/v1 contract independently of any binary build.
+const managementAPIVersion = "1.0.0"
 
 // problemDetail implements huma.StatusError so all errors emit a single canonical RFC 9457 envelope.
 type problemDetail struct {
@@ -113,6 +115,7 @@ func toAPIError(ctx context.Context, err error) error {
 
 // Server wraps the standard net/http handler and the Huma OpenAPI 3.1 API registry.
 type Server struct {
+	version          string
 	kernel           *core.Kernel
 	enterprise       spi.EnterpriseStore
 	operations       spi.OperationsStore
@@ -154,7 +157,7 @@ type ServerOptions struct {
 
 func NewServer(opts ServerOptions) *Server {
 	mux := http.NewServeMux()
-	humaCfg := huma.DefaultConfig("Arka Management API", Version)
+	humaCfg := huma.DefaultConfig("Arka Management API", managementAPIVersion)
 	humaCfg.Info.Description = "Code-First OpenAPI 3.1 contract for Arka — cloud-native artifact registry with Nexus 3 compatibility."
 	humaCfg.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
 		"bearerAuth": {
@@ -175,6 +178,7 @@ func NewServer(opts ServerOptions) *Server {
 	humaAPI := humago.New(mux, humaCfg)
 
 	s := &Server{
+		version:    buildinfo.Current().Version,
 		kernel:     opts.Kernel,
 		enterprise: opts.Enterprise,
 		operations: opts.Operations,

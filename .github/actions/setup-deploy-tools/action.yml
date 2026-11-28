@@ -1,0 +1,30 @@
+name: Set up deployment validation tools
+description: Install the renderer dependencies on an x64 Linux runner
+runs:
+  using: composite
+  steps:
+    - uses: azure/setup-helm@v5
+      with:
+        version: v3.21.1
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.12'
+    - name: Install and verify Kustomize and PyYAML
+      shell: bash
+      run: |
+        archive=kustomize_v5.8.3_linux_amd64.tar.gz
+        tools_dir="$(mktemp -d "$RUNNER_TEMP/arka-deploy-tools.XXXXXXXX")"
+        curl --fail --silent --show-error --location --retry 3 \
+          "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize/v5.8.3/$archive" \
+          --output "$tools_dir/$archive"
+        (
+          cd "$tools_dir"
+          printf '%s  %s\n' cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61 "$archive" | sha256sum --check
+          tar xzf "$archive" kustomize
+          ./kustomize version
+          rm "$archive"
+        )
+        echo "$tools_dir" >> "$GITHUB_PATH"
+        python3 -m pip install 'PyYAML==6.0.3'
+        python3 -c 'import yaml'
+        helm version --short

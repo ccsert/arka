@@ -22,7 +22,7 @@ printf '%s\n' "$project" > "$run_dir/project"
 printf 'Evidence: %s\n' "$run_dir"
 
 cleanup() {
-  local result=$?
+  local result=$1
   trap - EXIT
   set +e
   "${compose[@]}" logs --no-color > "$run_dir/compose.log" 2>&1
@@ -108,7 +108,7 @@ volumes:
   postgres-data:
   rustfs-data:
 EOF
-trap cleanup EXIT
+trap 'cleanup "$?"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -147,4 +147,4 @@ if [[ ${ARKA_NEXUS_LIVE_GO_TESTS:-0} == 1 ]]; then
   ARKA_CREDENTIAL_KEY="$LIVE_CREDENTIAL_KEY" make test-e2e > "$run_dir/test-e2e.log" 2>&1 || result=1
   make test-s3 > "$run_dir/test-s3.log" 2>&1 || result=1
 fi
-exit "$result"
+cleanup "$result"

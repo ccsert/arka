@@ -20,11 +20,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
-          go-version: '1.26'
+          go-version-file: go.mod
           cache: true
 
       - name: Run unit tests with race detector
@@ -32,9 +34,6 @@ jobs:
 
       - name: Run architecture boundary tests
         run: go test -v ./internal/archtest/...
-
-      - name: Verify OpenAPI contract has no drift
-        run: make openapi && git diff --exit-code api/openapi.json
 
       - name: Build server and CLI binaries
         run: make build
@@ -45,11 +44,18 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
 
       - name: Set up pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
-          version: 10
+          version: 10.32.1
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -60,6 +66,18 @@ jobs:
 
       - name: Install dependencies
         run: pnpm --dir console install --frozen-lockfile
+
+      - name: Verify OpenAPI and both generated clients have no drift
+        run: |
+          make console-gen
+          drift=$(git status --porcelain=v1 --untracked-files=all -- api/openapi.json pkg/client console/src/client)
+          if [[ -n $drift ]]; then
+            printf '%s\n' "$drift" >&2
+            exit 1
+          fi
+
+      - name: Test console
+        run: pnpm --dir console run test
 
       - name: Typecheck console
         run: pnpm --dir console run typecheck
@@ -88,17 +106,19 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
-          go-version: '1.26'
+          go-version-file: go.mod
           cache: true
 
       - name: Set up pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
-          version: 10
+          version: 10.32.1
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -125,6 +145,33 @@ jobs:
           name: console-e2e-failure
           path: ${{ runner.temp }}/arka-console-e2e-artifacts
 
+  deploy:
+    name: Deployment rendering (Helm + Kustomize)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-deploy-tools
+      - name: Render and verify deployment manifests
+        env:
+          ARKA_VERIFY_DEPLOY_STRICT: '1'
+        run: ./scripts/verify-deploy.sh
+
+  workflows:
+    name: GitHub Actions lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Lint workflows
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+
   e2e:
     name: E2E (PostgreSQL 16)
     runs-on: ubuntu-latest
@@ -145,11 +192,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
-          go-version: '1.26'
+          go-version-file: go.mod
           cache: true
 
       - name: Run E2E test suite

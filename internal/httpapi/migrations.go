@@ -23,7 +23,7 @@ func (s *Server) registerSystemRoutes() {
 			return nil, toAPIError(ctx, domain.StorageError("database unhealthy", err))
 		}
 		return &struct{ Body api.HealthResponse }{
-			Body: api.HealthResponse{Status: "ok", Version: Version},
+			Body: api.HealthResponse{Status: "ok", Version: s.version},
 		}, nil
 	})
 

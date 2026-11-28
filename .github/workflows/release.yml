@@ -5,6 +5,9 @@ on:
     tags: ['v*.*.*']
   workflow_dispatch:
     inputs:
+      version:
+        description: 'Version tag (for example v1.0.0-rc.1). Defaults to the selected tag or v0.0.0-dryrun.'
+        type: string
       dry_run:
         description: Build and verify artifacts without publishing
         required: true
@@ -14,41 +17,43 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'dry-run' || 'publish' }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   verify:
+    name: Verify source and build Console
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
-      image: ${{ steps.meta.outputs.image }}
+      version: ${{ steps.meta.outputs.version }}
+      commit: ${{ steps.meta.outputs.commit }}
       created: ${{ steps.meta.outputs.created }}
+      publish: ${{ steps.meta.outputs.publish }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      ldflags: ${{ steps.meta.outputs.ldflags }}
+      image: ${{ steps.meta.outputs.image }}
+      scanner: ${{ steps.meta.outputs.scanner }}
+      chart: ${{ steps.meta.outputs.chart }}
     steps:
       - uses: actions/checkout@v7
-      - id: meta
+        with:
+          persist-credentials: false
+      - name: Resolve release version and publication mode
+        id: meta
         env:
-          DRY_RUN: ${{ inputs.dry_run || false }}
-        run: |
-          if [[ $GITHUB_REF_TYPE == tag ]]; then
-            tag=$GITHUB_REF_NAME
-          elif [[ $DRY_RUN == true ]]; then
-            tag=v0.0.0-dryrun
-          else
-            echo 'Select an existing version tag to publish.' >&2
-            exit 1
-          fi
-          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]
-          {
-            echo "tag=$tag"
-            echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/arka"
-            echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          } >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@v5
+          REQUESTED_VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: bash .github/scripts/release-metadata.sh
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 10.32.1
       - uses: actions/setup-node@v7
@@ -56,162 +61,408 @@ jobs:
           node-version: '24'
           cache: pnpm
           cache-dependency-path: console/pnpm-lock.yaml
+      - uses: ./.github/actions/setup-deploy-tools
       - run: pnpm --dir console install --frozen-lockfile
-      - run: go test -race ./...
-      - run: make console-build
-      - run: pnpm --dir console run test
-      - name: Verify code generation, deployment manifests and binaries
+      - name: Verify Go, Console build, generated clients and deployment manifests
+        env:
+          ARKA_VERIFY_DEPLOY_STRICT: '1'
+          VERSION: ${{ steps.meta.outputs.version }}
+          COMMIT: ${{ steps.meta.outputs.commit }}
+          BUILD_DATE: ${{ steps.meta.outputs.created }}
         run: |
-          python3 -m venv "$RUNNER_TEMP/verify-env"
-          "$RUNNER_TEMP/verify-env/bin/pip" install PyYAML==6.0.3
-          PATH="$RUNNER_TEMP/verify-env/bin:$PATH" make verify
-          git diff --exit-code -- api/openapi.json pkg/client console/src/client
-      - uses: actions/upload-artifact@v4
+          make verify
+          drift=$(git status --porcelain=v1 --untracked-files=all -- api/openapi.json pkg/client console/src/client)
+          if [[ -n $drift ]]; then
+            printf '%s\n' "$drift" >&2
+            exit 1
+          fi
+      - name: Test Console
+        run: pnpm --dir console run test
+      - name: Test database rotation and offline release verification
+        run: |
+          scripts/test-scanner-db-rotation.sh
+          scripts/test-verify-release-offline.sh
+      - uses: actions/upload-artifact@v7
         with:
           name: console-dist
           path: console/dist/
           if-no-files-found: error
+          overwrite: true
 
   package:
+    name: Server and standalone CLI archives (Linux and macOS)
     needs: verify
     runs-on: ubuntu-latest
     env:
       TAG: ${{ needs.verify.outputs.tag }}
+      VERSION: ${{ needs.verify.outputs.version }}
+      COMMIT: ${{ needs.verify.outputs.commit }}
       CREATED: ${{ needs.verify.outputs.created }}
-      CGO_ENABLED: '0'
+      GO_LDFLAGS: ${{ needs.verify.outputs.ldflags }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: console-dist
-          path: stage/console/dist
-      - name: Build and verify static distributions
-        run: |
-          mkdir -p artifacts
-          build_id="$TAG/$GITHUB_SHA/$CREATED"
-          flags="-s -w -buildid=$build_id -X github.com/ccsert/arka/internal/cli.Version=${TAG#v}"
-          printf 'version=%s\ncommit=%s\nbuilt=%s\n' "$TAG" "$GITHUB_SHA" "$CREATED" > stage/BUILDINFO
-          for os in linux darwin; do
-            for arch in amd64 arm64; do
-              GOOS="$os" GOARCH="$arch" go build -buildvcs=true -trimpath -ldflags "$flags" \
-                -o "$PWD/stage/bin/" ./cmd/arka ./cmd/arkactl
-              for cmd in arka arkactl; do
-                test "$(go tool buildid "stage/bin/$cmd")" = "$build_id"
-              done
-              tar czf "artifacts/arka-$TAG-$os-$arch.tar.gz" -C stage bin console BUILDINFO
-            done
-          done
-          cd artifacts
-          sha256sum ./*.tar.gz > SHA256SUMS.txt
-          sha256sum -c SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+          path: ${{ runner.temp }}/release-stage/console/dist
+      - name: Build and verify eight Unix distributions
+        run: bash .github/scripts/release-package.sh "$RUNNER_TEMP/release-stage" "$RUNNER_TEMP/distributions"
+      - uses: actions/upload-artifact@v7
         with:
-          name: distributions
-          path: artifacts/
+          name: unix-distributions
+          path: ${{ runner.temp }}/distributions/
           if-no-files-found: error
+          compression-level: 0
+          overwrite: true
 
-  image:
-    needs: [verify, package]
-    permissions:
-      contents: read
-      packages: write
-    runs-on: ubuntu-latest
-    outputs:
-      digest: ${{ steps.build.outputs.digest }}
+  windows:
+    name: Standalone CLI archive (Windows AMD64)
+    needs: verify
+    runs-on: windows-latest
     env:
       TAG: ${{ needs.verify.outputs.tag }}
-      IMAGE: ${{ needs.verify.outputs.image }}
+      VERSION: ${{ needs.verify.outputs.version }}
+      COMMIT: ${{ needs.verify.outputs.commit }}
+      CREATED: ${{ needs.verify.outputs.created }}
+      GO_LDFLAGS: ${{ needs.verify.outputs.ldflags }}
+      CGO_ENABLED: '0'
+      GOOS: windows
+      GOARCH: amd64
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
         with:
-          name: distributions
-          path: artifacts
-      - name: Assemble image from the verified distribution binaries
-        id: context
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build, zip and run the extracted arkactl.exe
+        shell: pwsh
         run: |
-          (cd artifacts && sha256sum -c SHA256SUMS.txt)
-          for arch in amd64 arm64; do
-            mkdir -p "image/$arch"
-            tar xzf "artifacts/arka-$TAG-linux-$arch.tar.gz" -C "image/$arch" bin
-          done
-          tar xzf "artifacts/arka-$TAG-linux-amd64.tar.gz" -C image console
-          # Reuse the repository's non-root runtime stage and health check.
-          cat > image/Dockerfile <<'DOCKERFILE'
-          FROM scratch AS go-builder
-          ARG TARGETARCH
-          COPY ${TARGETARCH}/bin/ /out/
-          FROM scratch AS console-builder
-          COPY console/dist/ /src/console/dist/
-          DOCKERFILE
-          grep -q '^FROM alpine:' Dockerfile
-          sed -n '/^FROM alpine:/,$p' Dockerfile >> image/Dockerfile
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        if: ${{ !inputs.dry_run }}
+          $stage = Join-Path $env:RUNNER_TEMP release-stage
+          $output = Join-Path $env:RUNNER_TEMP distributions
+          New-Item -ItemType Directory -Path $stage, $output | Out-Null
+          go build -buildvcs=true -trimpath -ldflags "$env:GO_LDFLAGS" -o "$stage/arkactl.exe" ./cmd/arkactl
+          if ($LASTEXITCODE -ne 0) { throw "go build failed" }
+          @("version=$env:TAG", "commit=$env:COMMIT", "built=$env:CREATED") |
+            Set-Content -Encoding ascii "$stage/BUILDINFO"
+          $archive = Join-Path $output "arkactl-$env:TAG-windows-amd64.zip"
+          Compress-Archive -LiteralPath "$stage/arkactl.exe", "$stage/BUILDINFO" -DestinationPath $archive
+          $readback = Join-Path $env:RUNNER_TEMP release-readback
+          Expand-Archive -LiteralPath $archive -DestinationPath $readback
+          $exe = Join-Path $readback arkactl.exe
+          $buildId = go tool buildid $exe
+          if ($LASTEXITCODE -ne 0 -or $buildId -cne "$env:TAG/$env:COMMIT/$env:CREATED") { throw "Unexpected build ID" }
+          $result = & $exe version --json | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $result.version -cne $env:VERSION -or $result.commit -cne $env:COMMIT -or $result.buildDate -cne $env:CREATED) {
+            throw "Unexpected Windows CLI build metadata"
+          }
+          $result | ConvertTo-Json -Compress
+      - uses: actions/upload-artifact@v7
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build linux/amd64 and linux/arm64
+          name: windows-distribution
+          path: ${{ runner.temp }}/distributions/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  images:
+    name: OCI build and smoke test (${{ matrix.kind }})
+    needs: [verify, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: arka
+            artifact: server
+            title: Arka
+          - kind: arka-scanner
+            artifact: scanner
+            title: Arka Scanner
+    env:
+      TAG: ${{ needs.verify.outputs.tag }}
+      VERSION: ${{ needs.verify.outputs.version }}
+      IMAGE: ${{ matrix.kind == 'arka' && needs.verify.outputs.image || needs.verify.outputs.scanner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        if: matrix.kind == 'arka'
+        with:
+          name: unix-distributions
+          path: ${{ runner.temp }}/distributions
+      - name: Assemble the Server image from verified release binaries
+        if: matrix.kind == 'arka'
+        run: bash .github/scripts/release-image-context.sh "$RUNNER_TEMP/distributions" "$RUNNER_TEMP/release-image"
+      - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v4
+      - name: Build and export Linux AMD64 and ARM64 OCI index
         id: build
         uses: docker/build-push-action@v7
         with:
-          context: ./image
+          context: ${{ matrix.kind == 'arka' && format('{0}/release-image', runner.temp) || '.' }}
+          file: ${{ matrix.kind == 'arka' && format('{0}/release-image/Dockerfile', runner.temp) || 'deploy/scanner/Dockerfile.scanner' }}
           platforms: linux/amd64,linux/arm64
-          outputs: ${{ inputs.dry_run && 'type=oci,dest=/tmp/arka-image.tar' || 'type=registry' }}
-          tags: |
-            ${{ env.IMAGE }}:${{ steps.context.outputs.version }}
-            ${{ env.IMAGE }}:latest
+          outputs: type=oci,dest=${{ runner.temp }}/image.tar
+          build-args: ${{ matrix.kind == 'arka-scanner' && format('GO_LDFLAGS={0}', needs.verify.outputs.ldflags) || '' }}
+          tags: ${{ env.IMAGE }}:${{ env.VERSION }}
           labels: |
-            org.opencontainers.image.title=Arka
+            org.opencontainers.image.title=${{ matrix.title }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.version=${{ steps.context.outputs.version }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.revision=${{ needs.verify.outputs.commit }}
             org.opencontainers.image.created=${{ needs.verify.outputs.created }}
           sbom: true
           provenance: mode=max
-      - name: Inspect dry-run OCI export
-        if: inputs.dry_run
-        run: tar -tf /tmp/arka-image.tar | grep '^index.json$' >/dev/null
+      - name: Check both architectures, attached attestations and runtime probes
+        env:
+          COMMIT: ${{ needs.verify.outputs.commit }}
+          CREATED: ${{ needs.verify.outputs.created }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          bash .github/scripts/release-check-image.sh \
+            "$RUNNER_TEMP/image.tar" "$IMAGE" "$DIGEST" "$KIND" "$VERSION" "$RUNNER_TEMP/oci.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: oci-${{ matrix.artifact }}
+          path: ${{ runner.temp }}/image.tar
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+      - uses: actions/upload-artifact@v7
+        with:
+          name: oci-index-${{ matrix.artifact }}
+          path: ${{ runner.temp }}/oci.json
+          if-no-files-found: error
+          overwrite: true
 
-  release:
-    needs: [verify, package, image]
-    if: ${{ !inputs.dry_run }}
+  chart:
+    name: Helm lint, package and OCI round trip
+    needs: verify
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      SERVER_IMAGE: ${{ needs.verify.outputs.image }}
+      SCANNER_IMAGE: ${{ needs.verify.outputs.scanner }}
+      CHART_REPOSITORY: ${{ needs.verify.outputs.chart }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-deploy-tools
+      - uses: oras-project/setup-oras@v2
+        with:
+          version: '1.4.0'
+      - run: bash .github/scripts/release-chart.sh "$RUNNER_TEMP/chart"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: helm-chart
+          path: ${{ runner.temp }}/chart/
+          if-no-files-found: error
+          overwrite: true
+
+  assemble:
+    name: Assemble release manifest and SHA256 checksums
+    needs: [verify, package, windows, images, chart]
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.verify.outputs.tag }}
+      VERSION: ${{ needs.verify.outputs.version }}
+      COMMIT: ${{ needs.verify.outputs.commit }}
+      CREATED: ${{ needs.verify.outputs.created }}
+      IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: '*-distribution*'
+          path: ${{ runner.temp }}/release/assets
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: helm-chart
+          path: ${{ runner.temp }}/release/chart
+      - name: Download OCI index descriptors only
+        uses: actions/download-artifact@v8
+        with:
+          pattern: oci-index-*
+          path: ${{ runner.temp }}/release/oci
+      - name: Verify distributions and build release manifest
+        run: |
+          root="$RUNNER_TEMP/release"
+          mv "$root/oci/oci-index-server" "$root/server"
+          mv "$root/oci/oci-index-scanner" "$root/scanner"
+          bash .github/scripts/release-assemble.sh "$root"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/release/assets/
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  registry:
+    name: Publish and verify versioned OCI artifacts
+    needs: [verify, assemble]
+    if: needs.verify.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ needs.verify.outputs.tag }}
+      VERSION: ${{ needs.verify.outputs.version }}
+      COMMIT: ${{ needs.verify.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check release tag and refuse to overwrite a published version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash .github/scripts/release-check-tag.sh
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -es --arg tag "$TAG" 'length > 0 and all(.[][]; .tag_name != $tag or .draft)' >/dev/null
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.21.1
+      - uses: oras-project/setup-oras@v2
+        with:
+          version: '1.4.0'
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/release/assets
+      - uses: actions/download-artifact@v8
+        with:
+          name: oci-server
+          path: ${{ runner.temp }}/release/server
+      - uses: actions/download-artifact@v8
+        with:
+          name: oci-scanner
+          path: ${{ runner.temp }}/release/scanner
+      - name: Push images and Chart and verify registry digests and Chart download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GH_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          bash .github/scripts/release-publish-oci.sh "$RUNNER_TEMP/release"
+
+  sign:
+    name: Keyless signing and draft asset verification
+    needs: [verify, assemble, registry]
+    if: needs.verify.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      packages: write
+      contents: write
+    outputs:
+      manifest_sha256: ${{ steps.readback.outputs.manifest_sha256 }}
+    env:
+      TAG: ${{ needs.verify.outputs.tag }}
+      VERSION: ${{ needs.verify.outputs.version }}
+      IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
+      CERTIFICATE_IDENTITY: ${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@refs/tags/${{ needs.verify.outputs.tag }}
+      CERTIFICATE_ISSUER: https://token.actions.githubusercontent.com
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/release/assets
+      - name: Sign both index digests and the shared checksum file
+        run: bash .github/scripts/release-sign-assets.sh "$RUNNER_TEMP/release/assets"
+      - name: Create or resume draft and upload all assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/release-draft.sh "$RUNNER_TEMP/release/assets"
+      - name: Read back the draft and verify checksums and keyless signatures
+        id: readback
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          original="$RUNNER_TEMP/release/assets"
+          readback="$RUNNER_TEMP/release/readback"
+          gh release view "$TAG" --json isDraft,isPrerelease |
+            jq -e --argjson prerelease "$IS_PRERELEASE" '.isDraft and .isPrerelease == $prerelease' >/dev/null
+          gh release download "$TAG" --pattern '*' --dir "$readback"
+          diff -qr "$original" "$readback"
+          root="$original/sigstore-trusted-root.json"
+          identity_regexp=$(jq -er .certificateIdentityRegexp "$original/release-manifest.json")
+          verification=(--dir "$readback" --trusted-root "$root" --identity-regexp "$identity_regexp"
+            --oidc-issuer "$CERTIFICATE_ISSUER")
+          scripts/verify-release-offline.sh "${verification[@]}"
+          for kind in server scanner; do
+            reference=$(jq -er --arg kind "$kind" '.images[$kind] | .repository + "@" + .digest' "$readback/release-manifest.json")
+            scripts/verify-release-offline.sh "${verification[@]}" --image "$reference"
+          done
+          printf '\ntampered\n' >> "$readback/SHA256SUMS.txt"
+          if scripts/verify-release-offline.sh "${verification[@]}"; then
+            echo 'Cosign accepted a tampered checksum file.' >&2
+            exit 1
+          fi
+          manifest_sha256=$(sha256sum "$readback/release-manifest.json" | cut -d ' ' -f 1)
+          echo "manifest_sha256=$manifest_sha256" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Promote stable aliases and publish the verified draft
+    needs: [verify, sign]
+    if: needs.verify.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      packages: write
+    concurrency:
+      group: release-finalize-${{ needs.verify.outputs.is_prerelease == 'true' && needs.verify.outputs.tag || 'stable' }}
+      cancel-in-progress: false
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ needs.verify.outputs.tag }}
-      IMAGE: ${{ needs.verify.outputs.image }}
-      DIGEST: ${{ needs.image.outputs.digest }}
+      VERSION: ${{ needs.verify.outputs.version }}
+      COMMIT: ${{ needs.verify.outputs.commit }}
+      IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
+      MANIFEST_SHA256: ${{ needs.sign.outputs.manifest_sha256 }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
         with:
-          name: distributions
-          path: artifacts
-      - name: Publish archives and checksums
-        working-directory: artifacts
-        run: |
-          sha256sum -c SHA256SUMS.txt
-          {
-            printf 'Container: %s:%s (%s@%s).\n' "$IMAGE" "${TAG#v}" "$IMAGE" "$DIGEST"
-            echo
-            echo 'Each archive contains arka, arkactl, the Console and BUILDINFO.'
-            echo
-            for archive in *.tar.gz; do printf -- '- %s\n' "$archive"; done
-            echo
-            echo 'Download SHA256SUMS.txt and the four archives, then run:'
-            echo
-            echo '    sha256sum -c SHA256SUMS.txt'
-            echo '    # macOS'
-            echo '    shasum -a 256 -c SHA256SUMS.txt'
-          } > "$RUNNER_TEMP/release-notes.md"
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Arka $TAG" \
-            --notes-file "$RUNNER_TEMP/release-notes.md" SHA256SUMS.txt ./*.tar.gz
+          persist-credentials: false
+      - uses: oras-project/setup-oras@v2
+        with:
+          version: '1.4.0'
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Verify tag and draft, then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/release-finalize.sh

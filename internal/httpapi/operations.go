@@ -42,7 +42,7 @@ func (s *Server) registerOperationsRoutes() {
 		for _, check := range r.Checks {
 			checks = append(checks, api.ReadinessCheck(check))
 		}
-		body := api.ReadinessResponse{Status: r.Status, Version: Version, ReplicaID: r.ReplicaID, Checks: checks}
+		body := api.ReadinessResponse{Status: r.Status, Version: s.version, ReplicaID: r.ReplicaID, Checks: checks}
 		if r.Status != "ready" {
 			problem := toAPIError(ctx, domain.StorageError("readiness checks failed", nil)).(*problemDetail)
 			problem.Readiness = &body
