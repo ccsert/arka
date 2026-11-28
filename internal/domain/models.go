@@ -58,17 +58,18 @@ type StoragePool struct {
 // UpstreamConfig configures proxy or pull-through migration upstream settings.
 // Note: Secrets live only in domain/store and are never serialized directly to HTTP DTOs.
 type UpstreamConfig struct {
-	ProxyURL            string
-	ProxyUsername       string
-	ProxyPassword       string
-	URL                 string
-	Username            string
-	Password            string
-	BearerToken         string
-	CacheTTLSeconds     int
-	MetadataCacheTTLSec int
-	NegativeCacheTTLSec int
-	PullThroughPersist  bool // When true, cached upstream objects are also indexed as durable local assets.
+	StreamingDownloadEnabled bool
+	ProxyURL                 string
+	ProxyUsername            string
+	ProxyPassword            string
+	URL                      string
+	Username                 string
+	Password                 string
+	BearerToken              string
+	CacheTTLSeconds          int
+	MetadataCacheTTLSec      int
+	NegativeCacheTTLSec      int
+	PullThroughPersist       bool // When true, cached upstream objects are also indexed as durable local assets.
 }
 
 // Repository is the core format-agnostic repository entity.

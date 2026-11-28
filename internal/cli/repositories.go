@@ -13,6 +13,7 @@ import (
 type repositoryProxyFlags struct {
 	url, username, password string
 	clearAuth               bool
+	streaming               bool
 }
 
 func (p *repositoryProxyFlags) bind(cmd *cobra.Command) {
@@ -20,10 +21,11 @@ func (p *repositoryProxyFlags) bind(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&p.username, "proxy-username", "", "Outbound proxy username")
 	cmd.Flags().StringVar(&p.password, "proxy-password", "", "Outbound proxy password")
 	cmd.Flags().BoolVar(&p.clearAuth, "clear-proxy-auth", false, "Remove outbound proxy credentials")
+	cmd.Flags().BoolVar(&p.streaming, "streaming-download-enabled", false, "Enable progressive Raw and OCI blob proxy downloads")
 }
 
 func (p *repositoryProxyFlags) changed(cmd *cobra.Command) bool {
-	for _, name := range []string{"proxy-url", "proxy-username", "proxy-password", "clear-proxy-auth"} {
+	for _, name := range []string{"proxy-url", "proxy-username", "proxy-password", "clear-proxy-auth", "streaming-download-enabled"} {
 		if cmd.Flags().Changed(name) {
 			return true
 		}
@@ -36,6 +38,7 @@ func (p *repositoryProxyFlags) apply(cmd *cobra.Command, in *api.UpstreamConfigI
 	in.ProxyUsername = changedFlag(cmd, "proxy-username", &p.username)
 	in.ProxyPassword = p.password
 	in.ClearProxyAuth = p.clearAuth
+	in.StreamingDownloadEnabled = changedFlag(cmd, "streaming-download-enabled", &p.streaming)
 }
 
 func (o *options) repositories() *cobra.Command {
@@ -49,7 +52,7 @@ func (o *options) repositories() *cobra.Command {
 		in := createInput
 		if upstreamURL != "" || createProxy.changed(cmd) {
 			if upstreamURL == "" {
-				return nil, fmt.Errorf("provide --upstream-url when configuring an outbound proxy")
+				return nil, fmt.Errorf("provide --upstream-url when configuring upstream settings")
 			}
 			in.Upstream = &api.UpstreamConfigInput{URL: upstreamURL, PullThroughPersist: true}
 			createProxy.apply(cmd, in.Upstream)
@@ -174,7 +177,7 @@ func (o *options) retention() *cobra.Command {
 	})
 	set.Flags().BoolVar(&policy.Enabled, "enabled", true, "Enable the policy")
 	set.Flags().IntVar(&policy.MaxAgeDays, "max-age-days", 0, "Maximum age in days")
-	set.Flags().IntVar(&policy.KeepLastVersions, "keep-last-versions", 0, "Number of newest eligible assets to keep")
+	set.Flags().IntVar(&policy.KeepLastVersions, "keep-last-versions", 0, "Keep the newest N assets, Maven snapshot builds, or distinct OCI manifest digests")
 	set.Flags().StringVar(&policy.PathPrefix, "path-prefix", "", "Only consider paths under this prefix")
 	set.Flags().StringVar(&policy.IncludeRegex, "include-regex", "", "Only consider paths matching this expression")
 	set.Flags().StringVar(&policy.ExcludeRegex, "exclude-regex", "", "Protect paths matching this expression")

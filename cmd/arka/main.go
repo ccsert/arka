@@ -272,6 +272,7 @@ func runServer() error {
 	securitySvc.Attach(bus)
 	retentionSvc := retention.NewService(pgStore, pgStore, pgStore, kernel.ResolveBlobStore, bus)
 	retentionSvc.SetLocker(pgStore)
+	retentionSvc.SetSemanticRuntime(kernel)
 
 	if err := kernel.BootstrapAdmin(ctx, cfg.BootstrapAdmin, cfg.BootstrapPass); err != nil {
 		return fmt.Errorf("bootstrap admin user: %w", err)

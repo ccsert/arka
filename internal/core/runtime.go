@@ -413,12 +413,13 @@ func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relP
 	}
 	k.metrics.ObserveProxyUpstream(repo.Format, resp.StatusCode, time.Since(start))
 	return &spi.UpstreamResponse{
-		StatusCode:  resp.StatusCode,
-		Header:      resp.Header.Clone(),
-		URL:         resp.Request.URL.String(),
-		ContentType: resp.Header.Get("Content-Type"),
-		ETag:        resp.Header.Get("ETag"),
-		Body:        resp.Body,
+		StatusCode:    resp.StatusCode,
+		Header:        resp.Header.Clone(),
+		URL:           resp.Request.URL.String(),
+		ContentType:   resp.Header.Get("Content-Type"),
+		ContentLength: resp.ContentLength,
+		ETag:          resp.Header.Get("ETag"),
+		Body:          resp.Body,
 	}, nil
 }
 

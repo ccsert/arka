@@ -288,6 +288,9 @@ func (k *Kernel) CreateRepository(ctx context.Context, actor domain.Principal, i
 	}
 
 	if in.Upstream != nil {
+		if in.Upstream.StreamingDownloadEnabled && in.Type != domain.RepoTypeProxy {
+			return domain.Repository{}, domain.InvalidInput("streaming downloads require a proxy repository")
+		}
 		if err := prepareOutboundProxy(in.Upstream, in.ClearProxyAuth); err != nil {
 			return domain.Repository{}, err
 		}
@@ -375,21 +378,22 @@ func (k *Kernel) validateGroupMembers(ctx context.Context, format string, selfID
 }
 
 type UpdateRepositoryInput struct {
-	RoutingRuleID         *domain.RoutingRuleID // A zero ID clears the binding.
-	ProxyPolicy           *domain.ProxyPolicyPatch
-	WritePolicy           *string
-	ClearProxyAuth        bool
-	PreserveProxyURL      bool
-	PreserveProxyUsername bool
-	ID                    domain.RepoID
-	Description           *string
-	AnonymousRead         *bool
-	Online                *bool
-	Upstream              *domain.UpstreamConfig
-	FormatConfig          json.RawMessage
-	MemberIDs             []domain.RepoID
-	QuotaBytes            *int64
-	QuotaWarnPercent      *int
+	StreamingDownloadEnabled *bool
+	RoutingRuleID            *domain.RoutingRuleID // A zero ID clears the binding.
+	ProxyPolicy              *domain.ProxyPolicyPatch
+	WritePolicy              *string
+	ClearProxyAuth           bool
+	PreserveProxyURL         bool
+	PreserveProxyUsername    bool
+	ID                       domain.RepoID
+	Description              *string
+	AnonymousRead            *bool
+	Online                   *bool
+	Upstream                 *domain.UpstreamConfig
+	FormatConfig             json.RawMessage
+	MemberIDs                []domain.RepoID
+	QuotaBytes               *int64
+	QuotaWarnPercent         *int
 }
 
 func (k *Kernel) UpdateRepository(ctx context.Context, actor domain.Principal, in UpdateRepositoryInput) (domain.Repository, error) {
@@ -427,6 +431,9 @@ func (k *Kernel) UpdateRepository(ctx context.Context, actor domain.Principal, i
 	}
 	if in.Online != nil {
 		existing.Online = *in.Online
+	}
+	if in.StreamingDownloadEnabled != nil && existing.Type != domain.RepoTypeProxy {
+		return domain.Repository{}, domain.InvalidInput("streaming downloads require a proxy repository")
 	}
 	if in.Upstream != nil && existing.Type == domain.RepoTypeProxy {
 		upstream, err := patchUpstream(existing.Upstream, in)

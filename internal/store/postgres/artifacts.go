@@ -434,7 +434,7 @@ func (s *Store) ScanAssetsAfter(ctx context.Context, id domain.RepoID, prefix, a
 		query += fmt.Sprintf(" AND path > $%d", len(args)+1)
 		args = append(args, afterPath)
 	}
-	rows, err := s.pool.Query(ctx, query+" ORDER BY path LIMIT $2", args...)
+	rows, err := s.readQueries(ctx).Query(ctx, query+" ORDER BY path LIMIT $2", args...)
 	if err != nil {
 		return nil, err
 	}

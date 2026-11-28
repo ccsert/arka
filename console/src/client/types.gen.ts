@@ -109,12 +109,44 @@ export type AssetSbom = {
     uploadedBy: string;
 };
 
+export type AssetSbomDocument = {
+    componentCount: number;
+    createdAt: string;
+    document: unknown;
+    /**
+     * SHA-256 of the stored PostgreSQL JSON representation
+     */
+    documentSha256: string;
+    format: 'cyclonedx' | 'spdx';
+    scannerDbVersion?: string;
+    scannerEngine?: string;
+    scannerEngineVersion?: string;
+    source: 'scanner' | 'uploaded';
+    specVersion: string;
+};
+
 export type AssetSbomList = {
     /**
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
     items: Array<AssetSbom> | null;
+    total: number;
+};
+
+export type AssetSbomResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    assetId: string;
+    items: Array<AssetSbomDocument> | null;
+    /**
+     * Current revision of the repository used for the request
+     */
+    policyRevision: number;
+    repoId: string;
+    sha256: string;
     total: number;
 };
 
@@ -1267,6 +1299,9 @@ export type RetentionPolicy = {
     excludeRegex?: string;
     id: string;
     includeRegex?: string;
+    /**
+     * Number of versions to retain using versionGrouping
+     */
     keepLastVersions: number;
     lastRunAt?: string;
     maxAgeDays: number;
@@ -1274,6 +1309,10 @@ export type RetentionPolicy = {
     pathPrefix: string;
     repoId: string;
     updatedAt: string;
+    /**
+     * Format-derived unit of retention
+     */
+    versionGrouping: 'asset' | 'maven_snapshot_build' | 'oci_manifest_digest';
 };
 
 export type RetentionRunRequest = {
@@ -1295,6 +1334,17 @@ export type RetentionRunResult = {
     evaluatedCount: number;
     reclaimedBytes: number;
     repoId: string;
+    semantic?: RetentionSemanticSummary;
+};
+
+export type RetentionSemanticSummary = {
+    deletedGroups: number;
+    grouping: 'maven_snapshot_build' | 'oci_manifest_digest';
+    /**
+     * OCI layers referenced by both removed and retained versions
+     */
+    protectedSharedLayers: number;
+    retainedGroups: number;
 };
 
 export type RetryFailedMigrationRequest = {
@@ -1373,6 +1423,35 @@ export type RoutingRuleTestResult = {
     normalizedPath: string;
 };
 
+export type ScannerStatus = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    active: number;
+    configured: boolean;
+    connected: boolean;
+    dbAutoUpdate: boolean;
+    dbBuiltAt?: string;
+    dbReady: boolean;
+    dbSchema?: string;
+    dbVersion?: string;
+    diskAvailableBytes: number;
+    diskQuotaBytes: number;
+    diskReady: boolean;
+    diskRejectedTotal: number;
+    diskReservedBytes: number;
+    diskUsedBytes: number;
+    grypeVersion?: string;
+    maxConcurrent: number;
+    maxQueueDepth: number;
+    queueDepth: number;
+    queueRejectedTotal: number;
+    ready: boolean;
+    reason?: string;
+    syftVersion?: string;
+};
+
 export type SearchAssetItem = {
     assetId: string;
     contentType: string;
@@ -1410,12 +1489,22 @@ export type SecurityPolicy = {
     blockSeverity: 'critical' | 'high' | 'medium' | 'low';
     blockUnscanned: boolean;
     createdAt?: string;
+    /**
+     * Allow content evidence reuse across member repositories in a Group
+     */
+    groupScanReuse: boolean;
     id?: string;
+    ignoredVulnerabilityIds: Array<string> | null;
+    /**
+     * Current repository policy revision, zero when no policy has been persisted
+     */
+    policyRevision: number;
     quarantineEnabled: boolean;
     repoId: string;
     requireSignature: boolean;
     scanOnPublish: boolean;
     scannerDriver: 'builtin' | 'trivy' | 'grype';
+    scannerExecution: 'local' | 'sidecar';
     updatedAt?: string;
 };
 
@@ -1787,6 +1876,9 @@ export type UpsertRetentionPolicyRequest = {
      * Only consider asset paths matching this Go regular expression
      */
     includeRegex?: string;
+    /**
+     * Keep the newest N assets, timestamped builds per Maven snapshot version, or unique tagged manifest digests per OCI image
+     */
     keepLastVersions: number;
     maxAgeDays: number;
     /**
@@ -1814,10 +1906,22 @@ export type UpsertSecurityPolicyRequest = {
     readonly $schema?: string;
     blockSeverity?: 'critical' | 'high' | 'medium' | 'low';
     blockUnscanned?: boolean;
+    /**
+     * Omit to retain the current value
+     */
+    groupScanReuse?: boolean;
+    /**
+     * Omit to retain the current list or pass an empty array to clear it
+     */
+    ignoredVulnerabilityIds?: Array<string>;
     quarantineEnabled?: boolean;
     requireSignature?: boolean;
     scanOnPublish?: boolean;
-    scannerDriver?: 'builtin' | 'trivy' | 'grype';
+    scannerDriver?: 'builtin' | 'trivy' | 'grype' | 'sidecar';
+    /**
+     * Omit to retain sidecar execution for an existing Grype sidecar policy
+     */
+    scannerExecution?: 'local' | 'sidecar';
 };
 
 export type UpstreamConfigInput = {
@@ -1850,6 +1954,10 @@ export type UpstreamConfigInput = {
      */
     pullThroughPersist?: boolean;
     /**
+     * Enable progressive Raw and OCI blob proxy cache misses. Omit on update to keep the current setting. Scan gates and release age require buffering.
+     */
+    streamingDownloadEnabled?: boolean;
+    /**
      * Upstream base URL. Required when setting origin options. Omit when patching only outbound proxy settings.
      */
     url?: string;
@@ -1866,6 +1974,10 @@ export type UpstreamConfigView = {
     proxyUrl?: string;
     proxyUsername?: string;
     pullThroughPersist: boolean;
+    /**
+     * Whether progressive proxy downloads are enabled for this repository
+     */
+    streamingDownloadEnabled: boolean;
     url: string;
     username?: string;
 };
@@ -1966,9 +2078,17 @@ export type VulnerabilityScan = {
     id: string;
     lowCount: number;
     mediumCount: number;
+    /**
+     * Repository policy revision observed when recording this scan
+     */
+    policyRevision: number;
     repoId: string;
+    reused: boolean;
     scannedAt?: string;
     scanner: string;
+    scannerDbVersion?: string;
+    scannerEngine?: string;
+    scannerEngineVersion?: string;
     sha256: string;
     status: 'pending' | 'running' | 'completed' | 'failed';
     unknownCount: number;
@@ -2102,6 +2222,42 @@ export type UpdateUserRequestWritable = {
     password?: string;
     role?: 'admin' | 'member';
 };
+
+export type GetAssetSbomData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        /**
+         * Return only this SBOM format
+         */
+        format?: 'cyclonedx' | 'spdx';
+        /**
+         * Authorize and resolve this asset through a group repository
+         */
+        repositoryId?: string;
+    };
+    url: '/api/v1/assets/{id}/sbom';
+};
+
+export type GetAssetSbomErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetAssetSbomError = GetAssetSbomErrors[keyof GetAssetSbomErrors];
+
+export type GetAssetSbomResponses = {
+    /**
+     * OK
+     */
+    200: AssetSbomResponse;
+};
+
+export type GetAssetSbomResponse = GetAssetSbomResponses[keyof GetAssetSbomResponses];
 
 export type ListAuditEventsData = {
     body?: never;
@@ -4626,6 +4782,31 @@ export type UpdateContentSelectorResponses = {
 };
 
 export type UpdateContentSelectorResponse = UpdateContentSelectorResponses[keyof UpdateContentSelectorResponses];
+
+export type GetScannerStatusData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/security/scanner/status';
+};
+
+export type GetScannerStatusErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetScannerStatusError = GetScannerStatusErrors[keyof GetScannerStatusErrors];
+
+export type GetScannerStatusResponses = {
+    /**
+     * OK
+     */
+    200: ScannerStatus;
+};
+
+export type GetScannerStatusResponse = GetScannerStatusResponses[keyof GetScannerStatusResponses];
 
 export type GetVulnerabilityScanData = {
     body?: never;

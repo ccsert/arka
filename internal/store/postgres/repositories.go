@@ -12,17 +12,18 @@ import (
 
 // upstreamRow is strictly internal to the postgres package for JSONB marshaling.
 type upstreamRow struct {
-	ProxyURL            string `json:"proxyUrl,omitempty"`
-	ProxyUsername       string `json:"proxyUsername,omitempty"`
-	ProxyPassword       string `json:"proxyPassword,omitempty"`
-	URL                 string `json:"url"`
-	Username            string `json:"username,omitempty"`
-	Password            string `json:"password,omitempty"`
-	BearerToken         string `json:"bearerToken,omitempty"`
-	CacheTTLSeconds     int    `json:"cacheTtlSeconds,omitempty"`
-	MetadataCacheTTLSec int    `json:"metadataCacheTtlSeconds,omitempty"`
-	NegativeCacheTTLSec int    `json:"negativeCacheTtlSeconds,omitempty"`
-	PullThroughPersist  bool   `json:"pullThroughPersist,omitempty"`
+	StreamingDownloadEnabled bool   `json:"streamingDownloadEnabled,omitempty"`
+	ProxyURL                 string `json:"proxyUrl,omitempty"`
+	ProxyUsername            string `json:"proxyUsername,omitempty"`
+	ProxyPassword            string `json:"proxyPassword,omitempty"`
+	URL                      string `json:"url"`
+	Username                 string `json:"username,omitempty"`
+	Password                 string `json:"password,omitempty"`
+	BearerToken              string `json:"bearerToken,omitempty"`
+	CacheTTLSeconds          int    `json:"cacheTtlSeconds,omitempty"`
+	MetadataCacheTTLSec      int    `json:"metadataCacheTtlSeconds,omitempty"`
+	NegativeCacheTTLSec      int    `json:"negativeCacheTtlSeconds,omitempty"`
+	PullThroughPersist       bool   `json:"pullThroughPersist,omitempty"`
 }
 
 func (s *Store) encodeUpstream(id domain.RepoID, u *domain.UpstreamConfig) ([]byte, error) {
@@ -30,17 +31,18 @@ func (s *Store) encodeUpstream(id domain.RepoID, u *domain.UpstreamConfig) ([]by
 		return nil, nil
 	}
 	b, err := json.Marshal(upstreamRow{
-		URL:                 u.URL,
-		ProxyURL:            u.ProxyURL,
-		ProxyUsername:       u.ProxyUsername,
-		ProxyPassword:       u.ProxyPassword,
-		Username:            u.Username,
-		Password:            u.Password,
-		BearerToken:         u.BearerToken,
-		CacheTTLSeconds:     u.CacheTTLSeconds,
-		MetadataCacheTTLSec: u.MetadataCacheTTLSec,
-		NegativeCacheTTLSec: u.NegativeCacheTTLSec,
-		PullThroughPersist:  u.PullThroughPersist,
+		StreamingDownloadEnabled: u.StreamingDownloadEnabled,
+		URL:                      u.URL,
+		ProxyURL:                 u.ProxyURL,
+		ProxyUsername:            u.ProxyUsername,
+		ProxyPassword:            u.ProxyPassword,
+		Username:                 u.Username,
+		Password:                 u.Password,
+		BearerToken:              u.BearerToken,
+		CacheTTLSeconds:          u.CacheTTLSeconds,
+		MetadataCacheTTLSec:      u.MetadataCacheTTLSec,
+		NegativeCacheTTLSec:      u.NegativeCacheTTLSec,
+		PullThroughPersist:       u.PullThroughPersist,
 	})
 	if err != nil {
 		return nil, err
@@ -61,17 +63,18 @@ func (s *Store) decodeUpstream(id domain.RepoID, raw []byte) (*domain.UpstreamCo
 		return nil, err
 	}
 	return &domain.UpstreamConfig{
-		URL:                 r.URL,
-		ProxyURL:            r.ProxyURL,
-		ProxyUsername:       r.ProxyUsername,
-		ProxyPassword:       r.ProxyPassword,
-		Username:            r.Username,
-		Password:            r.Password,
-		BearerToken:         r.BearerToken,
-		CacheTTLSeconds:     r.CacheTTLSeconds,
-		MetadataCacheTTLSec: r.MetadataCacheTTLSec,
-		NegativeCacheTTLSec: r.NegativeCacheTTLSec,
-		PullThroughPersist:  r.PullThroughPersist,
+		StreamingDownloadEnabled: r.StreamingDownloadEnabled,
+		URL:                      r.URL,
+		ProxyURL:                 r.ProxyURL,
+		ProxyUsername:            r.ProxyUsername,
+		ProxyPassword:            r.ProxyPassword,
+		Username:                 r.Username,
+		Password:                 r.Password,
+		BearerToken:              r.BearerToken,
+		CacheTTLSeconds:          r.CacheTTLSeconds,
+		MetadataCacheTTLSec:      r.MetadataCacheTTLSec,
+		NegativeCacheTTLSec:      r.NegativeCacheTTLSec,
+		PullThroughPersist:       r.PullThroughPersist,
 	}, nil
 }
 

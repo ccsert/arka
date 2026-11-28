@@ -7,6 +7,7 @@ import (
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/retention"
+	"github.com/ccsert/arka/internal/spi"
 	"github.com/ccsert/arka/pkg/api"
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -167,7 +168,7 @@ func (s *Server) registerEnterpriseRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		return &struct{ Body api.RetentionPolicy }{Body: mapRetentionPolicy(pol)}, nil
+		return s.retentionPolicyOutput(ctx, pol)
 	})
 
 	huma.Register(s.humaAPI, huma.Operation{
@@ -205,7 +206,7 @@ func (s *Server) registerEnterpriseRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		return &struct{ Body api.RetentionPolicy }{Body: mapRetentionPolicy(pol)}, nil
+		return s.retentionPolicyOutput(ctx, pol)
 	})
 
 	huma.Register(s.humaAPI, huma.Operation{
@@ -233,8 +234,16 @@ func (s *Server) registerEnterpriseRoutes() {
 		if paths == nil {
 			paths = []string{}
 		}
+		var semantic *api.RetentionSemanticSummary
+		if summary := res.Semantic; summary != nil {
+			semantic = &api.RetentionSemanticSummary{
+				Grouping: string(summary.Grouping), RetainedGroups: summary.RetainedGroups,
+				DeletedGroups: summary.DeletedGroups, ProtectedSharedLayers: summary.ProtectedSharedLayers,
+			}
+		}
 		return &struct{ Body api.RetentionRunResult }{
 			Body: api.RetentionRunResult{
+				Semantic:       semantic,
 				RepoID:         res.RepoID.String(),
 				DryRun:         res.DryRun,
 				EvaluatedCount: res.EvaluatedCount,
@@ -437,8 +446,13 @@ func mapWebhookDelivery(d domain.WebhookDelivery) api.WebhookDelivery {
 	}
 }
 
-func mapRetentionPolicy(p domain.RetentionPolicy) api.RetentionPolicy {
-	return api.RetentionPolicy{
+func (s *Server) retentionPolicyOutput(ctx context.Context, p domain.RetentionPolicy) (*struct{ Body api.RetentionPolicy }, error) {
+	repo, err := s.kernel.Store().GetRepository(ctx, p.RepoID)
+	if err != nil {
+		return nil, toAPIError(ctx, err)
+	}
+	return &struct{ Body api.RetentionPolicy }{Body: api.RetentionPolicy{
+		VersionGrouping:  string(spi.RetentionGrouping(s.kernel.Formats(), repo)),
 		ID:               p.ID.String(),
 		RepoID:           p.RepoID.String(),
 		Enabled:          p.Enabled,
@@ -451,7 +465,7 @@ func mapRetentionPolicy(p domain.RetentionPolicy) api.RetentionPolicy {
 		LastRunAt:        p.LastRunAt,
 		CreatedAt:        p.CreatedAt,
 		UpdatedAt:        p.UpdatedAt,
-	}
+	}}, nil
 }
 
 func mapOIDCProvider(p domain.OIDCProvider) api.OIDCProvider {

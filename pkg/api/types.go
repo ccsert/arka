@@ -72,33 +72,35 @@ type StoragePoolList struct {
 }
 
 type UpstreamConfigInput struct {
-	ProxyURL            *string `json:"proxyUrl,omitempty" doc:"Outbound proxy URL without inline credentials. Set to an empty string to disable it."`
-	ProxyUsername       *string `json:"proxyUsername,omitempty"`
-	ProxyPassword       string  `json:"proxyPassword,omitempty" writeOnly:"true"`
-	ClearProxyAuth      bool    `json:"clearProxyAuth,omitempty" doc:"Remove stored outbound proxy authentication credentials."`
-	URL                 string  `json:"url,omitempty" format:"uri" doc:"Upstream base URL. Required when setting origin options. Omit when patching only outbound proxy settings."`
-	Username            string  `json:"username,omitempty"`
-	Password            string  `json:"password,omitempty"`
-	BearerToken         string  `json:"bearerToken,omitempty"`
-	CacheTTLSeconds     int     `json:"cacheTtlSeconds,omitempty" minimum:"0" doc:"Cache TTL in seconds for immutable release artifacts (default 3600)"`
-	MetadataCacheTTLSec int     `json:"metadataCacheTtlSeconds,omitempty" minimum:"0" doc:"Cache TTL in seconds for mutable index/metadata files (default 300)"`
-	NegativeCacheTTLSec int     `json:"negativeCacheTtlSeconds,omitempty" minimum:"0" doc:"Negative cache TTL in seconds for upstream 404 responses (0 disables)"`
-	PullThroughPersist  bool    `json:"pullThroughPersist,omitempty" doc:"Persist proxied upstream assets locally for zero-downtime migration"`
+	StreamingDownloadEnabled *bool   `json:"streamingDownloadEnabled,omitempty" doc:"Enable progressive Raw and OCI blob proxy cache misses. Omit on update to keep the current setting. Scan gates and release age require buffering."`
+	ProxyURL                 *string `json:"proxyUrl,omitempty" doc:"Outbound proxy URL without inline credentials. Set to an empty string to disable it."`
+	ProxyUsername            *string `json:"proxyUsername,omitempty"`
+	ProxyPassword            string  `json:"proxyPassword,omitempty" writeOnly:"true"`
+	ClearProxyAuth           bool    `json:"clearProxyAuth,omitempty" doc:"Remove stored outbound proxy authentication credentials."`
+	URL                      string  `json:"url,omitempty" format:"uri" doc:"Upstream base URL. Required when setting origin options. Omit when patching only outbound proxy settings."`
+	Username                 string  `json:"username,omitempty"`
+	Password                 string  `json:"password,omitempty"`
+	BearerToken              string  `json:"bearerToken,omitempty"`
+	CacheTTLSeconds          int     `json:"cacheTtlSeconds,omitempty" minimum:"0" doc:"Cache TTL in seconds for immutable release artifacts (default 3600)"`
+	MetadataCacheTTLSec      int     `json:"metadataCacheTtlSeconds,omitempty" minimum:"0" doc:"Cache TTL in seconds for mutable index/metadata files (default 300)"`
+	NegativeCacheTTLSec      int     `json:"negativeCacheTtlSeconds,omitempty" minimum:"0" doc:"Negative cache TTL in seconds for upstream 404 responses (0 disables)"`
+	PullThroughPersist       bool    `json:"pullThroughPersist,omitempty" doc:"Persist proxied upstream assets locally for zero-downtime migration"`
 }
 
 // UpstreamConfigView never returns plaintext passwords or tokens.
 type UpstreamConfigView struct {
-	ProxyURL            string `json:"proxyUrl,omitempty"`
-	ProxyUsername       string `json:"proxyUsername,omitempty"`
-	HasProxyPassword    bool   `json:"hasProxyPassword"`
-	URL                 string `json:"url"`
-	Username            string `json:"username,omitempty"`
-	HasPassword         bool   `json:"hasPassword"`
-	HasBearerToken      bool   `json:"hasBearerToken"`
-	CacheTTLSeconds     int    `json:"cacheTtlSeconds"`
-	MetadataCacheTTLSec int    `json:"metadataCacheTtlSeconds"`
-	NegativeCacheTTLSec int    `json:"negativeCacheTtlSeconds"`
-	PullThroughPersist  bool   `json:"pullThroughPersist"`
+	StreamingDownloadEnabled bool   `json:"streamingDownloadEnabled" doc:"Whether progressive proxy downloads are enabled for this repository"`
+	ProxyURL                 string `json:"proxyUrl,omitempty"`
+	ProxyUsername            string `json:"proxyUsername,omitempty"`
+	HasProxyPassword         bool   `json:"hasProxyPassword"`
+	URL                      string `json:"url"`
+	Username                 string `json:"username,omitempty"`
+	HasPassword              bool   `json:"hasPassword"`
+	HasBearerToken           bool   `json:"hasBearerToken"`
+	CacheTTLSeconds          int    `json:"cacheTtlSeconds"`
+	MetadataCacheTTLSec      int    `json:"metadataCacheTtlSeconds"`
+	NegativeCacheTTLSec      int    `json:"negativeCacheTtlSeconds"`
+	PullThroughPersist       bool   `json:"pullThroughPersist"`
 }
 
 type ObservabilityStatus struct {

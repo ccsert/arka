@@ -35,7 +35,10 @@ func (d *Driver) handleBlobRead(w http.ResponseWriter, r *http.Request, repo dom
 			writeOCIError(w, http.StatusNotFound, "BLOB_UNKNOWN", "blob unknown to registry")
 		}
 	case domain.RepoTypeProxy:
-		if !d.tryProxyBlob(w, r, repo, assetPath, upstreamPath, hexDigest, rt) {
+		found, err := d.tryProxyBlob(w, r, repo, assetPath, upstreamPath, hexDigest, rt)
+		if err != nil {
+			writeDomainOCIError(w, err)
+		} else if !found {
 			writeOCIError(w, http.StatusNotFound, "BLOB_UNKNOWN", "blob unknown to registry")
 		}
 	case domain.RepoTypeGroup:
@@ -44,25 +47,38 @@ func (d *Driver) handleBlobRead(w http.ResponseWriter, r *http.Request, repo dom
 			writeDomainOCIError(w, err)
 			return
 		}
+		var firstError error
 		for _, m := range members {
 			if m.Type == domain.RepoTypeHosted && d.tryServeLocalOCI(w, r, m, assetPath, "application/octet-stream", rt) {
 				return
 			}
-			if m.Type == domain.RepoTypeProxy && d.tryProxyBlob(w, r, m, assetPath, upstreamPath, hexDigest, rt) {
-				return
+			if m.Type == domain.RepoTypeProxy {
+				found, err := d.tryProxyBlob(w, r, m, assetPath, upstreamPath, hexDigest, rt)
+				if found {
+					if err != nil {
+						writeDomainOCIError(w, err)
+					}
+					return
+				}
+				if firstError == nil && err != nil && !domain.IsCode(err, domain.ErrCodeForbidden) && !domain.IsCode(err, domain.ErrCodeNotFound) {
+					firstError = err
+				}
 			}
+		}
+		if firstError != nil {
+			writeDomainOCIError(w, firstError)
+			return
 		}
 		writeOCIError(w, http.StatusNotFound, "BLOB_UNKNOWN", "blob unknown to registry")
 	}
 }
 
-func (d *Driver) tryProxyBlob(w http.ResponseWriter, r *http.Request, repo domain.Repository, assetPath, upstreamPath, hexDigest string, rt spi.Runtime) bool {
-	_, found, err := spi.ResolveProxyAsset(r.Context(), rt, repo, assetPath, spi.ProxyCacheOptions{
+func (d *Driver) tryProxyBlob(w http.ResponseWriter, r *http.Request, repo domain.Repository, assetPath, upstreamPath, hexDigest string, rt spi.Runtime) (bool, error) {
+	return spi.ServeProxyDownload(w, r, rt, repo, assetPath, spi.ProxyCacheOptions{
 		UpstreamPaths:  []string{upstreamPath},
 		ExpectedSHA256: hexDigest,
 		ContentType:    "application/octet-stream",
-	})
-	return err == nil && found && d.tryServeLocalOCI(w, r, repo, assetPath, "application/octet-stream", rt)
+	}, ociAssetOptions(assetPath, "application/octet-stream"))
 }
 
 // --- Manifest Handlers ---
@@ -231,7 +247,16 @@ func cacheManifestDigest(ctx context.Context, repo domain.Repository, imageName 
 }
 
 func (d *Driver) tryServeLocalOCI(w http.ResponseWriter, r *http.Request, repo domain.Repository, assetPath, defaultCT string, rt spi.Runtime) bool {
-	err := spi.ServeAsset(w, r, rt, repo, assetPath, spi.ServeAssetOptions{
+	err := spi.ServeAsset(w, r, rt, repo, assetPath, ociAssetOptions(assetPath, defaultCT))
+	if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+		writeDomainOCIError(w, err)
+		return true
+	}
+	return err == nil
+}
+
+func ociAssetOptions(assetPath, defaultCT string) spi.ServeAssetOptions {
+	return spi.ServeAssetOptions{
 		AllowPresignRedirect: strings.HasPrefix(assetPath, "blobs/"),
 		RangeError: func(w http.ResponseWriter) {
 			writeOCIError(w, http.StatusRequestedRangeNotSatisfiable, "UNKNOWN", "requested range not satisfiable")
@@ -246,12 +271,7 @@ func (d *Driver) tryServeLocalOCI(w http.ResponseWriter, r *http.Request, repo d
 				headers.Set("ETag", fmt.Sprintf(`"%s"`, digest))
 			}
 		},
-	})
-	if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
-		writeDomainOCIError(w, err)
-		return true
 	}
-	return err == nil
 }
 
 // --- Tags List Handler ---
