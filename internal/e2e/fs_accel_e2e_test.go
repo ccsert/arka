@@ -39,6 +39,14 @@ func TestLiveFilesystemAcceleratedDownload(t *testing.T) {
 	mustOperations(t, err)
 	const payload = "proxy download"
 	mustOperations(t, f.auth.UploadAsset(f.ctx, repo.Name, "path/test.txt", strings.NewReader(payload), "text/plain"))
+	mustOperations(t, f.auth.UploadAsset(f.ctx, repo.Name, "path/hidden.txt", strings.NewReader(payload), "text/plain"))
+	group, err := f.auth.CreateRepository(f.ctx, api.CreateRepositoryRequest{Name: "accel-group", Format: "raw", Type: "group", MemberIDs: []string{repo.ID}})
+	mustOperations(t, err)
+	const memberPassword = "fs-accel-e2e-password"
+	member, err := f.auth.CreateUser(f.ctx, api.CreateUserRequest{Username: "accel-reader", Role: "member", Password: memberPassword})
+	mustOperations(t, err)
+	login, err := f.auth.Login(f.ctx, api.LoginRequest{Username: member.Username, Password: memberPassword})
+	mustOperations(t, err)
 	securityService := security.NewService(f.db, f.db, f.kernel.ResolveBlobStore, nil)
 	blobs := spi.NewBlobStoreRegistry()
 	blobs.MustRegister("fs", fsstore.Factory)
@@ -53,18 +61,31 @@ func TestLiveFilesystemAcceleratedDownload(t *testing.T) {
 
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(payload)))
 	const rel = "/repository/accel/path/test.txt"
+	const hiddenRel = "/repository/accel/path/hidden.txt"
+	const groupRel = "/repository/accel-group/path/test.txt"
+	offload := "/internal-blobs/" + digest[:2] + "/" + digest[2:4] + "/" + digest
 	for _, tc := range []struct {
-		name, base, method, token, byteRange, wantOffload, wantBody string
-		wantStatus                                                  int
+		name, base, path, method, token, byteRange, wantOffload, wantBody string
+		wantStatus                                                        int
 	}{
-		{"trusted", trusted.URL, "GET", f.auth.Token, "", "/internal-blobs/" + digest[:2] + "/" + digest[2:4] + "/" + digest, "", 200},
-		{"direct with spoofed forwarding hop", f.auth.BaseURL, "GET", f.auth.Token, "", "", payload, 200},
-		{"unauthorized", trusted.URL, "GET", "", "", "", "", 401},
-		{"range", trusted.URL, "GET", f.auth.Token, "bytes=0-4", "", "proxy", 206},
-		{"head", trusted.URL, "HEAD", f.auth.Token, "", "", "", 200},
+		{"trusted", trusted.URL, rel, "GET", f.auth.Token, "", offload, "", 200},
+		{"direct with spoofed forwarding hop", f.auth.BaseURL, rel, "GET", f.auth.Token, "", "", payload, 200},
+		{"unauthenticated", trusted.URL, rel, "GET", "", "", "", "", 401},
+		{"range", trusted.URL, rel, "GET", f.auth.Token, "bytes=0-4", "", "proxy", 206},
+		{"head", trusted.URL, rel, "HEAD", f.auth.Token, "", "", "", 200},
+		{"authenticated without grant", trusted.URL, rel, "GET", login.Token, "", "", "", 403},
+		{"selector permits", trusted.URL, rel, "GET", login.Token, "", offload, "", 200},
+		{"selector denies same digest", trusted.URL, hiddenRel, "GET", login.Token, "", "", "", 403},
+		{"group trusted", trusted.URL, groupRel, "GET", f.auth.Token, "", offload, "", 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req, err := http.NewRequestWithContext(f.ctx, tc.method, tc.base+rel, nil)
+			if tc.name == "selector permits" {
+				selector, err := f.auth.CreateContentSelector(f.ctx, api.ContentSelectorInput{Name: "accel-" + repo.ID, Expression: `path == '/path/test.txt'`})
+				mustOperations(t, err)
+				_, err = f.auth.UpsertRepositoryGrant(f.ctx, repo.ID, api.UpsertGrantRequest{SelectorID: selector.ID, Permission: "read", UserID: member.ID})
+				mustOperations(t, err)
+			}
+			req, err := http.NewRequestWithContext(f.ctx, tc.method, tc.base+tc.path, nil)
 			mustOperations(t, err)
 			if tc.token != "" {
 				req.Header.Set("Authorization", "Bearer "+tc.token)
@@ -89,11 +110,13 @@ func TestLiveFilesystemAcceleratedDownload(t *testing.T) {
 			}
 		})
 	}
-	t.Run("quarantined", func(t *testing.T) {
+	assertQuarantined := func(t *testing.T, repoID, path string) {
+		t.Helper()
 		cli := client.New(trusted.URL, f.auth.Token)
-		_, err := cli.UpsertRepositorySecurityPolicy(f.ctx, repo.ID, api.UpsertSecurityPolicyRequest{QuarantineEnabled: true, BlockUnscanned: true})
+		_, err := cli.UpsertRepositorySecurityPolicy(f.ctx, repoID, api.UpsertSecurityPolicyRequest{ScannerDriver: "grype", ScannerExecution: "sidecar",
+			QuarantineEnabled: true, BlockUnscanned: true})
 		mustOperations(t, err)
-		req, err := http.NewRequestWithContext(f.ctx, "GET", trusted.URL+rel, nil)
+		req, err := http.NewRequestWithContext(f.ctx, "GET", trusted.URL+path, nil)
 		mustOperations(t, err)
 		req.Header.Set("Authorization", "Bearer "+f.auth.Token)
 		res, err := http.DefaultClient.Do(req)
@@ -102,5 +125,11 @@ func TestLiveFilesystemAcceleratedDownload(t *testing.T) {
 		if res.StatusCode != 403 || res.Header.Get("X-Accel-Redirect") != "" || res.Header.Get("X-Arka-Error-Code") != "quarantined" {
 			t.Fatalf("quarantine leaked a filesystem offload: %d %v", res.StatusCode, res.Header)
 		}
+	}
+	t.Run("group_sidecar_quarantine", func(t *testing.T) {
+		assertQuarantined(t, group.ID, groupRel)
+	})
+	t.Run("member_sidecar_quarantine", func(t *testing.T) {
+		assertQuarantined(t, repo.ID, rel)
 	})
 }

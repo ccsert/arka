@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -192,6 +193,83 @@ func TestLivePostgresRustFSScannerSidecar(t *testing.T) {
 		t.Fatalf("expected one persisted scanner result for both assets, got %d", cacheRows)
 	}
 	t.Logf("scanner reported %d real high findings, policy revisions %d to %d, and one cache row for two assets", a.HighCount, g1.PolicyRevision, g5.PolicyRevision)
+	t.Run("group_sidecar_reuse_buffers_proxy", func(t *testing.T) {
+		testScannerStreamingGroup(t, ctx, cli, server, artifact)
+	})
+}
+
+func testScannerStreamingGroup(t *testing.T, ctx context.Context, cli *client.Client, registry *httptest.Server, artifact []byte) {
+	t.Helper()
+	feed := newSlowProxyBody(t, string(artifact))
+	first := make(chan struct{})
+	feed.beforeFirst, feed.headersSent = first, make(chan struct{})
+	upstream := httptest.NewServer(feed)
+	t.Cleanup(func() {
+		feed.finish()
+		upstream.CloseClientConnections()
+		upstream.Close()
+	})
+	proxy, err := cli.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "scanner-proxy", Format: "raw", Type: "proxy",
+		Upstream: &api.UpstreamConfigInput{URL: upstream.URL, StreamingDownloadEnabled: new(true)}})
+	mustOperations(t, err)
+	group, err := cli.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "scanner-proxy-group", Format: "raw", Type: "group", MemberIDs: []string{proxy.ID}})
+	mustOperations(t, err)
+	request := func() (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, registry.URL+"/repository/"+group.Name+"/proxy.tgz", nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+cli.Token)
+		return registry.Client().Do(req)
+	}
+	pending := make(chan proxyResponse, 1)
+	go func() {
+		res, err := request()
+		pending <- proxyResponse{resp: res, err: err}
+	}()
+	waitM4Signal(t, feed.headersSent)
+	policy := api.UpsertSecurityPolicyRequest{ScannerDriver: "grype", ScannerExecution: "sidecar", QuarantineEnabled: true,
+		BlockUnscanned: true, BlockSeverity: "critical", GroupScanReuse: new(false)}
+	initial, err := cli.UpsertRepositorySecurityPolicy(ctx, group.ID, policy)
+	mustOperations(t, err)
+	close(first)
+	waitM4Signal(t, feed.firstSent)
+	select {
+	case early := <-pending:
+		if early.resp != nil {
+			early.resp.Body.Close()
+		}
+		t.Fatalf("Group sidecar policy allowed a response before buffering finished: %v", early.err)
+	case <-time.After(250 * time.Millisecond):
+	}
+	feed.finish()
+	assertVerdict := func(res *http.Response, status int, reason string) {
+		t.Helper()
+		body := assertScannerHTTP(t, res, status, false)
+		if res.Header.Get(m4Mode) != "buffered" || res.Header.Get(m4Reason) != "scan_gate_enforced" {
+			t.Fatalf("Group sidecar gate did not force buffering: %v", res.Header)
+		}
+		if status == http.StatusOK && body != string(artifact) || status != http.StatusOK &&
+			(!strings.Contains(body, reason) || strings.Contains(body, string(artifact[:16]))) {
+			t.Fatalf("unexpected Group sidecar verdict %d: %q", status, body)
+		}
+	}
+	assertVerdict(m4Response(t, pending).resp, http.StatusForbidden, "has not passed vulnerability scanning")
+	policy.GroupScanReuse = new(true)
+	shared, err := cli.UpsertRepositorySecurityPolicy(ctx, group.ID, policy)
+	mustOperations(t, err)
+	res, err := request()
+	mustOperations(t, err)
+	assertVerdict(res, http.StatusOK, "")
+	policy.BlockSeverity = "high"
+	blocked, err := cli.UpsertRepositorySecurityPolicy(ctx, group.ID, policy)
+	mustOperations(t, err)
+	if shared.PolicyRevision != initial.PolicyRevision+1 || blocked.PolicyRevision != shared.PolicyRevision+1 {
+		t.Fatalf("unexpected Group policy revisions: %d, %d, %d", initial.PolicyRevision, shared.PolicyRevision, blocked.PolicyRevision)
+	}
+	res, err = request()
+	mustOperations(t, err)
+	assertVerdict(res, http.StatusForbidden, "vulnerabilities meet the high threshold")
 }
 
 func startScannerProcess(t *testing.T, binary, dbDir string) string {

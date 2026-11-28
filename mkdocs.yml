@@ -42,6 +42,9 @@ nav:
   - Operate:
       - Deployment: deployment.md
       - Operations: OPERATIONS.md
+      - External scanner: guides/scanner.md
+      - Azure Blob storage: guides/azure-blob.md
+      - Filesystem download offload: guides/filesystem-offload.md
       - Performance: PERFORMANCE.md
   - Develop:
       - API operations: api-reference.md
