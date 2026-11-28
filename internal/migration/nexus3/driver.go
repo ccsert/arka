@@ -68,6 +68,7 @@ type nexusAssetsResponse struct {
 	Items []struct {
 		DownloadURL  string     `json:"downloadUrl"`
 		Path         string     `json:"path"`
+		Format       string     `json:"format"`
 		ContentType  string     `json:"contentType"`
 		FileSize     int64      `json:"fileSize"`
 		LastModified *time.Time `json:"lastModified"`
@@ -113,14 +114,15 @@ func (d *Driver) ListAssets(ctx context.Context, src domain.MigrationSource, rem
 			return spi.RemoteAssetPage{}, domain.UpstreamError("nexus3 asset page includes an asset from a different repository", nil)
 		}
 		items = append(items, spi.RemoteAsset{
-			Path:        strings.TrimLeft(it.Path, "/"),
-			ModifiedAt:  it.LastModified,
-			DownloadURL: it.DownloadURL,
-			ContentType: it.ContentType,
-			SizeBytes:   it.FileSize,
-			SHA256:      it.Checksum.SHA256,
-			SHA1:        it.Checksum.SHA1,
-			MD5:         it.Checksum.MD5,
+			Path:         strings.TrimLeft(it.Path, "/"),
+			ModifiedAt:   it.LastModified,
+			DownloadURL:  it.DownloadURL,
+			SourceFormat: it.Format,
+			ContentType:  it.ContentType,
+			SizeBytes:    it.FileSize,
+			SHA256:       it.Checksum.SHA256,
+			SHA1:         it.Checksum.SHA1,
+			MD5:          it.Checksum.MD5,
 		})
 	}
 	return spi.RemoteAssetPage{
@@ -158,7 +160,14 @@ func (d *Driver) DownloadAsset(ctx context.Context, src domain.MigrationSource, 
 		_ = resp.Body.Close()
 		return nil, "", domain.UpstreamError(fmt.Sprintf("nexus3 download returned HTTP %d", resp.StatusCode), nil)
 	}
-	return resp.Body, resp.Header.Get("Content-Type"), nil
+	body := resp.Body
+	if isNexusPackument(asset) {
+		body, err = storedNexusPackument(body, asset)
+		if err != nil {
+			return nil, "", domain.UpstreamError("read Nexus npm packument", err)
+		}
+	}
+	return body, resp.Header.Get("Content-Type"), nil
 }
 
 func normalizeNexusFormat(raw string) string {

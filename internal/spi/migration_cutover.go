@@ -105,6 +105,9 @@ func CutoverRevision(ctx context.Context) int64 {
 type MigrationCutoverUser struct {
 	Key, DisplayName, Email string
 	Disabled                bool
+	// RequireExistingAdministrator recognizes a preexisting local administrator
+	// without creating, changing, or granting permissions to any user.
+	RequireExistingAdministrator bool
 }
 type MigrationCutoverGrant struct {
 	Permission domain.Permission
