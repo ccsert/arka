@@ -4,10 +4,16 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -82,6 +88,13 @@ func wave5HexArchive(t *testing.T, version, marker string) []byte {
 
 func TestLivePostgresRustFSWave5Formats(t *testing.T) {
 	f := newV10Fixture(t, "arka-e2e-wave5", swift.New(), cocoapods.New(), cran.New(), ansible.New(), hex.New())
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	mustV10(t, err)
+	keyPath := filepath.Join(t.TempDir(), "hex-signing-key.pem")
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	mustV10(t, os.WriteFile(keyPath, keyPEM, 0600))
+	t.Setenv("ARKA_HEX_SIGNING_KEY_FILE", keyPath)
+
 	server, admin, kernel := newWave4Server(t, f)
 	scoped, err := f.store.CreateUser(f.ctx, domain.User{ID: domain.NewUserID(), Username: "wave5-scoped", Role: domain.RoleMember})
 	mustV10(t, err)
