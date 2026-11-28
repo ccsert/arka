@@ -20,6 +20,7 @@ export interface SelectOption {
 
 interface AppSelectProps {
   label?: string;
+  ariaLabel?: string;
   value: string;
   onValueChange: (value: string) => void;
   options: SelectOption[];
@@ -32,6 +33,7 @@ interface AppSelectProps {
 
 export function AppSelect({
   label,
+  ariaLabel,
   value,
   onValueChange,
   options,
@@ -49,6 +51,7 @@ export function AppSelect({
       <SearchableSelect
         id={id}
         label={label}
+        ariaLabel={ariaLabel}
         value={value}
         onValueChange={onValueChange}
         options={options}
@@ -76,6 +79,7 @@ export function AppSelect({
       <SelectPrimitive.Root value={value} onValueChange={onValueChange} disabled={disabled}>
         <SelectPrimitive.Trigger
           id={id}
+          aria-label={ariaLabel}
           className="flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 text-[13px] outline-none transition-colors focus:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-55"
           style={{
             backgroundColor: 'var(--bg-surface)',
@@ -133,6 +137,7 @@ export function AppSelect({
 function SearchableSelect({
   id,
   label,
+  ariaLabel,
   value,
   onValueChange,
   options,
@@ -143,6 +148,7 @@ function SearchableSelect({
 }: {
   id: string;
   label?: string;
+  ariaLabel?: string;
   value: string;
   onValueChange: (value: string) => void;
   options: SelectOption[];
@@ -253,6 +259,7 @@ function SearchableSelect({
         id={id}
         type="button"
         role="combobox"
+        aria-label={ariaLabel}
         aria-expanded={open}
         aria-haspopup="listbox"
         disabled={disabled}

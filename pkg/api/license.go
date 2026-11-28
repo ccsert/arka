@@ -55,10 +55,11 @@ type AssetLicenseAssessment struct {
 }
 
 type LicenseComplianceInput struct {
-	ID     string `path:"id" format:"uuid"`
-	Limit  int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
-	Offset int    `query:"offset" default:"0" minimum:"0"`
-	Top    int    `query:"top" default:"10" minimum:"1" maximum:"100" doc:"Maximum number of normalized expressions to return in the distribution"`
+	ID      string `path:"id" format:"uuid"`
+	Limit   int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
+	Offset  int    `query:"offset" default:"0" minimum:"0"`
+	Top     int    `query:"top" default:"10" minimum:"1" maximum:"100" doc:"Maximum number of normalized expressions to return in the distribution"`
+	Outcome string `query:"outcome" enum:"violations,attention,all,pass,audit_violation,blocked,exempted,unknown" default:"violations" doc:"Filter paginated assets. Attention includes every outcome except pass. Counts and distribution always cover the entire repository."`
 }
 
 type RepositoryLicenseCompliance struct {
@@ -74,7 +75,7 @@ type RepositoryLicenseCompliance struct {
 	ExemptedCount       int64                        `json:"exemptedCount"`
 	LicenseDistribution []LicenseDistribution        `json:"licenseDistribution"`
 	Items               []RepositoryLicenseViolation `json:"items"`
-	Total               int64                        `json:"total" doc:"Total assets with unexempted violations under the current policy"`
+	Total               int64                        `json:"total" doc:"Total assets matching the outcome filter"`
 }
 
 type LicenseDistribution struct {
@@ -83,12 +84,13 @@ type LicenseDistribution struct {
 }
 
 type RepositoryLicenseViolation struct {
-	AssetID      string             `json:"assetId" format:"uuid"`
-	SourceRepoID string             `json:"sourceRepoId" format:"uuid"`
-	AssetPath    string             `json:"assetPath"`
-	SHA256       string             `json:"sha256"`
-	Outcome      string             `json:"outcome" enum:"audit_violation,blocked"`
-	Violations   []LicenseViolation `json:"violations"`
+	AssetID            string             `json:"assetId" format:"uuid"`
+	SourceRepoID       string             `json:"sourceRepoId" format:"uuid"`
+	AssetPath          string             `json:"assetPath"`
+	SHA256             string             `json:"sha256"`
+	Outcome            string             `json:"outcome" enum:"pass,audit_violation,blocked,exempted,unknown"`
+	LicenseExpressions []string           `json:"licenseExpressions" doc:"Distinct normalized expressions for this asset"`
+	Violations         []LicenseViolation `json:"violations"`
 }
 
 type LicensePolicyProblem struct {

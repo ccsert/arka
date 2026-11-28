@@ -4921,7 +4921,7 @@
             "type": "integer"
           },
           "total": {
-            "description": "Total assets with unexempted violations under the current policy",
+            "description": "Total assets matching the outcome filter",
             "format": "int64",
             "type": "integer"
           },
@@ -4963,10 +4963,23 @@
           "assetPath": {
             "type": "string"
           },
+          "licenseExpressions": {
+            "description": "Distinct normalized expressions for this asset",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "outcome": {
             "enum": [
+              "pass",
               "audit_violation",
-              "blocked"
+              "blocked",
+              "exempted",
+              "unknown"
             ],
             "type": "string"
           },
@@ -4993,6 +5006,7 @@
           "assetPath",
           "sha256",
           "outcome",
+          "licenseExpressions",
           "violations"
         ],
         "type": "object"
@@ -11456,6 +11470,27 @@
               "maximum": 100,
               "minimum": 1,
               "type": "integer"
+            }
+          },
+          {
+            "description": "Filter paginated assets. Attention includes every outcome except pass. Counts and distribution always cover the entire repository.",
+            "explode": false,
+            "in": "query",
+            "name": "outcome",
+            "schema": {
+              "default": "violations",
+              "description": "Filter paginated assets. Attention includes every outcome except pass. Counts and distribution always cover the entire repository.",
+              "enum": [
+                "violations",
+                "attention",
+                "all",
+                "pass",
+                "audit_violation",
+                "blocked",
+                "exempted",
+                "unknown"
+              ],
+              "type": "string"
             }
           }
         ],

@@ -1081,7 +1081,14 @@ export const zRemoteRepositoryList = z.object({
 export const zRepositoryLicenseViolation = z.object({
     assetId: z.string().uuid(),
     assetPath: z.string(),
-    outcome: z.enum(['audit_violation', 'blocked']),
+    licenseExpressions: z.array(z.string()).nullable(),
+    outcome: z.enum([
+        'pass',
+        'audit_violation',
+        'blocked',
+        'exempted',
+        'unknown'
+    ]),
     sha256: z.string(),
     sourceRepoId: z.string().uuid(),
     violations: z.array(zLicenseViolation).nullable()
@@ -3948,7 +3955,17 @@ export const zGetRepositoryLicenseCompliancePath = z.object({
 export const zGetRepositoryLicenseComplianceQuery = z.object({
     limit: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(200)).optional().default(BigInt(50)),
     offset: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }).optional().default(BigInt(0)),
-    top: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(100)).optional().default(BigInt(10))
+    top: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(100)).optional().default(BigInt(10)),
+    outcome: z.enum([
+        'violations',
+        'attention',
+        'all',
+        'pass',
+        'audit_violation',
+        'blocked',
+        'exempted',
+        'unknown'
+    ]).optional().default('violations')
 });
 
 /**

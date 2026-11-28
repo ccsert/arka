@@ -23,7 +23,7 @@ func (s *Server) getRepositoryLicenseCompliance(ctx context.Context, in *api.Lic
 		return nil, toAPIError(ctx, domain.StorageError("security service unavailable", nil))
 	}
 	summary, err := s.securityService.RepositoryLicenseSummary(ctx, repo, security.LicenseSummaryQuery{
-		Limit: in.Limit, Offset: in.Offset, Top: in.Top,
+		Limit: in.Limit, Offset: in.Offset, Top: in.Top, Outcome: in.Outcome,
 		WalkAssets: func(ctx context.Context, visit func(domain.Asset) error) error {
 			return s.walkLicenseAssets(ctx, repo, p, visit)
 		},
@@ -75,6 +75,7 @@ func mapLicenseSummary(v domain.RepositoryLicenseSummary) api.RepositoryLicenseC
 		Items: mapSecurityItems(v.Items, func(row domain.AssetLicenseViolation) api.RepositoryLicenseViolation {
 			return api.RepositoryLicenseViolation{AssetID: row.Asset.ID.String(), SourceRepoID: row.Asset.RepoID.String(),
 				AssetPath: row.Asset.Path, SHA256: row.Asset.SHA256, Outcome: string(row.Assessment.Outcome),
-				Violations: mapSecurityItems(row.Assessment.Violations, spi.MapLicenseViolation)}
+				LicenseExpressions: append([]string{}, row.Assessment.Evidence.Expressions...),
+				Violations:         mapSecurityItems(row.Assessment.Violations, spi.MapLicenseViolation)}
 		})}
 }

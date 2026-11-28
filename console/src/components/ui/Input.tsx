@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useState, type KeyboardEventHandler, type ReactNode } from 'react';
 import { Eye, EyeOff, X } from 'lucide-react';
 
 interface TextInputProps {
@@ -7,7 +7,11 @@ interface TextInputProps {
   hint?: string;
   value: string;
   onChange: (value: string) => void;
-  type?: 'text' | 'password' | 'url' | 'email' | 'date';
+  type?: 'text' | 'password' | 'url' | 'email' | 'date' | 'datetime-local';
+  inputLabel?: string;
+  inputClassName?: string;
+  maxLength?: number;
+  onKeyDown?: KeyboardEventHandler<HTMLInputElement>;
   placeholder?: string;
   required?: boolean;
   disabled?: boolean;
@@ -23,6 +27,10 @@ export function TextInput({
   value,
   onChange,
   type = 'text',
+  inputLabel,
+  inputClassName = '',
+  maxLength,
+  onKeyDown,
   placeholder,
   required,
   disabled,
@@ -83,7 +91,10 @@ export function TextInput({
           placeholder={placeholder}
           required={required}
           disabled={disabled}
-          className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:opacity-50"
+          aria-label={inputLabel}
+          maxLength={maxLength}
+          onKeyDown={onKeyDown}
+          className={`min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:opacity-50 ${inputClassName}`}
           style={{ color: 'var(--text-primary)' }}
         />
         {clearable && value && !disabled && (

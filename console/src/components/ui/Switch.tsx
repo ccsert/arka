@@ -21,7 +21,7 @@ export function AppSwitch({
         checked={checked}
         onCheckedChange={onCheckedChange}
         disabled={disabled}
-        className="relative mt-0.5 inline-flex h-[18px] w-8 shrink-0 items-center rounded-full border transition-colors outline-none"
+        className="relative mt-0.5 inline-flex h-[18px] w-8 shrink-0 items-center rounded-full border transition-colors outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
         style={{
           backgroundColor: checked ? 'var(--accent)' : 'var(--bg-subtle)',
           borderColor: checked ? 'var(--accent)' : 'var(--border-strong)',

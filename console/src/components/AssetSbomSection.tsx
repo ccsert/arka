@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Download, FileJson, Layers, ShieldCheck } from 'lucide-react';
 import { getAssetSbom } from '../client/sdk.gen';
-import type { Repository } from '../client/types.gen';
+import type { AssetLicenseAssessment, Repository } from '../client/types.gen';
 import { formatDate, unwrap } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import {
@@ -15,19 +15,24 @@ import {
 import { Button } from './ui/Button';
 import { CopyButton } from './ui/CopyButton';
 import { StatusBadge } from './ui/StatusBadge';
+import { AssetLicenseDetails } from './licenses/AssetLicenseDetails';
 
 export function AssetSbomSection({
   assetId,
   filename,
   repo,
+  assessmentRepositoryId,
+  fallbackLicense,
 }: {
   assetId: string;
   filename: string;
   repo: Pick<Repository, 'id' | 'type'>;
+  assessmentRepositoryId?: string;
+  fallbackLicense?: AssetLicenseAssessment;
 }) {
   const { t } = useI18n();
   const [format, setFormat] = useState<SbomFormatFilter>('cyclonedx');
-  const repositoryId = resolveAssetSbomRepositoryId(repo);
+  const repositoryId = assessmentRepositoryId || resolveAssetSbomRepositoryId(repo);
 
   const sbomQuery = useQuery({
     queryKey: buildAssetSbomQueryKey(assetId, repositoryId, format),
@@ -48,6 +53,7 @@ export function AssetSbomSection({
   const isNotFound = sbomQuery.isError && isAssetSbomNotFoundError(sbomQuery.error);
   const items = sbomQuery.data?.items ?? [];
   const doc = pickSbomDocument(items, format);
+  const assessment = sbomQuery.data?.license ?? (!assessmentRepositoryId ? fallbackLicense : undefined);
 
   const handleExportJson = () => {
     if (!doc) return;
@@ -70,6 +76,7 @@ export function AssetSbomSection({
       style={{ borderColor: 'var(--border-subtle)' }}
       data-testid="asset-sbom-section"
     >
+      {assessment && <AssetLicenseDetails key={assetId} assessment={assessment} />}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h3
@@ -79,7 +86,7 @@ export function AssetSbomSection({
             <FileJson className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
             <span>{t('sbom.inspectorTitle')}</span>
           </h3>
-          {repo.type === 'group' && (
+          {(repo.type === 'group' || assessmentRepositoryId) && (
             <StatusBadge tone="info" dot={false} className="text-[10px]">
               {t('sbom.groupContextBadge')}
             </StatusBadge>

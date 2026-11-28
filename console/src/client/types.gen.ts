@@ -1496,7 +1496,7 @@ export type RepositoryLicenseCompliance = {
      */
     scannedAssetCount: number;
     /**
-     * Total assets with unexempted violations under the current policy
+     * Total assets matching the outcome filter
      */
     total: number;
     /**
@@ -1512,7 +1512,11 @@ export type RepositoryLicenseCompliance = {
 export type RepositoryLicenseViolation = {
     assetId: string;
     assetPath: string;
-    outcome: 'audit_violation' | 'blocked';
+    /**
+     * Distinct normalized expressions for this asset
+     */
+    licenseExpressions: Array<string> | null;
+    outcome: 'pass' | 'audit_violation' | 'blocked' | 'exempted' | 'unknown';
     sha256: string;
     sourceRepoId: string;
     violations: Array<LicenseViolation> | null;
@@ -3266,7 +3270,7 @@ export type RepositoryLicenseComplianceWritable = {
      */
     scannedAssetCount: number;
     /**
-     * Total assets with unexempted violations under the current policy
+     * Total assets matching the outcome filter
      */
     total: number;
     /**
@@ -5812,6 +5816,10 @@ export type GetRepositoryLicenseComplianceData = {
          * Maximum number of normalized expressions to return in the distribution
          */
         top?: number;
+        /**
+         * Filter paginated assets. Attention includes every outcome except pass. Counts and distribution always cover the entire repository.
+         */
+        outcome?: 'violations' | 'attention' | 'all' | 'pass' | 'audit_violation' | 'blocked' | 'exempted' | 'unknown';
     };
     url: '/api/v1/repositories/{id}/security/license-compliance';
 };

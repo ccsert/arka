@@ -1,5 +1,5 @@
 import { repositoryAssetPage } from '../lib/repositoryQueries';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -29,6 +29,7 @@ import {
 import {
   browseRepositoryTree,
   getRepositoryAssetDetail,
+  getAssetSbom,
   listRepositoryArtifacts,
   listRepositoryAssets,
 } from '../client/sdk.gen';
@@ -41,6 +42,8 @@ import type {
   VulnerabilityScan,
 } from '../client/types.gen';
 import { AssetSbomSection } from './AssetSbomSection';
+import { LicenseOutcomeBadge, LicenseTerms } from './licenses/LicenseControls';
+import { buildAssetSbomQueryKey } from '../lib/m4Payloads';
 import { DirectoryDeleteModal } from './DirectoryDeleteModal';
 import { MultiFileUploadModal } from './MultiFileUploadModal';
 import { Button } from './ui/Button';
@@ -49,7 +52,7 @@ import { FormatIcon } from './ui/FormatIcon';
 import { TextInput } from './ui/Input';
 import { AppSelect } from './ui/Select';
 import { copyToClipboard } from '../lib/clipboard';
-import { formatBytes, formatDate, unwrap } from '../lib/api';
+import { formatBytes, formatDate, getStoredToken, unwrap } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { isPathWithinDirectoryPrefix } from '../lib/m3Payloads';
 import { useToast } from './ui/Toast';
@@ -122,6 +125,7 @@ export function RepositoryBrowser({
     setSelectedPath(path);
     const next = new URLSearchParams(searchParams);
     next.set('path', path);
+    next.delete('licenseRepo');
     setSearchParams(next, { replace: true });
   };
 
@@ -130,6 +134,7 @@ export function RepositoryBrowser({
     if (searchParams.has('path')) {
       const next = new URLSearchParams(searchParams);
       next.delete('path');
+      next.delete('licenseRepo');
       setSearchParams(next, { replace: true });
     }
   };
@@ -451,6 +456,7 @@ export function RepositoryBrowser({
               <AssetInspectorPane
                 repo={repo}
                 detail={detailQuery.data}
+                assessmentRepositoryId={searchParams.get('licenseRepo') || undefined}
                 canDelete={canWrite && repo.type === 'hosted'}
                 deleting={deletingAsset}
                 onDelete={() => onDeleteAsset(detailQuery.data.asset.path)}
@@ -931,13 +937,15 @@ function PaginationFooter({
 function AssetInspectorPane({
   repo,
   detail,
+  assessmentRepositoryId,
   canDelete,
   deleting,
   onDelete,
   onSelectSibling,
 }: {
-  repo: Pick<Repository, 'id' | 'type'>;
+  repo: Pick<Repository, 'id' | 'type' | 'anonymousRead'>;
   detail: AssetDetailResponse;
+  assessmentRepositoryId?: string;
   canDelete: boolean;
   deleting: boolean;
   onDelete: () => void;
@@ -946,8 +954,16 @@ function AssetInspectorPane({
   const { t } = useI18n();
   const toast = useToast();
   const [copiedUsage, setCopiedUsage] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const snippets = detail.usageSnippets ?? [];
   const [selectedSnippetIdx, setSelectedSnippetIdx] = useState(0);
+  const assessmentQuery = useQuery({
+    queryKey: buildAssetSbomQueryKey(detail.asset.id, assessmentRepositoryId, 'cyclonedx'),
+    enabled: Boolean(assessmentRepositoryId),
+    retry: false,
+    queryFn: async () => unwrap(await getAssetSbom({ path: { id: detail.asset.id },
+      query: { repositoryId: assessmentRepositoryId, format: 'cyclonedx' } })),
+  });
 
   useEffect(() => {
     setSelectedSnippetIdx(0);
@@ -972,6 +988,36 @@ function AssetInspectorPane({
     }
   };
 
+  const filename = detail.filename || detail.asset.path.split('/').at(-1) || detail.asset.path;
+
+  const downloadPrivateAsset = async (event: ReactMouseEvent<HTMLAnchorElement>) => {
+    if (repo.anonymousRead) return;
+    event.preventDefault();
+    if (downloading) return;
+
+    setDownloading(true);
+    try {
+      const token = getStoredToken();
+      const url = new URL(detail.downloadPath, window.location.origin);
+      if (!token || url.origin !== window.location.origin) throw new Error('Invalid asset download session or URL');
+      // Navigation links cannot send the Console's Bearer session on protocol routes.
+      const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      if (!response.ok) throw new Error(`Asset download returned HTTP ${response.status}`);
+      const objectUrl = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = filename;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objectUrl);
+    } catch {
+      toast.error(t('inspector.downloadFailed'));
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   const originLabel =
     detail.asset.origin === 'proxy_cache'
       ? t('inspector.originProxy')
@@ -987,8 +1033,9 @@ function AssetInspectorPane({
   ].filter((c) => Boolean(c.value));
 
   const sec = detail.security;
+  const license = assessmentRepositoryId ? assessmentQuery.data?.license : sec.license;
   const hasSecurityInfo =
-    Boolean(sec.latestScanStatus) || sec.sbomCount > 0 || sec.verifiedSignatures > 0 || sec.quarantined;
+    Boolean(sec.latestScanStatus) || sec.sbomCount > 0 || sec.verifiedSignatures > 0 || sec.quarantined || Boolean(license);
 
   return (
     <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -998,7 +1045,7 @@ function AssetInspectorPane({
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <FormatIcon format={detail.format} size="md" />
-              <h2 className="truncate font-mono text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+              <h2 className="min-w-0 font-mono text-sm font-semibold [overflow-wrap:anywhere]" style={{ color: 'var(--text-primary)' }}>
                 {detail.filename || detail.asset.path}
               </h2>
               <span
@@ -1039,6 +1086,9 @@ function AssetInspectorPane({
             />
             <a
               href={detail.downloadPath}
+              download={filename}
+              aria-disabled={downloading || undefined}
+              onClick={(event) => void downloadPrivateAsset(event)}
               className="inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
               style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)', color: 'var(--text-primary)' }}
             >
@@ -1062,6 +1112,7 @@ function AssetInspectorPane({
 
         {hasSecurityInfo && (
           <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            {license && <LicenseOutcomeBadge outcome={license.outcome} />}
             {sec.quarantined && (
               <span
                 className="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium"
@@ -1124,7 +1175,11 @@ function AssetInspectorPane({
             )}
           </div>
         )}
+        {license && <LicenseTerms terms={license.licenseExpressions ?? []} />}
       </div>
+
+      <AssetSbomSection assetId={detail.asset.id} filename={detail.filename || detail.asset.path} repo={repo}
+        assessmentRepositoryId={assessmentRepositoryId} fallbackLicense={sec.license} />
 
       {/* Summary & Provenance */}
       <section className="px-6 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -1166,13 +1221,6 @@ function AssetInspectorPane({
           <MetaRow label={t('inspector.updatedAt')} value={formatDate(detail.asset.updatedAt)} />
         </dl>
       </section>
-
-      {/* Asset SBOM Inspector (M4) */}
-      <AssetSbomSection
-        assetId={detail.asset.id}
-        filename={detail.filename || detail.asset.path}
-        repo={repo}
-      />
 
       {/* Usage Snippets */}
       {snippets.length > 0 && activeSnippet && (

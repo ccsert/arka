@@ -12,6 +12,7 @@ import (
 
 type LicenseSummaryQuery struct {
 	Limit, Offset, Top int
+	Outcome            string
 	WalkAssets         func(context.Context, func(domain.Asset) error) error
 }
 
@@ -50,16 +51,16 @@ func (s *Service) RepositoryLicenseSummary(ctx context.Context, repo domain.Repo
 				switch v.Outcome {
 				case domain.LicenseExempted:
 					out.ExemptedCount++
-					continue
 				case domain.LicenseAuditViolation:
 					out.AuditViolationCount++
 				case domain.LicenseBlocked:
 					out.BlockedCount++
-				default:
+				}
+				if !matchesLicenseOutcome(query.Outcome, v.Outcome) {
 					continue
 				}
 				if out.Total >= int64(query.Offset) && len(out.Items) < query.Limit {
-					v.Evidence = domain.LicenseEvidence{} // Only violations are returned in the summary list.
+					v.Evidence = domain.LicenseEvidence{Expressions: v.Evidence.Expressions}
 					out.Items = append(out.Items, domain.AssetLicenseViolation{Asset: asset, Assessment: v})
 				}
 				out.Total++
@@ -92,4 +93,17 @@ func (s *Service) RepositoryLicenseSummary(ctx context.Context, repo domain.Repo
 		return nil
 	})
 	return out, err
+}
+
+func matchesLicenseOutcome(filter string, outcome domain.LicenseOutcome) bool {
+	switch filter {
+	case "", "violations":
+		return outcome == domain.LicenseAuditViolation || outcome == domain.LicenseBlocked
+	case "attention":
+		return outcome != domain.LicensePass
+	case "all":
+		return true
+	default:
+		return string(outcome) == filter
+	}
 }

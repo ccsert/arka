@@ -44,6 +44,7 @@ import { Modal } from './ui/Modal';
 import { AppSelect } from './ui/Select';
 import { StatusBadge, type StatusTone } from './ui/StatusBadge';
 import { AppSwitch } from './ui/Switch';
+import { LicensePolicySection } from './licenses/LicensePolicySection';
 import { Textarea } from './ui/Textarea';
 import { useToast } from './ui/Toast';
 import { formatDate, unwrap, unwrapVoid } from '../lib/api';
@@ -184,20 +185,22 @@ export function RepositorySecurityTab({
     queryFn: async () => unwrap(await listSigningKeys()),
   });
 
+  const saved = policyQuery.data;
+  const savedScannerMode = saved && resolveScannerModeOption(saved);
   useEffect(() => {
-    const p = policyQuery.data;
-    if (!p) return;
-    setScanOnPublish(p.scanOnPublish);
-    setGroupScanReuse(Boolean(p.groupScanReuse));
-    setQuarantineEnabled(p.quarantineEnabled);
-    setBlockSeverity(p.blockSeverity);
-    setBlockUnscanned(p.blockUnscanned);
-    setRequireSignature(p.requireSignature);
-    setScannerMode(resolveScannerModeOption(p));
-    setIgnoredVulns(normalizeIgnoredVulnerabilityIds(p.ignoredVulnerabilityIds ?? []));
+    if (!savedScannerMode) return;
+    setScanOnPublish(Boolean(saved?.scanOnPublish));
+    setGroupScanReuse(Boolean(saved?.groupScanReuse));
+    setQuarantineEnabled(Boolean(saved?.quarantineEnabled));
+    setBlockSeverity(saved?.blockSeverity ?? 'critical');
+    setBlockUnscanned(Boolean(saved?.blockUnscanned));
+    setRequireSignature(Boolean(saved?.requireSignature));
+    setScannerMode(savedScannerMode);
+    setIgnoredVulns(normalizeIgnoredVulnerabilityIds(saved?.ignoredVulnerabilityIds ?? []));
     setIgnoredVulnDraft('');
     setIgnoredVulnError('');
-  }, [policyQuery.data]);
+  }, [repoId, saved?.scanOnPublish, saved?.groupScanReuse, saved?.quarantineEnabled, saved?.blockSeverity,
+    saved?.blockUnscanned, saved?.requireSignature, savedScannerMode, saved?.ignoredVulnerabilityIds]);
 
   const assetOptions = useMemo(
     () =>
@@ -463,6 +466,7 @@ export function RepositorySecurityTab({
         <AppSubTabTrigger value="scans">
           {t('sec.subTabPolicyScans')} ({scans.length})
         </AppSubTabTrigger>
+        <AppSubTabTrigger value="licenses">{t('license.tab')}</AppSubTabTrigger>
         {canManageWaivers && (
           <AppSubTabTrigger value="allowlists">
             {t('sec.subTabAllowlists')} ({allowlists.length})
@@ -475,6 +479,10 @@ export function RepositorySecurityTab({
           {t('sec.subTabSignatures')} ({signatures.length})
         </AppSubTabTrigger>
       </Tabs.List>
+
+      <Tabs.Content value="licenses">
+        <LicensePolicySection key={repoId} repoId={repoId} canEdit={canEditPolicy} />
+      </Tabs.Content>
 
       {/* Sub-tab 1: Policy & Scans */}
       <Tabs.Content value="scans" className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>

@@ -201,9 +201,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
 
   useEffect(() => {
     const qpTab = searchParams.get('tab');
-    if (qpTab && ['assets', 'snippets', 'security', 'retention', 'settings'].includes(qpTab)) {
-      setTab(qpTab);
-    }
+    setTab(qpTab && ['assets', 'snippets', 'security', 'retention', 'settings'].includes(qpTab) ? qpTab : 'assets');
   }, [searchParams]);
 
   const handleTabChange = (nextTab: string) => {
