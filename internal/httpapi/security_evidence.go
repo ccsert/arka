@@ -35,9 +35,6 @@ func (s *Server) registerSecurityEvidenceRoutes() {
 			if err != nil {
 				return nil, toAPIError(ctx, err)
 			}
-			if repo.Type == domain.RepoTypeGroup {
-				return nil, toAPIError(ctx, domain.InvalidInput("quarantine allowlists apply to hosted and proxy repositories; configure each member repository"))
-			}
 			b := in.Body
 			prefix, err := auth.NormalizePathPrefix(b.AssetPath)
 			if err != nil || strings.Contains(prefix, "*") {

@@ -46,6 +46,7 @@ func (o *options) security() *cobra.Command {
 	publicKey := o.operation("public-key", "getSigningPublicKey")
 	publicKey.Aliases = []string{"public"}
 	return group("security", "Manage supply-chain security",
+		group("scanner", "Inspect the external scanner", o.operation("status", "getScannerStatus")),
 		group("policy", "Manage repository security policy", o.operation("get", "getRepositorySecurityPolicy"),
 			o.operation("set", "upsertRepositorySecurityPolicy")),
 		group("scans", "Manage vulnerability scans", o.operation("list", "listRepositoryScans"),
@@ -53,7 +54,7 @@ func (o *options) security() *cobra.Command {
 		group("allowlists", "Manage quarantine exceptions", o.operation("list", "listQuarantineAllowlists"),
 			o.operation("create", "createQuarantineAllowlist"), o.operation("delete", "deleteQuarantineAllowlist")),
 		group("sboms", "Manage asset SBOMs", o.operation("list", "listRepositorySBOMs"),
-			upsert, o.operation("delete", "deleteAssetSBOM")),
+			o.operation("get", "getAssetSBOM"), upsert, o.operation("delete", "deleteAssetSBOM")),
 		group("signatures", "Manage asset signatures", o.operation("list", "listAssetSignatures"),
 			o.operation("attach", "attachAssetSignature"), o.operation("delete", "deleteAssetSignature")),
 		group("signing-keys", "Manage signing keys", o.operation("list", "listSigningKeys"),

@@ -3,22 +3,31 @@ package httpapi
 import (
 	"encoding/base64"
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/scanner/wire"
 	"github.com/ccsert/arka/pkg/api"
 	"time"
 )
 
 func mapSecurityPolicy(v domain.SecurityPolicy) api.SecurityPolicy {
+	driver, execution := v.ScannerDriver, "local"
+	if driver == wire.SidecarDriver {
+		driver, execution = "grype", "sidecar"
+	}
 	return api.SecurityPolicy{
-		ID:                securityID(v.ID),
-		RepoID:            v.RepoID.String(),
-		ScanOnPublish:     v.ScanOnPublish,
-		QuarantineEnabled: v.QuarantineEnabled,
-		BlockSeverity:     string(v.BlockSeverity),
-		BlockUnscanned:    v.BlockUnscanned,
-		RequireSignature:  v.RequireSignature,
-		ScannerDriver:     v.ScannerDriver,
-		CreatedAt:         optionalSecurityTime(v.CreatedAt),
-		UpdatedAt:         optionalSecurityTime(v.UpdatedAt),
+		ID:                      securityID(v.ID),
+		RepoID:                  v.RepoID.String(),
+		ScanOnPublish:           v.ScanOnPublish,
+		QuarantineEnabled:       v.QuarantineEnabled,
+		BlockSeverity:           string(v.BlockSeverity),
+		BlockUnscanned:          v.BlockUnscanned,
+		RequireSignature:        v.RequireSignature,
+		ScannerDriver:           driver,
+		ScannerExecution:        execution,
+		PolicyRevision:          v.PolicyRevision,
+		GroupScanReuse:          v.GroupScanReuse,
+		IgnoredVulnerabilityIDs: append([]string{}, v.IgnoredVulnerabilityIDs...),
+		CreatedAt:               optionalSecurityTime(v.CreatedAt),
+		UpdatedAt:               optionalSecurityTime(v.UpdatedAt),
 	}
 }
 func mapVulnerabilityFinding(v domain.VulnerabilityFinding) api.VulnerabilityFinding {
@@ -34,23 +43,28 @@ func mapVulnerabilityFinding(v domain.VulnerabilityFinding) api.VulnerabilityFin
 }
 func mapVulnerabilityScan(v domain.VulnerabilityScan) api.VulnerabilityScan {
 	return api.VulnerabilityScan{
-		ID:            v.ID.String(),
-		RepoID:        v.RepoID.String(),
-		AssetID:       optionalSecurityID(v.AssetID),
-		AssetPath:     v.AssetPath,
-		SHA256:        v.SHA256,
-		Scanner:       v.Scanner,
-		Status:        v.Status,
-		CriticalCount: v.CriticalCount,
-		HighCount:     v.HighCount,
-		MediumCount:   v.MediumCount,
-		LowCount:      v.LowCount,
-		UnknownCount:  v.UnknownCount,
-		Findings:      mapSecurityItems(v.Findings, mapVulnerabilityFinding),
-		ErrorMessage:  v.ErrorMessage,
-		ScannedAt:     v.ScannedAt,
-		CreatedAt:     v.CreatedAt,
-		UpdatedAt:     v.UpdatedAt,
+		ID:                   v.ID.String(),
+		RepoID:               v.RepoID.String(),
+		AssetID:              optionalSecurityID(v.AssetID),
+		AssetPath:            v.AssetPath,
+		SHA256:               v.SHA256,
+		Scanner:              v.Scanner,
+		Status:               v.Status,
+		CriticalCount:        v.CriticalCount,
+		HighCount:            v.HighCount,
+		MediumCount:          v.MediumCount,
+		LowCount:             v.LowCount,
+		UnknownCount:         v.UnknownCount,
+		Findings:             mapSecurityItems(v.Findings, mapVulnerabilityFinding),
+		ErrorMessage:         v.ErrorMessage,
+		PolicyRevision:       v.PolicyRevision,
+		ScannerEngine:        v.ScannerEngine,
+		ScannerEngineVersion: v.ScannerEngineVersion,
+		ScannerDBVersion:     v.ScannerDBVersion,
+		Reused:               v.Reused,
+		ScannedAt:            v.ScannedAt,
+		CreatedAt:            v.CreatedAt,
+		UpdatedAt:            v.UpdatedAt,
 	}
 }
 func mapQuarantineAllowlist(v domain.QuarantineAllowlist) api.QuarantineAllowlist {

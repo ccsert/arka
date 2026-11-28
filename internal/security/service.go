@@ -85,6 +85,9 @@ func (s *Service) SubmitScan(ctx context.Context, asset domain.Asset, scanner st
 		return scan, err
 	}
 	scan.PolicyRevision = policy.PolicyRevision
+	if findings == nil && scanner == "grype" && policy.ScannerDriver == wire.SidecarDriver {
+		scanner, scan.Scanner = wire.SidecarDriver, wire.SidecarDriver
+	}
 	if findings != nil {
 		if scanner == wire.SidecarDriver {
 			return scan, domain.InvalidInput("sidecar findings must come from a scanner job")

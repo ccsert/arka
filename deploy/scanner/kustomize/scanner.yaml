@@ -1,0 +1,86 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: arka-scanner
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: arka-scanner
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: arka-scanner
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: scanner
+          image: ghcr.io/ccsert/arka-scanner:0.5.0
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: ARKA_SCANNER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: arka-scanner
+                  key: token
+            - name: GRYPE_DB_AUTO_UPDATE
+              value: "false"
+          ports:
+            - name: http
+              containerPort: 8091
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+          resources:
+            requests: {cpu: 500m, memory: 512Mi}
+            limits: {cpu: "2", memory: 4Gi}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: database
+              mountPath: /var/lib/grype
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 2Gi
+        - name: database
+          persistentVolumeClaim:
+            claimName: arka-scanner-grype-db
+            readOnly: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: arka-scanner
+spec:
+  selector:
+    app.kubernetes.io/name: arka-scanner
+  ports:
+    - name: http
+      port: 8091
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: arka-scanner-offline
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: arka-scanner
+  policyTypes: [Egress]
+  egress: []

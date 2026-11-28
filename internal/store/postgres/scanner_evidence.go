@@ -5,21 +5,20 @@ import (
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
+	"github.com/jackc/pgx/v5"
 )
 
 var _ spi.ScannerEvidenceStore = (*Store)(nil)
 
-const scannerEvidenceColumns = "sha256,input_profile,scanner_engine,engine_version,database_version,database_built_at,findings,cyclonedx,spdx,created_at"
+const scannerEvidenceColumns = "sha256,input_profile,scanner_engine,engine_version,database_version,database_built_at,findings"
 
-func getScannerEvidence(ctx context.Context, db rowQuerier, sha, profile, engine, version string) (v domain.ScannerEvidence, err error) {
-	err = db.QueryRow(ctx, "SELECT "+scannerEvidenceColumns+`
+func (s *Store) GetScannerEvidence(ctx context.Context, sha, profile, engine, version string, includeSBOM bool) (v domain.ScannerEvidence, err error) {
+	row := s.readQueries(ctx).QueryRow(ctx, `SELECT `+scannerEvidenceColumns+`,
+ CASE WHEN $5 THEN cyclonedx END, CASE WHEN $5 THEN spdx END, created_at,
+ cyclonedx_sha256, spdx_sha256
  FROM scanner_artifact_evidence WHERE sha256=$1 AND input_profile=$2 AND engine_version=$3 AND database_version=$4`,
-		sha, profile, engine, version).Scan(&v.SHA256, &v.InputProfile, &v.Engine, &v.EngineVersion, &v.DBVersion, &v.DBBuiltAt, &v.Findings, &v.CycloneDX, &v.SPDX, &v.CreatedAt)
-	return v, securityRowError("read scanner evidence", err)
-}
-
-func (s *Store) GetScannerEvidence(ctx context.Context, sha, profile, engine, version string) (domain.ScannerEvidence, error) {
-	return getScannerEvidence(ctx, s.readQueries(ctx), sha, profile, engine, version)
+		sha, profile, engine, version, includeSBOM)
+	return readScannerEvidence(row)
 }
 
 func (s *Store) GetScannerFindings(ctx context.Context, sha, profile string) ([]domain.VulnerabilityFinding, error) {
@@ -59,4 +58,17 @@ func (s *Store) CompleteScannerScan(ctx context.Context, scan domain.Vulnerabili
 		return scan, err
 	}
 	return saved, securityRowError("commit scanner evidence completion", tx.Commit(ctx))
+}
+
+func (s *Store) GetLatestScannerEvidence(ctx context.Context, sha, profile string) (domain.ScannerEvidence, error) {
+	row := s.readQueries(ctx).QueryRow(ctx, "SELECT "+scannerEvidenceColumns+`,cyclonedx,spdx,created_at,cyclonedx_sha256,spdx_sha256
+ FROM scanner_artifact_evidence WHERE sha256=$1 AND input_profile=$2
+ ORDER BY database_built_at DESC, created_at DESC LIMIT 1`, sha, profile)
+	return readScannerEvidence(row)
+}
+
+func readScannerEvidence(row pgx.Row) (v domain.ScannerEvidence, err error) {
+	err = row.Scan(&v.SHA256, &v.InputProfile, &v.Engine, &v.EngineVersion, &v.DBVersion, &v.DBBuiltAt,
+		&v.Findings, &v.CycloneDX, &v.SPDX, &v.CreatedAt, &v.CycloneDXDigest, &v.SPDXDigest)
+	return v, securityRowError("read scanner evidence", err)
 }

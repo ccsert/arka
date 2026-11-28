@@ -1,0 +1,42 @@
+# Optional override for docker-compose.quickstart.yml.
+services:
+  arka:
+    environment:
+      ARKA_SCANNER_URL: http://arka-scanner:8091
+      ARKA_SCANNER_TOKEN: ${ARKA_SCANNER_TOKEN:?set a random scanner token}
+    networks:
+      - default
+      - scanner
+
+  arka-scanner:
+    build:
+      context: .
+      dockerfile: deploy/scanner/Dockerfile.scanner
+    image: ${ARKA_SCANNER_IMAGE:-arka-scanner:local}
+    environment:
+      ARKA_SCANNER_TOKEN: ${ARKA_SCANNER_TOKEN:?set a random scanner token}
+      GRYPE_DB_AUTO_UPDATE: "false"
+      GRYPE_DB_MAX_ALLOWED_BUILT_AGE: ${GRYPE_DB_MAX_ALLOWED_BUILT_AGE:-120h}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 4g
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=2g,mode=1777
+    volumes:
+      - type: bind
+        source: ${ARKA_SCANNER_DB_PATH:?set the installed Grype database directory}
+        target: /var/lib/grype
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8091/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    networks: [scanner]
+networks:
+  scanner:
+    internal: true

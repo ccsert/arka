@@ -30,6 +30,7 @@ import (
 	"github.com/ccsert/arka/internal/formats/rpm"
 	"github.com/ccsert/arka/internal/httpapi"
 	"github.com/ccsert/arka/internal/jobs"
+	scannerclient "github.com/ccsert/arka/internal/scanner/client"
 	"github.com/ccsert/arka/internal/security"
 	"github.com/ccsert/arka/internal/signing"
 	"github.com/ccsert/arka/internal/spi"
@@ -233,6 +234,11 @@ func TestLivePostgresRustFSV04SupplyChain(t *testing.T) {
 
 func newSupplyChainFixture(t *testing.T, additionalFormats ...spi.FormatDriver) (context.Context, *postgres.Store, *client.Client, *httptest.Server, spi.BlobStore) {
 	t.Helper()
+	return newSupplyChainFixtureWithScanner(t, nil, additionalFormats...)
+}
+
+func newSupplyChainFixtureWithScanner(t *testing.T, scanner *scannerclient.Client, additionalFormats ...spi.FormatDriver) (context.Context, *postgres.Store, *client.Client, *httptest.Server, spi.BlobStore) {
+	t.Helper()
 	dsn, endpoint := os.Getenv("ARKA_E2E_DATABASE_URL"), os.Getenv("ARKA_TEST_S3_ENDPOINT")
 	if dsn == "" || endpoint == "" {
 		t.Skip("requires ARKA_E2E_DATABASE_URL and ARKA_TEST_S3_ENDPOINT")
@@ -286,6 +292,7 @@ func newSupplyChainFixture(t *testing.T, additionalFormats ...spi.FormatDriver) 
 	svc := security.NewService(pg, pg, func(ctx context.Context, pool domain.PoolID) (spi.BlobStore, error) {
 		return kernel.ResolveBlobStore(ctx, pool)
 	}, bus)
+	svc.SetSidecar(scanner)
 	signer := signing.NewService(pg)
 	kernel = core.NewKernel(core.KernelOptions{Store: pg, Formats: formats, Auth: auth.NewService(pg, "v04-supply-chain-e2e", time.Hour), Events: bus,
 		BlobStores: blobs, DefaultPoolID: pool.ID, DefaultBlobStore: blob, DownloadGuard: svc, MetadataSigner: signer, Presign: core.PresignConfig{Enabled: true}})

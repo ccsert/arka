@@ -1,0 +1,24 @@
+# syntax=docker/dockerfile:1
+ARG SYFT_IMAGE=anchore/syft:v1.42.2@sha256:15952b4306fd990724afaaf7f1c71fcd03546b89fbf6f2d32b0be5f81e3ef431
+ARG GRYPE_IMAGE=anchore/grype:v0.110.0@sha256:af65fbc0c664691067788fe95ff88760b435543e45595eb2ca6f102fc476fbe1
+FROM ${SYFT_IMAGE} AS syft
+FROM ${GRYPE_IMAGE} AS grype
+FROM golang:1.26-alpine AS build
+WORKDIR /src
+COPY go.mod ./
+COPY cmd/arka-scanner/ ./cmd/arka-scanner/
+COPY internal/scanner/ ./internal/scanner/
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/arka-scanner ./cmd/arka-scanner
+
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates
+COPY --from=build /out/arka-scanner /usr/local/bin/arka-scanner
+COPY --from=syft /syft /usr/local/bin/syft
+COPY --from=grype /grype /usr/local/bin/grype
+ENV ARKA_SCANNER_LISTEN_ADDR=:8091 \
+    ARKA_SCANNER_WORK_DIR=/tmp/arka-scanner \
+    ARKA_SCANNER_GRYPE_DB_DIR=/var/lib/grype \
+    GRYPE_DB_AUTO_UPDATE=false
+USER 10001:10001
+EXPOSE 8091
+ENTRYPOINT ["/usr/local/bin/arka-scanner"]

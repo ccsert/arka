@@ -7,7 +7,8 @@ import (
 )
 
 type ScannerEvidenceStore interface {
-	GetScannerEvidence(context.Context, string, string, string, string) (domain.ScannerEvidence, error)
+	GetScannerEvidence(context.Context, string, string, string, string, bool) (domain.ScannerEvidence, error)
+	GetLatestScannerEvidence(context.Context, string, string) (domain.ScannerEvidence, error)
 	GetScannerFindings(context.Context, string, string) ([]domain.VulnerabilityFinding, error)
 	CompleteScannerScan(context.Context, domain.VulnerabilityScan, domain.ScannerEvidence) (domain.VulnerabilityScan, error)
 }
@@ -15,7 +16,7 @@ type ScannerEvidenceStore interface {
 type SecurityStore interface {
 	ReadAssetSecuritySummary(context.Context, domain.Asset) (domain.AssetSecuritySummary, error)
 	GetSecurityPolicyByRepo(context.Context, domain.RepoID) (domain.SecurityPolicy, error)
-	UpsertSecurityPolicy(context.Context, domain.SecurityPolicy) (domain.SecurityPolicy, error)
+	UpdateSecurityPolicy(context.Context, domain.RepoID, func(domain.SecurityPolicy) (domain.SecurityPolicy, error)) (domain.SecurityPolicy, error)
 	QueueVulnerabilityScan(context.Context, domain.VulnerabilityScan, domain.AsyncJob) (domain.VulnerabilityScan, error)
 	SaveVulnerabilityScan(context.Context, domain.VulnerabilityScan) (domain.VulnerabilityScan, error)
 	GetVulnerabilityScan(context.Context, domain.VulnerabilityScanID) (domain.VulnerabilityScan, error)

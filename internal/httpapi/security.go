@@ -32,6 +32,7 @@ func securityOp(id, method, path, summary string, status int) huma.Operation {
 const repositorySecurityPath = "/repositories/{id}/security"
 
 func (s *Server) registerSecurityRoutes() {
+	s.registerScannerExtensionRoutes()
 	s.registerSecurityScanRoutes()
 	s.registerSecurityEvidenceRoutes()
 	s.registerSigningKeyRoutes()
@@ -143,13 +144,9 @@ func (s *Server) registerSecurityScanRoutes() {
 			if err != nil {
 				return nil, toAPIError(ctx, err)
 			}
-			if repo.Type == domain.RepoTypeGroup {
-				return nil, toAPIError(ctx, domain.InvalidInput("security policies apply to hosted and proxy repositories; configure each member repository"))
-			}
-			b := in.Body
-			v := domain.SecurityPolicy{ID: domain.NewSecurityPolicyID(), RepoID: repo.ID, ScanOnPublish: b.ScanOnPublish, QuarantineEnabled: b.QuarantineEnabled,
-				BlockSeverity: domain.Severity(b.BlockSeverity), BlockUnscanned: b.BlockUnscanned, RequireSignature: b.RequireSignature, ScannerDriver: b.ScannerDriver}
-			value, err := s.security.UpsertSecurityPolicy(ctx, v)
+			value, err := s.security.UpdateSecurityPolicy(ctx, repo.ID, func(current domain.SecurityPolicy) (domain.SecurityPolicy, error) {
+				return repositorySecurityPolicyUpdate(repo, current, in.Body)
+			})
 			return securityResponse(ctx, value, err, mapSecurityPolicy)
 		})
 	huma.Register(s.humaAPI, securityOp("listRepositoryScans", http.MethodGet, path+"/scans", "List vulnerability scans", 200),

@@ -103,16 +103,26 @@ func (e *engine) importDB(ctx context.Context) error {
 		return err
 	}
 	defer f.Close()
+	if err := os.MkdirAll(e.cfg.DBDir, 0700); err != nil {
+		return err
+	}
+	staging, err := os.MkdirTemp(e.cfg.DBDir, ".arka-import-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(staging)
+	archive := filepath.Join(staging, filepath.Base(e.cfg.DBArchive))
+	staged, err := os.OpenFile(archive, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
 	hash := sha256.New()
-	if _, err := io.Copy(hash, contextReader{ctx, f}); err != nil {
+	_, copyErr := io.Copy(io.MultiWriter(staged, hash), contextReader{ctx, f})
+	if err := errors.Join(copyErr, staged.Close()); err != nil {
 		return err
 	}
 	if hex.EncodeToString(hash.Sum(nil)) != e.cfg.DBArchiveSHA256 {
 		return errors.New("Grype database archive SHA-256 mismatch")
-	}
-	archive, err := filepath.Abs(e.cfg.DBArchive)
-	if err != nil {
-		return err
 	}
 	_, err = e.command(ctx, e.cfg.WorkDir, e.cfg.Grype, "db", "import", archive)
 	return err

@@ -440,3 +440,8 @@ func (s *Store) ScanAssetsAfter(ctx context.Context, id domain.RepoID, prefix, a
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Asset, error) { return scanAsset(row) })
 }
+
+func (s *Store) GetAssetByID(ctx context.Context, id domain.AssetID) (domain.Asset, error) {
+	asset, err := scanAsset(s.readQueries(ctx).QueryRow(ctx, "SELECT "+assetColumns+" FROM assets WHERE id=$1", id))
+	return asset, securityRowError("read asset by ID", err)
+}

@@ -42,11 +42,34 @@ func (s *Store) GetSecurityPolicyByRepo(ctx context.Context, id domain.RepoID) (
 	return readSecurityPolicy(s.readQueries(ctx).QueryRow(ctx, "SELECT "+policyColumns+" FROM security_policies WHERE repo_id=$1", id))
 }
 
-func (s *Store) UpsertSecurityPolicy(ctx context.Context, v domain.SecurityPolicy) (domain.SecurityPolicy, error) {
+// Serialize policy edits for a repository so fields omitted by an older client
+// keep their latest committed values. Allowlist edits only bump the revision.
+func (s *Store) UpdateSecurityPolicy(ctx context.Context, id domain.RepoID, edit func(domain.SecurityPolicy) (domain.SecurityPolicy, error)) (out domain.SecurityPolicy, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var locked domain.RepoID
+		if err := tx.QueryRow(ctx, "SELECT id FROM repositories WHERE id=$1 FOR NO KEY UPDATE", id).Scan(&locked); err != nil {
+			return securityRowError("lock repository security policy", err)
+		}
+		current, err := readSecurityPolicy(tx.QueryRow(ctx, "SELECT "+policyColumns+" FROM security_policies WHERE repo_id=$1", id))
+		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+			return err
+		}
+		next, err := edit(current)
+		if err != nil {
+			return err
+		}
+		next.RepoID = id
+		out, err = upsertSecurityPolicy(ctx, tx, next)
+		return err
+	})
+	return out, err
+}
+
+func upsertSecurityPolicy(ctx context.Context, db rowQuerier, v domain.SecurityPolicy) (domain.SecurityPolicy, error) {
 	if v.IgnoredVulnerabilityIDs == nil {
 		v.IgnoredVulnerabilityIDs = []string{}
 	}
-	return readSecurityPolicy(s.pool.QueryRow(ctx, `
+	return readSecurityPolicy(db.QueryRow(ctx, `
  INSERT INTO security_policies (id, repo_id, scan_on_publish, quarantine_enabled, block_severity, block_unscanned, require_signature, scanner_driver, group_scan_reuse, ignored_vulnerability_ids)
  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
  ON CONFLICT (repo_id) DO UPDATE SET scan_on_publish=EXCLUDED.scan_on_publish,

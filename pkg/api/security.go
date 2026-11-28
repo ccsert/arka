@@ -6,16 +6,20 @@ import (
 )
 
 type SecurityPolicy struct {
-	ID                string     `json:"id,omitempty" format:"uuid"`
-	RepoID            string     `json:"repoId" format:"uuid"`
-	ScanOnPublish     bool       `json:"scanOnPublish" `
-	QuarantineEnabled bool       `json:"quarantineEnabled" `
-	BlockSeverity     string     `json:"blockSeverity" enum:"critical,high,medium,low"`
-	BlockUnscanned    bool       `json:"blockUnscanned" `
-	RequireSignature  bool       `json:"requireSignature" `
-	ScannerDriver     string     `json:"scannerDriver" enum:"builtin,trivy,grype"`
-	CreatedAt         *time.Time `json:"createdAt,omitempty" `
-	UpdatedAt         *time.Time `json:"updatedAt,omitempty" `
+	ID                      string     `json:"id,omitempty" format:"uuid"`
+	RepoID                  string     `json:"repoId" format:"uuid"`
+	ScanOnPublish           bool       `json:"scanOnPublish" `
+	QuarantineEnabled       bool       `json:"quarantineEnabled" `
+	BlockSeverity           string     `json:"blockSeverity" enum:"critical,high,medium,low"`
+	BlockUnscanned          bool       `json:"blockUnscanned" `
+	RequireSignature        bool       `json:"requireSignature" `
+	ScannerDriver           string     `json:"scannerDriver" enum:"builtin,trivy,grype"`
+	ScannerExecution        string     `json:"scannerExecution" enum:"local,sidecar"`
+	PolicyRevision          int64      `json:"policyRevision" doc:"Current repository policy revision, zero when no policy has been persisted"`
+	GroupScanReuse          bool       `json:"groupScanReuse" doc:"Allow content evidence reuse across member repositories in a Group"`
+	IgnoredVulnerabilityIDs []string   `json:"ignoredVulnerabilityIds"`
+	CreatedAt               *time.Time `json:"createdAt,omitempty" `
+	UpdatedAt               *time.Time `json:"updatedAt,omitempty" `
 }
 type VulnerabilityFinding struct {
 	ID               string `json:"id" `
@@ -27,23 +31,28 @@ type VulnerabilityFinding struct {
 	URL              string `json:"url,omitempty" `
 }
 type VulnerabilityScan struct {
-	ID            string                 `json:"id" format:"uuid"`
-	RepoID        string                 `json:"repoId" format:"uuid"`
-	AssetID       string                 `json:"assetId,omitempty" format:"uuid"`
-	AssetPath     string                 `json:"assetPath" `
-	SHA256        string                 `json:"sha256" `
-	Scanner       string                 `json:"scanner" `
-	Status        string                 `json:"status" enum:"pending,running,completed,failed"`
-	CriticalCount int                    `json:"criticalCount" `
-	HighCount     int                    `json:"highCount" `
-	MediumCount   int                    `json:"mediumCount" `
-	LowCount      int                    `json:"lowCount" `
-	UnknownCount  int                    `json:"unknownCount" `
-	Findings      []VulnerabilityFinding `json:"findings" `
-	ErrorMessage  string                 `json:"errorMessage" `
-	ScannedAt     *time.Time             `json:"scannedAt,omitempty" `
-	CreatedAt     time.Time              `json:"createdAt" `
-	UpdatedAt     time.Time              `json:"updatedAt" `
+	ID                   string                 `json:"id" format:"uuid"`
+	RepoID               string                 `json:"repoId" format:"uuid"`
+	AssetID              string                 `json:"assetId,omitempty" format:"uuid"`
+	AssetPath            string                 `json:"assetPath" `
+	SHA256               string                 `json:"sha256" `
+	Scanner              string                 `json:"scanner" `
+	Status               string                 `json:"status" enum:"pending,running,completed,failed"`
+	CriticalCount        int                    `json:"criticalCount" `
+	HighCount            int                    `json:"highCount" `
+	MediumCount          int                    `json:"mediumCount" `
+	LowCount             int                    `json:"lowCount" `
+	UnknownCount         int                    `json:"unknownCount" `
+	Findings             []VulnerabilityFinding `json:"findings" `
+	ErrorMessage         string                 `json:"errorMessage" `
+	PolicyRevision       int64                  `json:"policyRevision" doc:"Repository policy revision observed when recording this scan"`
+	ScannerEngine        string                 `json:"scannerEngine,omitempty"`
+	ScannerEngineVersion string                 `json:"scannerEngineVersion,omitempty"`
+	ScannerDBVersion     string                 `json:"scannerDbVersion,omitempty"`
+	Reused               bool                   `json:"reused"`
+	ScannedAt            *time.Time             `json:"scannedAt,omitempty" `
+	CreatedAt            time.Time              `json:"createdAt" `
+	UpdatedAt            time.Time              `json:"updatedAt" `
 }
 type QuarantineAllowlist struct {
 	ID        string     `json:"id" format:"uuid"`
@@ -110,12 +119,15 @@ type SigningPublicKey struct {
 	PublicKeyArmored string `json:"publicKeyArmored" `
 }
 type UpsertSecurityPolicyRequest struct {
-	ScanOnPublish     bool   `json:"scanOnPublish,omitempty" `
-	QuarantineEnabled bool   `json:"quarantineEnabled,omitempty" `
-	BlockSeverity     string `json:"blockSeverity,omitempty" enum:"critical,high,medium,low" default:"critical"`
-	BlockUnscanned    bool   `json:"blockUnscanned,omitempty" `
-	RequireSignature  bool   `json:"requireSignature,omitempty" `
-	ScannerDriver     string `json:"scannerDriver,omitempty" enum:"builtin,trivy,grype" default:"builtin"`
+	ScanOnPublish           bool      `json:"scanOnPublish,omitempty" `
+	QuarantineEnabled       bool      `json:"quarantineEnabled,omitempty" `
+	BlockSeverity           string    `json:"blockSeverity,omitempty" enum:"critical,high,medium,low" default:"critical"`
+	BlockUnscanned          bool      `json:"blockUnscanned,omitempty" `
+	RequireSignature        bool      `json:"requireSignature,omitempty" `
+	ScannerDriver           string    `json:"scannerDriver,omitempty" enum:"builtin,trivy,grype,sidecar" default:"builtin"`
+	ScannerExecution        string    `json:"scannerExecution,omitempty" enum:"local,sidecar" doc:"Omit to retain sidecar execution for an existing Grype sidecar policy"`
+	GroupScanReuse          *bool     `json:"groupScanReuse,omitempty" doc:"Omit to retain the current value"`
+	IgnoredVulnerabilityIDs *[]string `json:"ignoredVulnerabilityIds,omitempty" maxItems:"200" doc:"Omit to retain the current list or pass an empty array to clear it"`
 }
 type TriggerScanRequest struct {
 	AssetPath string                  `json:"assetPath" minLength:"1" maxLength:"4096"`

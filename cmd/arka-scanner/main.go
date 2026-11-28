@@ -40,8 +40,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go scans.RefreshLoop(ctx, &wg)
+	wg.Go(func() { scans.RefreshLoop(ctx) })
 	server := &http.Server{
 		Handler: scans.Handler(), ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: cfg.Timeout + 5*time.Second, WriteTimeout: cfg.Timeout + 10*time.Second,
@@ -49,7 +48,7 @@ func run() error {
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 	closed := make(chan error, 1)
-	go func() { closed <- server.Serve(listener) }()
+	wg.Go(func() { closed <- server.Serve(listener) })
 	slog.Info("arka-scanner listening", "addr", listener.Addr())
 	select {
 	case err = <-closed:

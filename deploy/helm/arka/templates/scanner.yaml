@@ -1,0 +1,88 @@
+{{- define "arka.scannerName" -}}
+{{- printf "%s-scanner" (include "arka.fullname" . | trunc 55 | trimSuffix "-") -}}
+{{- end -}}
+{{- if .Values.scanner.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "arka.scannerName" . }}
+spec:
+  replicas: {{ .Values.scanner.replicaCount }}
+  selector:
+    matchLabels:
+      arka.ccsert.io/scanner: {{ include "arka.scannerName" . }}
+  template:
+    metadata:
+      labels:
+        arka.ccsert.io/scanner: {{ include "arka.scannerName" . }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: scanner
+          image: {{ .Values.scanner.image | quote }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - name: ARKA_SCANNER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "scanner.existingSecret is required" .Values.scanner.existingSecret }}
+                  key: token
+            - name: GRYPE_DB_AUTO_UPDATE
+              value: "false"
+            - name: GRYPE_DB_MAX_ALLOWED_BUILT_AGE
+              value: {{ .Values.scanner.dbMaxAllowedBuiltAge | quote }}
+          ports:
+            - name: http
+              containerPort: 8091
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+          resources:
+            {{- toYaml .Values.scanner.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: database
+              mountPath: /var/lib/grype
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.scanner.workspaceSize }}
+        - name: database
+          persistentVolumeClaim:
+            claimName: {{ required "scanner.dbExistingClaim is required" .Values.scanner.dbExistingClaim }}
+            readOnly: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "arka.scannerName" . }}
+spec:
+  selector:
+    arka.ccsert.io/scanner: {{ include "arka.scannerName" . }}
+  ports:
+    - name: http
+      port: 8091
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "arka.scannerName" . }}-offline
+spec:
+  podSelector:
+    matchLabels:
+      arka.ccsert.io/scanner: {{ include "arka.scannerName" . }}
+  policyTypes: [Egress]
+  egress: []
+{{- end }}

@@ -35,7 +35,7 @@ func (s *Service) scanSidecar(ctx context.Context, p spi.ScanJobPayload, scan do
 		return evidence, false, err
 	}
 	if status.DBReady && status.SyftVersion != "" && status.GrypeVersion != "" && status.DBVersion != "" {
-		evidence, err = store.GetScannerEvidence(ctx, p.SHA256, profile, status.EngineVersion(), status.DBVersion)
+		evidence, err = store.GetScannerEvidence(ctx, p.SHA256, profile, status.EngineVersion(), status.DBVersion, false)
 		if err == nil {
 			return evidence, true, nil
 		}

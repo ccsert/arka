@@ -126,7 +126,11 @@ func (s *Service) evaluatePolicyAtSnapshot(ctx context.Context, repo domain.Repo
 // repository evaluates them independently using its own policy and exceptions.
 func (s *Service) policyFindings(ctx context.Context, policy domain.SecurityPolicy, repo domain.Repository, asset domain.Asset) ([]domain.VulnerabilityFinding, bool, error) {
 	accepted := acceptedScanners(policy.ScannerDriver)
-	scan, err := s.store.GetLatestCompletedScan(ctx, repo.ID, asset.Path, asset.SHA256, accepted)
+	scanRepo := repo.ID
+	if repo.Type == domain.RepoTypeGroup {
+		scanRepo = asset.RepoID
+	}
+	scan, err := s.store.GetLatestCompletedScan(ctx, scanRepo, asset.Path, asset.SHA256, accepted)
 	found := err == nil
 	if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
 		return nil, false, err
@@ -155,9 +159,6 @@ func (s *Service) policyFindings(ctx context.Context, policy domain.SecurityPoli
 	}
 	if err != nil {
 		return nil, false, err
-	}
-	if scan.Scanner == wire.SidecarDriver {
-		return shared, true, nil
 	}
 	return append(scan.Findings, shared...), true, nil
 }

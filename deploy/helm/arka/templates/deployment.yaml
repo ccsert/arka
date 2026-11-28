@@ -75,6 +75,15 @@ spec:
                 fieldRef:
                   fieldPath: metadata.name
             {{- include "arka.serverSecretEnv" . | nindent 12 }}
+            {{- if .Values.scanner.enabled }}
+            - name: ARKA_SCANNER_URL
+              value: {{ printf "http://%s:8091" (include "arka.scannerName" .) | quote }}
+            - name: ARKA_SCANNER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "scanner.existingSecret is required" .Values.scanner.existingSecret }}
+                  key: token
+            {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           startupProbe:

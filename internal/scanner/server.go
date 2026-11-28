@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -63,8 +62,7 @@ func New(cfg Config) (*Server, error) {
 	}, nil
 }
 
-func (s *Server) RefreshLoop(ctx context.Context, done *sync.WaitGroup) {
-	defer done.Done()
+func (s *Server) RefreshLoop(ctx context.Context) {
 	if s.cfg.DBArchive != "" {
 		importCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		err := s.tools.importDB(importCtx)

@@ -80,6 +80,7 @@ type ScannerEvidence struct {
 	DBBuiltAt, CreatedAt                                   time.Time
 	Findings                                               []VulnerabilityFinding
 	CycloneDX, SPDX                                        json.RawMessage
+	CycloneDXDigest, SPDXDigest                            string
 }
 
 type QuarantineAllowlist struct {

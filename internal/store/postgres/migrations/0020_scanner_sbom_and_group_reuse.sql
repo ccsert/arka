@@ -22,6 +22,10 @@ CREATE TABLE IF NOT EXISTS scanner_artifact_evidence (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (sha256, input_profile, engine_version, database_version)
 );
+ALTER TABLE scanner_artifact_evidence
+    ADD COLUMN IF NOT EXISTS cyclonedx_sha256 TEXT GENERATED ALWAYS AS (encode(sha256(substring(jsonb_send(cyclonedx) from 2)), 'hex')) STORED,
+    ADD COLUMN IF NOT EXISTS spdx_sha256 TEXT GENERATED ALWAYS AS (encode(sha256(substring(jsonb_send(spdx) from 2)), 'hex')) STORED;
+
 CREATE INDEX IF NOT EXISTS scanner_evidence_latest_idx ON scanner_artifact_evidence
     (sha256, input_profile, database_built_at DESC, created_at DESC);
 

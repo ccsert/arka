@@ -80,9 +80,8 @@ func directoryBytes(dir string) (int64, error) {
 
 func (d *disk) watch(ctx context.Context, workspace string) (context.Context, func()) {
 	ctx, cancel := context.WithCancelCause(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
+	var workers sync.WaitGroup
+	workers.Go(func() {
 		ticker := time.NewTicker(250 * time.Millisecond)
 		defer ticker.Stop()
 		for {
@@ -98,9 +97,9 @@ func (d *disk) watch(ctx context.Context, workspace string) (context.Context, fu
 				}
 			}
 		}
-	}()
+	})
 	return ctx, func() {
 		cancel(context.Canceled)
-		<-done
+		workers.Wait()
 	}
 }
