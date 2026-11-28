@@ -24,6 +24,7 @@ import {
 import { getHealth, getReadiness } from '../client/sdk.gen';
 import { unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { formatRegistryVersion } from '../lib/buildVersion';
 import {
   canAccessAuditsPage,
   canAccessPlatformPage,
@@ -246,8 +247,7 @@ function LayoutShell() {
     return [{ label: 'Arka' }];
   })();
 
-  const rawVersion = readyQuery.data?.version || healthQuery.data?.version || '';
-  const versionLabel = rawVersion ? `v${rawVersion}` : '';
+  const versionLabel = formatRegistryVersion(healthQuery.data?.version);
   const isReady = readyQuery.data?.status === 'ready';
 
   const renderSidebarContent = (compact: boolean) => (
@@ -262,8 +262,9 @@ function LayoutShell() {
             </span>
           )}
         </Link>
-        {!compact && versionLabel && (
+        {!compact && (
           <span
+            data-testid="registry-version"
             className="rounded border px-1.5 py-0.5 font-mono text-[10px]"
             style={{
               borderColor: 'var(--border-subtle)',
