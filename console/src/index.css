@@ -195,3 +195,25 @@ a:focus-visible {
   background: var(--border-strong);
   border-radius: 3px;
 }
+
+@keyframes arka-route-bar {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(400%);
+  }
+}
+
+.arka-route-bar {
+  background-color: var(--accent);
+  animation: arka-route-bar 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arka-route-bar {
+    animation: none;
+    width: 100%;
+    opacity: 0.45;
+  }
+}

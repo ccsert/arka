@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
@@ -32,8 +32,12 @@ import {
 import { BreadcrumbProvider, useBreadcrumbContext } from '../lib/breadcrumb';
 import { getCommandShortcutLabel } from '../lib/hooks';
 import { useI18n } from '../lib/i18n';
-import { CommandPalette } from './CommandPalette';
 import { Button, ThemeLangControls } from './ui/Button';
+import { RouteFallback } from './ui/RouteFallback';
+
+const CommandPalette = lazy(() =>
+  import('./CommandPalette').then((m) => ({ default: m.CommandPalette })),
+);
 
 const SIDEBAR_STORAGE_KEY = 'arka_sidebar_collapsed';
 
@@ -69,7 +73,27 @@ function LayoutShell() {
   const navigate = useNavigate();
   const location = useLocation();
   const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdMounted, setCmdMounted] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const openCommandPalette = (next: boolean) => {
+    if (next) setCmdMounted(true);
+    setCmdOpen(next);
+  };
+
+  // Mount lazy CommandPalette on first Cmd/Ctrl+K press; once mounted, CommandPalette handles toggles itself.
+  useEffect(() => {
+    if (cmdMounted) return;
+    const onCmdK = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdMounted(true);
+        setCmdOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onCmdK);
+    return () => window.removeEventListener('keydown', onCmdK);
+  }, [cmdMounted]);
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1';
@@ -264,7 +288,7 @@ function LayoutShell() {
         type="button"
         onClick={() => {
           setDrawerOpen(false);
-          setCmdOpen(true);
+          openCommandPalette(true);
         }}
         title={`${t('common.search').replace('...', '')} (${shortcutLabel})`}
         aria-label={t('common.search').replace('...', '')}
@@ -593,12 +617,18 @@ function LayoutShell() {
           </header>
 
           <main className="min-h-0 flex-1 overflow-y-auto">
-            <Outlet />
+            <Suspense fallback={<RouteFallback />}>
+              <Outlet />
+            </Suspense>
           </main>
         </div>
       </div>
 
-      <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} />
+      {cmdMounted && (
+        <Suspense fallback={null}>
+          <CommandPalette open={cmdOpen} onOpenChange={openCommandPalette} />
+        </Suspense>
+      )}
     </div>
   );
 }
