@@ -4,32 +4,50 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
+strict=${ARKA_VERIFY_DEPLOY_STRICT:-0}
+missing_dependency() {
+    local dependency=$1 skipped=$2
+    if [[ $strict == 1 ]]; then
+        echo "ERROR: strict deployment verification requires $dependency." >&2
+        exit 1
+    fi
+    echo "SKIP: $dependency unavailable. $skipped" >&2
+}
+
+has_yaml=true
 if ! command -v python3 >/dev/null || ! python3 -E -c 'import yaml' >/dev/null 2>&1; then
-    echo 'ERROR: deployment validation requires Python 3 with PyYAML.' >&2
-    exit 1
+    has_yaml=false
+    missing_dependency 'Python 3 with PyYAML' 'Skipping YAML validation.'
+fi
+
+if command -v kustomize >/dev/null; then
+    kustomize=(kustomize build)
+elif [[ $strict != 1 ]] && command -v kubectl >/dev/null; then
+    kustomize=(kubectl kustomize)
+else
+    kustomize=()
+    missing_dependency 'Kustomize' 'Skipping Kustomize rendering.'
+fi
+
+has_helm=true
+if ! command -v helm >/dev/null; then
+    has_helm=false
+    missing_dependency 'Helm' 'Skipping Helm lint and rendering.'
 fi
 
 render_dir="$(mktemp -d)"
 trap 'rm -rf "$render_dir"' EXIT
-
-if command -v kubectl >/dev/null; then
-    kustomize=(kubectl kustomize)
-elif command -v kustomize >/dev/null; then
-    kustomize=(kustomize build)
-else
-    kustomize=()
-fi
 
 if [[ ${#kustomize[@]} -gt 0 ]]; then
     for target in base overlays/dev overlays/prod; do
         echo "Rendering Kustomize $target"
         "${kustomize[@]}" "deploy/kustomize/$target" > "$render_dir/kustomize-${target##*/}.yaml"
     done
-else
-    echo 'SKIP: kubectl/kustomize unavailable. Checking Kustomize sources only.'
+    echo 'Rendering Kustomize scanner'
+    "${kustomize[@]}" deploy/scanner/kustomize > "$render_dir/kustomize-scanner.yaml"
 fi
 
-if command -v helm >/dev/null; then
+if [[ $has_helm == true ]]; then
     chart=deploy/helm/arka
     render_helm() {
         local variant=$1
@@ -47,17 +65,41 @@ if command -v helm >/dev/null; then
         --set-string secret.s3AccessKey=fixture-access-key
         --set-string secret.s3SecretKey=fixture-secret-key
     )
+    scanner=(--set scanner.enabled=true --set-string scanner.dbExistingClaim=fixture-grype-db)
 
     render_helm default
     render_helm dev -f "$chart/values-dev.yaml"
     render_helm init --set migration.mode=initContainer
-    render_helm ingress-metrics         --set ingress.enabled=true --set ingress.tlsSecretName=arka-tls         --set metrics.serviceMonitor.enabled=true --set autoscaling.enabled=true
+    render_helm ingress-metrics --set ingress.enabled=true --set ingress.tlsSecretName=arka-tls \
+        --set metrics.serviceMonitor.enabled=true --set autoscaling.enabled=true
     render_helm managed-hook "${managed_secret[@]}"
-    render_helm managed-rotation "${managed_secret[@]}"         --set-string secret.authSigningKey=rotated-test-key         --set-string 'baseURL=https://registry.example.invalid'
-    render_helm shared-metrics "${managed_secret[@]}"         --set metrics.dedicatedPort=false         --set metrics.serviceMonitor.enabled=true         --set metrics.serviceMonitor.useAuthToken=true         --set-string secret.metricsAuthToken=fixture-scrape-token
-    render_helm filesystem --set storage.driver=fs --set replicaCount=1         --set storage.fs.existingClaim=arka-blobs
-else
-    echo 'SKIP: helm unavailable. Skipping Helm lint and rendering.'
+    render_helm managed-rotation "${managed_secret[@]}" --set-string secret.authSigningKey=rotated-test-key \
+        --set-string 'baseURL=https://registry.example.invalid'
+    render_helm shared-metrics "${managed_secret[@]}" --set metrics.dedicatedPort=false \
+        --set metrics.serviceMonitor.enabled=true --set metrics.serviceMonitor.useAuthToken=true \
+        --set-string secret.metricsAuthToken=fixture-scrape-token
+    render_helm filesystem --set storage.driver=fs --set replicaCount=1 --set storage.fs.existingClaim=arka-blobs
+    render_helm scanner "${scanner[@]}"
+    render_helm image-tags "${scanner[@]}" \
+        --set-string image.repository=registry.example.invalid/arka \
+        --set-string scanner.image.repository=registry.example.invalid/arka-scanner \
+        --set-string image.tag=registry-fixture --set-string scanner.image.tag=scanner-fixture \
+        --set scanner.image.pullPolicy=Always
+    digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    render_helm image-digests "${scanner[@]}" \
+        --set-string image.tag=unused --set-string image.digest="$digest" \
+        --set-string scanner.image.tag=unused --set-string scanner.image.digest="$digest"
+    render_helm scanner-legacy "${scanner[@]}" \
+        --set-string scanner.image=registry.example.invalid/arka-scanner:legacy-fixture
+
+    echo 'Packaging and rendering Helm packaged'
+    helm package "$chart" --version 2.0.0-rc.1 --app-version 2.1.0-rc.2 --destination "$render_dir"
+    helm template verify-arka "$render_dir/arka-2.0.0-rc.1.tgz" --namespace verify-arka \
+        "${scanner[@]}" > "$render_dir/helm-packaged.yaml"
+fi
+
+if [[ $has_yaml != true ]]; then
+    exit 0
 fi
 
 python3 -E - "$render_dir" <<'PY'
@@ -134,6 +176,63 @@ def check_migration(pod, container, image):
     return db_ref["name"]
 
 
+def expected_images(variant, app_version):
+    server = f"ghcr.io/ccsert/arka:{app_version}"
+    scanner = f"ghcr.io/ccsert/arka-scanner:{app_version}"
+    if variant == "helm-image-tags":
+        return ("registry.example.invalid/arka:registry-fixture",
+                "registry.example.invalid/arka-scanner:scanner-fixture")
+    if variant == "helm-image-digests":
+        digest = "sha256:" + "0123456789abcdef" * 4
+        return f"ghcr.io/ccsert/arka@{digest}", f"ghcr.io/ccsert/arka-scanner@{digest}"
+    if variant == "helm-scanner-legacy":
+        return server, "registry.example.invalid/arka-scanner:legacy-fixture"
+    return server, scanner
+
+
+def check_scanner(documents, name, server_env, variant, expected_image):
+    scanner_docs = [doc for doc in documents if doc["metadata"]["name"] == name]
+    deployment = select(scanner_docs, "Deployment")
+    service = select(scanner_docs, "Service")
+    policy = select([doc for doc in documents if doc["metadata"]["name"] == f"{name}-offline"], "NetworkPolicy")
+    template = deployment["spec"]["template"]
+    pod = template["spec"]
+    container = named(pod["containers"], "scanner")
+    check_security(pod, container)
+    assert container["image"] == expected_image and ":0.5.0" not in container["image"], container["image"]
+    if variant == "helm-scanner-legacy":
+        assert "imagePullPolicy" not in container
+    else:
+        assert container["imagePullPolicy"] == ("Always" if variant == "helm-image-tags" else "IfNotPresent")
+
+    labels = template["metadata"]["labels"]
+    selector = deployment["spec"]["selector"]["matchLabels"]
+    assert selector and selector.items() <= labels.items()
+    assert service["spec"]["selector"] == selector
+    assert policy["spec"]["podSelector"] == {"matchLabels": selector}
+    assert policy["spec"]["policyTypes"] == ["Egress"] and policy["spec"]["egress"] == []
+    assert named(server_env, "ARKA_SCANNER_URL")["value"] == f"http://{name}:8091"
+    token = named(container["env"], "ARKA_SCANNER_TOKEN")["valueFrom"]["secretKeyRef"]
+    assert token == {"name": "arka-scanner", "key": "token"}
+    assert named(server_env, "ARKA_SCANNER_TOKEN")["valueFrom"]["secretKeyRef"] == token
+    assert named(container["env"], "GRYPE_DB_AUTO_UPDATE")["value"] == "false"
+    assert named(container["env"], "GRYPE_DB_MAX_ALLOWED_BUILT_AGE")["value"] == "120h"
+
+    claim_name = "fixture-grype-db" if variant.startswith("helm-") else "arka-scanner-grype-db"
+    assert named(pod["volumes"], "database")["persistentVolumeClaim"] == {"claimName": claim_name, "readOnly": True}
+    db_mount = named(container["volumeMounts"], "database")
+    assert db_mount["mountPath"] == "/var/lib/grype" and db_mount["readOnly"] is True
+
+    annotations = template["metadata"]["annotations"]
+    assert annotations["prometheus.io/scrape"] == "true"
+    assert annotations["prometheus.io/path"] == "/metrics"
+    assert annotations["prometheus.io/port"] == str(named(container["ports"], "http")["containerPort"]) == "8091"
+    assert named(service["spec"]["ports"], "http") == {"name": "http", "port": 8091, "targetPort": "http"}
+    assert container["livenessProbe"]["httpGet"] == {"path": "/healthz", "port": "http"}
+    assert container["readinessProbe"]["httpGet"] == {"path": "/readyz", "port": "http"}
+    assert not service["spec"].get("publishNotReadyAddresses", False)
+
+
 def check_ingress(ingress, service):
     assert ingress["apiVersion"] == "networking.k8s.io/v1"
     annotations = ingress["metadata"]["annotations"]
@@ -149,7 +248,7 @@ def check_ingress(ingress, service):
         assert rule["host"] in tls["hosts"] and tls["secretName"]
 
 
-def check_runtime(documents, variant):
+def check_runtime(documents, variant, chart):
     deployments = [doc for doc in documents if doc["kind"] == "Deployment"]
     app = next(doc for doc in deployments
                if doc["metadata"].get("labels", {}).get("app.kubernetes.io/component") == "server")
@@ -168,7 +267,16 @@ def check_runtime(documents, variant):
     env = server["env"]
     config_data = config["data"]
     assert all(isinstance(value, str) for value in config_data.values())
-    assert server["image"] == "ghcr.io/ccsert/arka:0.5.0"
+    app_version = "2.1.0-rc.2" if variant == "helm-packaged" else chart["appVersion"]
+    server_image, scanner_image = expected_images(variant, app_version)
+    assert server["image"] == server_image and ":0.5.0" not in server["image"], server["image"]
+    if variant.startswith("helm-"):
+        chart_version = "2.0.0-rc.1" if variant == "helm-packaged" else chart["version"]
+        assert app["metadata"]["labels"]["app.kubernetes.io/version"] == app_version
+        assert app["metadata"]["labels"]["helm.sh/chart"] == f"{chart['name']}-{chart_version}"
+    if variant in {"helm-scanner", "helm-image-tags", "helm-image-digests", "helm-scanner-legacy",
+                   "helm-packaged", "kustomize-scanner"}:
+        check_scanner(documents, f"{name}-scanner", env, variant, scanner_image)
     assert server["args"] == ["serve"]
     check_security(pod, server)
     for probe, expected in (("startupProbe", "health"), ("livenessProbe", "health"),
@@ -226,9 +334,9 @@ def check_runtime(documents, variant):
             assert all(secrets[secret_name]["stringData"][key] for key in secret_keys)
         else:
             assert secret_name == "arka-runtime"
+    uses_init_migration = variant.startswith("kustomize-") or variant in {"helm-dev", "helm-init"}
+    assert (job is None) == uses_init_migration, "unexpected migration mode"
     if job:
-        assert variant in {"helm-default", "helm-ingress-metrics", "helm-managed-hook",
-                           "helm-managed-rotation", "helm-shared-metrics", "helm-filesystem"}
         assert not pod.get("initContainers"), "unexpected duplicate migration mode"
         annotations = job["metadata"]["annotations"]
         assert annotations["helm.sh/hook"] == "pre-install,pre-upgrade"
@@ -246,7 +354,6 @@ def check_runtime(documents, variant):
         else:
             assert db_secret == secret_name
     else:
-        assert variant in {"helm-dev", "helm-init", "kustomize-base", "kustomize-prod", "kustomize-dev"}
         assert check_migration(pod, named(pod["initContainers"], "migrate"), server["image"]) == secret_name
 
     if variant == "helm-default":
@@ -292,8 +399,8 @@ def check_runtime(documents, variant):
     return template["metadata"].get("annotations", {})
 
 
-source_root = Path("deploy/kustomize")
-source_paths = sorted(source_root.rglob("*.yaml")) + sorted(source_root.rglob("*.yml"))
+source_roots = (Path("deploy/kustomize"), Path("deploy/scanner/kustomize"))
+source_paths = sorted(path for root in source_roots for pattern in ("*.yaml", "*.yml") for path in root.rglob(pattern))
 assert source_paths, "missing Kustomize sources"
 for path in source_paths:
     try:
@@ -306,6 +413,7 @@ for path in source_paths:
 print(f"Validated {len(source_paths)} Kustomize YAML sources.")
 
 rendered = sorted(Path(sys.argv[1]).glob("*.yaml"))
+chart, = read_yaml(Path("deploy/helm/arka/Chart.yaml"))
 checksums = {}
 for path in rendered:
     try:
@@ -315,7 +423,7 @@ for path in rendered:
             for doc in documents
         }
         assert len(documents) == len(identities), "duplicate resource identity"
-        checksums[path.stem] = check_runtime(documents, path.stem)
+        checksums[path.stem] = check_runtime(documents, path.stem, chart)
     except (AssertionError, KeyError, IndexError, StopIteration, TypeError,
             ValueError, yaml.YAMLError) as error:
         raise SystemExit(f"Invalid rendered manifests {path.stem}: {error}") from error
@@ -325,5 +433,6 @@ if "helm-managed-rotation" in checksums:
     for annotation in ("checksum/config", "checksum/secret"):
         assert checksums["helm-managed-hook"][annotation] != checksums["helm-managed-rotation"][annotation], annotation
     print("Validated Helm ConfigMap and Secret checksum changes.")
-print(f"Deployment verification passed ({len(rendered)} rendered variants).")
+if rendered:
+    print(f"Deployment verification passed ({len(rendered)} rendered variants).")
 PY

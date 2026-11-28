@@ -11,6 +11,10 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: arka-scanner
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /metrics
+        prometheus.io/port: "8091"
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -22,7 +26,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: scanner
-          image: ghcr.io/ccsert/arka-scanner:0.5.0
+          image: ghcr.io/ccsert/arka-scanner:1.0.0-rc.1
+          imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -36,6 +41,8 @@ spec:
                   key: token
             - name: GRYPE_DB_AUTO_UPDATE
               value: "false"
+            - name: GRYPE_DB_MAX_ALLOWED_BUILT_AGE
+              value: "120h"
           ports:
             - name: http
               containerPort: 8091

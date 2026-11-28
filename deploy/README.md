@@ -21,7 +21,7 @@ kubectl create namespace arka
 kubectl -n arka create secret generic arka-runtime --from-env-file=/secure/path/arka-runtime.env
 ```
 
-Use an image your cluster can pull. The manifests default to `ghcr.io/ccsert/arka:0.3.0`. Helm can select another artifact via `image.repository` and `image.tag` or `image.digest`, and takes registry credentials via `imagePullSecrets`. Kustomize can set `images` in the overlay and add `imagePullSecrets` to the Pod template. Use the same image for the server and migration.
+Use an image your cluster can pull. The current Kustomize base uses `ghcr.io/ccsert/arka:1.0.0-rc.1`. Set `images` in a Kustomize overlay to select a different release, and add `imagePullSecrets` to the Pod template for private registries.
 
 ## Deploy with Helm
 
@@ -53,6 +53,14 @@ kubectl -n arka rollout status deployment/arka
 curl -fsS https://registry.example.com/api/v1/ready
 ```
 
+Helm uses the same image for the server and migration. Set `image.repository` to choose a registry, `imagePullSecrets` for registry credentials, and `image.tag` to override the chart's `appVersion`. A non-empty `image.digest` takes precedence. The Scanner uses the same defaults and precedence under `scanner.image` (`repository`, `tag`, `digest`, `pullPolicy`). The chart still uses a full image reference from legacy `scanner.image` values, though Helm may report a values merge warning. Use the mapping form to clear the warning and inherit the release tag.
+
+When packaging a release, set `--version` to the chart package version and `--app-version` to the published container tag. The latter supplies both images' default tag, including the migration image.
+
+```sh
+helm package deploy/helm/arka --version 1.0.0-rc.1 --app-version 1.0.0-rc.1
+```
+
 - **Migrations.** The default `migration.mode: hook` runs `arka migrate` before install and upgrade. Helm deletes a successful hook Job. For a failed Job, inspect `kubectl -n arka logs job/arka-migrate` before retrying. With `migration.mode: initContainer`, inspect `kubectl -n arka logs POD -c migrate`. The PostgreSQL advisory lock serializes migration attempts.
 - **Secret management.** For a Helm-managed Secret, set `existingSecret: ""` and supply `secret.databaseURL`, `secret.authSigningKey`, `secret.bootstrapAdminPassword`, `secret.s3AccessKey` and `secret.s3SecretKey` through a private values file. Helm release records contain supplied values. Limit access to them. Helm rolls Pods when chart-managed config or credentials change. After editing a Secret with an unchanged external name, run `kubectl -n arka rollout restart deployment/arka`. For an existing database, coordinate blob endpoint or credential changes with the persisted storage pool configuration.
 - **Scaling.** Helm starts two replicas by default. Enable `autoscaling.enabled` on clusters with the Resource Metrics API and size the PostgreSQL connection budget for the maximum replica count. For single-replica filesystem storage, set `storage.driver: fs`, `replicaCount: 1`, and `storage.fs.existingClaim` to a bound PVC writable by the Arka Pod.
@@ -80,7 +88,16 @@ helm upgrade --install arka deploy/helm/arka -n arka-dev --create-namespace \
 kubectl -n arka-dev port-forward svc/arka 8080:80
 ```
 
-This profile creates PostgreSQL 16 and RustFS with development credentials and ephemeral storage. Recreating a dependency Pod loses its data. If the release image is unavailable, build it with `docker build -t ghcr.io/ccsert/arka:0.3.0 .`, then load it into Kind with `kind load docker-image ghcr.io/ccsert/arka:0.3.0`. On a k3s node import it into the node's runtime with `docker save ghcr.io/ccsert/arka:0.3.0 | sudo k3s ctr images import -`. To use external development dependencies, disable `devDependencies.enabled` and supply your S3 endpoint and a runtime Secret or inline PostgreSQL DSN.
+This profile creates PostgreSQL 16 and RustFS with development credentials and ephemeral storage. Recreating a dependency Pod loses its data. If the release image is unavailable, get the tag from the local chart and build it:
+
+```sh
+tag=$(helm show chart deploy/helm/arka | awk '$1 == "appVersion:" {gsub(/"/, "", $2); print $2}')
+image="ghcr.io/ccsert/arka:${tag}"
+docker build -t "$image" .
+kind load docker-image "$image"
+```
+
+On a k3s node, import it with `docker save "$image" | sudo k3s ctr images import -`. To use external development dependencies, disable `devDependencies.enabled` and supply your S3 endpoint and a runtime Secret or inline PostgreSQL DSN.
 
 ## Uploads, presigned downloads and monitoring
 
@@ -89,4 +106,28 @@ This profile creates PostgreSQL 16 and RustFS with development credentials and e
 - **Prometheus.** With the Prometheus Operator CRD installed, enable `metrics.serviceMonitor.enabled` and set `metrics.serviceMonitor.labels` to match the Prometheus selectors. The monitor scrapes `/metrics` on the named `metrics` Service port (9090) by default. Keep 9090 on the internal network and restrict access to collectors. For bearer-token enforcement use the main HTTP listener with `metrics.dedicatedPort=false`, set `ARKA_METRICS_AUTH_TOKEN` in the runtime Secret, and enable `metrics.serviceMonitor.useAuthToken`. With Kustomize production, configure your Prometheus Operator monitor to select the Service labels `app.kubernetes.io/name: arka` and `app.kubernetes.io/component: server`, and scrape port `metrics`. The Prometheus namespace selector must include the workload namespace. [Prometheus Operator troubleshooting](https://prometheus-operator.dev/docs/platform/troubleshooting/)
 - **Tracing.** Point `observability.otlpEndpoint` or `OTEL_EXPORTER_OTLP_ENDPOINT` at the OTLP/HTTP collector. Arka uses `/v1/traces` and identifies itself with `OTEL_SERVICE_NAME`.
 
-From the repository root, run `./scripts/verify-deploy.sh` with Python 3 and PyYAML, Helm, and either kubectl or Kustomize to check all manifests locally.
+### Scanner database monitoring
+
+Enable the Helm Scanner with `scanner.enabled=true` and set `scanner.dbExistingClaim` to a PVC that already contains the offline Grype database. Create `scanner.existingSecret` with the `token` key in the release namespace. The Scanner mounts the claim read-only at `/var/lib/grype` and the NetworkPolicy denies egress. The standalone Kustomize Scanner uses the `arka-scanner-grype-db` claim and the `arka-scanner` Secret.
+
+Scrape `/metrics` on the Scanner Pod IP so Prometheus can still see the database expiry when `/readyz` fails. Both manifests annotate the Pod for scraping on port 8091. Configure a Pod discovery job that retains NotReady Pods. Keep the 96-hour warning and 120-hour expiry alert pointed at those Pod targets. The chart's existing ServiceMonitor scrapes the Arka server.
+
+```yaml
+scrape_configs:
+  - job_name: arka-scanner
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [arka]
+    relabel_configs:
+      - source_labels:
+          - __meta_kubernetes_pod_annotation_prometheus_io_scrape
+          - __meta_kubernetes_pod_container_name
+          - __meta_kubernetes_pod_container_port_number
+        regex: 'true;scanner;8091'
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+        target_label: __metrics_path__
+```
+
+From the repository root run `ARKA_VERIFY_DEPLOY_STRICT=1 ./scripts/verify-deploy.sh` with Helm, Kustomize, Python 3 and PyYAML to check every deployment variant. The default local mode reports skipped checks when tools are missing and also accepts `kubectl kustomize`.

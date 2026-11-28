@@ -2,6 +2,7 @@
 {{- printf "%s-scanner" (include "arka.fullname" . | trunc 55 | trimSuffix "-") -}}
 {{- end -}}
 {{- if .Values.scanner.enabled }}
+{{- $image := .Values.scanner.image }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,6 +16,10 @@ spec:
     metadata:
       labels:
         arka.ccsert.io/scanner: {{ include "arka.scannerName" . }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /metrics
+        prometheus.io/port: "8091"
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -25,7 +30,12 @@ spec:
       {{- end }}
       containers:
         - name: scanner
-          image: {{ .Values.scanner.image | quote }}
+          {{- if kindIs "string" $image }}
+          image: {{ required "scanner.image must not be empty" $image | quote }}
+          {{- else }}
+          image: {{ include "arka.imageRef" (dict "image" $image "appVersion" .Chart.AppVersion) | quote }}
+          imagePullPolicy: {{ $image.pullPolicy }}
+          {{- end }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           env:
