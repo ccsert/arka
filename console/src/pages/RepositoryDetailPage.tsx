@@ -30,6 +30,7 @@ import {
   getRepositorySnippets,
   listAssetSignatures,
   listContentSelectors,
+  listFormats,
   listRepositoryGrants,
   listRepositories,
   listRepositoryScans,
@@ -78,6 +79,7 @@ import {
   hasRepoAction,
   isPlatformAdmin,
 } from '../lib/m2Payloads';
+import { canShowDirectoryDeleteEntry } from '../lib/m3Payloads';
 
 export function RepositoryDetailPage({ publicMode = false }: { publicMode?: boolean }) {
   const { id = '' } = useParams();
@@ -156,10 +158,22 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
     queryFn: async () => unwrap(await getRepository({ path: { id } })),
   });
 
+  const formatsQuery = useQuery({
+    queryKey: ['formats'],
+    enabled: !publicMode,
+    staleTime: 60_000,
+    queryFn: async () => unwrap(await listFormats()),
+  });
+
   useBreadcrumbDetail(repoQuery.data?.name);
 
   const canRepoAdmin = !publicMode && hasRepoAction(repoQuery.data, 'admin');
   const canRepoWrite = !publicMode && hasRepoAction(repoQuery.data, 'write');
+  const canDirectoryDelete = canShowDirectoryDeleteEntry({
+    publicMode,
+    repo: repoQuery.data,
+    formats: formatsQuery.data?.items,
+  });
   const canReadScans =
     !publicMode &&
     (hasRepoAction(repoQuery.data, 'read') || hasCapability(principal, 'security:scan:read'));
@@ -600,6 +614,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
             repo={repo}
             totalAssetCount={assetsQuery.data?.total ?? repo.assetCount}
             canWrite={canRepoWrite}
+            canDirectoryDelete={canDirectoryDelete}
             initialUploadOpen={initialUploadOpen}
             latestScanByPath={latestScanByPath}
             verifiedPaths={verifiedPaths}

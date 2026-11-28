@@ -32,6 +32,7 @@ import {
   replayWebhookDelivery,
   runBlobGc,
 } from '../client/sdk.gen';
+import { Nexus3CompatCard } from '../components/Nexus3CompatCard';
 import { OutboundProxyTab } from '../components/OutboundProxyTab';
 import { RoutingRulesTab } from '../components/RoutingRulesTab';
 import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
@@ -319,8 +320,9 @@ export function PlatformPage() {
         )}
 
         {/* Tab 1: Health & Telemetry */}
-        <Tabs.Content value="health" className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-          <section className="max-w-5xl px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+        {isAdmin && (
+          <Tabs.Content value="health" className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            <section className="max-w-5xl px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
             <div className="mb-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Server className="h-4 w-4" style={{ color: 'var(--text-muted)' }} />
@@ -429,7 +431,10 @@ export function PlatformPage() {
               </div>
             )}
           </section>
+
+          <Nexus3CompatCard />
         </Tabs.Content>
+        )}
 
         {/* Tab 2: Storage Maintenance (Blob GC) */}
         <Tabs.Content value="gc">

@@ -1,5 +1,5 @@
 import { repositoryAssetPage } from '../lib/repositoryQueries';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -16,6 +16,7 @@ import {
   List,
   Loader2,
   Lock,
+  MoreHorizontal,
   Package,
   Search,
   ShieldAlert,
@@ -35,9 +36,11 @@ import type {
   Asset,
   AssetDetailResponse,
   AssetTreeDirectory,
+  DirectoryDeleteResponse,
   Repository,
   VulnerabilityScan,
 } from '../client/types.gen';
+import { DirectoryDeleteModal } from './DirectoryDeleteModal';
 import { MultiFileUploadModal } from './MultiFileUploadModal';
 import { Button } from './ui/Button';
 import { CopyButton } from './ui/CopyButton';
@@ -47,6 +50,7 @@ import { AppSelect } from './ui/Select';
 import { copyToClipboard } from '../lib/clipboard';
 import { formatBytes, formatDate, unwrap } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import { isPathWithinDirectoryPrefix } from '../lib/m3Payloads';
 import { useToast } from './ui/Toast';
 
 type ViewMode = 'tree' | 'packages' | 'list';
@@ -66,6 +70,7 @@ export function RepositoryBrowser({
   repo,
   totalAssetCount,
   canWrite,
+  canDirectoryDelete = false,
   initialUploadOpen = false,
   latestScanByPath,
   verifiedPaths,
@@ -75,6 +80,7 @@ export function RepositoryBrowser({
   repo: Repository;
   totalAssetCount: number;
   canWrite: boolean;
+  canDirectoryDelete?: boolean;
   initialUploadOpen?: boolean;
   latestScanByPath: Map<string, VulnerabilityScan>;
   verifiedPaths: Set<string>;
@@ -88,6 +94,13 @@ export function RepositoryBrowser({
   const [uploadModalOpen, setUploadModalOpen] = useState(initialUploadOpen);
   const [listOffset, setListOffset] = useState(0);
   const [pkgOffset, setPkgOffset] = useState(0);
+  const [treeGeneration, setTreeGeneration] = useState(0);
+  const [pendingDeleteDir, setPendingDeleteDir] = useState<AssetTreeDirectory | null>(null);
+  const didAutoSelectRef = useRef(false);
+
+  useEffect(() => {
+    didAutoSelectRef.current = false;
+  }, [repo.id]);
 
   useEffect(() => {
     if (initialUploadOpen && canWrite && repo.type === 'hosted' && repo.writePolicy !== 'deny') {
@@ -109,6 +122,25 @@ export function RepositoryBrowser({
     const next = new URLSearchParams(searchParams);
     next.set('path', path);
     setSearchParams(next, { replace: true });
+  };
+
+  const clearSelectedPath = () => {
+    setSelectedPath('');
+    if (searchParams.has('path')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('path');
+      setSearchParams(next, { replace: true });
+    }
+  };
+
+  const handleDirectoryDeleted = (res: DirectoryDeleteResponse) => {
+    setTreeGeneration((prev) => prev + 1);
+    setListOffset(0);
+    setPkgOffset(0);
+    if (selectedPath && isPathWithinDirectoryPrefix(selectedPath, res.prefix)) {
+      didAutoSelectRef.current = true;
+      clearSelectedPath();
+    }
   };
 
   // Server-side paginated assets query (used in List mode AND when prefix filter is typed in Tree mode).
@@ -135,14 +167,17 @@ export function RepositoryBrowser({
       ),
   });
 
-  // Auto-select first primary asset on initial open when no ?path= is provided.
+  // Auto-select first primary asset once on initial open when no ?path= is provided.
   useEffect(() => {
-    if (selectedPath) return;
+    if (selectedPath || didAutoSelectRef.current) return;
     const firstBatch = pagedAssetsQuery.data?.items ?? [];
     if (firstBatch.length === 0) return;
     const primary =
       firstBatch.find((a) => !/\.(sha1|sha256|sha512|md5|asc|sig)$/i.test(a.path)) ?? firstBatch[0];
-    if (primary) setSelectedPath(primary.path);
+    if (primary) {
+      didAutoSelectRef.current = true;
+      setSelectedPath(primary.path);
+    }
   }, [selectedPath, pagedAssetsQuery.data]);
 
   const detailQuery = useQuery({
@@ -267,6 +302,19 @@ export function RepositoryBrowser({
         />
       )}
 
+      {canDirectoryDelete && (
+        <DirectoryDeleteModal
+          open={Boolean(pendingDeleteDir)}
+          onOpenChange={(open) => {
+            if (!open) setPendingDeleteDir(null);
+          }}
+          repoId={repo.id}
+          repoName={repo.name}
+          prefix={pendingDeleteDir?.prefix ?? null}
+          onDeleted={handleDirectoryDeleted}
+        />
+      )}
+
       {totalAssetCount === 0 ? (
         <div className="px-6 py-16 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
           {t('repoDetail.noAssets')}
@@ -285,6 +333,9 @@ export function RepositoryBrowser({
                     repoId={repo.id}
                     prefix=""
                     depth={0}
+                    treeGeneration={treeGeneration}
+                    canDirectoryDelete={canDirectoryDelete}
+                    onRequestDeleteDir={setPendingDeleteDir}
                     selectedPath={selectedPath}
                     onSelectPath={selectAssetPath}
                     latestScanByPath={latestScanByPath}
@@ -419,6 +470,9 @@ function LazyTreeLevel({
   repoId,
   prefix,
   depth,
+  treeGeneration,
+  canDirectoryDelete,
+  onRequestDeleteDir,
   selectedPath,
   onSelectPath,
   latestScanByPath,
@@ -427,6 +481,9 @@ function LazyTreeLevel({
   repoId: string;
   prefix: string;
   depth: number;
+  treeGeneration: number;
+  canDirectoryDelete: boolean;
+  onRequestDeleteDir: (dir: AssetTreeDirectory) => void;
   selectedPath: string;
   onSelectPath: (path: string) => void;
   latestScanByPath: Map<string, VulnerabilityScan>;
@@ -455,7 +512,7 @@ function LazyTreeLevel({
     setExtraFiles([]);
     setNextCursor(null);
     setHasMoreOverride(null);
-  }, [repoId, prefix]);
+  }, [repoId, prefix, treeGeneration]);
 
   if (treeQuery.isLoading) {
     return (
@@ -509,6 +566,9 @@ function LazyTreeLevel({
           repoId={repoId}
           dir={dir}
           depth={depth}
+          treeGeneration={treeGeneration}
+          canDirectoryDelete={canDirectoryDelete}
+          onRequestDeleteDir={onRequestDeleteDir}
           selectedPath={selectedPath}
           onSelectPath={onSelectPath}
           latestScanByPath={latestScanByPath}
@@ -572,6 +632,9 @@ function LazyTreeDirNode({
   repoId,
   dir,
   depth,
+  treeGeneration,
+  canDirectoryDelete,
+  onRequestDeleteDir,
   selectedPath,
   onSelectPath,
   latestScanByPath,
@@ -580,49 +643,142 @@ function LazyTreeDirNode({
   repoId: string;
   dir: AssetTreeDirectory;
   depth: number;
+  treeGeneration: number;
+  canDirectoryDelete: boolean;
+  onRequestDeleteDir: (dir: AssetTreeDirectory) => void;
   selectedPath: string;
   onSelectPath: (path: string) => void;
   latestScanByPath: Map<string, VulnerabilityScan>;
   verifiedPaths: Set<string>;
 }) {
+  const { t } = useI18n();
+  const toast = useToast();
   // Auto-expand the branch leading to the currently selected path (e.g. deep-link from Global Search).
   const isAncestor = selectedPath.startsWith(dir.prefix);
   const [expanded, setExpanded] = useState(isAncestor);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (isAncestor) setExpanded(true);
   }, [isAncestor]);
 
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
+
+  const handleCopyPrefix = async () => {
+    setMenuOpen(false);
+    const ok = await copyToClipboard(dir.prefix);
+    if (ok) {
+      toast.success(t('common.copied'), { durationMs: 2000 });
+    } else {
+      toast.error(t('toast.copyFailed'));
+    }
+  };
+
   return (
     <div>
-      <button
-        type="button"
-        onClick={() => setExpanded((v) => !v)}
-        className="flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1.5 pr-2 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
-        style={{ paddingLeft: `${depth * 14 + 8}px`, color: 'var(--text-secondary)' }}
-      >
-        {expanded ? (
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
-        ) : (
-          <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60" />
+      <div className="group relative flex items-center rounded-md transition-colors hover:bg-[var(--bg-hover)]">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 py-1.5 pr-1.5 text-left text-xs"
+          style={{ paddingLeft: `${depth * 14 + 8}px`, color: 'var(--text-secondary)' }}
+        >
+          {expanded ? (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60" />
+          )}
+          {expanded ? (
+            <FolderOpen className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+          ) : (
+            <Folder className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+          )}
+          <span className="min-w-0 flex-1 truncate font-mono font-medium" title={dir.prefix}>
+            {dir.name}
+          </span>
+          <span className="tabular-nums text-[10px]" style={{ color: 'var(--text-muted)' }}>
+            {dir.itemCount}
+          </span>
+        </button>
+
+        {canDirectoryDelete && (
+          <div ref={menuRef} className="relative mr-1 shrink-0">
+            <button
+              type="button"
+              aria-label={t('dirDelete.menuLabel')}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              title={t('dirDelete.menuLabel')}
+              onClick={(e) => {
+                e.stopPropagation();
+                setMenuOpen((prev) => !prev);
+              }}
+              className={`cursor-pointer rounded p-1 transition-opacity hover:bg-[var(--bg-active)] ${
+                menuOpen ? 'opacity-100' : 'opacity-65 group-hover:opacity-100 focus:opacity-100'
+              }`}
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <MoreHorizontal className="h-3.5 w-3.5" />
+            </button>
+
+            {menuOpen && (
+              <div
+                role="menu"
+                className="lin-popover absolute top-full right-0 z-30 mt-1 min-w-40 overflow-hidden rounded-lg p-1 text-xs"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void handleCopyPrefix()}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  <Copy className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                  <span>{t('dirDelete.actionCopyPrefix')}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onRequestDeleteDir(dir);
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-medium transition-colors hover:bg-[var(--status-danger-bg)]"
+                  style={{ color: 'var(--status-danger-text)' }}
+                >
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t('dirDelete.actionDelete')}</span>
+                </button>
+              </div>
+            )}
+          </div>
         )}
-        {expanded ? (
-          <FolderOpen className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
-        ) : (
-          <Folder className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
-        )}
-        <span className="min-w-0 flex-1 truncate font-mono font-medium" title={dir.prefix}>
-          {dir.name}
-        </span>
-        <span className="tabular-nums text-[10px]" style={{ color: 'var(--text-muted)' }}>
-          {dir.itemCount}
-        </span>
-      </button>
+      </div>
       {expanded && (
         <LazyTreeLevel
           repoId={repoId}
           prefix={dir.prefix}
           depth={depth + 1}
+          treeGeneration={treeGeneration}
+          canDirectoryDelete={canDirectoryDelete}
+          onRequestDeleteDir={onRequestDeleteDir}
           selectedPath={selectedPath}
           onSelectPath={onSelectPath}
           latestScanByPath={latestScanByPath}
