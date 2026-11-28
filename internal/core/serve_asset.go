@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"mime"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -92,12 +94,27 @@ func (k *Kernel) ServeAsset(w http.ResponseWriter, r *http.Request, repo domain.
 		return nil
 	}
 
-	bs, err := k.blobStoreForPool(ctx, repo.PoolID)
+	blob, err := k.blobStoreEntry(ctx, repo.PoolID)
 	if err != nil {
 		spanErr = err
 		return err
 	}
 
+	bs := blob.store
+	if r.Method == http.MethodGet && r.Header.Get("Range") == "" && auth.IsTrustedProxy(ctx) &&
+		auth.PrincipalFrom(ctx).Authenticated && auth.HasResourceScope(ctx) && blob.redirect != nil {
+		if disposition := offloadDisposition(headers, asset.Path); disposition != "" {
+			if header, value, ok := blob.redirect.InternalRedirect(asset.SHA256); ok {
+				maps.Copy(w.Header(), headers)
+				w.Header().Set("Content-Disposition", disposition)
+				w.Header().Set("Cache-Control", "private, no-store")
+				w.Header().Set(header, value)
+				w.WriteHeader(http.StatusOK)
+				recordDownload()
+				return nil
+			}
+		}
+	}
 	// 4. Optional RustFS / S3 302 presigned download offloading.
 	// Serve range and If-Range requests here, where Arka's validators apply.
 	if !hasRange && r.Header.Get("Range") == "" && opts.AllowPresignRedirect && k.presign.Enabled && asset.SizeBytes >= k.presign.MinBytes {
@@ -189,4 +206,16 @@ func (k *Kernel) ServeAsset(w http.ResponseWriter, r *http.Request, repo domain.
 		recordDownload()
 	}
 	return nil
+}
+
+func offloadDisposition(headers http.Header, assetPath string) string {
+	disposition := headers.Get("Content-Disposition")
+	if disposition == "" {
+		// Reverse proxies may drop the CSP sandbox on internal redirects.
+		return mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(assetPath)})
+	}
+	if typ, _, err := mime.ParseMediaType(disposition); err == nil && typ == "attachment" {
+		return disposition
+	}
+	return ""
 }

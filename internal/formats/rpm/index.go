@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,10 +34,11 @@ type metadataFile struct {
 	raw         []byte
 }
 
-func (d *Driver) serveMetadata(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, rt spi.Runtime) error {
-	p, ctx := req.RelPath, r.Context()
+func (d *Driver) serveMetadata(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, rt spi.Runtime, depth int) error {
+	prefix, p, ok := splitMetadataPath(req.RelPath)
+	ctx := r.Context()
 	signer, _ := rt.(spi.MetadataSigner)
-	if p == repomdPath+".key" || p == "RPM-GPG-KEY" {
+	if req.RelPath == "RPM-GPG-KEY" || ok && strings.Count(prefix, "/") == depth && p == repomdPath+".key" {
 		if signer == nil {
 			return domain.NotFound("RPM signing key not found")
 		}
@@ -52,7 +52,7 @@ func (d *Driver) serveMetadata(w http.ResponseWriter, r *http.Request, req spi.P
 		serveBytes(w, r, "application/pgp-keys", data)
 		return nil
 	}
-	if !strings.HasPrefix(p, "repodata/") {
+	if !ok || strings.Count(prefix, "/") != depth {
 		return domain.NotFound("RPM resource not found")
 	}
 	members, err := spi.MetadataMembers(ctx, rt, req)
@@ -63,7 +63,7 @@ func (d *Driver) serveMetadata(w http.ResponseWriter, r *http.Request, req spi.P
 		if !members[0].Full {
 			return domain.Forbidden("unscoped read required for upstream RPM metadata")
 		}
-		return d.serveProxyMetadata(w, r, rt, members[0], p)
+		return d.serveProxyMetadata(w, r, rt, members[0], prefix, p)
 	}
 	var publicKey []byte
 	signed := p == repomdPath+".asc"
@@ -85,7 +85,7 @@ func (d *Driver) serveMetadata(w http.ResponseWriter, r *http.Request, req spi.P
 	if !exact && !isGeneratedPath(p) {
 		return domain.NotFound("RPM metadata not found")
 	}
-	sources, key, err := d.metadataSources(ctx, rt, req.Repository, members)
+	sources, key, err := d.metadataSources(ctx, rt, req.Repository, members, prefix)
 	if err != nil {
 		return err
 	}
@@ -93,12 +93,12 @@ func (d *Driver) serveMetadata(w http.ResponseWriter, r *http.Request, req spi.P
 	if req.Repository.Type == domain.RepoTypeHosted {
 		// Historical checksum URLs remain valid for whole-repository readers.
 		if members[0].Full && hashedMetadata(p) {
-			err := spi.ServeAsset(w, r, rt, req.Repository, p, spi.ServeAssetOptions{ContentTypeOverride: media, CacheControl: "private, no-cache"})
+			err := spi.ServeAsset(w, r, rt, req.Repository, prefix+p, spi.ServeAssetOptions{ContentTypeOverride: media, CacheControl: "private, no-cache"})
 			if !domain.IsCode(err, domain.ErrCodeNotFound) {
 				return err
 			}
 		}
-		a, ok, err := spi.ReindexedAsset(ctx, rt, req.Repository, p, key)
+		a, ok, err := spi.ReindexedAsset(ctx, rt, req.Repository, prefix+p, key)
 		if err != nil {
 			return err
 		}
@@ -181,7 +181,7 @@ func metadataContentType(p string) string {
 	switch {
 	case strings.HasSuffix(p, ".gz"):
 		return "application/gzip"
-	case p == repomdPath+".asc":
+	case strings.HasSuffix(p, "/repomd.xml.asc"):
 		return "application/pgp-signature"
 	case strings.HasSuffix(p, ".xml"):
 		return "application/xml"
@@ -190,21 +190,21 @@ func metadataContentType(p string) string {
 	}
 }
 
-func (d *Driver) serveProxyMetadata(w http.ResponseWriter, r *http.Request, rt spi.Runtime, m spi.MetadataMember, p string) error {
+func (d *Driver) serveProxyMetadata(w http.ResponseWriter, r *http.Request, rt spi.Runtime, m spi.MetadataMember, prefix, p string) error {
 	ctx := r.Context()
-	asset, err := lookupRPM(ctx, rt, m, p)
+	asset, err := lookupRPM(ctx, rt, m, prefix+p)
 	if domain.IsCode(err, domain.ErrCodeNotFound) {
 		for _, kind := range metadataKinds {
 			if p != "repodata/"+kind+".xml.gz" {
 				continue
 			}
-			md, _, err := d.proxyManifest(ctx, rt, m)
+			md, _, err := d.proxyManifest(ctx, rt, m, prefix)
 			if err != nil {
 				return err
 			}
 			dep, ok := findData(md, kind)
 			if ok && strings.HasSuffix(dep.Location.Href, ".xml.gz") && dep.Location.Href != p {
-				return d.serveProxyFile(w, r, rt, m, dep.Location.Href)
+				return d.serveProxyFile(w, r, rt, m, prefix+dep.Location.Href)
 			}
 		}
 	}
@@ -226,7 +226,7 @@ func (d *Driver) writeProxyFile(w http.ResponseWriter, r *http.Request, rt spi.R
 func lookupRPM(ctx context.Context, rt spi.Runtime, m spi.MetadataMember, p string) (domain.Asset, error) {
 	return m.Lookup(ctx, rt, p, spi.ProxyCacheOptions{Mutable: true, ContentType: metadataContentType(p), MaxBytes: maxMetadata})
 }
-func hostedRecords(ctx context.Context, rt spi.Runtime, repo domain.Repository, assets []domain.Asset) ([]packageRecord, error) {
+func hostedRecords(ctx context.Context, rt spi.Runtime, repo domain.Repository, assets []domain.Asset, prefix string) ([]packageRecord, error) {
 	var records []packageRecord
 	for _, asset := range assets {
 		body, err := spi.OpenMetadataInput(ctx, rt, repo, asset)
@@ -249,7 +249,7 @@ func hostedRecords(ctx context.Context, rt spi.Runtime, repo domain.Repository, 
 		p := primaryPackage{
 			Type: "rpm", Name: m.Name, Arch: m.Arch, Version: m.evr(), Checksum: checksum{"sha256", "YES", asset.SHA256},
 			Summary: m.Summary, Description: m.Description, Packager: m.Packager, URL: m.URL,
-			Time: rpmTime{ts, m.BuildTime}, Size: rpmSize{asset.SizeBytes, m.InstalledSize, m.ArchiveSize}, Location: location{asset.Path},
+			Time: rpmTime{ts, m.BuildTime}, Size: rpmSize{asset.SizeBytes, m.InstalledSize, m.ArchiveSize}, Location: location{strings.TrimPrefix(asset.Path, prefix)},
 			Format: rpmFormat{License: m.License, Vendor: m.Vendor, Group: m.Group, BuildHost: m.BuildHost, SourceRPM: m.SourceRPM,
 				HeaderRange: headerRange{m.HeaderStart, m.HeaderEnd}, Provides: m.Provides, Requires: m.Requires,
 				Conflicts: m.Conflicts, Obsoletes: m.Obsoletes, Files: m.Files},
@@ -259,12 +259,12 @@ func hostedRecords(ctx context.Context, rt spi.Runtime, repo domain.Repository, 
 	return records, nil
 }
 
-func (d *Driver) proxyManifest(ctx context.Context, rt spi.Runtime, m spi.MetadataMember) (repoMD, domain.Asset, error) {
-	a, err := lookupRPM(ctx, rt, m, repomdPath)
+func (d *Driver) proxyManifest(ctx context.Context, rt spi.Runtime, m spi.MetadataMember, prefix string) (repoMD, domain.Asset, error) {
+	a, err := lookupRPM(ctx, rt, m, prefix+repomdPath)
 	if err != nil {
 		return repoMD{}, a, err
 	}
-	rev := spi.NewMetadataRevision(m.Repository, repomdPath)
+	rev := spi.NewMetadataRevision(m.Repository, prefix+repomdPath)
 	rev.Asset(a)
 	md, err := d.manifests.Get(ctx, rev.Key(), func() (repoMD, int, error) {
 		raw, err := spi.ReadMetadataInput(ctx, rt, m.Repository, a, maxMetadata)
@@ -394,19 +394,27 @@ type metadataGeneration map[string]spi.MetadataFile
 type rpmSource struct {
 	repo         domain.Repository
 	packages     []domain.Asset
+	prefix       string
 	md           repoMD
 	dependencies map[string]domain.Asset
 }
 
-func (d *Driver) metadataSources(ctx context.Context, rt spi.Runtime, repo domain.Repository, members []spi.MetadataMember) ([]rpmSource, string, error) {
+func (d *Driver) metadataSources(ctx context.Context, rt spi.Runtime, repo domain.Repository, members []spi.MetadataMember, prefix string) ([]rpmSource, string, error) {
 	rev := spi.NewMetadataRevision(repo, "rpm-generation-v1")
+	if prefix != "" {
+		rev.Add(prefix)
+	}
 	var sources []rpmSource
 	for _, m := range members {
 		rev.Repository(m.Repository)
-		src := rpmSource{repo: m.Repository}
+		src := rpmSource{repo: m.Repository, prefix: prefix}
 		switch m.Repository.Type {
 		case domain.RepoTypeHosted:
-			a, err := m.Inventory(ctx, rt, "packages/", func(p string) bool { return validPath(p) && path.Ext(p) == ".rpm" })
+			inventory := prefix
+			if inventory == "" {
+				inventory = "packages/"
+			}
+			a, err := m.Inventory(ctx, rt, inventory, rpmAssetPath)
 			if err != nil {
 				return nil, "", err
 			}
@@ -418,7 +426,7 @@ func (d *Driver) metadataSources(ctx context.Context, rt spi.Runtime, repo domai
 			if !m.Full {
 				continue
 			}
-			md, a, err := d.proxyManifest(ctx, rt, m)
+			md, a, err := d.proxyManifest(ctx, rt, m, prefix)
 			if domain.IsCode(err, domain.ErrCodeNotFound) {
 				continue
 			}
@@ -430,7 +438,7 @@ func (d *Driver) metadataSources(ctx context.Context, rt spi.Runtime, repo domai
 			src.dependencies = make(map[string]domain.Asset)
 			for _, kind := range metadataKinds {
 				if dep, ok := findData(md, kind); ok {
-					a, err := lookupRPM(ctx, rt, m, dep.Location.Href)
+					a, err := lookupRPM(ctx, rt, m, prefix+dep.Location.Href)
 					if err != nil {
 						return nil, "", err
 					}
@@ -455,7 +463,7 @@ func buildMetadata(ctx context.Context, rt spi.Runtime, sources []rpmSource) ([]
 		var err error
 		switch src.repo.Type {
 		case domain.RepoTypeHosted:
-			list, err = hostedRecords(ctx, rt, src.repo, src.packages)
+			list, err = hostedRecords(ctx, rt, src.repo, src.packages, src.prefix)
 		case domain.RepoTypeProxy:
 			var upstreamStamp int64
 			list, upstreamStamp, err = proxyRecords(ctx, rt, src)
@@ -527,21 +535,33 @@ func (d *Driver) ReindexRepository(ctx context.Context, rt spi.Runtime, repo dom
 	if repo.Type != domain.RepoTypeHosted {
 		return spi.ReindexResult{}, domain.InvalidState("RPM reindex requires a hosted repository")
 	}
-	sources, key, err := d.metadataSources(ctx, rt, repo, []spi.MetadataMember{spi.MaintenanceMetadataMember(repo)})
+	cfg, err := readConfig(repo.FormatConfig)
 	if err != nil {
 		return spi.ReindexResult{}, err
 	}
-	files, count, err := buildMetadata(ctx, rt, sources)
-	result := spi.ReindexResult{ArtifactsIndexed: count}
+	member := spi.MaintenanceMetadataMember(repo)
+	prefixes, err := metadataPrefixes(ctx, rt, member, cfg.RepodataDepth)
+	var result spi.ReindexResult
 	if err != nil {
 		return result, err
 	}
-	for _, f := range files {
-		_, err := rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: f.path, UpstreamETag: key, ContentType: f.contentType, Body: bytes.NewReader(f.raw)})
+	for _, prefix := range prefixes {
+		sources, key, err := d.metadataSources(ctx, rt, repo, []spi.MetadataMember{member}, prefix)
 		if err != nil {
 			return result, err
 		}
-		result.MetadataUpdated++
+		files, count, err := buildMetadata(ctx, rt, sources)
+		if err != nil {
+			return result, err
+		}
+		result.ArtifactsIndexed += count
+		for _, f := range files {
+			_, err := rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: prefix + f.path, UpstreamETag: key, ContentType: f.contentType, Body: bytes.NewReader(f.raw)})
+			if err != nil {
+				return result, err
+			}
+			result.MetadataUpdated++
+		}
 	}
 	return result, nil
 }

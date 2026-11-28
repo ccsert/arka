@@ -432,6 +432,7 @@ export type CreateRepositoryRequest = {
     anonymousRead?: boolean;
     description?: string;
     format: string;
+    formatConfig?: RepositoryFormatConfig;
     memberIds?: Array<string> | null;
     name: string;
     poolId?: string;
@@ -466,9 +467,13 @@ export type CreateStoragePoolRequest = {
      */
     accessKey?: string;
     /**
-     * S3 credential source (default static)
+     * Azure storage account name
      */
-    authMode?: 'static' | 'aws_default';
+    accountName?: string;
+    /**
+     * Defaults to static for S3 and shared_key for Azure Blob
+     */
+    authMode?: 'static' | 'aws_default' | 'shared_key' | 'sas' | 'default_credential';
     /**
      * Automatically create bucket if missing (default true)
      */
@@ -477,17 +482,37 @@ export type CreateStoragePoolRequest = {
      * S3/RustFS bucket name (when driver=s3)
      */
     bucket?: string;
-    driver: 'fs' | 's3';
     /**
-     * S3/RustFS internal endpoint URL (when driver=s3)
+     * Existing Azure Blob container
+     */
+    container?: string;
+    driver: 'fs' | 's3' | 'azure_blob';
+    /**
+     * S3 service endpoint or optional Azure account endpoint (including the account path for Azurite)
      */
     endpoint?: string;
+    /**
+     * Enable internal reverse-proxy file serving on trusted connections
+     */
+    fsAccelEnabled?: boolean;
+    /**
+     * Defaults to X-Accel-Redirect when enabled
+     */
+    fsAccelHeader?: 'X-Accel-Redirect' | 'X-Sendfile';
+    /**
+     * Internal URI prefix for X-Accel-Redirect
+     */
+    fsAccelPrefix?: string;
     isDefault?: boolean;
     name: string;
     /**
      * Use path-style S3 addressing (default true for RustFS/MinIO)
      */
     pathStyle?: boolean;
+    /**
+     * Optional Azure Blob object prefix
+     */
+    prefix?: string;
     /**
      * Optional external endpoint URL used for 302 presigned GET URLs
      */
@@ -659,6 +684,10 @@ export type GenerateSigningKeyRequest = {
     algorithm: 'rsa-2048' | 'rsa-4096' | 'ecdsa-p256';
     name: string;
     repoId?: string;
+    /**
+     * Generate an inactive repository key so clients can trust its public key before activation
+     */
+    staged?: boolean;
 };
 
 export type Grant = {
@@ -1250,6 +1279,7 @@ export type Repository = {
      */
     endpointUrl: string;
     format: string;
+    formatConfig?: RepositoryFormatConfig;
     id: string;
     memberIds: Array<string> | null;
     name: string;
@@ -1280,6 +1310,41 @@ export type Repository = {
     writePolicy: 'allow' | 'allow_once' | 'deny';
 };
 
+export type RepositoryFormatConfig = {
+    /**
+     * APT refresh interval in seconds (0 disables, enabled range 60–604800)
+     */
+    aptSignatureRefreshSeconds?: number;
+    /**
+     * APT Release validity in seconds (0 selects the default for an enabled interval)
+     */
+    aptSignatureValiditySeconds?: number;
+    /**
+     * APT architectures
+     */
+    architectures?: Array<string>;
+    /**
+     * APT components
+     */
+    components?: Array<string>;
+    /**
+     * APT distribution
+     */
+    distribution?: string;
+    /**
+     * APT distributions
+     */
+    distributions?: Array<string>;
+    /**
+     * Replace the OHPM signed publication bindings (platform admin only)
+     */
+    ohpmPublishKeys?: Array<RepositoryPublishKey>;
+    /**
+     * YUM directory depth above repodata (default 0)
+     */
+    repodataDepth?: number;
+};
+
 export type RepositoryList = {
     /**
      * A URL to the JSON Schema for this object.
@@ -1287,6 +1352,15 @@ export type RepositoryList = {
     readonly $schema?: string;
     items: Array<Repository> | null;
     total: number;
+};
+
+export type RepositoryPublishKey = {
+    /**
+     * RSA public key in PEM or OpenSSH format
+     */
+    publicKey: string;
+    publishId: string;
+    userId: string;
 };
 
 export type RetentionPolicy = {
@@ -1612,16 +1686,24 @@ export type StoragePool = {
 };
 
 export type StoragePoolConfigView = {
+    accountName?: string;
     /**
-     * S3 credential source, omitted for filesystem pools
+     * Credential source for object storage pools
      */
-    authMode?: 'static' | 'aws_default';
+    authMode?: 'static' | 'aws_default' | 'shared_key' | 'sas' | 'default_credential';
     autoCreateBucket?: boolean;
     bucket?: string;
+    container?: string;
     endpoint?: string;
+    fsAccelEnabled?: boolean;
+    fsAccelHeader?: 'X-Accel-Redirect' | 'X-Sendfile';
+    fsAccelPrefix?: string;
     hasAccessKey: boolean;
+    hasAccountKey?: boolean;
+    hasSasToken?: boolean;
     hasSecretKey: boolean;
     pathStyle?: boolean;
+    prefix?: string;
     publicEndpoint?: string;
     region?: string;
     rootDir?: string;
@@ -1749,6 +1831,10 @@ export type UpdateRepositoryRequest = {
     readonly $schema?: string;
     anonymousRead?: boolean;
     description?: string;
+    /**
+     * Patch the supplied format configuration fields
+     */
+    formatConfig?: RepositoryFormatConfig;
     memberIds?: Array<string> | null;
     online?: boolean;
     proxyPolicy?: ProxyPolicyPatch;
@@ -1771,16 +1857,22 @@ export type UpdateStoragePoolRequest = {
      */
     readonly $schema?: string;
     accessKey?: string;
+    accountName?: string;
     /**
-     * S3 credential source; switching to aws_default removes stored static credentials
+     * Changing credential source removes incompatible stored credentials
      */
-    authMode?: 'static' | 'aws_default';
+    authMode?: 'static' | 'aws_default' | 'shared_key' | 'sas' | 'default_credential';
     autoCreateBucket?: boolean;
     bucket?: string;
+    container?: string;
     endpoint?: string;
+    fsAccelEnabled?: boolean;
+    fsAccelHeader?: 'X-Accel-Redirect' | 'X-Sendfile';
+    fsAccelPrefix?: string;
     isDefault?: boolean;
     name?: string;
     pathStyle?: boolean;
+    prefix?: string;
     publicEndpoint?: string;
     region?: string;
     rootDir?: string;
@@ -2162,6 +2254,7 @@ export type CreateRepositoryRequestWritable = {
     anonymousRead?: boolean;
     description?: string;
     format: string;
+    formatConfig?: RepositoryFormatConfig;
     memberIds?: Array<string> | null;
     name: string;
     poolId?: string;
@@ -2186,6 +2279,84 @@ export type CreateRepositoryRequestWritable = {
     writePolicy?: 'allow' | 'allow_once' | 'deny';
 };
 
+export type CreateStoragePoolRequestWritable = {
+    /**
+     * S3/RustFS access key ID
+     */
+    accessKey?: string;
+    /**
+     * Azure shared key
+     */
+    accountKey?: string;
+    /**
+     * Azure storage account name
+     */
+    accountName?: string;
+    /**
+     * Defaults to static for S3 and shared_key for Azure Blob
+     */
+    authMode?: 'static' | 'aws_default' | 'shared_key' | 'sas' | 'default_credential';
+    /**
+     * Automatically create bucket if missing (default true)
+     */
+    autoCreateBucket?: boolean;
+    /**
+     * S3/RustFS bucket name (when driver=s3)
+     */
+    bucket?: string;
+    /**
+     * Existing Azure Blob container
+     */
+    container?: string;
+    driver: 'fs' | 's3' | 'azure_blob';
+    /**
+     * S3 service endpoint or optional Azure account endpoint (including the account path for Azurite)
+     */
+    endpoint?: string;
+    /**
+     * Enable internal reverse-proxy file serving on trusted connections
+     */
+    fsAccelEnabled?: boolean;
+    /**
+     * Defaults to X-Accel-Redirect when enabled
+     */
+    fsAccelHeader?: 'X-Accel-Redirect' | 'X-Sendfile';
+    /**
+     * Internal URI prefix for X-Accel-Redirect
+     */
+    fsAccelPrefix?: string;
+    isDefault?: boolean;
+    name: string;
+    /**
+     * Use path-style S3 addressing (default true for RustFS/MinIO)
+     */
+    pathStyle?: boolean;
+    /**
+     * Optional Azure Blob object prefix
+     */
+    prefix?: string;
+    /**
+     * Optional external endpoint URL used for 302 presigned GET URLs
+     */
+    publicEndpoint?: string;
+    /**
+     * S3 region (default us-east-1)
+     */
+    region?: string;
+    /**
+     * Filesystem root directory (when driver=fs)
+     */
+    rootDir?: string;
+    /**
+     * Azure SAS credential
+     */
+    sasToken?: string;
+    /**
+     * S3/RustFS secret access key
+     */
+    secretKey?: string;
+};
+
 export type UpdateOutboundProxyRequestWritable = {
     bypassHosts?: Array<string> | null;
     /**
@@ -2199,6 +2370,10 @@ export type UpdateOutboundProxyRequestWritable = {
 export type UpdateRepositoryRequestWritable = {
     anonymousRead?: boolean;
     description?: string;
+    /**
+     * Patch the supplied format configuration fields
+     */
+    formatConfig?: RepositoryFormatConfig;
     memberIds?: Array<string> | null;
     online?: boolean;
     proxyPolicy?: ProxyPolicyPatch;
@@ -2213,6 +2388,32 @@ export type UpdateRepositoryRequestWritable = {
      * Hosted repository write policy (default allow)
      */
     writePolicy?: 'allow' | 'allow_once' | 'deny';
+};
+
+export type UpdateStoragePoolRequestWritable = {
+    accessKey?: string;
+    accountKey?: string;
+    accountName?: string;
+    /**
+     * Changing credential source removes incompatible stored credentials
+     */
+    authMode?: 'static' | 'aws_default' | 'shared_key' | 'sas' | 'default_credential';
+    autoCreateBucket?: boolean;
+    bucket?: string;
+    container?: string;
+    endpoint?: string;
+    fsAccelEnabled?: boolean;
+    fsAccelHeader?: 'X-Accel-Redirect' | 'X-Sendfile';
+    fsAccelPrefix?: string;
+    isDefault?: boolean;
+    name?: string;
+    pathStyle?: boolean;
+    prefix?: string;
+    publicEndpoint?: string;
+    region?: string;
+    rootDir?: string;
+    sasToken?: string;
+    secretKey?: string;
 };
 
 export type UpdateUserRequestWritable = {
@@ -4912,6 +5113,33 @@ export type DeleteSigningKeyResponses = {
 
 export type DeleteSigningKeyResponse = DeleteSigningKeyResponses[keyof DeleteSigningKeyResponses];
 
+export type ActivateSigningKeyData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/security/signing-keys/{id}/activate';
+};
+
+export type ActivateSigningKeyErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ActivateSigningKeyError = ActivateSigningKeyErrors[keyof ActivateSigningKeyErrors];
+
+export type ActivateSigningKeyResponses = {
+    /**
+     * OK
+     */
+    200: SigningKey;
+};
+
+export type ActivateSigningKeyResponse = ActivateSigningKeyResponses[keyof ActivateSigningKeyResponses];
+
 export type GetSigningPublicKeyData = {
     body?: never;
     path: {
@@ -4965,7 +5193,7 @@ export type ListStoragePoolsResponses = {
 export type ListStoragePoolsResponse = ListStoragePoolsResponses[keyof ListStoragePoolsResponses];
 
 export type CreateStoragePoolData = {
-    body: CreateStoragePoolRequest;
+    body: CreateStoragePoolRequestWritable;
     path?: never;
     query?: never;
     url: '/api/v1/storage-pools';
@@ -5044,7 +5272,7 @@ export type GetStoragePoolResponses = {
 export type GetStoragePoolResponse = GetStoragePoolResponses[keyof GetStoragePoolResponses];
 
 export type UpdateStoragePoolData = {
-    body: UpdateStoragePoolRequest;
+    body: UpdateStoragePoolRequestWritable;
     path: {
         id: string;
     };

@@ -60,3 +60,8 @@ func clientIP(r *http.Request, trusted []netip.Prefix) string {
 	}
 	return peer.String()
 }
+
+func isTrustedProxyPeer(r *http.Request, trusted []netip.Prefix) bool {
+	peer := parseClientIP(r.RemoteAddr)
+	return peer.IsValid() && slices.ContainsFunc(trusted, func(prefix netip.Prefix) bool { return prefix.Contains(peer) })
+}

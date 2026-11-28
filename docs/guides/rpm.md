@@ -29,6 +29,19 @@ curl -fsS -H "Authorization: Bearer $ARKA_WRITE_TOKEN" \
 
 Hosted 接收裸文件名或 `packages/…`。客户端按 repodata 中的 location 下载实际文件。向生产环境发布前，用组织的 RPM 包签名流程签署包体。
 
+## 按发行版和架构生成 repodata
+
+`repodataDepth` 为 0–5，默认 0，沿用仓库根目录的 `repodata/`。设为 2 时，使用两个目录段定位各自的 YUM 仓库根。每个根独立生成 `repomd.xml`、`primary.xml.gz`、`filelists.xml.gz` 和 `other.xml.gz`，索引记录的包路径相对于对应根。
+
+```bash
+arkactl repo create --name rpm-multi --type hosted --format rpm --repodata-depth 2
+curl -fsS -H "Authorization: Bearer $ARKA_WRITE_TOKEN" \
+  -T widget-1.2.3-1.x86_64.rpm \
+  "$ARKA_URL/repository/rpm-multi/el9/x86_64/packages/widget-1.2.3-1.x86_64.rpm"
+```
+
+将客户端 `baseurl` 配到具体子树，例如 `/repository/rpm-multi/el9/x86_64/` 或 `/repository/rpm-multi/el8/aarch64/`。Group 需要设置匹配的深度才能提供相同子树。多层 Proxy 的上游基址放在这些层级之前，且上游目录树须与请求路径对应。启用分层前，将现有软件包导入目标目录。
+
 ## 消费端 .repo
 
 为 Group 绑定 Arka RSA 签名密钥并分发已核对指纹的公钥。`gpgcheck` 校验包签名，`repo_gpgcheck` 校验 repomd 签名；两类公钥可能由不同团队维护。

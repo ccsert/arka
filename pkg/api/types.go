@@ -147,6 +147,8 @@ type Repository struct {
 	TotalBytes        int64               `json:"totalBytes"`
 	CreatedAt         time.Time           `json:"createdAt"`
 	UpdatedAt         time.Time           `json:"updatedAt"`
+
+	FormatConfig *RepositoryFormatConfig `json:"formatConfig,omitempty"`
 }
 
 type RepositoryList struct {
@@ -168,6 +170,8 @@ type CreateRepositoryRequest struct {
 	QuotaWarnPercent int                  `json:"quotaWarnPercent,omitempty" minimum:"0" maximum:"100" doc:"Soft warning percentage (default 80)"`
 	Upstream         *UpstreamConfigInput `json:"upstream,omitempty"`
 	MemberIDs        []string             `json:"memberIds,omitempty"`
+
+	FormatConfig *RepositoryFormatConfig `json:"formatConfig,omitempty"`
 }
 
 type UpdateRepositoryRequest struct {
@@ -181,6 +185,8 @@ type UpdateRepositoryRequest struct {
 	QuotaWarnPercent *int                 `json:"quotaWarnPercent,omitempty" minimum:"0" maximum:"100"`
 	Upstream         *UpstreamConfigInput `json:"upstream,omitempty"`
 	MemberIDs        []string             `json:"memberIds,omitempty"`
+
+	FormatConfig *RepositoryFormatConfig `json:"formatConfig,omitempty" doc:"Patch the supplied format configuration fields"`
 }
 
 type ClientSnippet struct {

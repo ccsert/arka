@@ -276,6 +276,9 @@ func (s *Service) Login(ctx context.Context, username, password string) (domain.
 
 // RefreshPrincipal resolves role and team membership against the current store snapshot.
 func (s *Service) RefreshPrincipal(ctx context.Context, actor domain.Principal) (domain.Principal, error) {
+	if !actor.PublishRepoID.IsZero() {
+		return domain.Principal{}, domain.Unauthorized("publication token cannot refresh a session")
+	}
 	if !actor.Authenticated || actor.UserID.IsZero() || s.store == nil {
 		return domain.Principal{}, domain.Unauthorized("account unavailable")
 	}
@@ -307,19 +310,19 @@ func (s *Service) authenticateRequest(ctx context.Context, r *http.Request, allo
 				if !strings.HasPrefix(apiKey, "arkat_") {
 					return domain.Principal{}, domain.Unauthorized("invalid API key")
 				}
-				return s.authenticateAPIToken(ctx, apiKey)
+				return s.authenticateAPIToken(ctx, r, apiKey)
 			}
 		}
 		return domain.AnonymousPrincipal(), nil
 	}
 	// Some repository protocols send the API token directly as the header value.
 	if allowRawToken && strings.HasPrefix(authz, "arkat_") {
-		return s.authenticateAPIToken(ctx, authz)
+		return s.authenticateAPIToken(ctx, r, authz)
 	}
 	if strings.HasPrefix(authz, "Bearer ") {
 		raw := strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))
 		if strings.HasPrefix(raw, "arkat_") {
-			return s.authenticateAPIToken(ctx, raw)
+			return s.authenticateAPIToken(ctx, r, raw)
 		}
 		p, err := s.ParseSessionToken(raw)
 		if err != nil || s.store == nil {
@@ -341,7 +344,7 @@ func (s *Service) authenticateRequest(ctx context.Context, r *http.Request, allo
 		}
 		// Allow using an API token as the Basic password (standard CI / Maven settings.xml ergonomics).
 		if strings.HasPrefix(pass, "arkat_") {
-			return s.authenticateAPIToken(ctx, pass)
+			return s.authenticateAPIToken(ctx, r, pass)
 		}
 		u, err := s.authenticatePassword(ctx, user, pass)
 		if err != nil {
@@ -352,7 +355,7 @@ func (s *Service) authenticateRequest(ctx context.Context, r *http.Request, allo
 	return domain.Principal{}, domain.Unauthorized("unsupported authorization scheme")
 }
 
-func (s *Service) authenticateAPIToken(ctx context.Context, raw string) (domain.Principal, error) {
+func (s *Service) authenticateAPIToken(ctx context.Context, r *http.Request, raw string) (domain.Principal, error) {
 	if s.store == nil {
 		return domain.Principal{}, domain.Unauthorized("account unavailable")
 	}
@@ -360,8 +363,22 @@ func (s *Service) authenticateAPIToken(ctx context.Context, raw string) (domain.
 	if err != nil {
 		return domain.Principal{}, err
 	}
+	p, err := s.resolveEffectivePrincipal(ctx, user, "token")
+	if err != nil {
+		return domain.Principal{}, err
+	}
+	if strings.HasPrefix(tok.TokenPrefix, domain.RepositoryPublishTokenPrefix+"_") {
+		if !publicationRequest(r) || p.Role == domain.RoleAdmin || len(tok.Scopes) != 1 {
+			return domain.Principal{}, domain.Unauthorized("invalid publication token")
+		}
+		p.PublishRepoID, err = domain.ParseRepoID(tok.Scopes[0])
+		if err != nil || p.PublishRepoID.IsZero() {
+			return domain.Principal{}, domain.Unauthorized("invalid publication token")
+		}
+		p.AuthMethod = "repository_publish"
+	}
 	_ = s.store.TouchAPIToken(ctx, tok.ID)
-	return s.resolveEffectivePrincipal(ctx, user, "token")
+	return p, nil
 }
 
 func permissionSatisfies(held, required domain.Permission) bool {

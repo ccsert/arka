@@ -19,8 +19,7 @@ var _ spi.MigrationImportPlanner = (*Driver)(nil)
 
 func (*Driver) AllowsOverwrite(key string) bool { return strings.HasSuffix(key, "/packument.json") }
 
-func New() *Driver                                   { return &Driver{} }
-func (*Driver) ValidateConfig(json.RawMessage) error { return nil }
+func New() *Driver { return &Driver{} }
 func (*Driver) Descriptor() spi.FormatDescriptor {
 	return spi.FormatDescriptor{Name: "ohpm", DisplayName: "OpenHarmony Package Manager", Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true, HostedDirectoryDelete: true}}
 }
@@ -134,6 +133,17 @@ func (*Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Repo
 }
 
 func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, rt spi.Runtime) {
+	if r.Method == http.MethodPost && req.RelPath == "login" && r.Header.Get("Command") == "login" {
+		if err := serveLogin(w, r, req.Repository, rt); err != nil {
+			spi.ProtocolError(w, err)
+		}
+		return
+	}
+	if r.Method == http.MethodPost && strings.HasPrefix(req.RelPath, "stream/") {
+		// The native client falls back to the JSON attachment route on 404.
+		spi.ProtocolError(w, domain.NotFound("OHPM streaming upload route not found"))
+		return
+	}
 	p, err := parseRoute(req.RelPath)
 	if err == nil {
 		err = d.serve(w, r, req, rt, p)
@@ -162,13 +172,25 @@ func (d *Driver) serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 		if err := rt.Authorize(ctx, req.Principal, req.Repository, domain.PermWrite); err != nil {
 			return err
 		}
-		return spi.WithRepositoryAssetLock(ctx, rt, req.Repository, p.metadata(), func(ctx context.Context) error {
-			status, err := d.mutate(r.WithContext(ctx), req, rt, p)
-			if err == nil {
-				w.WriteHeader(status)
-			}
+		var status int
+		err := spi.WithRepositoryAssetLock(ctx, rt, req.Repository, p.metadata(), func(ctx context.Context) error {
+			var err error
+			status, err = d.mutate(r.WithContext(ctx), req, rt, p)
 			return err
 		})
+		if err != nil {
+			return err
+		}
+		if p.kind == "packument" && status == http.StatusCreated {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(struct {
+				OK bool `json:"ok"`
+			}{OK: true})
+			return nil
+		}
+		w.WriteHeader(status)
+		return nil
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return nil

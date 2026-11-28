@@ -391,6 +391,7 @@ type UpdateRepositoryInput struct {
 	Online                   *bool
 	Upstream                 *domain.UpstreamConfig
 	FormatConfig             json.RawMessage
+	FormatConfigPatch        json.RawMessage
 	MemberIDs                []domain.RepoID
 	QuotaBytes               *int64
 	QuotaWarnPercent         *int
@@ -441,6 +442,12 @@ func (k *Kernel) UpdateRepository(ctx context.Context, actor domain.Principal, i
 			return domain.Repository{}, err
 		}
 		existing.Upstream = upstream
+	}
+	if len(in.FormatConfigPatch) > 0 {
+		in.FormatConfig, err = mergeFormatConfig(existing.FormatConfig, in.FormatConfigPatch)
+		if err != nil {
+			return domain.Repository{}, err
+		}
 	}
 	if len(in.FormatConfig) > 0 {
 		if driver, ok := k.formats.Get(existing.Format); ok {

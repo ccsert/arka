@@ -18,7 +18,7 @@ type Config struct {
 	ListenAddr                string
 	BaseURL                   string
 	DatabaseURL               string
-	StorageDriver             string // "fs" or "s3"
+	StorageDriver             string
 	StorageFSRoot             string
 	S3AuthMode                string
 	S3Endpoint                string
@@ -29,6 +29,13 @@ type Config struct {
 	S3SecretKey               string
 	S3PathStyle               bool
 	S3AutoCreateBucket        bool
+	AzureAuthMode             string
+	AzureAccountName          string
+	AzureContainer            string
+	AzureEndpoint             string
+	AzurePrefix               string
+	AzureAccountKey           string
+	AzureSASToken             string
 	StoragePresignRedirect    bool
 	StoragePresignTTL         time.Duration
 	StoragePresignMinBytes    int64
@@ -122,6 +129,13 @@ func Load() (Config, error) {
 		S3SecretKey:               os.Getenv("ARKA_S3_SECRET_KEY"),
 		S3PathStyle:               envOr("ARKA_S3_PATH_STYLE", "true") == "true",
 		S3AutoCreateBucket:        envOr("ARKA_S3_AUTO_CREATE_BUCKET", "true") == "true",
+		AzureAuthMode:             envOr("ARKA_AZURE_AUTH_MODE", "shared_key"),
+		AzureAccountName:          os.Getenv("ARKA_AZURE_ACCOUNT_NAME"),
+		AzureContainer:            os.Getenv("ARKA_AZURE_CONTAINER"),
+		AzureEndpoint:             os.Getenv("ARKA_AZURE_ENDPOINT"),
+		AzurePrefix:               os.Getenv("ARKA_AZURE_PREFIX"),
+		AzureAccountKey:           os.Getenv("ARKA_AZURE_ACCOUNT_KEY"),
+		AzureSASToken:             os.Getenv("ARKA_AZURE_SAS_TOKEN"),
 		StoragePresignRedirect:    envOr("ARKA_STORAGE_PRESIGN_REDIRECT", "false") == "true",
 		StoragePresignTTL:         presignTTL,
 		StoragePresignMinBytes:    presignMinBytes,
@@ -147,8 +161,8 @@ func Load() (Config, error) {
 		RetentionScheduleInterval: retentionSchedInterval,
 		GCScheduleInterval:        gcSchedInterval,
 	}
-	if cfg.StorageDriver != "fs" && cfg.StorageDriver != "s3" {
-		return Config{}, fmt.Errorf("unsupported ARKA_STORAGE_DRIVER %q (must be fs or s3)", cfg.StorageDriver)
+	if cfg.StorageDriver != "fs" && cfg.StorageDriver != "s3" && cfg.StorageDriver != "azure_blob" {
+		return Config{}, fmt.Errorf("unsupported ARKA_STORAGE_DRIVER %q (must be fs, s3 or azure_blob)", cfg.StorageDriver)
 	}
 	if cfg.StorageDriver == "s3" {
 		if cfg.S3Endpoint == "" {

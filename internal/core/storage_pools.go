@@ -15,12 +15,19 @@ type StoragePoolConfigSummary struct {
 	AuthMode                                                string
 	RootDir, Endpoint, PublicEndpoint, Region, Bucket       string
 	PathStyle, AutoCreateBucket, HasAccessKey, HasSecretKey bool
+	AccountName, Container, Prefix                          string
+	HasAccountKey, HasSASToken                              bool
+	FSAccelEnabled                                          bool
+	FSAccelPrefix, FSAccelHeader                            string
 }
 
 type StoragePoolConfigPatch struct {
 	AuthMode                                                                *string
 	RootDir, Endpoint, PublicEndpoint, Region, Bucket, AccessKey, SecretKey *string
 	PathStyle, AutoCreateBucket                                             *bool
+	AccountName, Container, Prefix, AccountKey, SASToken                    *string
+	FSAccelEnabled                                                          *bool
+	FSAccelPrefix, FSAccelHeader                                            *string
 }
 
 type StoragePoolInput struct {
@@ -58,6 +65,14 @@ type poolConfig struct {
 	MultipartThreshold   int64  `json:"multipartThreshold,omitempty"`
 	PartSize             int64  `json:"partSize,omitempty"`
 	MultipartConcurrency int    `json:"multipartConcurrency,omitempty"`
+	AccountName          string `json:"accountName,omitempty"`
+	Container            string `json:"container,omitempty"`
+	Prefix               string `json:"prefix,omitempty"`
+	AccountKey           string `json:"accountKey,omitempty"`
+	SASToken             string `json:"sasToken,omitempty"`
+	FSAccelEnabled       bool   `json:"fsAccelEnabled,omitempty"`
+	FSAccelPrefix        string `json:"fsAccelPrefix,omitempty"`
+	FSAccelHeader        string `json:"fsAccelHeader,omitempty"`
 }
 
 func patchedValue[T any](old T, patch *T) T {
@@ -77,9 +92,15 @@ func mergePoolConfig(driver string, existing json.RawMessage, patch StoragePoolC
 	switch driver {
 	case "fs":
 		if patch.AuthMode != nil && *patch.AuthMode != "" {
-			return nil, domain.InvalidInput("authMode applies only to S3 pools")
+			return nil, domain.InvalidInput("authMode applies only to object storage pools")
 		}
-		c = poolConfig{RootDir: patchedValue(c.RootDir, patch.RootDir)}
+		c = poolConfig{
+			RootDir: patchedValue(c.RootDir, patch.RootDir), FSAccelEnabled: patchedValue(c.FSAccelEnabled, patch.FSAccelEnabled),
+			FSAccelPrefix: patchedValue(c.FSAccelPrefix, patch.FSAccelPrefix), FSAccelHeader: patchedValue(c.FSAccelHeader, patch.FSAccelHeader),
+		}
+		if c.FSAccelEnabled && c.FSAccelHeader == "" {
+			c.FSAccelHeader = "X-Accel-Redirect"
+		}
 	case "s3":
 		c.Endpoint = patchedValue(c.Endpoint, patch.Endpoint)
 		c.PublicEndpoint = patchedValue(c.PublicEndpoint, patch.PublicEndpoint)
@@ -100,10 +121,48 @@ func mergePoolConfig(driver string, existing json.RawMessage, patch StoragePoolC
 		if c.Region == "" {
 			c.Region = "us-east-1"
 		}
+	case "azure_blob":
+		c.AccountName = patchedValue(c.AccountName, patch.AccountName)
+		c.Container = patchedValue(c.Container, patch.Container)
+		c.Endpoint = patchedValue(c.Endpoint, patch.Endpoint)
+		c.Prefix = patchedValue(c.Prefix, patch.Prefix)
+		if err := c.patchAzureAuth(patch); err != nil {
+			return nil, err
+		}
 	default:
-		return nil, domain.InvalidInput("storage pool driver must be fs or s3")
+		return nil, domain.InvalidInput("storage pool driver must be fs, s3 or azure_blob")
 	}
 	return json.Marshal(c)
+}
+
+func (c *poolConfig) patchAzureAuth(patch StoragePoolConfigPatch) error {
+	mode := patchedValue(c.AuthMode, patch.AuthMode)
+	if mode == "" {
+		mode = "shared_key"
+	}
+	if mode != c.AuthMode {
+		c.AccountKey, c.SASToken = "", ""
+	}
+	c.AuthMode = mode
+	c.AccountKey = patchedValue(c.AccountKey, patch.AccountKey)
+	c.SASToken = patchedValue(c.SASToken, patch.SASToken)
+	switch mode {
+	case "shared_key":
+		if c.AccountKey == "" || c.SASToken != "" {
+			return domain.InvalidInput("shared_key requires only accountKey")
+		}
+	case "sas":
+		if c.SASToken == "" || c.AccountKey != "" {
+			return domain.InvalidInput("sas requires only sasToken")
+		}
+	case "default_credential":
+		if c.AccountKey != "" || c.SASToken != "" {
+			return domain.InvalidInput("default_credential cannot include stored Azure credentials")
+		}
+	default:
+		return domain.InvalidInput("unsupported Azure Blob authMode")
+	}
+	return nil
 }
 
 // Historical S3 configurations contain static keys without an authMode.
@@ -152,6 +211,14 @@ func poolViewWithUsage(pool domain.StoragePool, usage domain.StoragePoolUsage) (
 		HasAccessKey:     c.AccessKey != "", HasSecretKey: c.SecretKey != ""}
 	if pool.Driver == "s3" {
 		config.AuthMode = c.s3AuthMode()
+	}
+	if pool.Driver == "azure_blob" {
+		config.AuthMode = c.AuthMode
+		config.AccountName, config.Container, config.Prefix = c.AccountName, c.Container, c.Prefix
+		config.HasAccountKey, config.HasSASToken = c.AccountKey != "", c.SASToken != ""
+	}
+	if pool.Driver == "fs" {
+		config.FSAccelEnabled, config.FSAccelPrefix, config.FSAccelHeader = c.FSAccelEnabled, c.FSAccelPrefix, c.FSAccelHeader
 	}
 	return StoragePoolView{ID: pool.ID, Name: pool.Name, Driver: pool.Driver, IsDefault: pool.IsDefault,
 		Config: config, Usage: usage, CreatedAt: pool.CreatedAt, UpdatedAt: pool.UpdatedAt}, nil
@@ -290,11 +357,13 @@ func (k *Kernel) TestStoragePool(ctx context.Context, actor domain.Principal, id
 
 func (k *Kernel) cacheBlobStore(raw spi.BlobStore, updated time.Time) cachedBlobStore {
 	staging, _ := raw.(spi.StagingStore)
-	return cachedBlobStore{store: observability.InstrumentBlobStore(raw, k.metrics, k.tracer), staging: staging, updatedAt: updated, checkedAt: time.Now()}
+	redirect, _ := raw.(spi.InternalRedirectBlobStore)
+	return cachedBlobStore{store: observability.InstrumentBlobStore(raw, k.metrics, k.tracer), staging: staging, redirect: redirect, updatedAt: updated, checkedAt: time.Now()}
 }
 
 type cachedBlobStore struct {
 	staging              spi.StagingStore
+	redirect             spi.InternalRedirectBlobStore
 	store                spi.BlobStore
 	updatedAt, checkedAt time.Time
 }
@@ -325,6 +394,9 @@ func (k *Kernel) buildBlobStore(ctx context.Context, pool domain.StoragePool) (s
 	}
 	built, err := k.blobStores.Build(ctx, pool.Driver, pool.Config)
 	if err != nil {
+		if domain.IsCode(err, domain.ErrCodeInvalidInput) {
+			return nil, err
+		}
 		// Driver errors may include endpoints or credentials from third-party responses.
 		return nil, domain.StorageError("initialize blob store for pool", err)
 	}
@@ -332,6 +404,10 @@ func (k *Kernel) buildBlobStore(ctx context.Context, pool domain.StoragePool) (s
 }
 
 func (k *Kernel) blobStoreForPool(ctx context.Context, id domain.PoolID) (spi.BlobStore, error) {
+	entry, err := k.blobStoreEntry(ctx, id)
+	return entry.store, err
+}
+func (k *Kernel) blobStoreEntry(ctx context.Context, id domain.PoolID) (cachedBlobStore, error) {
 	const refreshInterval = 2 * time.Second
 	_, refresh := k.store.(defaultPoolReader)
 	cached := func() cachedBlobStore {
@@ -341,22 +417,22 @@ func (k *Kernel) blobStoreForPool(ctx context.Context, id domain.PoolID) (spi.Bl
 	}
 	entry := cached()
 	if entry.store != nil && (!refresh || time.Since(entry.checkedAt) < refreshInterval) {
-		return entry.store, nil
+		return entry, nil
 	}
 	k.poolOps.Lock()
 	defer k.poolOps.Unlock()
 	entry = cached()
 	if entry.store != nil && time.Since(entry.checkedAt) < refreshInterval {
-		return entry.store, nil
+		return entry, nil
 	}
 	p, err := k.store.GetPool(ctx, id)
 	if err != nil {
-		return nil, err
+		return cachedBlobStore{}, err
 	}
 	if entry.store == nil || !p.UpdatedAt.Equal(entry.updatedAt) {
 		raw, err := k.buildBlobStore(ctx, p)
 		if err != nil {
-			return nil, err
+			return cachedBlobStore{}, err
 		}
 		entry = k.cacheBlobStore(raw, p.UpdatedAt)
 	}
@@ -364,7 +440,7 @@ func (k *Kernel) blobStoreForPool(ctx context.Context, id domain.PoolID) (spi.Bl
 	k.poolMu.Lock()
 	k.poolCache[id] = entry
 	k.poolMu.Unlock()
-	return entry.store, nil
+	return entry, nil
 }
 
 func (k *Kernel) StoragePoolUsage(ctx context.Context, p domain.Principal, id domain.PoolID) (domain.PoolUsageDetail, error) {

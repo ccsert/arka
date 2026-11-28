@@ -55,6 +55,12 @@ type MetadataSigner interface {
 	PublicKeyArmored(context.Context, domain.Repository) ([]byte, bool, error)
 }
 
+// RepositoryPublishTokenIssuer is available to native protocols that verify a
+// signed login proof before exchanging it for a repository-scoped token.
+type RepositoryPublishTokenIssuer interface {
+	IssueRepositoryPublishToken(context.Context, domain.Repository, domain.UserID, [32]byte) (string, error)
+}
+
 type ScanJobPayload struct {
 	ScanID    domain.VulnerabilityScanID `json:"scanId"`
 	RepoID    domain.RepoID              `json:"repoId"`

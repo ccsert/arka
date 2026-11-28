@@ -88,6 +88,10 @@ func (s *Server) registerRepositoryRoutes() {
 		if rule != nil && rule.IsZero() {
 			rule = nil
 		}
+		config, err := repositoryFormatConfig(ctx, input.Body.FormatConfig)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
 		repo, err := s.kernel.CreateRepository(ctx, auth.PrincipalFrom(ctx), core.CreateRepositoryInput{
 			RoutingRuleID: rule, ProxyPolicy: domain.ProxyPolicy(*proxyPolicyOrEmpty(input.Body.ProxyPolicy)),
 			Name:             input.Body.Name,
@@ -102,6 +106,7 @@ func (s *Server) registerRepositoryRoutes() {
 			QuotaBytes:       input.Body.QuotaBytes,
 			WritePolicy:      domain.WritePolicy(input.Body.WritePolicy),
 			QuotaWarnPercent: input.Body.QuotaWarnPercent,
+			FormatConfig:     config,
 		})
 		if err != nil {
 			return nil, toAPIError(ctx, err)
@@ -168,6 +173,10 @@ func (s *Server) registerRepositoryRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
+		config, err := repositoryFormatConfig(ctx, input.Body.FormatConfig)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
 		repo, err := s.kernel.UpdateRepository(ctx, auth.PrincipalFrom(ctx), core.UpdateRepositoryInput{
 			RoutingRuleID: rule, ProxyPolicy: (*domain.ProxyPolicyPatch)(input.Body.ProxyPolicy),
 			ID:                       id,
@@ -178,6 +187,7 @@ func (s *Server) registerRepositoryRoutes() {
 			Online:                   input.Body.Online,
 			Upstream:                 mapUpstreamInput(input.Body.Upstream),
 			StreamingDownloadEnabled: streamingDownloadInput(input.Body.Upstream),
+			FormatConfigPatch:        config,
 			ClearProxyAuth:           input.Body.Upstream != nil && input.Body.Upstream.ClearProxyAuth,
 			MemberIDs:                members,
 			QuotaBytes:               input.Body.QuotaBytes,
@@ -443,6 +453,7 @@ func mapRepository(baseURL string, r domain.Repository, assetCount, totalBytes i
 		policy = &p
 	}
 	return api.Repository{AllowedActions: r.AllowedActions, RoutingRuleID: rule, ProxyPolicy: policy,
+		FormatConfig:      repositoryFormatConfigView(r.FormatConfig),
 		ID:                r.ID.String(),
 		Name:              r.Name,
 		Format:            r.Format,

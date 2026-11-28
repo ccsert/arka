@@ -192,7 +192,10 @@ type Principal struct {
 	Authenticated bool
 	Teams         []string
 	AuthMethod    string // "session", "token", "basic", "anonymous"
+	PublishRepoID RepoID // Set only for a native short-lived publication token.
 }
+
+const RepositoryPublishTokenPrefix = "arkapub"
 
 func AnonymousPrincipal() Principal {
 	return Principal{

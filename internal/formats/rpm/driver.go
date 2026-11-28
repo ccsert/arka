@@ -27,7 +27,8 @@ var (
 )
 
 func (*Driver) AllowsOverwrite(key string) bool {
-	return key == repomdPath || isGeneratedPath(key) && !hashedMetadata(key)
+	_, local, ok := splitMetadataPath(key)
+	return ok && (local == repomdPath || isGeneratedPath(local) && !hashedMetadata(local))
 }
 
 func New() *Driver { return &Driver{} }
@@ -37,7 +38,10 @@ func (*Driver) Descriptor() spi.FormatDescriptor {
 		Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true, HostedDirectoryDelete: true}}
 }
 
-func (*Driver) ValidateConfig(json.RawMessage) error { return nil }
+func (*Driver) ValidateConfig(raw json.RawMessage) error {
+	_, err := readConfig(raw)
+	return err
+}
 
 func validPath(p string) bool {
 	if strings.ContainsAny(p, "\\%?#\x00\r\n\t ") {
@@ -90,7 +94,15 @@ func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Re
 	if err != nil {
 		return domain.Asset{}, err
 	}
-	if !strings.HasPrefix(p, "packages/") {
+	cfg, err := readConfig(repo.FormatConfig)
+	if err != nil {
+		return domain.Asset{}, err
+	}
+	if cfg.RepodataDepth > 0 {
+		if _, ok := packagePrefix(p, cfg.RepodataDepth); !ok {
+			return domain.Asset{}, domain.InvalidInput("RPM path must include the configured repository directory depth")
+		}
+	} else if !strings.HasPrefix(p, "packages/") {
 		filename := info.Name + "-" + info.Version + "-" + info.Release + "." + info.Arch + ".rpm"
 		p = "packages/" + info.Arch + "/" + filename
 	}
@@ -107,12 +119,22 @@ func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 		writeError(w, err)
 		return
 	}
+	cfg, err := readConfig(req.Repository.FormatConfig)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
 	pkg := strings.HasSuffix(p, ".rpm")
 	packages := pkg && strings.HasPrefix(p, "packages/")
 	ctx := r.Context()
 	switch r.Method {
 	case http.MethodPut, http.MethodDelete:
-		if req.Repository.Type != domain.RepoTypeHosted || !pkg || !packages && (r.Method == http.MethodDelete || strings.Contains(p, "/")) {
+		_, nested := packagePrefix(p, cfg.RepodataDepth)
+		allowed := packages || r.Method == http.MethodPut && !strings.Contains(p, "/")
+		if cfg.RepodataDepth > 0 {
+			allowed = nested
+		}
+		if req.Repository.Type != domain.RepoTypeHosted || !pkg || !allowed {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
@@ -142,7 +164,7 @@ func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 			writeError(w, servePackage(w, r, req, rt, coord))
 			return
 		}
-		writeError(w, d.serveMetadata(w, r, req, rt))
+		writeError(w, d.serveMetadata(w, r, req, rt, cfg.RepodataDepth))
 	default:
 		w.Header().Set("Allow", "GET, HEAD, PUT, DELETE")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -213,6 +235,10 @@ func writeError(w http.ResponseWriter, err error) {
 
 func (*Driver) ClientSnippets(base string, repo domain.Repository) []spi.ClientSnippet {
 	base = strings.TrimRight(base, "/") + "/repository/" + repo.Name + "/"
+	cfg, _ := readConfig(repo.FormatConfig)
+	if cfg.RepodataDepth > 0 {
+		base += strings.Repeat("<directory>/", cfg.RepodataDepth)
+	}
 	config := "[arka]\nname=Arka\nbaseurl=" + base + "\nenabled=1\n"
 	out := []spi.ClientSnippet{
 		{Title: "/etc/yum.repos.d/arka.repo", Language: "ini", Content: config},

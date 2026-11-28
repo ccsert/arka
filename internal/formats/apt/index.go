@@ -81,8 +81,13 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 		return d.cache.ServeStored(w, r, rt, req.Repository, a, ct, maxIndex)
 	}
 	signedRelease := len(parts) == 3 && (parts[2] == "InRelease" || parts[2] == "Release.gpg")
+	cfg, err := readConfig(req.Repository.FormatConfig)
+	if err != nil {
+		return err
+	}
+	automatic := len(parts) == 3 && (parts[2] == "Release" || signedRelease) && cfg.SignatureRefreshSeconds > 0
 	var publicKey []byte
-	if signedRelease {
+	if signedRelease || automatic {
 		if signer == nil {
 			return domain.NotFound("APT signature not found")
 		}
@@ -106,15 +111,20 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 		ct = "application/gzip"
 	}
 	ctx := r.Context()
-	cfg, err := readConfig(req.Repository.FormatConfig)
-	if err != nil {
-		return err
-	}
 	if len(cfg.Distributions) > 0 && !contains(cfg.Distributions, parts[1]) {
 		return domain.NotFound("APT distribution not found")
 	}
-	rev := spi.NewMetadataRevision(req.Repository, req.RelPath)
+	logical := req.RelPath
+	now := d.now().UTC()
+	window := cfg.signatureWindow(now)
+	if automatic {
+		logical = "dists/" + parts[1] + "/signed-release"
+	}
+	rev := spi.NewMetadataRevision(req.Repository, logical)
 	rev.Add(string(publicKey))
+	if automatic {
+		rev.Add(window.date.Format(time.RFC3339))
+	}
 	sources, hasProxy, err := d.sources(ctx, rt, members, rev, parts[1], isRelease)
 	if err != nil {
 		return err
@@ -184,6 +194,25 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 	if parts[2] == "Release.gpg" {
 		ct = "application/pgp-signature"
 	}
+	if automatic {
+		bundle, err := d.releases.Get(ctx, rev.Key(), func() (releaseBundle, int, error) {
+			c, err := catalogFor()
+			if err != nil {
+				return releaseBundle{}, 0, err
+			}
+			_, data, err := c.release(ctx, rt, cfg, parts[1], window)
+			if err != nil {
+				return releaseBundle{}, 0, err
+			}
+			result, err := d.signRelease(ctx, signer, req.Repository, publicKey, data)
+			return result, len(result.release.Data) + len(result.clear.Data) + len(result.detached.Data), err
+		})
+		if err != nil {
+			return err
+		}
+		bundle.serve(w, r, parts[2], ct, window, now)
+		return nil
+	}
 	file, err := d.cache.File(ctx, rev.Key(), func() ([]byte, error) {
 		c, err := catalogFor()
 		if err != nil {
@@ -196,7 +225,7 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 			}
 			return data, err
 		}
-		_, data, err := c.release(ctx, rt, cfg, parts[1])
+		_, data, err := c.release(ctx, rt, cfg, parts[1], signatureWindow{})
 		if err != nil || !signedRelease {
 			return data, err
 		}
@@ -490,7 +519,7 @@ func (c catalog) axes(cfg config) releaseAxes {
 	}
 	return releaseAxes{sortedKeys(components), sortedKeys(architectures)}
 }
-func (c catalog) release(ctx context.Context, rt spi.Runtime, cfg config, dist string) ([]indexFile, []byte, error) {
+func (c catalog) release(ctx context.Context, rt spi.Runtime, cfg config, dist string, window signatureWindow) ([]indexFile, []byte, error) {
 	axes := c.axes(cfg)
 	comps, arches := axes.comps, axes.arches
 	var files []indexFile
@@ -506,12 +535,18 @@ func (c catalog) release(ctx context.Context, rt spi.Runtime, cfg config, dist s
 		}
 	}
 	date := c.updated
+	if !window.date.IsZero() {
+		date = window.date
+	}
 	if date.IsZero() {
 		date = time.Unix(0, 0)
 	}
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "Origin: Arka\nLabel: Arka\nSuite: %s\nCodename: %s\nDate: %s\nArchitectures: %s\nComponents: %s\n",
 		dist, dist, date.UTC().Format(http.TimeFormat), strings.Join(arches, " "), strings.Join(comps, " "))
+	if !window.expiry.IsZero() {
+		fmt.Fprintf(&out, "Valid-Until: %s\n", window.expiry.Format(http.TimeFormat))
+	}
 	for _, section := range []struct {
 		name string
 		sum  func([]byte) string
@@ -566,17 +601,42 @@ func (d *Driver) ReindexRepository(ctx context.Context, rt spi.Runtime, repo dom
 		return spi.ReindexResult{}, err
 	}
 	result := spi.ReindexResult{ArtifactsIndexed: catalog.count}
+	window := cfg.signatureWindow(d.now().UTC())
+	var signer spi.MetadataSigner
+	var key []byte
+	if !window.date.IsZero() {
+		signer, _ = rt.(spi.MetadataSigner)
+		if signer == nil {
+			return result, domain.InvalidState("APT auto-refresh requires a repository PGP signing key")
+		}
+		var ok bool
+		key, ok, err = signer.PublicKeyArmored(ctx, repo)
+		if err != nil {
+			return result, err
+		}
+		if !ok {
+			return result, domain.InvalidState("APT auto-refresh requires a repository PGP signing key")
+		}
+	}
 	seen := map[string]bool{}
 	for _, dist := range cfg.Distributions {
 		if seen[dist] {
 			continue
 		}
 		seen[dist] = true
-		files, release, err := catalog.release(ctx, rt, cfg, dist)
+		files, release, err := catalog.release(ctx, rt, cfg, dist, window)
 		if err != nil {
 			return result, err
 		}
 		files = append(files, indexFile{"Release", "text/plain; charset=utf-8", release})
+		if signer != nil {
+			signed, err := d.signRelease(ctx, signer, repo, key, release)
+			if err != nil {
+				return result, err
+			}
+			files = append(files, indexFile{"InRelease", "text/plain; charset=utf-8", signed.clear.Data}, indexFile{"Release.gpg", "application/pgp-signature", signed.detached.Data})
+			result.Detail = fmt.Sprintf("APT signed at %s. Valid until %s.", signed.signedAt.Format(time.RFC3339), window.expiry.Format(time.RFC3339))
+		}
 		for _, file := range files {
 			_, err := rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: "dists/" + dist + "/" + file.name,
 				ContentType: file.contentType, Body: bytes.NewReader(file.data)})

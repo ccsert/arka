@@ -418,6 +418,23 @@ export const zCreateQuarantineAllowlistRequest = z.object({
     sha256: z.string().regex(/^[a-fA-F0-9]{64}$/).optional()
 });
 
+export const zRepositoryPublishKey = z.object({
+    publicKey: z.string().min(1).max(8192),
+    publishId: z.string().min(1).max(64),
+    userId: z.string().uuid()
+});
+
+export const zRepositoryFormatConfig = z.object({
+    aptSignatureRefreshSeconds: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(604800)).optional(),
+    aptSignatureValiditySeconds: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(2592000)).optional(),
+    architectures: z.array(z.string()).optional(),
+    components: z.array(z.string()).optional(),
+    distribution: z.string().optional(),
+    distributions: z.array(z.string()).optional(),
+    ohpmPublishKeys: z.array(zRepositoryPublishKey).max(64).optional(),
+    repodataDepth: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(5)).optional()
+});
+
 export const zProxyPolicy = z.object({
     allowedRedirectHosts: z.union([
         z.array(z.string()).max(64),
@@ -454,6 +471,7 @@ export const zCreateRepositoryRequest = z.object({
     anonymousRead: z.boolean().optional(),
     description: z.string().max(512).optional(),
     format: z.string().min(1),
+    formatConfig: zRepositoryFormatConfig.optional(),
     memberIds: z.union([
         z.array(z.string()),
         z.null()
@@ -480,20 +498,33 @@ export const zCreateRepositoryRequest = z.object({
 export const zCreateStoragePoolRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
     accessKey: z.string().optional(),
+    accountName: z.string().optional(),
     authMode: z.enum([
         'static',
-        'aws_default'
+        'aws_default',
+        'shared_key',
+        'sas',
+        'default_credential'
     ]).optional(),
     autoCreateBucket: z.boolean().optional(),
     bucket: z.string().optional(),
+    container: z.string().optional(),
     driver: z.enum([
         'fs',
-        's3'
+        's3',
+        'azure_blob'
     ]),
     endpoint: z.string().optional(),
+    fsAccelEnabled: z.boolean().optional(),
+    fsAccelHeader: z.enum([
+        'X-Accel-Redirect',
+        'X-Sendfile'
+    ]).optional(),
+    fsAccelPrefix: z.string().optional(),
     isDefault: z.boolean().optional(),
     name: z.string().min(1).max(64).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/),
     pathStyle: z.boolean().optional(),
+    prefix: z.string().optional(),
     publicEndpoint: z.string().optional(),
     region: z.string().optional(),
     rootDir: z.string().optional(),
@@ -630,7 +661,8 @@ export const zGenerateSigningKeyRequest = z.object({
         'ecdsa-p256'
     ]),
     name: z.string().min(1).max(200),
-    repoId: z.string().uuid().optional()
+    repoId: z.string().uuid().optional(),
+    staged: z.boolean().optional()
 });
 
 export const zGrant = z.object({
@@ -1262,6 +1294,7 @@ export const zRepository = z.object({
     description: z.string(),
     endpointUrl: z.string(),
     format: z.string(),
+    formatConfig: zRepositoryFormatConfig.optional(),
     id: z.string(),
     memberIds: z.union([
         z.array(z.string()),
@@ -1607,16 +1640,30 @@ export const zStartMigrationJobRequest = z.object({
 });
 
 export const zStoragePoolConfigView = z.object({
+    accountName: z.string().optional(),
     authMode: z.enum([
         'static',
-        'aws_default'
+        'aws_default',
+        'shared_key',
+        'sas',
+        'default_credential'
     ]).optional(),
     autoCreateBucket: z.boolean().optional(),
     bucket: z.string().optional(),
+    container: z.string().optional(),
     endpoint: z.string().optional(),
+    fsAccelEnabled: z.boolean().optional(),
+    fsAccelHeader: z.enum([
+        'X-Accel-Redirect',
+        'X-Sendfile'
+    ]).optional(),
+    fsAccelPrefix: z.string().optional(),
     hasAccessKey: z.boolean(),
+    hasAccountKey: z.boolean().optional(),
+    hasSasToken: z.boolean().optional(),
     hasSecretKey: z.boolean(),
     pathStyle: z.boolean().optional(),
+    prefix: z.string().optional(),
     publicEndpoint: z.string().optional(),
     region: z.string().optional(),
     rootDir: z.string().optional()
@@ -1781,6 +1828,7 @@ export const zUpdateRepositoryRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
     anonymousRead: z.boolean().optional(),
     description: z.string().max(512).optional(),
+    formatConfig: zRepositoryFormatConfig.optional(),
     memberIds: z.union([
         z.array(z.string()),
         z.null()
@@ -1801,16 +1849,28 @@ export const zUpdateRepositoryRequest = z.object({
 export const zUpdateStoragePoolRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
     accessKey: z.string().optional(),
+    accountName: z.string().optional(),
     authMode: z.enum([
         'static',
-        'aws_default'
+        'aws_default',
+        'shared_key',
+        'sas',
+        'default_credential'
     ]).optional(),
     autoCreateBucket: z.boolean().optional(),
     bucket: z.string().optional(),
+    container: z.string().optional(),
     endpoint: z.string().optional(),
+    fsAccelEnabled: z.boolean().optional(),
+    fsAccelHeader: z.enum([
+        'X-Accel-Redirect',
+        'X-Sendfile'
+    ]).optional(),
+    fsAccelPrefix: z.string().optional(),
     isDefault: z.boolean().optional(),
     name: z.string().min(1).max(64).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/).optional(),
     pathStyle: z.boolean().optional(),
+    prefix: z.string().optional(),
     publicEndpoint: z.string().optional(),
     region: z.string().optional(),
     rootDir: z.string().optional(),
@@ -2109,6 +2169,7 @@ export const zCreateRepositoryRequestWritable = z.object({
     anonymousRead: z.boolean().optional(),
     description: z.string().max(512).optional(),
     format: z.string().min(1),
+    formatConfig: zRepositoryFormatConfig.optional(),
     memberIds: z.union([
         z.array(z.string()),
         z.null()
@@ -2132,6 +2193,43 @@ export const zCreateRepositoryRequestWritable = z.object({
     ]).optional()
 });
 
+export const zCreateStoragePoolRequestWritable = z.object({
+    accessKey: z.string().optional(),
+    accountKey: z.string().optional(),
+    accountName: z.string().optional(),
+    authMode: z.enum([
+        'static',
+        'aws_default',
+        'shared_key',
+        'sas',
+        'default_credential'
+    ]).optional(),
+    autoCreateBucket: z.boolean().optional(),
+    bucket: z.string().optional(),
+    container: z.string().optional(),
+    driver: z.enum([
+        'fs',
+        's3',
+        'azure_blob'
+    ]),
+    endpoint: z.string().optional(),
+    fsAccelEnabled: z.boolean().optional(),
+    fsAccelHeader: z.enum([
+        'X-Accel-Redirect',
+        'X-Sendfile'
+    ]).optional(),
+    fsAccelPrefix: z.string().optional(),
+    isDefault: z.boolean().optional(),
+    name: z.string().min(1).max(64).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/),
+    pathStyle: z.boolean().optional(),
+    prefix: z.string().optional(),
+    publicEndpoint: z.string().optional(),
+    region: z.string().optional(),
+    rootDir: z.string().optional(),
+    sasToken: z.string().optional(),
+    secretKey: z.string().optional()
+});
+
 export const zUpdateOutboundProxyRequestWritable = z.object({
     bypassHosts: z.union([
         z.array(z.string()).max(64),
@@ -2145,6 +2243,7 @@ export const zUpdateOutboundProxyRequestWritable = z.object({
 export const zUpdateRepositoryRequestWritable = z.object({
     anonymousRead: z.boolean().optional(),
     description: z.string().max(512).optional(),
+    formatConfig: zRepositoryFormatConfig.optional(),
     memberIds: z.union([
         z.array(z.string()),
         z.null()
@@ -2160,6 +2259,38 @@ export const zUpdateRepositoryRequestWritable = z.object({
         'allow_once',
         'deny'
     ]).optional()
+});
+
+export const zUpdateStoragePoolRequestWritable = z.object({
+    accessKey: z.string().optional(),
+    accountKey: z.string().optional(),
+    accountName: z.string().optional(),
+    authMode: z.enum([
+        'static',
+        'aws_default',
+        'shared_key',
+        'sas',
+        'default_credential'
+    ]).optional(),
+    autoCreateBucket: z.boolean().optional(),
+    bucket: z.string().optional(),
+    container: z.string().optional(),
+    endpoint: z.string().optional(),
+    fsAccelEnabled: z.boolean().optional(),
+    fsAccelHeader: z.enum([
+        'X-Accel-Redirect',
+        'X-Sendfile'
+    ]).optional(),
+    fsAccelPrefix: z.string().optional(),
+    isDefault: z.boolean().optional(),
+    name: z.string().min(1).max(64).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/).optional(),
+    pathStyle: z.boolean().optional(),
+    prefix: z.string().optional(),
+    publicEndpoint: z.string().optional(),
+    region: z.string().optional(),
+    rootDir: z.string().optional(),
+    sasToken: z.string().optional(),
+    secretKey: z.string().optional()
 });
 
 export const zUpdateUserRequestWritable = z.object({
@@ -3474,6 +3605,19 @@ export const zDeleteSigningKeyData = z.object({
  */
 export const zDeleteSigningKeyResponse = z.void();
 
+export const zActivateSigningKeyData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zActivateSigningKeyResponse = zSigningKey;
+
 export const zGetSigningPublicKeyData = z.object({
     body: z.never().optional(),
     path: z.object({
@@ -3499,7 +3643,7 @@ export const zListStoragePoolsData = z.object({
 export const zListStoragePoolsResponse = zStoragePoolList;
 
 export const zCreateStoragePoolData = z.object({
-    body: zCreateStoragePoolRequest,
+    body: zCreateStoragePoolRequestWritable,
     path: z.never().optional(),
     query: z.never().optional()
 });
@@ -3536,7 +3680,7 @@ export const zGetStoragePoolData = z.object({
 export const zGetStoragePoolResponse = zStoragePool;
 
 export const zUpdateStoragePoolData = z.object({
-    body: zUpdateStoragePoolRequest,
+    body: zUpdateStoragePoolRequestWritable,
     path: z.object({
         id: z.string().uuid()
     }),

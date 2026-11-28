@@ -1531,6 +1531,9 @@
             "minLength": 1,
             "type": "string"
           },
+          "formatConfig": {
+            "$ref": "#/components/schemas/RepositoryFormatConfig"
+          },
           "memberIds": {
             "items": {
               "type": "string"
@@ -1613,11 +1616,23 @@
             "description": "S3/RustFS access key ID",
             "type": "string"
           },
+          "accountKey": {
+            "description": "Azure shared key",
+            "type": "string",
+            "writeOnly": true
+          },
+          "accountName": {
+            "description": "Azure storage account name",
+            "type": "string"
+          },
           "authMode": {
-            "description": "S3 credential source (default static)",
+            "description": "Defaults to static for S3 and shared_key for Azure Blob",
             "enum": [
               "static",
-              "aws_default"
+              "aws_default",
+              "shared_key",
+              "sas",
+              "default_credential"
             ],
             "type": "string"
           },
@@ -1629,15 +1644,36 @@
             "description": "S3/RustFS bucket name (when driver=s3)",
             "type": "string"
           },
+          "container": {
+            "description": "Existing Azure Blob container",
+            "type": "string"
+          },
           "driver": {
             "enum": [
               "fs",
-              "s3"
+              "s3",
+              "azure_blob"
             ],
             "type": "string"
           },
           "endpoint": {
-            "description": "S3/RustFS internal endpoint URL (when driver=s3)",
+            "description": "S3 service endpoint or optional Azure account endpoint (including the account path for Azurite)",
+            "type": "string"
+          },
+          "fsAccelEnabled": {
+            "description": "Enable internal reverse-proxy file serving on trusted connections",
+            "type": "boolean"
+          },
+          "fsAccelHeader": {
+            "description": "Defaults to X-Accel-Redirect when enabled",
+            "enum": [
+              "X-Accel-Redirect",
+              "X-Sendfile"
+            ],
+            "type": "string"
+          },
+          "fsAccelPrefix": {
+            "description": "Internal URI prefix for X-Accel-Redirect",
             "type": "string"
           },
           "isDefault": {
@@ -1653,6 +1689,10 @@
             "description": "Use path-style S3 addressing (default true for RustFS/MinIO)",
             "type": "boolean"
           },
+          "prefix": {
+            "description": "Optional Azure Blob object prefix",
+            "type": "string"
+          },
           "publicEndpoint": {
             "description": "Optional external endpoint URL used for 302 presigned GET URLs",
             "type": "string"
@@ -1664,6 +1704,11 @@
           "rootDir": {
             "description": "Filesystem root directory (when driver=fs)",
             "type": "string"
+          },
+          "sasToken": {
+            "description": "Azure SAS credential",
+            "type": "string",
+            "writeOnly": true
           },
           "secretKey": {
             "description": "S3/RustFS secret access key",
@@ -2152,6 +2197,10 @@
           "repoId": {
             "format": "uuid",
             "type": "string"
+          },
+          "staged": {
+            "description": "Generate an inactive repository key so clients can trust its public key before activation",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4297,6 +4346,9 @@
           "format": {
             "type": "string"
           },
+          "formatConfig": {
+            "$ref": "#/components/schemas/RepositoryFormatConfig"
+          },
           "id": {
             "type": "string"
           },
@@ -4400,6 +4452,66 @@
         ],
         "type": "object"
       },
+      "RepositoryFormatConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "aptSignatureRefreshSeconds": {
+            "description": "APT refresh interval in seconds (0 disables, enabled range 60–604800)",
+            "format": "int64",
+            "maximum": 604800,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "aptSignatureValiditySeconds": {
+            "description": "APT Release validity in seconds (0 selects the default for an enabled interval)",
+            "format": "int64",
+            "maximum": 2592000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "architectures": {
+            "description": "APT architectures",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "components": {
+            "description": "APT components",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "distribution": {
+            "description": "APT distribution",
+            "type": "string"
+          },
+          "distributions": {
+            "description": "APT distributions",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ohpmPublishKeys": {
+            "description": "Replace the OHPM signed publication bindings (platform admin only)",
+            "items": {
+              "$ref": "#/components/schemas/RepositoryPublishKey"
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "repodataDepth": {
+            "description": "YUM directory depth above repodata (default 0)",
+            "format": "int64",
+            "maximum": 5,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "RepositoryList": {
         "additionalProperties": false,
         "properties": {
@@ -4429,6 +4541,32 @@
         "required": [
           "items",
           "total"
+        ],
+        "type": "object"
+      },
+      "RepositoryPublishKey": {
+        "additionalProperties": false,
+        "properties": {
+          "publicKey": {
+            "description": "RSA public key in PEM or OpenSSH format",
+            "maxLength": 8192,
+            "minLength": 1,
+            "type": "string"
+          },
+          "publishId": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "userId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "publishId",
+          "userId",
+          "publicKey"
         ],
         "type": "object"
       },
@@ -5564,11 +5702,17 @@
       "StoragePoolConfigView": {
         "additionalProperties": false,
         "properties": {
+          "accountName": {
+            "type": "string"
+          },
           "authMode": {
-            "description": "S3 credential source, omitted for filesystem pools",
+            "description": "Credential source for object storage pools",
             "enum": [
               "static",
-              "aws_default"
+              "aws_default",
+              "shared_key",
+              "sas",
+              "default_credential"
             ],
             "type": "string"
           },
@@ -5578,10 +5722,32 @@
           "bucket": {
             "type": "string"
           },
+          "container": {
+            "type": "string"
+          },
           "endpoint": {
             "type": "string"
           },
+          "fsAccelEnabled": {
+            "type": "boolean"
+          },
+          "fsAccelHeader": {
+            "enum": [
+              "X-Accel-Redirect",
+              "X-Sendfile"
+            ],
+            "type": "string"
+          },
+          "fsAccelPrefix": {
+            "type": "string"
+          },
           "hasAccessKey": {
+            "type": "boolean"
+          },
+          "hasAccountKey": {
+            "type": "boolean"
+          },
+          "hasSasToken": {
             "type": "boolean"
           },
           "hasSecretKey": {
@@ -5589,6 +5755,9 @@
           },
           "pathStyle": {
             "type": "boolean"
+          },
+          "prefix": {
+            "type": "string"
           },
           "publicEndpoint": {
             "type": "string"
@@ -6069,6 +6238,10 @@
             "maxLength": 512,
             "type": "string"
           },
+          "formatConfig": {
+            "$ref": "#/components/schemas/RepositoryFormatConfig",
+            "description": "Patch the supplied format configuration fields"
+          },
           "memberIds": {
             "items": {
               "type": "string"
@@ -6129,11 +6302,21 @@
           "accessKey": {
             "type": "string"
           },
+          "accountKey": {
+            "type": "string",
+            "writeOnly": true
+          },
+          "accountName": {
+            "type": "string"
+          },
           "authMode": {
-            "description": "S3 credential source; switching to aws_default removes stored static credentials",
+            "description": "Changing credential source removes incompatible stored credentials",
             "enum": [
               "static",
-              "aws_default"
+              "aws_default",
+              "shared_key",
+              "sas",
+              "default_credential"
             ],
             "type": "string"
           },
@@ -6143,7 +6326,23 @@
           "bucket": {
             "type": "string"
           },
+          "container": {
+            "type": "string"
+          },
           "endpoint": {
+            "type": "string"
+          },
+          "fsAccelEnabled": {
+            "type": "boolean"
+          },
+          "fsAccelHeader": {
+            "enum": [
+              "X-Accel-Redirect",
+              "X-Sendfile"
+            ],
+            "type": "string"
+          },
+          "fsAccelPrefix": {
             "type": "string"
           },
           "isDefault": {
@@ -6158,6 +6357,9 @@
           "pathStyle": {
             "type": "boolean"
           },
+          "prefix": {
+            "type": "string"
+          },
           "publicEndpoint": {
             "type": "string"
           },
@@ -6166,6 +6368,10 @@
           },
           "rootDir": {
             "type": "string"
+          },
+          "sasToken": {
+            "type": "string",
+            "writeOnly": true
           },
           "secretKey": {
             "type": "string"
@@ -11964,6 +12170,48 @@
           }
         },
         "summary": "Delete a managed signing key",
+        "tags": [
+          "Security"
+        ]
+      }
+    },
+    "/api/v1/security/signing-keys/{id}/activate": {
+      "post": {
+        "operationId": "activateSigningKey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SigningKey"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Activate a repository signing key atomically",
         "tags": [
           "Security"
         ]

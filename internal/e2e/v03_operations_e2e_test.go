@@ -20,13 +20,18 @@ import (
 	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/events"
+	"github.com/ccsert/arka/internal/formats/apt"
 	"github.com/ccsert/arka/internal/formats/helm"
 	"github.com/ccsert/arka/internal/formats/maven"
+	"github.com/ccsert/arka/internal/formats/ohpm"
 	"github.com/ccsert/arka/internal/formats/raw"
+	"github.com/ccsert/arka/internal/formats/rpm"
 	"github.com/ccsert/arka/internal/httpapi"
 	"github.com/ccsert/arka/internal/jobs"
 	"github.com/ccsert/arka/internal/retention"
+	"github.com/ccsert/arka/internal/signing"
 	"github.com/ccsert/arka/internal/spi"
+	azurestore "github.com/ccsert/arka/internal/storage/azure"
 	fsstore "github.com/ccsert/arka/internal/storage/fs"
 	s3store "github.com/ccsert/arka/internal/storage/s3"
 	"github.com/ccsert/arka/internal/store/postgres"
@@ -74,17 +79,24 @@ func newOperationsFixture(t *testing.T) operationsFixture {
 	blobs := spi.NewBlobStoreRegistry()
 	blobs.MustRegister("fs", fsstore.Factory)
 	blobs.MustRegister("s3", s3store.Factory)
+	blobs.MustRegister("azure_blob", azurestore.Factory)
 	formats := spi.NewFormatRegistry()
 	formats.MustRegister(raw.New())
 	formats.MustRegister(maven.New())
 	formats.MustRegister(helm.New())
+	formats.MustRegister(apt.New())
+	formats.MustRegister(rpm.New())
+	formats.MustRegister(ohpm.New())
 	bus := events.NewBus()
 	authentication := auth.NewService(db, "operations-e2e-key", time.Hour)
+	signer := signing.NewService(db)
+	server := httptest.NewUnstartedServer(nil)
 	kernel := core.NewKernel(core.KernelOptions{
 		Store: db, Auth: authentication, Formats: formats, BlobStores: blobs, Events: bus, JobEnqueuer: db, DefaultPoolID: pool.ID,
+		MetadataSigner: signer, BaseURL: "http://" + server.Listener.Addr().String(),
 	})
 	peerKernel := core.NewKernel(core.KernelOptions{
-		Store: peer, Auth: authentication, Formats: formats, BlobStores: blobs, JobEnqueuer: peer, DefaultPoolID: pool.ID,
+		Store: peer, Auth: auth.NewService(peer, "operations-e2e-key", time.Hour), Formats: formats, BlobStores: blobs, JobEnqueuer: peer, DefaultPoolID: pool.ID,
 	})
 	t.Cleanup(func() {
 		mustOperations(t, kernel.Shutdown(context.Background()))
@@ -97,9 +109,11 @@ func newOperationsFixture(t *testing.T) operationsFixture {
 	t.Cleanup(func() { mustOperations(t, dispatch.Shutdown(context.Background())) })
 	retentionSvc := retention.NewService(db, db, db, kernel.ResolveBlobStore, bus)
 	retentionSvc.SetLocker(db)
-	server := httptest.NewServer(httpapi.NewServer(httpapi.ServerOptions{
+	server.Config.Handler = httpapi.NewServer(httpapi.ServerOptions{
 		Kernel: kernel, Operations: db, Enterprise: db, Webhooks: dispatch, Retention: retentionSvc, ReplicaID: "replica-a",
-	}).Handler())
+		Security: db, SigningService: signer,
+	}).Handler()
+	server.Start()
 	t.Cleanup(server.Close)
 	cli := client.New(server.URL, "")
 	login, err := cli.Login(ctx, api.LoginRequest{Username: "admin", Password: "operations-test-password"})
