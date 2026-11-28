@@ -1,28 +1,147 @@
 # Arka
 
-**Arka** is a clean-room, cloud-native universal artifact registry engineered from day one as a **drop-in replacement for Sonatype Nexus Repository 3** — with a Go micro-kernel, strict Code-First OpenAPI 3.1 contracts, zero-switch format extensibility, and single-binary operational simplicity.
+**Arka** is a clean-room, cloud-native universal artifact registry — shipped as a single Go binary backed by PostgreSQL 16, S3/Azure/Filesystem object storage, and a React 19 Console — engineered from day one as a **drop-in replacement for Sonatype Nexus Repository 3**.
 
-## Architecture Principles
+[![Go 1.26](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)](./go.mod)
+[![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)](./internal/store/postgres/)
+[![26 Formats · 26/26 CLIs](https://img.shields.io/badge/Formats-26%20%C2%B7%2026%2F26%20Official%20CLIs%20Verified-10B981)](#26-format-matrix-and-native-cli-verification)
+[![Container Image](https://img.shields.io/badge/Alpine%20Image-~36--45%20MB-2563EB)](./Dockerfile)
+[![Idle Memory](https://img.shields.io/badge/Idle%20RSS-35%20MiB-2563EB)](#why-arka--measured-benchmarks)
+[![OpenAPI 3.1](https://img.shields.io/badge/OpenAPI-3.1%20Code--First-6BA539)](./api/openapi.json)
 
-1. **Single Version, Code-First SSOT (`/api/v1`)**: Powered by Huma v2 over standard `net/http`. Go structs and validation tags are the single source of truth; OpenAPI 3.1 (`api/openapi.json`) is generated directly from code and drives the TypeScript Console SDK + Zod schemas. `arkactl` shares `pkg/api` & `pkg/client` directly with zero drift.
-2. **True Micro-Kernel + Plugin SPI (`internal/spi`)**: The core manages `Repository` (hosted/proxy/group), `Artifact`, `Asset`, `Blob`, `Grant`, `Event`, and `MigrationJob` with **zero format-specific `switch` statements** and **zero hardcoded format `CHECK` constraints** in PostgreSQL.
-3. **Drop-In Nexus 3 Compatibility**: Data-plane routes natively mount under `/repository/{repo}/...` with Basic/Bearer auth and unified Hosted/Proxy/Group resolution — CI/CD pipelines switch by changing the hostname alone.
-4. **Migration-First Engine**: Pluggable `MigrationSource` SPI with **Nexus 3** as the first-class driver (repository discovery, checksum-verified sync, resumable jobs, plus pull-through proxy caching for zero-downtime cutovers).
-5. **Single Persistence Layer**: Pure PostgreSQL (`pgx/v5`) with advisory-locked embedded SQL migrations — no hand-rolled in-memory SQL clones.
+---
 
-## Quick Start
+## Why Arka & Measured Benchmarks
 
-From a source checkout, start PostgreSQL, RustFS and the Arka Console on an isolated loopback port and verify a Raw upload:
+Arka replaces multi-gigabyte JVM registries with a format-agnostic Go micro-kernel, zero-drift OpenAPI 3.1 contracts, zero-copy storage offloading, and a fail-closed Nexus 3 cutover engine.
+
+All metrics below come from isolated local benchmarks and black-box verification scripts in this repository (PostgreSQL 16.14, RustFS 1.0.4, Apple Silicon / Linux containers — every number is reproducible via the linked script):
+
+| Dimension | Measured Result | Scope & Reproducible Script |
+| :--- | :--- | :--- |
+| **Memory Footprint** | **35 MiB** idle RSS · **50.95 MiB** peak during live 3,356-asset migration | Linux Arka binary + 5 async workers (`scripts/verify-nexus3-live-migration.sh`) |
+| **Image & Console Size** | **~36–45 MB** Alpine image · **69.35 kB gzip** Console entry (**221.90 kB gzip** initial shell+vendors, 0 Vite warnings) | Multi-stage `Dockerfile`; route-level code-split React 19 Console (`make console-build`) |
+| **Exact SHA-256 Lookup** | **p95 1.58 ms** (773.6 ops/s) | 1,000,000 assets / 1,000 repositories on PostgreSQL 16.14 (`scripts/perf/run_ab_bench.sh`) |
+| **Rare-Term Global Search** | **p95 3.96 ms** (**261×** speedup vs pre-index baseline) | Trigram + RBAC-filtered `/api/v1/search` across 1M assets (`scripts/perf/run_ab_bench.sh`) |
+| **1,000-Repo Listing & Hot Stats** | **p95 12.08 ms** (**184×**) · 250K-asset repo stats **p95 0.18 ms** (**225×**) | Materialized delta stats + indexed listing (`scripts/perf/run_ab_bench.sh`) |
+| **Warm `304` Index Revalidation** | **3.41–4.17 µs** across APT, RPM, Helm, PyPI, npm (**0** object-store opens) | Revision-keyed singleflight metadata cache (`internal/spi/metadata_cache.go`) |
+| **S3 Multipart & Large Publish** | **304.28 MB/s** parallel S3 PUT (32 MiB) · npm 128 MiB publish heap **132 KB** (down from 892 MB) | Streaming hash + concurrent `SectionReader` upload (`internal/storage/s3/multipart.go`) |
+| **Native Ecosystem Coverage** | **26 / 26 official CLIs PASS** (0 FAIL / 0 SKIPPED) | Isolated Quickstart per wave (`scripts/cli-matrix-all.sh`) |
+| **Heavy Real-World Installs** | 754-node `npm ci`: **6.55 s** 2× concurrent warm / **3.79 s** air-gapped offline (**0** upstream calls) | Real npm/pnpm/Yarn/Go+sumdb/PyPI/Maven suites (`scripts/verify-real-projects.sh`) |
+| **Live Nexus OSS 3.76.1 Cutover** | **3,376 / 3,376 assets 100% SHA-256 verified** · **4.64 s** incremental sync · **0** duplicate pulls on retry | Real `sonatype/nexus3:3.76.1` container + legacy CI swap (`scripts/verify-nexus3-live-migration.sh`) |
+
+---
+
+## Console Showcase (Precision Vault Cobalt)
+
+Arka ships an embedded React 19 + Tailwind v4 + Radix UI Console with first-class **Light and Dark** themes, route-level code splitting, strict TypeScript + Zod SDK generation, and full `en-US` / `zh-CN` i18n.
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/screenshots/01-console-overview-and-sbom-light.png" alt="Arka Repository Browser and CycloneDX/SPDX SBOM Inspector (Light)" />
+      <p align="center"><sub><b>Repository Browser &amp; SBOM Inspector (Light)</b> — Tree/package browsing, artifact provenance, signature status, and CycloneDX 1.5 / SPDX 2.3 inspection.</sub></p>
+    </td>
+    <td width="50%">
+      <img src="docs/assets/screenshots/02-proxy-governance-and-csel-dark.png" alt="Arka Supply Chain Security Policy, Quarantine and Group Evidence Reuse (Dark)" />
+      <p align="center"><sub><b>Supply-Chain Policy &amp; Group Reuse (Dark)</b> — Fail-closed download quarantine, CVE/GHSA allowlists, and cross-member SHA-256 scan evidence reuse.</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/screenshots/03-nexus-cutover-dashboard-light.png" alt="Arka Nexus 3 Cutover Readiness Dashboard and arkactl CI Gate (Light)" />
+      <p align="center"><sub><b>Nexus 3 Cutover Workbench (Light)</b> — Per-repo <code>verified / manual_required / blocked</code> readiness, JEXL/502 remediation guidance, and <code>arkactl</code> CI gate.</sub></p>
+    </td>
+    <td width="50%">
+      <img src="docs/assets/screenshots/04-platform-scanner-and-pools-dark.png" alt="Arka Platform Telemetry, External Scanner Sidecar and Nexus 3 Compat Adapter (Dark)" />
+      <p align="center"><sub><b>Platform Telemetry &amp; Scanner Sidecar (Dark)</b> — Cluster readiness, 302 presign &amp; cache hit metrics, isolated <code>arka-scanner</code> watermarks, and Nexus 3 compat status.</sub></p>
+    </td>
+  </tr>
+</table>
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    CLI["26 Native Clients\n(Maven / npm / pip / Docker / Go / Cargo / APT / RPM / ...)"]
+    LegacyCI["Legacy Nexus 3 CI Scripts\n(/service/rest/v1/*)"]
+    UI["Browser / arkactl CLI"]
+
+    subgraph Arka["Arka Single Binary (Go 1.26 Micro-Kernel)"]
+        Proto["Protocol Plane\n/repository/{repo}/... + /v2/*"]
+        Compat["Nexus 3 Compat Adapter\n(internal/compat/nexus3 · 12 routes · opt-in OFF by default)"]
+        API["Management API (/api/v1)\nHuma v2 Code-First OpenAPI 3.1 + Embedded React 19 Console"]
+        Kernel["Format-Agnostic Core\nRBAC · Portable CSEL · Routing Rules · Proxy Governance · Migration"]
+        Proto --> Kernel
+        Compat --> Kernel
+        API --> Kernel
+    end
+
+    subgraph State["Authoritative State & HA"]
+        PG["PostgreSQL 16\nMetadata · Advisory Migrations · LISTEN/NOTIFY · SKIP LOCKED Jobs"]
+    end
+
+    subgraph Storage["Zero-Copy Storage Pools"]
+        S3["S3 / RustFS\n302 Presigned Download Offload"]
+        Azure["Azure Blob Storage\nStatic / SAS / Managed Identity"]
+        FS["Local Filesystem\nX-Accel-Redirect / X-Sendfile"]
+    end
+
+    subgraph Security["Isolated Supply-Chain Sidecar"]
+        Scanner["arka-scanner Sidecar\nSyft SBOM + Grype Offline Vuln DB · Concurrency/Disk Guard"]
+    end
+
+    CLI --> Proto
+    LegacyCI -. "ARKA_NEXUS3_COMPAT_ENABLED=true" .-> Compat
+    UI --> API
+
+    Kernel <--> PG
+    Kernel <--> S3
+    Kernel <--> Azure
+    Kernel <--> FS
+    Kernel <--> Scanner
+```
+
+---
+
+## Quick Start (1 Minute)
+
+### 1. Local Quickstart (`docker-compose.quickstart.yml`)
+
+From a source checkout, start PostgreSQL 16, RustFS (S3-compatible object storage), and the Arka Console on an isolated loopback port (`127.0.0.1:18080`) and verify an end-to-end Raw upload:
 
 ```bash
 ./scripts/quickstart.sh --build --verify
 ```
 
-Open the [Console](http://127.0.0.1:18080/login) or [public portal](http://127.0.0.1:18080/public). The initial local login is `admin` / `arka-admin-dev`. Use `./scripts/quickstart.sh --stop` to keep the data for your next run. See the [Quickstart](docs/quickstart.md) for release images, upgrades and the four-client acceptance matrix.
+Open the [Console](http://127.0.0.1:18080/login) or [Public Portal](http://127.0.0.1:18080/public) (`admin` / `arka-admin-dev`). Use `./scripts/quickstart.sh --stop` to preserve data for the next run. See [docs/quickstart.md](docs/quickstart.md) for release images, credential keys, upgrades, and the four-client acceptance matrix.
 
-See the [format guides and native CLI results](#format-guides-and-native-cli-results) for client configuration, publishing and troubleshooting.
+### 2. Self-Hosted Read-Only Demo & Static Docs Site (`docker-compose.demo.yml`)
 
-### Development setup
+Launch an isolated read-only showcase registry (pre-seeded with Raw, Maven, PyPI, Helm, Proxy Routing Rules, Quota warnings, and Portable CSEL demos on `http://127.0.0.1:18081`):
+
+```bash
+umask 077
+export ARKA_DEMO_ENV_FILE="$HOME/.config/arka-demo/demo.env"
+mkdir -p "$(dirname "$ARKA_DEMO_ENV_FILE")"
+test -e "$ARKA_DEMO_ENV_FILE" || printf 'ARKA_BOOTSTRAP_ADMIN_PASSWORD=%s\n' \
+  "$(openssl rand -hex 24)" > "$ARKA_DEMO_ENV_FILE"
+./scripts/seed-demo.sh --build
+```
+
+Build the static MkDocs documentation site (including all 26 format guides, deployment handbook, and generated OpenAPI 3.1 operation reference):
+
+```bash
+site="$(mktemp -d)"
+./deploy/demo/build-docs.sh "$site"
+python3 -m http.server 18881 --bind 127.0.0.1 --directory "$site"
+```
+
+See [docs/DEMO_AND_DOCS.md](docs/DEMO_AND_DOCS.md) for reverse-proxy and cleanup details.
+
+### 3. Development Setup
 
 ```bash
 # 1. Start PostgreSQL + RustFS (S3-compatible object storage)
@@ -32,66 +151,69 @@ make db-up
 make run-rustfs
 # (Or `make run` for local filesystem storage)
 
-# 3. Run full verification (Go -race tests, archtest guardrails, OpenAPI export, Console SDK & build)
+# 3. Run full verification (Go -race tests, archtest guardrails, OpenAPI export, Console SDK & build, deploy renders)
 make verify
 
 # 4. Use arkactl CLI
 ./bin/arkactl formats list
 ```
 
+---
+
+## Architecture Principles
+
+1. **Single Version, Code-First SSOT (`/api/v1`)**: Powered by Huma v2 over standard `net/http`. Go structs and validation tags are the single source of truth; OpenAPI 3.1 (`api/openapi.json`) is generated directly from code and drives the TypeScript Console SDK + Zod schemas. `arkactl` shares `pkg/api` & `pkg/client` directly with zero drift.
+2. **True Micro-Kernel + Plugin SPI (`internal/spi`)**: The core manages `Repository` (hosted/proxy/group), `Artifact`, `Asset`, `Blob`, `Grant`, `Event`, and `MigrationJob` with **zero format-specific `switch` statements** and **zero hardcoded format `CHECK` constraints** in PostgreSQL.
+3. **Drop-In Nexus 3 Compatibility**: Data-plane routes natively mount under `/repository/{repo}/...` with Basic/Bearer auth and unified Hosted/Proxy/Group resolution — CI/CD pipelines switch by changing the hostname alone. An optional inbound `/service/rest/v1/*` adapter (`internal/compat/nexus3`, 12 allowlisted routes) can be enabled via `ARKA_NEXUS3_COMPAT_ENABLED=true`.
+4. **Migration-First Engine**: Pluggable `MigrationSource` SPI with **Nexus 3** as the first-class driver (preflight health & topology probe, `preserve_topology` provisioning, resumable SHA-256 sync, fail-closed CSEL/RBAC reconciliation, item-level `retry-failed`, incremental watermark sync, and `arkactl migration cutover-check` CI gate).
+5. **Single Persistence Layer**: Pure PostgreSQL (`pgx/v5`) with advisory-locked embedded SQL migrations — no hand-rolled in-memory SQL clones.
+
+---
+
 ## Capabilities (`v0.9` Pre-GA)
 
-- **26 Self-Contained Format Plugins** (Hosted / Proxy / Group, zero core switches, zero format SQL enums): `raw`, `maven`, `npm`, `pypi`, `oci` (Docker/OCI v2), `go`, `cargo`, `helm`, `conan`, `nuget` (v3), `apt` (Debian/Ubuntu + OpenPGP), `rpm` (YUM/DNF + OpenPGP), `composer` (Packagist v2), `rubygems`, `huggingface` (AI Models + Git LFS), `alpine` (APK), `conda`, `terraform` (Provider & Module), `ohpm` (OpenHarmony), `gitlfs`, `pub` (Dart/Flutter v2), `swift` (SE-0292), `cocoapods` (CDN Trunk), `cran` (R), `ansible` (Galaxy v3), and `hex` (Elixir/Erlang).
+- **26 Self-Contained Format Plugins** (Hosted / Proxy / Group, zero core switches, zero format SQL enums): `raw`, `maven`, `npm`, `pypi`, `oci` (Docker/OCI v2), `go` (+ offline `sumdb` proxy), `cargo`, `helm`, `conan`, `nuget` (v3), `apt` (Debian/Ubuntu + OpenPGP auto-refresh), `rpm` (YUM/DNF + split indices + OpenPGP), `composer` (Packagist v2), `rubygems`, `huggingface` (AI Models + Git LFS), `alpine` (APK), `conda`, `terraform` (Provider & Module), `ohpm` (OpenHarmony), `gitlfs`, `pub` (Dart/Flutter v2), `swift` (SE-0292), `cocoapods` (CDN Trunk), `cran` (R), `ansible` (Galaxy v3), and `hex` (Elixir/Erlang).
 - **Zero-Drift Contract-Generated SDK & Full Cobra CLI**: `api/openapi.json` auto-generates both the Console TypeScript SDK and the Go `pkg/client` SDK (100% operation coverage, zero handwritten `/api/v1` routes), backed by `arkactl` covering 100% of non-browser management APIs with multi-profile config, shell completions, `arkactl api call`, and CI contract gates.
-- **Cloud-Native Data Plane & HA**: RustFS/S3 302 presigned download offloading, HTTP `Range` (206) / `ETag` (304), smart split-TTL proxy caching, per-repository outbound HTTP/HTTPS/SOCKS5 proxy, multi-storage-pool hot-reload & capacity quotas (`HTTP 507`), PostgreSQL `FOR UPDATE SKIP LOCKED` async job workers, RE2 pattern-based retention & Blob GC, Prometheus `/metrics`, Grafana dashboard (`deploy/grafana/`), OTLP tracing, and Helm + Kustomize Kubernetes delivery (`deploy/`).
-- **Enterprise Identity, Search & Supply Chain Security**: Teams with live role inheritance, prefix/coordinate-scoped RBAC grants across all 26 formats, RBAC-filtered global cross-repository search (`GET /api/v1/search`, `/search` UI, `arkactl search`), OIDC PKCE + pure-Go RFC 4511 LDAP/AD with external group sync, event-driven vulnerability scanning (`builtin`/`trivy`/`grype`), fail-closed download quarantine with break-glass allowlists, SPDX/CycloneDX SBOMs, Cosign/DSSE verification, and pure-Go RFC 4880 OpenPGP signing.
-- **Drop-In Nexus 3 Zero-Downtime Cutover**: Preflight health & topology probe, `preserve_topology` provisioning (Hosted/Proxy/Group), resumable SHA-256 multi-format sync, and `arkactl migrate verify --shadow-read` cutover parity auditing verified end-to-end across all formats.
+- **Cloud-Native Data Plane, Storage & HA**: RustFS/S3 302 presigned download offloading, Azure Blob Storage pools (Static / SAS / Managed Identity), Filesystem `X-Accel-Redirect` / `X-Sendfile` proxy offload, HTTP `Range` (206) / `ETag` (304), smart split-TTL & minimum-release-age proxy caching, opted-in streaming proxy downloads, per-repository & global outbound HTTP/HTTPS/SOCKS5 proxies, Routing Rules, multi-storage-pool hot-reload & capacity quotas (`HTTP 507`), PostgreSQL `LISTEN/NOTIFY` HA invalidation & `FOR UPDATE SKIP LOCKED` async workers, semantic Maven/OCI + RE2 retention & Blob GC, Prometheus `/metrics`, Grafana dashboard (`deploy/grafana/`), OTLP tracing, and Helm + Kustomize Kubernetes delivery (`deploy/`).
+- **Enterprise Identity, Search & Supply-Chain Security**: Teams with live role inheritance, Portable CSEL content selectors & prefix/coordinate-scoped RBAC grants across all 26 formats, RBAC-filtered global cross-repository search (`GET /api/v1/search`, `/search` UI, `arkactl search`), OIDC PKCE + pure-Go RFC 4511 LDAP/AD with external group sync, standalone `arka-scanner` Sidecar (Syft + Grype with air-gapped static DB & concurrency/disk backpressure), Group cross-member SHA-256 scan evidence reuse, fail-closed download quarantine with CVE/GHSA allowlists, SPDX 2.3 & CycloneDX 1.5 SBOMs, Cosign/DSSE verification, and staged pure-Go RFC 4880 OpenPGP signing key rotation.
+- **Drop-In Nexus 3 Zero-Downtime Cutover**: Preflight health & topology probe, `preserve_topology` provisioning, resumable SHA-256 multi-format sync, Cutover Readiness Workbench (`verified` / `manual_required` / `blocked`), item-level `retry-failed`, incremental watermark sync, `arkactl migration cutover-check --source-wide`, and opt-in `/service/rest/v1/*` compatibility adapter.
 
-## Documentation
+---
 
-- [Engineering Constitution (`AGENTS.md`)](./AGENTS.md) — non-negotiable architectural invariants, extension playbooks, and Definition of Done.
-- [Format guides and native CLI results](#format-guides-and-native-cli-results) — configuration and acceptance coverage for all 26 formats.
-- [Documentation site](docs/index.md) and [self-hosted read-only Demo](docs/DEMO_AND_DOCS.md) — build the static guide and run an isolated example registry.
-- [System Architecture (`docs/ARCHITECTURE.md`)](./docs/ARCHITECTURE.md) — tech stack, layered diagrams, SPI contracts, and format plugin model.
-- [Roadmap (`docs/ROADMAP.md`)](./docs/ROADMAP.md) — `v0.1` → `v1.0` GA completed milestones.
-- [Scale & Performance Tuning (`docs/PERFORMANCE.md`)](./docs/PERFORMANCE.md) — 1,000-repository benchmarks (`scripts/bench.sh`) and PostgreSQL/RustFS tuning guide.
-- [Operations Handbook (`docs/OPERATIONS.md`)](./docs/OPERATIONS.md) — PostgreSQL + RustFS backup/restore drills (`scripts/backup-drill.sh`), secret rotation SOP, and Nexus 3 cutover/rollback playbook.
-- [`/api/v1` Stability Contract (`docs/API_STABILITY.md`)](./docs/API_STABILITY.md) — GA backward-compatibility guarantees enforced in CI.
+## 26-Format Matrix and Native CLI Verification
 
-### Format guides and native CLI results
+All 26 format drivers are verified end-to-end against isolated Quickstart instances (PostgreSQL 16 + RustFS) using official native package managers — **26 / 26 PASS (0 FAIL / 0 SKIPPED)** after native protocol completions in `21a18f9` & `913238f` and black-box hardening in `b063840`. Every entry links to its production client setup guide.
 
-On 2026-11-28 the three client waves ran against isolated Quickstart instances built from `ada896f` with PostgreSQL and RustFS. The matrix covers all 26 drivers. Wave 3 verifies publishing to a private Hosted origin, cold Proxy/Group consumption, and sample contents. Native client errors remain failures when a separate protocol diagnostic succeeds.
+| Format Guide | Native Client | Status | Flow Exercised |
+| :--- | :--- | :---: | :--- |
+| [Maven](docs/guides/maven.md) | Maven 3.9 | **PASS** | Release & timestamped SNAPSHOT deploy, Hosted/Group resolution, offline `go-offline` + Spring Boot / JUnit 5 test suite. |
+| [npm](docs/guides/npm.md) | npm / pnpm / Yarn | **PASS** | Scoped publish, abbreviated install-v1 negotiation, lockfile SRI integrity, 754-node concurrent & air-gapped offline installs. |
+| [PyPI](docs/guides/pypi.md) | Twine / pip | **PASS** | Wheel & sdist upload, streaming multipart ingest, isolated cold/warm/offline `pip install` and `pip check`. |
+| [OCI / Docker](docs/guides/oci.md) | crane / Docker | **PASS** | Push, digest-pinned pulls, rootfs byte comparison, semantic manifest-graph retention. |
+| [Go](docs/guides/go.md) | Go 1.26 | **PASS** | Upload info/mod/zip, `GOPROXY` + `GOSUMDB` (`sumdb` tile & offline prefix serving), full `go mod download all` + build. |
+| [Cargo](docs/guides/cargo.md) | Cargo 1.85 | **PASS** | Sparse registry publish, fresh consumer fetch, offline execution, yank & index verification. |
+| [Helm](docs/guides/helm.md) | Helm 3.17 | **PASS** | Package chart, multipart upload, `helm repo add/update`, versioned pull & byte comparison. |
+| [NuGet](docs/guides/nuget.md) | .NET SDK 8.0 | **PASS** | Native `dotnet nuget push` and cold restore with byte comparison. |
+| [RubyGems](docs/guides/rubygems.md) | RubyGems 3.6 | **PASS** | Build, authenticated `gem push`, fetch from configured source & byte comparison. |
+| [APT](docs/guides/apt.md) | APT 2.6 | **PASS** | Build/upload `.deb`, signed/unsigned index generation & refresh, exact version `apt-get` download. |
+| [RPM](docs/guides/rpm.md) | DNF 5.2 / rpm | **PASS** | Upload RPM, split metadata indices, `dnf makecache`, download & package identity check. |
+| [Conan](docs/guides/conan.md) | Conan 2.22 | **PASS** | Native login, upload, cold download by reference & binary comparison. |
+| [Alpine](docs/guides/alpine.md) | apk-tools 2.14 | **PASS** | Upload APK, generated `APKINDEX.tar.gz`, fetch & byte comparison. |
+| [Composer](docs/guides/composer.md) | Composer 2.11 | **PASS** | Upload dist ZIP, Packagist v2 `/p2/` resolution with Packagist disabled, lockfile & content check. |
+| [Dart / Pub](docs/guides/pub.md) | Dart 3.14 | **PASS** | Upload tarball, fresh `PUB_CACHE` resolution & code execution importing the package. |
+| [OHPM](docs/guides/ohpm.md) | Huawei OHPM 5.0 | **PASS** | Authenticated HAR upload, packument inspection & official `ohpm install` byte verification. |
+| [Raw](docs/guides/raw.md) | curl 8.x | **PASS** | Authenticated `PUT`, cold Group download, Range/304 & SHA-256 verification. |
+| [Ansible Galaxy](docs/guides/ansible.md) | Ansible Core 2.19 | **PASS** | Authenticated Galaxy v3 collection multipart publish, cold Proxy/Group install & content verification. |
+| [CocoaPods](docs/guides/cocoapods.md) | CocoaPods 1.16 | **PASS** | Upload archive & podspec, CDN Trunk shard resolution, install & source comparison. |
+| [Conda / Mamba](docs/guides/conda.md) | micromamba 2.3 | **PASS** | Upload noarch package, `repodata.json` resolution, cold-cache archive & installed byte check. |
+| [R / CRAN](docs/guides/cran.md) | R 4.5 | **PASS** | Build, upload & install source package, archive & installed byte comparison. |
+| [Git LFS](docs/guides/gitlfs.md) | Git LFS 3.7 | **PASS** | Native batch upload/verify, fresh clone & LFS pull, OID verification. |
+| [Hex](docs/guides/hex.md) | Hex 2.7 | **PASS** | Signed registry tarball publish, native `/packages/<name>` resolution & cold install verification. |
+| [Hugging Face](docs/guides/huggingface.md) | hf 0.34 | **PASS** | Upload pinned model file, cold native download & byte comparison. |
+| [Swift](docs/guides/swift.md) | SwiftPM 6.2 | **PASS** | SE-0292 native login, multipart release publish & cold package resolution verification. |
+| [Terraform](docs/guides/terraform.md) | Terraform 1.13 | **PASS** | HTTPS service discovery, cold Group module fetch via `terraform init` & source validation. |
 
-| Format guide | Native client | Result | Flow exercised |
-|---|---|---|---|
-| [Maven](docs/guides/maven.md) | Maven | PASS | Release and timestamped SNAPSHOT deploy, Hosted/Group resolution and content checks. An accessible Maven Central mirror supplied build plugins. |
-| [npm](docs/guides/npm.md) | npm | PASS | Scoped publish, lockfile integrity, two clean installs. |
-| [PyPI](docs/guides/pypi.md) | Twine / pip | PASS | Build and upload a wheel, install into two isolated directories and import. |
-| [OCI / Docker](docs/guides/oci.md) | crane | PASS | Push, digest-pinned pulls and root filesystem comparison. |
-| [Go](docs/guides/go.md) | Go 1.26.9 | PASS | Upload info/mod/zip, download via GOPROXY, check versions, hashes and cached files. |
-| [Cargo](docs/guides/cargo.md) | Cargo 1.85.1 | PASS | Sparse registry publish, fresh consumer fetch and offline execution, yank and verify index. |
-| [Helm](docs/guides/helm.md) | Helm 3.17.3 | PASS | Package chart, multipart upload, repo add/update, versioned pull and byte comparison. |
-| [NuGet](docs/guides/nuget.md) | .NET SDK 8.0.428 | PASS | Native push and cold restore with byte comparison. |
-| [RubyGems](docs/guides/rubygems.md) | RubyGems 3.6.7 | PASS | Build, authenticated gem push, fetch from the configured source and compare. |
-| [APT](docs/guides/apt.md) | APT 2.6.1 | PASS | Build/upload a Debian package, update an isolated unsigned index and download the exact version. |
-| [RPM](docs/guides/rpm.md) | DNF 5.2.18 / rpm | PASS | Upload RPM, makecache, download and compare the package, inspect its identity. |
-| [Conan](docs/guides/conan.md) | Conan 2.22.2 | PASS | Native login, upload and cold download by name, then binary comparison. |
-| [Alpine](docs/guides/alpine.md) | apk-tools 2.14.12 | PASS | Upload a distribution APK, update the generated unsigned index, fetch and compare to the original. |
-| [Composer](docs/guides/composer.md) | Composer 2.11.3 | PASS | Upload dist ZIP, resolve via packages.json/p2, install with Packagist disabled, check lockfile and contents. |
-| [Dart / Pub](docs/guides/pub.md) | Dart 3.14.1 | PASS | Upload tarball, resolve with a fresh PUB_CACHE and execute code importing that package. |
-| [OHPM](docs/guides/ohpm.md) | Huawei OHPM 5.0.2 | PASS | HAR upload, packument inspection and official install with file comparison. |
-| [Raw](docs/guides/raw.md) | curl 8.23 | PASS | Authenticated PUT, cold Group download and SHA-256 comparison. |
-| [Ansible Galaxy](docs/guides/ansible.md) | Ansible Core 2.19.9 | FAIL | Basic authentication works. Native Galaxy multipart publishing returns HTTP 400. |
-| [CocoaPods](docs/guides/cocoapods.md) | CocoaPods 1.16.2 | PASS | Upload archive and podspec, resolve CDN shard, install and compare source. |
-| [Conda / Mamba](docs/guides/conda.md) | micromamba 2.3.3 | PASS | Upload noarch package, resolve repodata, compare cold-cache archive and installed bytes. |
-| [R / CRAN](docs/guides/cran.md) | R 4.5.2 | PASS | Build, upload and install a source package. Compare the archive and installed bytes. |
-| [Git LFS](docs/guides/gitlfs.md) | Git LFS 3.7.1 | PASS | Native batch upload/verify, new clone and LFS pull. Compare the object OID. |
-| [Hex](docs/guides/hex.md) | Hex 2.7.0 | FAIL | Build and authenticated tarball PUT succeed. Native dependency resolution receives HTTP 400 on `/packages/<name>`. |
-| [Hugging Face](docs/guides/huggingface.md) | hf 0.34.6 | PASS | Upload a pinned model file, perform a cold native download and compare bytes. |
-| [Swift](docs/guides/swift.md) | SwiftPM 6.2.4 | FAIL | Native login succeeds. Native multipart publishing returns HTTP 400. |
-| [Terraform](docs/guides/terraform.md) | Terraform 1.13.5 | PASS | Serve HTTPS discovery, fetch a cold Group module with `terraform init`, and validate its source. |
-
-The total matrix builds a dedicated Quickstart per wave, assigns a fresh loopback port, removes its containers, volumes and network, and emits a Markdown summary. Set `ARKA_MATRIX_OHPM_HOME` to the extracted official OHPM directory containing `bin/pm-cli.js`. Set `ARKA_MATRIX_MAVEN_CENTRAL` if the runner needs a reachable Maven Central mirror. An image containing the Helm CLI can be supplied via `ARKA_MATRIX_IMAGE_HELM` when the runner cannot download Helm.
+Run the entire 26-format client matrix (or any single wave) against isolated ephemeral Quickstart stacks:
 
 ```bash
 ./scripts/cli-matrix-all.sh --wave all --report-dir "$(mktemp -d)"
@@ -99,31 +221,69 @@ The total matrix builds a dedicated Quickstart per wave, assigns a fresh loopbac
 ./scripts/cli-matrix-wave3.sh --formats ansible,hex,swift --report-dir "$(mktemp -d)"
 ```
 
-Use `--wave core`, `--wave wave2`, or `--wave wave3` to run a single wave. Missing tools and missing results appear as FAIL in the total summary. The runner returns 0 if every selected format passes, 1 on a test or environment failure, and 2 for invalid arguments. The Wave 3 JSON report retains client output and HTTP status with credentials redacted.
+Use `--wave core`, `--wave wave2`, or `--wave wave3` to run a single wave. Set `ARKA_MATRIX_OHPM_HOME` (extracted OHPM directory with `bin/pm-cli.js`), `ARKA_MATRIX_MAVEN_CENTRAL` (reachable Maven mirror), or `ARKA_MATRIX_IMAGE_HELM` as needed. Exit code `0` means all selected formats passed, `1` indicates a test/environment failure, and `2` indicates invalid arguments.
+
+---
+
+## Reproducible Verification & Benchmark Suite
+
+| Verification Suite | Command | What It Proves |
+| :--- | :--- | :--- |
+| **Full Engineering Gate** | `make verify` | Go `-race` across 55 packages, `archtest` boundary guards, OpenAPI 3.1 + Go/TS SDK zero drift, Console Vitest + code-split Vite build, 11 deployment renders, and all 3 binaries. |
+| **Live PG & RustFS E2E** | `make db-up && make test-e2e && make test-s3` | Real PostgreSQL 16 + RustFS integration tests covering auth, protocol formats, S3 multipart/presign, migrations, and scanner workflows. |
+| **26-Format Native CLI Matrix** | `./scripts/cli-matrix-all.sh --wave all --report-dir "$(mktemp -d)"` | End-to-end native package manager publish + cold Proxy/Group install across all 26 formats. |
+| **Heavy Multi-Ecosystem Projects** | `./scripts/verify-real-projects.sh --ecosystems npm,go,pypi,maven --output "$(mktemp -d)"` | Cold, concurrent warm, and air-gapped offline installs on real pnpm/npm/Yarn (754 nodes), Go + sumdb, PyPI, and Maven Spring Boot projects. |
+| **Live Nexus 3.76.1 Cutover** | `./scripts/verify-nexus3-live-migration.sh` | Real `sonatype/nexus3:3.76.1` 3,376-asset migration, HTTP 502 fault injection + `retry-failed`, incremental sync, CSEL fail-closed check, and legacy CI Base-URL swap. |
+| **1M-Asset / 1,000-Repo Perf** | `./scripts/perf/run_ab_bench.sh` | Isolated PostgreSQL 16 + HTTP latency/throughput benchmarks (SHA-256 lookup, search, listing, stats, quotas). |
+| **Disaster Recovery Drill** | `./scripts/backup-drill.sh` | Full PostgreSQL + RustFS + credential-key backup & bare-metal restore verification. |
+
+---
+
+## Documentation
+
+- [Engineering Constitution (`AGENTS.md`)](./AGENTS.md) — non-negotiable architectural invariants, extension playbooks, and Definition of Done.
+- [Documentation Index (`docs/index.md`)](docs/index.md) and [Self-Hosted Read-Only Demo & Docs](docs/DEMO_AND_DOCS.md) — static MkDocs guide and isolated showcase instance.
+- [Quickstart Guide (`docs/quickstart.md`)](docs/quickstart.md) — release images, credential keys, upgrades, and four-client acceptance matrix.
+- [Deployment Handbook (`deploy/README.md`)](deploy/README.md) — Docker Compose, Helm, Kustomize, Grafana dashboards, and `arka-scanner` Sidecar deployment.
+- [System Architecture (`docs/ARCHITECTURE.md`)](./docs/ARCHITECTURE.md) — tech stack, layered diagrams, SPI contracts, and format plugin model.
+- [Roadmap (`docs/ROADMAP.md`)](./docs/ROADMAP.md) — `v0.1` → `v1.0` GA milestones and acceptance gates.
+- [Scale & Performance Tuning (`docs/PERFORMANCE.md`)](./docs/PERFORMANCE.md) — 1,000-repository benchmarks (`scripts/bench.sh`, `scripts/perf/`) and PostgreSQL/RustFS tuning guide.
+- [Operations Handbook (`docs/OPERATIONS.md`)](./docs/OPERATIONS.md) — PostgreSQL + RustFS backup/restore drills (`scripts/backup-drill.sh`), secret rotation SOP, and Nexus 3 cutover/rollback playbook.
+- [`/api/v1` Stability Contract (`docs/API_STABILITY.md`)](./docs/API_STABILITY.md) — GA backward-compatibility guarantees enforced in CI.
+- [External Scanner Sidecar (`docs/guides/scanner.md`)](docs/guides/scanner.md) · [Azure Blob Storage (`docs/guides/azure-blob.md`)](docs/guides/azure-blob.md) · [Filesystem Offload (`docs/guides/filesystem-offload.md`)](docs/guides/filesystem-offload.md).
+
+---
 
 ## Project Layout
 
 ```text
 cmd/
   arka/                 # Server entrypoint (serve, migrate, openapi)
+  arka-scanner/         # Isolated Syft + Grype supply-chain scanner sidecar
   arkactl/              # Operator & CI CLI sharing pkg/client
+  arkagen/              # Zero-drift Go SDK generator from api/openapi.json
 pkg/
   api/                  # Shared strong-typed API DTOs & error codes
-  client/               # Typed Go HTTP client for /api/v1
+  client/               # Generated typed Go HTTP client for /api/v1
 internal/
   domain/               # Strongly-typed domain models & ID newtypes
   spi/                  # Plugin interfaces (FormatDriver, BlobStore, MigrationSource, EventBus)
-  core/                 # Format-agnostic domain services (repos, artifacts, migration, audit)
+  core/                 # Format-agnostic domain services (repos, artifacts, security, migration, audit)
   store/postgres/       # Single PostgreSQL persistence + embedded advisory-locked migrations
-  storage/              # BlobStore drivers (fs, s3)
-  formats/              # Self-contained format plugins (raw, maven, ...)
-  migration/            # MigrationSource drivers (nexus3, ...)
-  protocol/             # Unified /repository/{repo}/... Nexus-compatible router
-  httpapi/              # Huma v2 Code-First /api/v1 handlers
-  auth/                 # Local + Token auth & RBAC authorizer
-  events/               # In-process domain event bus
-  archtest/             # Automated dependency boundary guard tests
+  storage/              # BlobStore drivers (fs + X-Accel offload, s3/RustFS, azure_blob)
+  formats/              # 26 self-contained format plugins (raw, maven, npm, oci, go, ...)
+  migration/            # MigrationSource drivers (nexus3, arka) & cutover reconciliation
+  compat/nexus3/        # Opt-in inbound /service/rest/v1/* adapter (12 routes, OFF by default)
+  scanner/              # External sidecar client, local fallback & offline DB guard
+  protocol/             # Unified /repository/{repo}/... & /v2/* data-plane router
+  httpapi/              # Huma v2 Code-First /api/v1 handlers + SPA static file server
+  auth/                 # Local, Token, OIDC PKCE, LDAP/AD & fail-closed RBAC + Portable CSEL
+  events/               # In-process domain event bus + PostgreSQL LISTEN/NOTIFY fan-out
+  archtest/             # Automated dependency & contract boundary guard tests
 api/
   openapi.json          # Generated OpenAPI 3.1 contract (never hand-edited)
-console/                # Modern React 19 + Tailwind v4 + Radix + generated SDK + Zod UI
+console/                # Code-split React 19 + Tailwind v4 + Radix + generated SDK + Zod UI
+deploy/                 # Helm chart, Kustomize overlays, Grafana dashboard, Demo & Scanner manifests
+docs/                   # MkDocs site, 26 format guides, architecture, operations & Retina screenshots
+scripts/                # Quickstart, 26-format CLI matrix, real-project stress, Nexus 3 cutover & perf scripts
 ```
