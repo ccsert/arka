@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -6,6 +7,7 @@ import {
   ArrowLeftRight,
   CheckCircle2,
   Globe,
+  Info,
   KeyRound,
   Lock,
   Play,
@@ -22,6 +24,7 @@ import {
   createMigrationSource,
   deleteMigrationSource,
   discoverMigrationSourceRepositories,
+  getMigrationJob,
   listMigrationDrivers,
   listMigrationJobs,
   listMigrationSources,
@@ -34,12 +37,14 @@ import {
   verifyMigrationParity,
 } from '../client/sdk.gen';
 import type { MigrationJob, MigrationPreflightResponse, VerifyMigrationResponse } from '../client/types.gen';
+import { MigrationCutoverWorkbench, type WorkbenchView } from '../components/MigrationCutoverWorkbench';
 import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { CopyButton } from '../components/ui/CopyButton';
 import { CredentialStatusBadge } from '../components/ui/CredentialStatusBadge';
 import { EmptyState } from '../components/ui/EmptyState';
+import { ForbiddenState } from '../components/ui/ErrorState';
 import { FormatIcon } from '../components/ui/FormatIcon';
 import { TextInput } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
@@ -48,15 +53,45 @@ import { StatusBadge, type StatusTone } from '../components/ui/StatusBadge';
 import { AppSwitch } from '../components/ui/Switch';
 import { useToast } from '../components/ui/Toast';
 import { formatBytes, formatDate, unwrap, unwrapVoid } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
+import { isPlatformAdmin } from '../lib/m2Payloads';
+import {
+  buildStartMigrationJobBody,
+  isMigrationJobTerminal,
+  resolveCutoverDryRunState,
+  supportsMigrationCutover,
+} from '../lib/m3Payloads';
 
 export function MigrationsPage() {
   const { t } = useI18n();
+  const { principal } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [activeTab, setActiveTab] = useState<'sources' | 'jobs'>('sources');
+  const isAdmin = isPlatformAdmin(principal);
+  const urlJobId = searchParams.get('job') ?? '';
+  const urlTab = searchParams.get('tab');
+  const urlView = searchParams.get('view') === 'reconciliation' ? 'reconciliation' : 'readiness';
+  const urlSourceWide = searchParams.get('sourceWide') === 'true';
+
+  const [activeTab, setActiveTab] = useState<'sources' | 'jobs'>(() =>
+    urlJobId || urlTab === 'jobs' ? 'jobs' : 'sources',
+  );
+  const [selectedJobId, setSelectedJobId] = useState<string>(urlJobId);
+  const [pollingJobId, setPollingJobId] = useState<string>('');
+  const [workbenchView, setWorkbenchView] = useState<WorkbenchView>(urlView);
+  const [workbenchSourceWide, setWorkbenchSourceWide] = useState<boolean>(urlSourceWide);
+
   const [addDialogOpen, setAddDialogOpen] = useState(false);
+  const [startJobDialogOpen, setStartJobDialogOpen] = useState(false);
+  const [jobFormSourceId, setJobFormSourceId] = useState('');
+  const [jobFormSourceRepo, setJobFormSourceRepo] = useState('');
+  const [jobFormTargetRepoId, setJobFormTargetRepoId] = useState('');
+  const [jobFormCutover, setJobFormCutover] = useState(true);
+  const [jobFormDryRun, setJobFormDryRun] = useState(false);
+
   const [pendingDeleteSource, setPendingDeleteSource] = useState<{ id: string; name: string } | null>(null);
   const [pendingProvisionMode, setPendingProvisionMode] = useState<'hosted' | 'pull_through_proxy' | 'preserve_topology' | null>(null);
   const [provisionAnonRead, setProvisionAnonRead] = useState(false);
@@ -78,16 +113,19 @@ export function MigrationsPage() {
 
   const driversQuery = useQuery({
     queryKey: ['migrations', 'drivers'],
+    enabled: isAdmin,
     queryFn: async () => unwrap(await listMigrationDrivers()),
   });
 
   const sourcesQuery = useQuery({
     queryKey: ['migrations', 'sources'],
+    enabled: isAdmin,
     queryFn: async () => unwrap(await listMigrationSources()),
   });
 
   const jobsQuery = useQuery({
     queryKey: ['migrations', 'jobs'],
+    enabled: isAdmin,
     refetchInterval: (q) => {
       const items = q.state.data?.items ?? [];
       return items.some((j) => j.status === 'running' || j.status === 'pending') ? 4000 : false;
@@ -97,15 +135,52 @@ export function MigrationsPage() {
 
   const hostedReposQuery = useQuery({
     queryKey: ['repositories', 'hosted'],
+    enabled: isAdmin,
     queryFn: async () => unwrap(await listRepositories({ query: { type: 'hosted' } })),
   });
 
   const discoveryQuery = useQuery({
     queryKey: ['migrations', 'discover', selectedSourceId],
-    enabled: Boolean(selectedSourceId),
+    enabled: isAdmin && Boolean(selectedSourceId),
     queryFn: async () =>
       unwrap(await discoverMigrationSourceRepositories({ path: { id: selectedSourceId } })),
   });
+
+  const jobFormDiscoveryQuery = useQuery({
+    queryKey: ['migrations', 'discover', jobFormSourceId],
+    enabled: isAdmin && startJobDialogOpen && Boolean(jobFormSourceId),
+    queryFn: async () =>
+      unwrap(await discoverMigrationSourceRepositories({ path: { id: jobFormSourceId } })),
+  });
+
+  const pollJobQuery = useQuery({
+    queryKey: ['migrations', 'job-poll', pollingJobId],
+    enabled: isAdmin && Boolean(pollingJobId),
+    refetchInterval: (q) => {
+      const status = q.state.data?.status;
+      return status && isMigrationJobTerminal(status) ? false : 2000;
+    },
+    queryFn: async () => unwrap(await getMigrationJob({ path: { id: pollingJobId } })),
+  });
+
+  useEffect(() => {
+    const polled = pollJobQuery.data;
+    if (!pollingJobId || !polled || polled.id !== pollingJobId) return;
+    if (!isMigrationJobTerminal(polled.status)) return;
+
+    setPollingJobId('');
+    void qc.invalidateQueries({ queryKey: ['migrations', 'jobs'] });
+    void qc.invalidateQueries({ queryKey: ['migrations', 'reconciliation'] });
+    void qc.invalidateQueries({ queryKey: ['migrations', 'cutover-readiness'] });
+
+    if (polled.status === 'failed' && polled.lastError) {
+      toast.error(t('mig.jobCompletedToast', { status: polled.status }), {
+        description: polled.lastError,
+      });
+    } else {
+      toast.success(t('mig.jobCompletedToast', { status: polled.status }));
+    }
+  }, [pollJobQuery.data, pollingJobId, qc, toast, t]);
 
   const createSrcMut = useMutation({
     mutationFn: async () =>
@@ -204,26 +279,50 @@ export function MigrationsPage() {
     onError: (err) => toast.apiError(err),
   });
 
+  const selectJobForWorkbench = (jobId: string, switchTab = false) => {
+    setSelectedJobId(jobId);
+    if (switchTab) setActiveTab('jobs');
+    const next = new URLSearchParams(searchParams);
+    if (jobId) {
+      next.set('job', jobId);
+      next.set('tab', 'jobs');
+    } else {
+      next.delete('job');
+    }
+    setSearchParams(next, { replace: true });
+  };
+
+  const handleJobAccepted = (accepted: MigrationJob) => {
+    selectJobForWorkbench(accepted.id, true);
+    if (!isMigrationJobTerminal(accepted.status)) {
+      setPollingJobId(accepted.id);
+    }
+    void qc.invalidateQueries({ queryKey: ['migrations', 'jobs'] });
+  };
+
   const startJobMut = useMutation({
-    mutationFn: async (args: { sourceRepoName: string; targetRepoId: string; dryRun: boolean }) =>
+    mutationFn: async (args: {
+      sourceId: string;
+      sourceDriver: string | null | undefined;
+      sourceRepoName: string;
+      targetRepoId: string;
+      cutover: boolean;
+      dryRun: boolean;
+    }) =>
       unwrap(
         await startMigrationJob({
-          body: {
-            sourceId: selectedSourceId,
-            sourceRepoName: args.sourceRepoName,
-            targetRepoId: args.targetRepoId,
-            dryRun: args.dryRun,
-          },
+          body: buildStartMigrationJobBody(args),
         }),
       ),
-    onSuccess: () => {
+    onSuccess: (createdJob) => {
+      setStartJobDialogOpen(false);
+      handleJobAccepted(createdJob);
       toast.success(t('toast.migStarted'), {
         action: {
           label: t('toast.migViewJobs'),
-          onClick: () => setActiveTab('jobs'),
+          onClick: () => selectJobForWorkbench(createdJob.id, true),
         },
       });
-      void qc.invalidateQueries({ queryKey: ['migrations', 'jobs'] });
     },
     onError: (err) => toast.apiError(err),
   });
@@ -278,6 +377,58 @@ export function MigrationsPage() {
     { driver: 'arka', displayName: 'Arka Remote Registry' },
   ];
 
+  const hostedRepoById = useMemo(
+    () => new Map(hostedRepos.map((r) => [r.id, r])),
+    [hostedRepos],
+  );
+  const sourceById = useMemo(
+    () => new Map(sources.map((s) => [s.id, s])),
+    [sources],
+  );
+
+  useEffect(() => {
+    const firstJob = jobs[0];
+    if (!selectedJobId && firstJob && activeTab === 'jobs') {
+      setSelectedJobId(firstJob.id);
+    }
+  }, [selectedJobId, jobs, activeTab]);
+
+  const selectedJob = useMemo(() => {
+    if (!selectedJobId) return null;
+    if (pollJobQuery.data && pollJobQuery.data.id === selectedJobId) {
+      return pollJobQuery.data;
+    }
+    return jobs.find((j) => j.id === selectedJobId) ?? null;
+  }, [selectedJobId, jobs, pollJobQuery.data]);
+
+  const openStartJobModal = (preset?: {
+    sourceId?: string;
+    sourceRepoName?: string;
+    targetRepoId?: string;
+  }) => {
+    const nextSourceId = preset?.sourceId || selectedSourceId || sources[0]?.id || '';
+    const nextSource = sources.find((s) => s.id === nextSourceId);
+    const canCutover = supportsMigrationCutover(nextSource?.driver);
+    setJobFormSourceId(nextSourceId);
+    setJobFormSourceRepo(preset?.sourceRepoName ?? '');
+    setJobFormTargetRepoId(preset?.targetRepoId ?? hostedRepos[0]?.id ?? '');
+    setJobFormCutover(canCutover);
+    setJobFormDryRun(false);
+    setStartJobDialogOpen(true);
+  };
+
+  const selectedJobFormSource = sourceById.get(jobFormSourceId);
+  const jobFormSupportsCutover = supportsMigrationCutover(selectedJobFormSource?.driver);
+  const jobFormDiscoveredRepos = (jobFormDiscoveryQuery.data?.items ?? []).filter((r) => r.supported);
+  const selectedDiscoveredMeta = jobFormDiscoveredRepos.find((r) => r.name === jobFormSourceRepo);
+  const jobFormTargetOptions = selectedDiscoveredMeta?.format
+    ? hostedRepos.filter((r) => r.format === selectedDiscoveredMeta.format)
+    : hostedRepos;
+
+  if (!isAdmin) {
+    return <ForbiddenState />;
+  }
+
   const activeStep = parityReport
     ? 4
     : jobs.length > 0 || Boolean(provisionMut.data)
@@ -323,10 +474,21 @@ export function MigrationsPage() {
           </p>
         </div>
 
-        <Button size="sm" variant="primary" onClick={() => setAddDialogOpen(true)}>
-          <Plus className="h-3.5 w-3.5" />
-          {t('mig.addBtn')}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={sources.length === 0 || hostedRepos.length === 0}
+            onClick={() => openStartJobModal()}
+          >
+            <Play className="h-3.5 w-3.5" />
+            {t('mig.newJobBtn')}
+          </Button>
+          <Button size="sm" variant="primary" onClick={() => setAddDialogOpen(true)}>
+            <Plus className="h-3.5 w-3.5" />
+            {t('mig.addBtn')}
+          </Button>
+        </div>
       </div>
 
       {/* 4-Step Migration Workflow Stepper */}
@@ -454,8 +616,209 @@ export function MigrationsPage() {
         </form>
       </Modal>
 
+      {/* Start Migration / Cutover Job Modal */}
+      <Modal
+        open={startJobDialogOpen}
+        onOpenChange={(open) => {
+          if (!startJobMut.isPending) setStartJobDialogOpen(open);
+        }}
+        title={t('mig.newJobTitle')}
+        description={t('mig.newJobDesc')}
+        size="lg"
+      >
+        <form
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            if (!jobFormSourceId || !jobFormSourceRepo.trim() || !jobFormTargetRepoId || startJobMut.isPending) {
+              return;
+            }
+            startJobMut.mutate({
+              sourceId: jobFormSourceId,
+              sourceDriver: selectedJobFormSource?.driver,
+              sourceRepoName: jobFormSourceRepo,
+              targetRepoId: jobFormTargetRepoId,
+              cutover: jobFormCutover,
+              dryRun: jobFormDryRun,
+            });
+          }}
+          className="space-y-4"
+        >
+          <AppSelect
+            label={t('mig.fieldSource')}
+            value={jobFormSourceId}
+            placeholder={t('mig.fieldSourcePlaceholder')}
+            onValueChange={(val) => {
+              setJobFormSourceId(val);
+              setJobFormSourceRepo('');
+              const nextSrc = sourceById.get(val);
+              const nextSupports = supportsMigrationCutover(nextSrc?.driver);
+              const resolved = resolveCutoverDryRunState(
+                { cutover: jobFormCutover, dryRun: jobFormDryRun },
+                { cutover: nextSupports ? jobFormCutover : false },
+                nextSupports,
+              );
+              setJobFormCutover(resolved.cutover);
+              setJobFormDryRun(resolved.dryRun);
+            }}
+            options={sources.map((s) => ({
+              value: s.id,
+              label: `${s.name} (${s.driver})`,
+            }))}
+          />
+
+          {jobFormDiscoveredRepos.length > 0 ? (
+            <AppSelect
+              label={t('mig.fieldSourceRepo')}
+              value={jobFormSourceRepo}
+              placeholder={t('mig.fieldSourceRepoPlaceholder')}
+              onValueChange={(val) => {
+                setJobFormSourceRepo(val);
+                const found = jobFormDiscoveredRepos.find((r) => r.name === val);
+                if (found?.format) {
+                  const firstMatch = hostedRepos.find((r) => r.format === found.format);
+                  if (firstMatch) setJobFormTargetRepoId(firstMatch.id);
+                }
+              }}
+              options={jobFormDiscoveredRepos.map((r) => ({
+                value: r.name,
+                label: `${r.name} (${r.rawFormat} → ${r.format})`,
+              }))}
+            />
+          ) : (
+            <TextInput
+              label={t('mig.fieldSourceRepo')}
+              value={jobFormSourceRepo}
+              onChange={setJobFormSourceRepo}
+              required
+              placeholder="maven-releases"
+            />
+          )}
+
+          <AppSelect
+            label={t('mig.fieldTargetRepo')}
+            value={jobFormTargetRepoId}
+            placeholder={t('mig.fieldTargetRepoPlaceholder')}
+            onValueChange={setJobFormTargetRepoId}
+            options={jobFormTargetOptions.map((r) => ({
+              value: r.id,
+              label: `${r.name} (${r.format})`,
+            }))}
+          />
+
+          <div
+            className="space-y-3 rounded-lg border p-3.5"
+            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+          >
+            {jobFormSupportsCutover ? (
+              <AppSwitch
+                checked={jobFormCutover}
+                disabled={startJobMut.isPending}
+                onCheckedChange={(checked) => {
+                  const next = resolveCutoverDryRunState(
+                    { cutover: jobFormCutover, dryRun: jobFormDryRun },
+                    { cutover: checked },
+                    true,
+                  );
+                  setJobFormCutover(next.cutover);
+                  setJobFormDryRun(next.dryRun);
+                }}
+                label={t('mig.cutoverToggle')}
+                description={t('mig.cutoverToggleDesc')}
+              />
+            ) : selectedJobFormSource ? (
+              <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
+                <Info className="h-3.5 w-3.5 shrink-0" />
+                <span>{t('mig.cutoverNexusOnlyHint', { driver: selectedJobFormSource.driver })}</span>
+              </div>
+            ) : null}
+
+            <div className="border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
+              <AppSwitch
+                checked={jobFormDryRun}
+                disabled={startJobMut.isPending || (jobFormSupportsCutover && jobFormCutover)}
+                onCheckedChange={(checked) => {
+                  const next = resolveCutoverDryRunState(
+                    { cutover: jobFormCutover, dryRun: jobFormDryRun },
+                    { dryRun: checked },
+                    jobFormSupportsCutover,
+                  );
+                  setJobFormCutover(next.cutover);
+                  setJobFormDryRun(next.dryRun);
+                }}
+                label={t('mig.dryRunToggle')}
+                description={t('mig.dryRunToggleDesc')}
+              />
+              {jobFormSupportsCutover && jobFormCutover && (
+                <div
+                  className="mt-2.5 flex items-start gap-2 rounded-md border px-2.5 py-2 text-[11px]"
+                  style={{
+                    backgroundColor: 'var(--status-info-bg)',
+                    borderColor: 'var(--status-info-border)',
+                    color: 'var(--status-info-text)',
+                  }}
+                >
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{t('mig.cutoverMutexHint')}</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {startJobMut.isError && (
+            <div
+              className="rounded-md border px-2.5 py-2 text-xs"
+              style={{
+                backgroundColor: 'var(--status-danger-bg)',
+                borderColor: 'var(--status-danger-border)',
+                color: 'var(--status-danger-text)',
+              }}
+            >
+              {startJobMut.error.message}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={startJobMut.isPending}
+              onClick={() => setStartJobDialogOpen(false)}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={
+                !jobFormSourceId ||
+                !jobFormSourceRepo.trim() ||
+                !jobFormTargetRepoId ||
+                startJobMut.isPending
+              }
+            >
+              <Play className="h-3.5 w-3.5" />
+              {startJobMut.isPending ? t('mig.startingJob') : t('mig.startJobSubmit')}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
       {/* Clean 2-tab workspace */}
-      <Tabs.Root value={activeTab} onValueChange={(v) => { if (v === 'sources' || v === 'jobs') setActiveTab(v); }}>
+      <Tabs.Root
+        value={activeTab}
+        onValueChange={(v) => {
+          if (v === 'sources' || v === 'jobs') {
+            setActiveTab(v);
+            const next = new URLSearchParams(searchParams);
+            if (v === 'sources') {
+              next.delete('tab');
+            } else {
+              next.set('tab', 'jobs');
+            }
+            setSearchParams(next, { replace: true });
+          }
+        }}
+      >
         <AppTabsList>
           <AppTabTrigger value="sources">
             {t('mig.tabSources')} ({sources.length})
@@ -809,10 +1172,10 @@ export function MigrationsPage() {
                                   size="sm"
                                   variant="primary"
                                   onClick={() =>
-                                    startJobMut.mutate({
+                                    openStartJobModal({
+                                      sourceId: selectedSourceId,
                                       sourceRepoName: remote.name,
                                       targetRepoId: chosenTarget,
-                                      dryRun: false,
                                     })
                                   }
                                 >
@@ -923,7 +1286,7 @@ export function MigrationsPage() {
           )}
         </Tabs.Content>
 
-        {/* Tab 2: Migration Jobs History */}
+        {/* Tab 2: Migration Jobs History & Cutover Workbench */}
         <Tabs.Content value="jobs">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -933,6 +1296,7 @@ export function MigrationsPage() {
               >
                 <tr>
                   <th className="whitespace-nowrap px-6 py-2.5">{t('mig.colSourceRepo')}</th>
+                  <th className="whitespace-nowrap px-4 py-2.5">{t('mig.colTargetRepoJob')}</th>
                   <th className="whitespace-nowrap px-4 py-2.5">{t('mig.colStatus')}</th>
                   <th className="whitespace-nowrap px-4 py-2.5">{t('mig.colProgress')}</th>
                   <th className="whitespace-nowrap px-4 py-2.5">{t('mig.colTransferred')}</th>
@@ -943,7 +1307,7 @@ export function MigrationsPage() {
               <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
                 {jobs.length === 0 ? (
                   <tr>
-                    <td colSpan={6}>
+                    <td colSpan={7}>
                       <EmptyState icon={<ArrowLeftRight className="h-4 w-4" />} title={t('mig.noJobs')} />
                     </td>
                   </tr>
@@ -957,13 +1321,40 @@ export function MigrationsPage() {
                         : j.status === 'completed'
                           ? 100
                           : 0;
+                    const isSelected = selectedJobId === j.id;
+                    const targetRepo = hostedRepoById.get(j.targetRepoId);
                     return (
-                      <tr key={j.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
+                      <tr
+                        key={j.id}
+                        className="lin-row cursor-pointer"
+                        onClick={() => selectJobForWorkbench(j.id)}
+                        style={{
+                          borderColor: 'var(--border-subtle)',
+                          backgroundColor: isSelected ? 'var(--bg-active)' : undefined,
+                        }}
+                      >
                         <td className="px-6 py-2.5 font-medium" style={{ color: 'var(--text-primary)' }}>
-                          {j.sourceRepoName}
+                          <div className="flex items-center gap-2">
+                            <span>{j.sourceRepoName}</span>
+                            {j.dryRun && (
+                              <span
+                                className="rounded border px-1 py-0.25 font-mono text-[10px]"
+                                style={{
+                                  borderColor: 'var(--border-subtle)',
+                                  backgroundColor: 'var(--bg-subtle)',
+                                  color: 'var(--text-muted)',
+                                }}
+                              >
+                                dry-run
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5 font-mono text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                          {targetRepo?.name ?? j.targetRepoId.slice(0, 8)}
                         </td>
                         <td className="whitespace-nowrap px-4 py-2.5">
-                          <StatusBadge tone={meta.tone} variant="dot" pulse={j.status === 'running'}>
+                          <StatusBadge tone={meta.tone} variant="dot" pulse={j.status === 'running' || pollingJobId === j.id}>
                             {meta.label}
                           </StatusBadge>
                         </td>
@@ -1002,12 +1393,25 @@ export function MigrationsPage() {
                         <td className="tabular-nums whitespace-nowrap px-4 py-2.5" style={{ color: 'var(--text-muted)' }}>
                           {formatDate(j.startedAt)}
                         </td>
-                        <td className="whitespace-nowrap px-6 py-2.5 text-right">
-                          {(j.status === 'failed' || j.status === 'canceled') && (
-                            <Button size="sm" variant="secondary" onClick={() => resumeJobMut.mutate(j.id)}>
-                              <RotateCcw className="h-3 w-3" /> {t('mig.resume')}
+                        <td
+                          className="whitespace-nowrap px-6 py-2.5 text-right"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex items-center gap-1.5">
+                            <Button
+                              size="sm"
+                              variant={isSelected ? 'primary' : 'secondary'}
+                              onClick={() => selectJobForWorkbench(j.id)}
+                            >
+                              <ShieldCheck className="h-3 w-3" />
+                              {isSelected ? t('mig.inspectActive') : t('mig.inspectBtn')}
                             </Button>
-                          )}
+                            {(j.status === 'failed' || j.status === 'canceled') && (
+                              <Button size="sm" variant="secondary" onClick={() => resumeJobMut.mutate(j.id)}>
+                                <RotateCcw className="h-3 w-3" /> {t('mig.resume')}
+                              </Button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1016,6 +1420,38 @@ export function MigrationsPage() {
               </tbody>
             </table>
           </div>
+
+          {selectedJob ? (
+            <MigrationCutoverWorkbench
+              job={selectedJob}
+              targetRepoName={hostedRepoById.get(selectedJob.targetRepoId)?.name}
+              polling={Boolean(pollingJobId && pollingJobId === selectedJob.id)}
+              initialView={workbenchView}
+              initialSourceWide={workbenchSourceWide}
+              onViewChange={(nextView) => {
+                setWorkbenchView(nextView);
+                const next = new URLSearchParams(searchParams);
+                if (nextView === 'reconciliation') next.set('view', 'reconciliation');
+                else next.delete('view');
+                setSearchParams(next, { replace: true });
+              }}
+              onSourceWideChange={(nextWide) => {
+                setWorkbenchSourceWide(nextWide);
+                const next = new URLSearchParams(searchParams);
+                if (nextWide) next.set('sourceWide', 'true');
+                else next.delete('sourceWide');
+                setSearchParams(next, { replace: true });
+              }}
+              onJobAccepted={handleJobAccepted}
+            />
+          ) : jobs.length > 0 ? (
+            <div
+              className="border-t px-6 py-8 text-center text-xs"
+              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+            >
+              {t('mig.workbenchSelectPrompt')}
+            </div>
+          ) : null}
         </Tabs.Content>
       </Tabs.Root>
 
