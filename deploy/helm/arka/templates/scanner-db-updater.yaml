@@ -1,0 +1,252 @@
+{{- define "arka.scannerDBUpdaterName" -}}
+{{- printf "%s-scanner-db-updater" (include "arka.fullname" . | trunc 33 | trimSuffix "-") -}}
+{{- end -}}
+
+{{- define "arka.scannerDBUpdaterContainer" -}}
+{{- $updater := .Values.scanner.dbUpdater -}}
+{{- $image := .Values.scanner.image -}}
+{{- $overrides := $updater.image -}}
+{{- $pullPolicy := "" -}}
+{{- if not (kindIs "string" $image) -}}
+  {{- $pullPolicy = $image.pullPolicy -}}
+  {{- $digest := $image.digest -}}
+  {{- if or $overrides.repository $overrides.tag -}}
+    {{- $digest = "" -}}
+  {{- end -}}
+  {{- $image = dict "repository" (default $image.repository $overrides.repository) "tag" (default $image.tag $overrides.tag) "digest" (default $digest $overrides.digest) -}}
+{{- else if or $overrides.repository $overrides.tag $overrides.digest -}}
+  {{- $image = dict "repository" (required "scanner.dbUpdater.image.repository is required to override a legacy scanner.image reference" $overrides.repository) "tag" $overrides.tag "digest" $overrides.digest -}}
+{{- end -}}
+{{- if kindIs "string" $image }}
+image: {{ $image | quote }}
+{{- else }}
+image: {{ include "arka.imageRef" (dict "image" $image "appVersion" .Chart.AppVersion) | quote }}
+{{- end }}
+{{- with (default $pullPolicy $overrides.pullPolicy) }}
+imagePullPolicy: {{ . }}
+{{- end }}
+command: [/bin/sh, /etc/arka-db-updater/rotate.sh]
+securityContext:
+  {{- toYaml $updater.securityContext | nindent 2 }}
+resources:
+  {{- toYaml $updater.resources | nindent 2 }}
+env:
+  - name: HOME
+    value: /tmp
+  - name: DB_STAGING_DIR
+    value: {{ $updater.stagingDir | quote }}
+  - name: DB_CURRENT_LINK
+    value: {{ $updater.currentLink | quote }}
+  - name: DB_KEEP_RELEASES
+    value: {{ $updater.keepReleases | quote }}
+  - name: DB_MAX_AGE_HOURS
+    value: {{ $updater.maxDbAgeHours | quote }}
+  {{- with $updater.dbSource.updateURL }}
+  - name: GRYPE_DB_UPDATE_URL
+    value: {{ . | quote }}
+  {{- end }}
+  {{- with $updater.dbSource.archiveURL }}
+  - name: DB_ARCHIVE_URL
+    value: {{ . | quote }}
+  {{- end }}
+  {{- with $proxySecret := $updater.dbSource.proxySecretName }}
+  {{- range $key := list "HTTPS_PROXY" "HTTP_PROXY" "NO_PROXY" }}
+  - name: {{ $key }}
+    valueFrom:
+      secretKeyRef:
+        name: {{ $proxySecret | quote }}
+        key: {{ $key }}
+        optional: true
+  {{- end }}
+  {{- end }}
+  {{- if $updater.dbSource.caConfigMapName }}
+  - name: SSL_CERT_FILE
+    value: /etc/arka-db-ca/ca.crt
+  {{- end }}
+volumeMounts:
+  - name: database
+    mountPath: /var/lib/grype
+  - name: script
+    mountPath: /etc/arka-db-updater
+    readOnly: true
+  - name: tmp
+    mountPath: /tmp
+  {{- if $updater.dbSource.caConfigMapName }}
+  - name: db-ca
+    mountPath: /etc/arka-db-ca
+    readOnly: true
+  {{- end }}
+{{- end -}}
+
+{{- if .Values.scanner.dbUpdater.enabled }}
+{{- $updater := .Values.scanner.dbUpdater }}
+{{- $name := include "arka.scannerDBUpdaterName" . }}
+{{- if not .Values.scanner.enabled }}
+  {{- fail "scanner.dbUpdater.enabled requires scanner.enabled" }}
+{{- end }}
+{{- if ne $updater.concurrencyPolicy "Forbid" }}
+  {{- fail "scanner.dbUpdater.concurrencyPolicy must be Forbid to protect the active database" }}
+{{- end }}
+{{- if and $updater.dbSource.updateURL $updater.dbSource.archiveURL }}
+  {{- fail "set at most one of scanner.dbUpdater.dbSource.updateURL and archiveURL" }}
+{{- end }}
+{{- if or (not (regexMatch "^[a-zA-Z0-9][a-zA-Z0-9_-]*$" $updater.stagingDir)) (not (regexMatch "^[a-zA-Z0-9][a-zA-Z0-9_-]*$" $updater.currentLink)) (eq $updater.stagingDir $updater.currentLink) }}
+  {{- fail "scanner.dbUpdater.stagingDir and currentLink must be distinct directory names directly under the PVC mount" }}
+{{- end }}
+{{- if or (not (regexMatch "^[1-9][0-9]*$" (toString $updater.keepReleases))) (lt (int $updater.keepReleases) 2) }}
+  {{- fail "scanner.dbUpdater.keepReleases must be an integer of at least 2" }}
+{{- end }}
+{{- if or (not (regexMatch "^[1-9][0-9]*$" (toString $updater.maxDbAgeHours))) (lt (int $updater.maxDbAgeHours) 1) (gt (int $updater.maxDbAgeHours) 120) }}
+  {{- fail "scanner.dbUpdater.maxDbAgeHours must be an integer between 1 and 120" }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+data:
+  rotate.sh: |-
+    {{- .Files.Get "files/scanner-db-rotate.sh" | trimSuffix "\n" | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+spec:
+  schedule: {{ $updater.schedule | quote }}
+  concurrencyPolicy: {{ $updater.concurrencyPolicy }}
+  successfulJobsHistoryLimit: {{ $updater.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ $updater.failedJobsHistoryLimit }}
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 3600
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            arka.ccsert.io/scanner-db-updater: {{ $name }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ $name }}
+          automountServiceAccountToken: false
+          securityContext:
+            {{- toYaml .Values.podSecurityContext | nindent 12 }}
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if $updater.rolloutRestart }}
+          initContainers:
+            - name: rotate
+              {{- include "arka.scannerDBUpdaterContainer" . | trim | nindent 14 }}
+          containers:
+            - name: restart-scanner
+              image: {{ $updater.rolloutRestartImage | quote }}
+              command: [/bin/sh, -ec]
+              args:
+                - |
+                  api=/var/run/arka-api
+                  exec curl --silent --show-error --fail --max-time 30 \
+                    --cacert "$api/ca.crt" --oauth2-bearer "$(cat "$api/token")" \
+                    --request PATCH --header 'Content-Type: application/merge-patch+json' \
+                    --data "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"arka.ccsert.io/grype-db-updated\":\"$POD_UID\"}}}}}" \
+                    --output /dev/null \
+                    "https://kubernetes.default.svc/apis/apps/v1/namespaces/$POD_NAMESPACE/deployments/$SCANNER_DEPLOYMENT"
+              securityContext:
+                {{- toYaml $updater.securityContext | nindent 16 }}
+              resources:
+                requests: {cpu: 10m, memory: 16Mi}
+                limits: {cpu: 100m, memory: 32Mi}
+              env:
+                - name: SCANNER_DEPLOYMENT
+                  value: {{ include "arka.scannerName" . | quote }}
+                - name: POD_NAMESPACE
+                  valueFrom:
+                    fieldRef: {fieldPath: metadata.namespace}
+                - name: POD_UID
+                  valueFrom:
+                    fieldRef: {fieldPath: metadata.uid}
+              volumeMounts:
+                - name: api
+                  mountPath: /var/run/arka-api
+                  readOnly: true
+          {{- else }}
+          containers:
+            - name: rotate
+              {{- include "arka.scannerDBUpdaterContainer" . | trim | nindent 14 }}
+          {{- end }}
+          volumes:
+            - name: database
+              persistentVolumeClaim:
+                claimName: {{ required "scanner.dbExistingClaim is required" .Values.scanner.dbExistingClaim }}
+            - name: script
+              configMap:
+                name: {{ $name }}
+            - name: tmp
+              emptyDir: {}
+            {{- with $updater.dbSource.caConfigMapName }}
+            - name: db-ca
+              configMap:
+                name: {{ . | quote }}
+                items:
+                  - key: {{ $updater.dbSource.caConfigMapKey | quote }}
+                    path: ca.crt
+            {{- end }}
+            {{- if $updater.rolloutRestart }}
+            - name: api
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      path: token
+                      expirationSeconds: 3600
+                  - configMap:
+                      name: kube-root-ca.crt
+                      items:
+                        - key: ca.crt
+                          path: ca.crt
+            {{- end }}
+{{- if $updater.rolloutRestart }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [{{ include "arka.scannerName" . | quote }}]
+    verbs: [patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- if .Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  podSelector:
+    matchLabels:
+      arka.ccsert.io/scanner-db-updater: {{ $name }}
+  policyTypes: [Egress]
+  egress:
+    {{- toYaml $updater.networkPolicy.egress | nindent 4 }}
+{{- end }}
+{{- end }}

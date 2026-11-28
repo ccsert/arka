@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ccsert/arka/internal/auth"
+	"github.com/ccsert/arka/internal/buildinfo"
 	"github.com/ccsert/arka/internal/config"
 	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
@@ -63,9 +64,11 @@ import (
 
 func main() {
 	root := &cobra.Command{
-		Use:   "arka",
-		Short: "Arka — cloud-native artifact registry with drop-in Nexus 3 compatibility",
+		Use:     "arka",
+		Short:   "Arka — cloud-native artifact registry with drop-in Nexus 3 compatibility",
+		Version: buildinfo.Current().Version,
 	}
+	root.SetVersionTemplate("{{.Version}}\n")
 
 	root.AddCommand(serveCmd(), migrateCmd(), openapiCmd())
 
@@ -108,7 +111,8 @@ func migrateCmd() *cobra.Command {
 			if err := store.Migrate(cmd.Context()); err != nil {
 				return err
 			}
-			slog.Info("database migrations applied cleanly")
+			build := buildinfo.Current()
+			slog.Info("database migrations applied cleanly", "version", build.Version, "commit", build.Commit, "buildDate", build.BuildDate)
 			return nil
 		},
 	}
@@ -342,9 +346,13 @@ func runServer() error {
 	}
 
 	errCh := make(chan error, 1)
+	build := buildinfo.Current()
 	go func() {
 		slog.Info("arka server listening",
 			"addr", cfg.ListenAddr,
+			"version", build.Version,
+			"commit", build.Commit,
+			"buildDate", build.BuildDate,
 			"baseUrl", cfg.BaseURL,
 			"storageDriver", cfg.StorageDriver,
 			"presignRedirect", cfg.StoragePresignRedirect,

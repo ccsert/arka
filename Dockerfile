@@ -3,7 +3,7 @@
 # Stage 1: Build React + Vite Console SPA
 FROM node:24-alpine AS console-builder
 WORKDIR /src/console
-RUN corepack enable pnpm
+RUN corepack enable pnpm && corepack install --global pnpm@10.32.1
 COPY console/package.json console/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY console/ ./
@@ -11,14 +11,15 @@ RUN pnpm run build
 
 # Stage 2: Build static Go binaries (arka server + arkactl CLI)
 FROM golang:1.26-alpine AS go-builder
+ARG GO_LDFLAGS="-s -w"
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 COPY pkg/ ./pkg/
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/arka ./cmd/arka \
- && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/arkactl ./cmd/arkactl
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="$GO_LDFLAGS" -o /out/arka ./cmd/arka \
+ && CGO_ENABLED=0 go build -trimpath -ldflags="$GO_LDFLAGS" -o /out/arkactl ./cmd/arkactl
 
 # Stage 3: Minimal non-root production runtime
 FROM alpine:3.21

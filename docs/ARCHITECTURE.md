@@ -1,125 +1,77 @@
-# Arka Technical Stack & Architecture (v1)
+# Arka architecture
 
-<ThemeDiagram name="architecture" alt="Artifact clients enter through ingress and authorization. Stateless Arka replicas connect to PostgreSQL, blob storage, and an external scanner." />
+Arka serves 26 native package formats from a Go micro-kernel. PostgreSQL 16 holds authoritative registry state, configurable blob pools hold artifact bytes, and `arka-scanner` can run as a separate service. Arka replicas share the same state, storage, and credential keys. The [format guide index](guides/index.md) describes native client setup and the capabilities of each driver.
 
-## 1. Current Technology Stack
+<ThemeDiagram name="architecture" alt="Clients reach Arka through ingress. Arka replicas apply authorization and connect to shared PostgreSQL and blob storage. A separate scanner catalogs and checks artifacts." />
 
-| Layer | Technology | Rationale |
-| --- | --- | --- |
-| **Backend Runtime** | Go 1.26 (5 direct deps in `go.mod`) | Single static binary (~20MB), < 30MB idle RAM (vs Nexus 3 JVM 4–8GB), fast startup |
-| **Management API (Code-First)** | `Huma v2` (`humago`) over stdlib `net/http` | Go structs are SSOT; auto-validates inputs, emits RFC 9457 errors, exports OpenAPI 3.1 JSON |
-| **Database & Migrations** | PostgreSQL 16/17 via `pgx/v5` (`pgxpool`) | Single shared pool, embedded SQL migrations protected by `pg_advisory_lock`, zero `MemoryStore` |
-| **Object / Blob Storage** | Pluggable `spi.BlobStore` (`fs` + stdlib SigV4 `s3`) | Content-addressed SHA-256 deduplication; zero external S3 SDK bloat; supports RustFS/MinIO/AWS S3 |
-| **Authentication & Security** | Local bcrypt + `arka1.*` HMAC tokens + `arkat_*` API tokens + Basic Auth + stdlib OIDC PKCE (`S256`) + Docker `/v2/token` | Seamless CI/Maven/npm/Docker drop-in auth + enterprise SSO + fail-closed RBAC |
-| **CLI (`arkactl`)** | `cobra` + shared `pkg/api` & `pkg/client` | Shares exact Go DTOs with the server — zero CLI/server contract drift |
-| **Console Frontend** | React 19 + TypeScript (`strict`, `noUncheckedIndexedAccess`) + Vite 6 + Tailwind CSS v4 | Linear Precision Minimalism, Light/Dark/System themes, `zh-CN`/`en-US` i18n, `⌘K` Command Palette |
-| **Frontend Data & UI Kit** | TanStack Query v5 + `@hey-api/openapi-ts` + `zod` + Radix UI (`Dialog`, `Tabs`, `Select`, `Switch`) + `lucide-react` + `simple-icons` | Generated SDK + runtime error validation, zero native form controls, official brand SVG marks |
-| **Delivery & Quality Gates** | Multi-stage `Dockerfile` (`alpine:3.21` non-root) + GitHub Actions CI + `internal/archtest` | Automated race testing, AST boundary enforcement, OpenAPI zero-drift check, live PG E2E |
+## Request boundaries
 
----
+| Entry point | Implementation and responsibility |
+| --- | --- |
+| `/api/v1/*` | `internal/httpapi` registers the native management API through Huma. The Go DTOs in `pkg/api` define the OpenAPI 3.1 contract used by the Go client, `arkactl`, and the generated TypeScript client for the Console. Collections use `items` and `total`. Errors carry an RFC 9457 Problem Details envelope with an Arka error code and request ID. |
+| `/repository/{name}/…` and `/v2/…` | `internal/protocol` resolves the repository and dispatches to its registered format driver. Native package clients keep their own protocol, including the OCI Distribution API at `/v2/`. |
+| `/service/rest/v1/…` | The optional in-process `internal/compat/nexus3` adapter reuses Arka authorization and catalog operations. It mounts 12 allowlisted method and path combinations when `ARKA_NEXUS3_COMPAT_ENABLED=true` and returns HTTP 404 by default. See the [Nexus compatibility ADR](adr/0001-nexus3-compat-adapter.md) for the route list. |
 
-## 2. Layered Micro-Kernel Architecture
+`cmd/arka` wires the HTTP handlers, kernel, stores, event subscribers, and workers. The format-agnostic kernel owns shared catalog, authorization, storage, and proxy behavior. Format drivers in `internal/formats` implement path parsing, publication, client metadata, and Hosted, Proxy, or Group semantics through `spi.FormatDriver` and `spi.Runtime`. Each driver declares its specific capabilities. Format, migration-source, and blob-store registries are composed at startup.
 
-```mermaid
-flowchart TB
-    subgraph Clients["Clients & Consumers"]
-        CLI["arkactl CLI\n(shares pkg/api & pkg/client)"]
-        UI["Console SPA\n(React 19 + Generated TS/Zod)"]
-        PKG["Package Managers\n(mvn, npm, pip, docker, go, cargo, helm, conan, curl)"]
-    end
+### Contract and build versions
 
-    subgraph Edge["HTTP Boundary Layer"]
-        API["internal/httpapi\nHuma v2 Code-First /api/v1/*"]
-        PROTO["internal/protocol\n/repository/{repo}/* & /v2/*"]
-        AUTH["internal/auth\nBearer / Basic / OIDC PKCE / RBAC"]
-    end
+`api/openapi.json` uses the fixed `/api/v1` contract version `1.0.0` in `info.version`. The code-first export and `make console-gen` produce the same contract and clients for development and release builds with the same source. See the [API stability contract](API_STABILITY.md).
 
-    subgraph Core["Format-Agnostic Micro-Kernel"]
-        KERNEL["internal/core\nRepos, Assets, Group Resolution, Migration Orchestration"]
-        BUS["internal/events\nDomain EventBus"]
-        RET["internal/retention\nRetention Policies & Race-Safe Blob GC"]
-        WH["internal/webhooks\nHMAC-SHA256 Event Dispatcher"]
-    end
+Release builds inject `Version`, `Commit`, and `BuildDate` using `-X` on `github.com/ccsert/arka/internal/buildinfo`. Arka reports the binary version in `/api/v1/health` and `/api/v1/ready`, and Arka-to-Arka preflight reads the source version from readiness. Arka and Scanner startup logs include build metadata. `arkactl version` prints the version, `arkactl version --json` also includes known commit and build-date fields, and Scanner `/healthz` reports its own binary version. Without injection the version comes from the Go module version when available, with `dev` as the local fallback. The commit can come from Go VCS metadata, and the build date is supplied by release tooling. `github.com/ccsert/arka/internal/cli.Version` remains a fallback injection target for existing `arkactl` builds.
 
-    subgraph SPI["Plugin Extension Points (internal/spi)"]
-        FMT["FormatDriver Registry\nraw · maven · npm · pypi · oci\ngo · cargo · helm · conan"]
-        MIG["MigrationSourceDriver\nnexus3 (extensible)"]
-        BS["BlobStore Registry\nfs · s3 (RustFS/MinIO/AWS)"]
-    end
+## Shared state and storage
 
-    subgraph Data["Single Persistence & Physical Storage"]
-        PG[("PostgreSQL\ninternal/store/postgres\n(11 core + 4 enterprise tables)")]
-        OBJ[("Content-Addressed Blobs\nSHA-256 Deduplicated")]
-    end
+`internal/store/postgres` uses one application `pgxpool.Pool` per Arka process. Embedded, sequential migrations run under a PostgreSQL advisory lock. PostgreSQL holds the repository catalog, artifact and asset references, identity and grants, policy, audit records, migration checkpoints, and the durable job queue. The catalog schema is shared across formats. An asset maps a repository path and optional coordinate to blob metadata, and the blob store holds the bytes addressed by SHA-256 within a pool.
 
-    CLI --> API
-    UI --> API
-    PKG --> PROTO
-    API --> AUTH --> KERNEL
-    PROTO --> AUTH --> KERNEL
-    PROTO --> FMT
-    KERNEL --> FMT
-    KERNEL --> MIG
-    KERNEL --> BS
-    KERNEL --> BUS
-    BUS --> WH
-    BUS --> PG
-    RET --> PG
-    RET --> BS
-    KERNEL --> PG
-    BS --> OBJ
-```
+Policy mutations advance scoped counters in `policy_generations` within the write transaction. Each replica has a shared listener connection for PostgreSQL `LISTEN/NOTIFY` channels `arka_invalidation` and `arka_jobs`. Notifications wake consumers to invalidate cached state or claim work. Routing decisions check the authoritative generation in PostgreSQL before reusing a snapshot. Reconnect and periodic reconciliation recover from missed notifications, and workers use PostgreSQL leases for durable jobs.
 
----
+| Pool driver | Byte storage and delivery |
+| --- | --- |
+| `fs` | Stores blobs on a filesystem. With [filesystem offload](guides/filesystem-offload.md) configured behind a trusted reverse proxy, Arka can authorize the request and return `X-Accel-Redirect` for Nginx to serve the protected file. |
+| `s3` | Connects to S3-compatible services such as RustFS. Supports explicit keys or the AWS default credential chain (`aws_default`) and authorized presigned downloads. |
+| `azure_blob` | Stores data in [Azure Blob pools](guides/azure-blob.md), with account-key, SAS, or Azure default credential authentication. Account-key pools can issue authorized download redirects. |
 
-## 3. Unified Data Model (Zero Format-Specific Tables)
+Object bytes deduplicate by SHA-256 inside a storage pool. Retention policies act on catalog references through the kernel and can use format-specific grouping through the SPI. Blob garbage collection coordinates with writers before reclaiming unreachable bytes. Replicas must share access to their pools and resumable upload staging. Deployment and pool settings are in the [deployment guide](../deploy/README.md).
 
-```mermaid
-erDiagram
-    STORAGE_POOLS ||--o{ REPOSITORIES : stores
-    REPOSITORIES ||--o{ GROUP_MEMBERS : aggregates
-    REPOSITORIES ||--o{ ARTIFACTS : contains
-    ARTIFACTS ||--o{ ASSETS : owns
-    BLOBS ||--o{ ASSETS : backs
-    REPOSITORIES ||--o| RETENTION_POLICIES : governs
-    REPOSITORIES ||--o{ REPOSITORY_GRANTS : authorizes
-    USERS ||--o{ REPOSITORY_GRANTS : holds
-    USERS ||--o{ API_TOKENS : owns
-    MIGRATION_SOURCES ||--o{ MIGRATION_JOBS : runs
-    WEBHOOKS ||--o{ WEBHOOK_DELIVERIES : logs
-```
+## Publication, reads, and authorization
 
-- **Zero `CHECK (format IN (...))`**: Adding a package format never alters PostgreSQL tables.
-- **Content-Addressable Blobs**: Single-pass streaming computes SHA-256, SHA-1, and MD5 simultaneously; identical bytes across repositories in the same storage pool are stored once.
-- **Race-Safe Blob GC**: Atomically deletes unreferenced rows from `blobs WHERE NOT EXISTS (SELECT 1 FROM assets ...)` *before* deleting physical bytes from `BlobStore`.
+1. The HTTP boundary establishes the principal. Local credentials, sessions, scoped API tokens, OIDC, and LDAP all feed the same authorization checks. Repository grants can scope access by path and Portable CSEL predicates over paths or coordinates. Delegated platform capabilities and repository-admin grants let teams administer only their assigned scope.
+2. A Hosted publication goes through the format driver for validation and metadata, then through kernel write policies, quota, digest, and storage handling. Catalog updates are recorded in PostgreSQL. Publication events can record audit information and enqueue durable scan or webhook work.
+3. A Proxy applies routing rules, egress policy, cache and offline policy, and format-supported release cooldown before fetching or serving upstream content. Group lookup follows configured member order and may traverse bounded nested groups. Authorization remains fail-closed at each repository and path used to resolve the request.
+4. The download guard applies quarantine, scan, and signature policy before protected bytes are sent or delivery is offloaded. The authorized delivery path may stream from Arka, redirect to a signed object URL, or use internal reverse-proxy offload where the pool and response support it.
 
----
+Recoverable credentials use versioned `enc:v1:<key-id>:…` AES-256-GCM envelopes with random nonces and authenticated field scope. Replicas use the active key for writes and can read envelopes encrypted by configured previous keys during online rotation. Management APIs map typed domain models to response DTOs and expose credential presence flags in place of values. See [security and governance](security-and-governance.md) and the [operations handbook](OPERATIONS.md).
 
-## 4. Supported Package Formats (9 Built-In Plugins)
+## Migration and cutover
 
-| Format | Key | Hosted | Proxy | Group | Nexus `/repository/{repo}/` | Key Protocol Highlights |
-| --- | --- | :---: | :---: | :---: | :---: | --- |
-| Raw | `raw` | ✅ | ✅ | ✅ | ✅ | Arbitrary files, checksum headers, pull-through caching |
-| Maven 2 | `maven` | ✅ | ✅ | ✅ | ✅ | GAV indexing, auto `.sha1`/`.md5`/`.sha256`, auto & merged `maven-metadata.xml` |
-| npm | `npm` | ✅ | ✅ | ✅ | ✅ | Scoped `@scope/pkg`, publish + tarball rewrite, `/-/whoami`, `/-/v1/search`, `dist-tags` |
-| PyPI | `pypi` | ✅ | ✅ | ✅ | ✅ | PEP 503 normalization & Simple HTML `#sha256=` index, `twine upload` multipart |
-| OCI / Docker | `oci` | ✅ | ✅ | ✅ | ✅ | `/v2/` + `/v2/token` Bearer handshake, chunked & monolithic blobs, manifests, `tags/list` |
-| Go Modules | `go` | ✅ | ✅ | ✅ | ✅ | GOPROXY `!x` escaping, `@v/list`, `@latest`, `.info`/`.mod`/`.zip` |
-| Cargo | `cargo` | ✅ | ✅ | ✅ | ✅ | RFC 2789 Sparse Registry, binary publish frame, sparse index JSONL, `yank`/`unyank` |
-| Helm Charts | `helm` | ✅ | ✅ | ✅ | ✅ | `.tgz` `Chart.yaml` extraction, ChartMuseum upload, dynamic & merged `index.yaml` |
-| Conan v2 | `conan` | ✅ | ✅ | ✅ | ✅ | `v1/v2/ping` revisions capability, recipe/package revisions, `latest`, `files`, `search` |
+Migration-source drivers are outbound adapters. Both plug into the same kernel orchestration and destination format drivers.
 
----
+| Source driver | Import path |
+| --- | --- |
+| `nexus3` | Discovers source capabilities and topology, imports with checksum verification and resumable checkpoints, reconciles governance and asset evidence, and syncs increments from a watermark. The cutover gate fails closed on incomplete, stale, unsupported, or mismatched evidence. Review source-wide reconciliation before switching traffic. See the [Nexus cutover guide](migration-nexus3.md). |
+| `arka` | Discovers remote repositories using the native management API and imports artifacts from another Arka registry. Preflight checks remote readiness and reads source format and repository metadata. |
 
-## 5. Automated Architecture Guardrails (`internal/archtest`)
+## Scanner sidecar
 
-Every `go test ./...` automatically enforces:
-1. `internal/core` cannot import `formats/*`, `storage/*`, `migration/*`, `httpapi`, `store/postgres`, `pgx`, or `database/sql`.
-2. `internal/formats/*` cannot cross-import other formats, `httpapi`, `store/postgres`, `pgx`, or `database/sql`.
-3. `internal/httpapi` and `internal/protocol` cannot import `pgx` or `database/sql`.
-4. Zero `map[string]any` in `internal/core` or `internal/httpapi`.
-5. Zero hardcoded format name branches inside `internal/core`, `internal/protocol`, `internal/httpapi`, or `internal/store/postgres`.
-6. Zero `CHECK (format IN ...)` in SQL migrations and strictly sequential migration numbering with zero duplicates or gaps.
-7. Zero `json:` struct tags on `internal/domain` entity models and zero `MemoryStore` clones under `internal/store/`.
-8. File size ceilings preventing god-file regression (`<= 700 LOC` for core/httpapi/store Go files).
-9. Frontend checks banning `bg-gradient`, `hover:-translate-y`, `!important`, explicit `any`, and native `<select>`/`type="number"`/`type="checkbox"` in Console pages.
+Arka stores policies, durable scan jobs, results, and evidence in PostgreSQL. An Arka job worker opens a blob and sends the artifact bytes and expected digest to `arka-scanner` over an authenticated private HTTP connection. Scanner verifies SHA-256, bounds concurrency, temporary disk, and extraction, and runs Syft to generate CycloneDX and SPDX SBOMs. Grype evaluates the Syft catalog using its installed vulnerability database. Offline deployment uses a verified database directory or a checksum-pinned startup import. Scanner requires only its HTTP credential and local workspace and database access. See the [external scanner guide](guides/scanner.md).
+
+With `groupScanReuse` enabled, a Group can reuse sidecar evidence for the same artifact digest and input profile across accessible members. Reuse checks the scanner engine and vulnerability database version. The source remains subject to its repository and path grants. The Group and selected member each apply their current thresholds and waivers to the stored findings.
+
+### Vulnerability database metrics
+
+Scrape Scanner's own `/metrics` per instance. It returns HTTP 200 even when `/readyz` returns HTTP 503 because the database is expired, missing, or invalid.
+
+| Prometheus gauge | Value |
+| --- | --- |
+| `arka_scanner_db_ready` | `1` if the database is usable, `0` otherwise. Scanner readiness also checks the tools and filesystem. |
+| `arka_scanner_db_built_at_timestamp_seconds` | Database build time as Unix seconds for `ready` and `expired`, `0` for `missing` and `error`. |
+| `arka_scanner_db_age_seconds` | Age at scrape time for `ready` and `expired`, with a floor of `0` for future build timestamps. Returns `-1` for `missing` and `error`. |
+| `arka_scanner_db_max_age_seconds` | Configured `GRYPE_DB_MAX_ALLOWED_BUILT_AGE` in seconds. The default is `432000` (`120h`). Age enforcement is enabled by default and controlled by `GRYPE_DB_VALIDATE_AGE`. |
+| `arka_scanner_db_status{state="…"}` | A fixed set of four series with `1` for the active state and `0` for the others. `ready` means the database passed validation, `expired` means its age exceeded the enforced limit, `missing` means Grype found no installed database, and `error` covers other validation or probing failures, a failed archive import, or pending initial validation. |
+
+For advance warning, compare a nonnegative age with a threshold below `arka_scanner_db_max_age_seconds`. An active `expired` series indicates the age limit was exceeded. The `missing` and `error` series distinguish absence from failures that require inspection of Scanner logs.
+
+## Architecture checks
+
+`make test-arch` checks the dependency boundaries, typed API contracts, migration ordering, format-neutral storage schema, and Console design conventions. `make verify` regenerates the OpenAPI and clients, runs Go tests with the race detector, builds the Console, checks deployment manifests, and builds the binaries. See [AGENTS.md](../AGENTS.md) for the engineering rules and [operations and CLI](operations-and-cli.md) for management entry points.

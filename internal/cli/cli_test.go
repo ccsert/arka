@@ -15,9 +15,25 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ccsert/arka/internal/buildinfo"
 	"github.com/ccsert/arka/internal/cli"
 	"github.com/ccsert/arka/pkg/client"
 )
+
+func TestVersionCommand(t *testing.T) {
+	version, commit, buildDate, legacy := buildinfo.Version, buildinfo.Commit, buildinfo.BuildDate, cli.Version
+	t.Cleanup(func() {
+		buildinfo.Version, buildinfo.Commit, buildinfo.BuildDate, cli.Version = version, commit, buildDate, legacy
+	})
+	buildinfo.Version, buildinfo.Commit, buildinfo.BuildDate = "", "abcd1234", "2026-11-28T00:00:00Z"
+	cli.Version = "legacy-build"
+	out, err := run(t, "version")
+	if err != nil || out != "legacy-build\n" {
+		t.Fatalf("legacy version output = %q, error = %v", out, err)
+	}
+	buildinfo.Version = "1.0.0-rc.1"
+	assertRunJSON(t, `{"version":"1.0.0-rc.1","commit":"abcd1234","buildDate":"2026-11-28T00:00:00Z"}`, "version")
+}
 
 func TestManagementCommands(t *testing.T) {
 	setupConfig(t, "")

@@ -15,6 +15,7 @@ import (
 )
 
 func TestRemoteRegistryDiscoveryAndAssetPagination(t *testing.T) {
+	const sourceVersion = "1.0.0-rc.2"
 	var offsets []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/health" && r.URL.Path != "/api/v1/auth/login" && r.Header.Get("Authorization") != "Bearer source-token" {
@@ -36,7 +37,7 @@ func TestRemoteRegistryDiscoveryAndAssetPagination(t *testing.T) {
 		case "/api/v1/auth/me":
 			result = api.CurrentPrincipal{Authenticated: true}
 		case "/api/v1/ready":
-			result = api.ReadinessResponse{Status: "ready", Version: "0.5.0"}
+			result = api.ReadinessResponse{Status: "ready", Version: sourceVersion}
 		case "/api/v1/formats":
 			result = api.FormatList{}
 		case "/api/v1/repositories":
@@ -73,7 +74,7 @@ func TestRemoteRegistryDiscoveryAndAssetPagination(t *testing.T) {
 		t.Fatal(err)
 	}
 	report, err := driver.Preflight(t.Context(), source)
-	if err != nil || !report.Reachable || report.Server != "Arka" || report.Version != "0.5.0" ||
+	if err != nil || !report.Reachable || report.Server != "Arka" || report.Version != sourceVersion ||
 		!report.RepositorySettingsReadable || report.HostedCount != 1 || report.ProxyCount != 1 || report.GroupCount != 1 {
 		t.Fatalf("preflight: %+v, %v", report, err)
 	}

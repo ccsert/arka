@@ -6,18 +6,18 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"runtime/debug"
 	"strings"
 	"time"
 
+	"github.com/ccsert/arka/internal/buildinfo"
 	"github.com/ccsert/arka/pkg/client"
 	"github.com/spf13/cobra"
 )
 
 const OperationAnnotation = "arka.operationId"
 
-// Version can be set at build time by the release tooling.
-var Version = "dev"
+// Version is the legacy -X injection target for arkactl. New builds use buildinfo.Version.
+var Version = buildinfo.DevelopmentVersion
 
 type options struct {
 	url, token, profile string
@@ -62,14 +62,14 @@ func NewRootCmd() *cobra.Command {
 		opts.teams(), opts.ldap(), opts.oidc(), opts.grants(), opts.security(),
 		&cobra.Command{Use: "version", Short: "Print the arkactl version", Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
-				version := Version
-				if build, ok := debug.ReadBuildInfo(); version == "dev" && ok && build.Main.Version != "(devel)" && build.Main.Version != "" {
-					version = build.Main.Version
+				info := buildinfo.Current()
+				if buildinfo.Version == "" && Version != "" && Version != buildinfo.DevelopmentVersion {
+					info.Version = Version
 				}
 				if opts.json {
-					return printJSON(cmd, map[string]string{"version": version})
+					return printJSON(cmd, info)
 				}
-				_, err := fmt.Fprintln(cmd.OutOrStdout(), version)
+				_, err := fmt.Fprintln(cmd.OutOrStdout(), info.Version)
 				return err
 			}},
 	)

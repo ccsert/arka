@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -46,8 +47,10 @@ func (e *engine) command(ctx context.Context, dir, bin string, args ...string) (
 		"XDG_CACHE_HOME=" + dir, "TMPDIR=" + dir, "TMP=" + dir, "TEMP=" + dir,
 		"SYFT_CHECK_FOR_APP_UPDATE=false", "GRYPE_CHECK_FOR_APP_UPDATE=false",
 		"SYFT_JAVA_USE_NETWORK=false", "GRYPE_EXTERNAL_SOURCES_ENABLE=false",
-		"GRYPE_DB_AUTO_UPDATE=false", "GRYPE_DB_VALIDATE_BY_HASH_ON_START=true"}
-	for _, name := range []string{"GRYPE_DB_VALIDATE_AGE", "GRYPE_DB_MAX_ALLOWED_BUILT_AGE", "GRYPE_DB_UPDATE_URL",
+		"GRYPE_DB_AUTO_UPDATE=false", "GRYPE_DB_VALIDATE_BY_HASH_ON_START=true",
+		"GRYPE_DB_VALIDATE_AGE=" + strconv.FormatBool(e.cfg.DBValidateAge),
+		"GRYPE_DB_MAX_ALLOWED_BUILT_AGE=" + e.cfg.DBMaxAge.String()}
+	for _, name := range []string{"GRYPE_DB_UPDATE_URL",
 		"SSL_CERT_FILE", "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"} {
 		if value, ok := os.LookupEnv(name); ok {
 			cmd.Env = append(cmd.Env, name+"="+value)
@@ -65,8 +68,8 @@ func (e *engine) command(ctx context.Context, dir, bin string, args ...string) (
 	return out.Bytes(), nil
 }
 
-func (e *engine) status(ctx context.Context) (wire.Toolchain, error) {
-	t := wire.Toolchain{DBAutoUpdate: e.cfg.DBAutoUpdate}
+func (e *engine) status(ctx context.Context) (toolchainStatus, error) {
+	t := toolchainStatus{Toolchain: wire.Toolchain{DBAutoUpdate: e.cfg.DBAutoUpdate}, dbState: dbError}
 	toolVersion := func(bin string) (string, error) {
 		raw, err := e.command(ctx, e.cfg.WorkDir, bin, "version", "-o", "json")
 		if err != nil {
@@ -86,12 +89,25 @@ func (e *engine) status(ctx context.Context) (wire.Toolchain, error) {
 	var db wire.GrypeDB
 	if err := json.Unmarshal(raw, &db); err == nil {
 		t.DBSchema, t.DBBuiltAt, t.DBVersion = db.Schema, db.Built, installedDBVersion(db)
+		switch {
+		case statusErr == nil && t.DBVersion != "":
+			t.dbState = dbReady
+		case db.Schema == "" && db.Built.IsZero() && (db.Error == "database does not exist" || strings.HasPrefix(db.Error, "database not found at ")):
+			t.dbState = dbMissing
+		case db.Schema != "" && !db.Built.IsZero() && e.cfg.DBValidateAge && time.Since(db.Built) > e.cfg.DBMaxAge && isGrypeAgeError(db.Error):
+			t.dbState = dbExpired
+		}
 	}
-	t.DBReady = statusErr == nil && t.DBVersion != ""
-	if !t.DBReady && statusErr == nil {
+	if t.dbState != dbReady && statusErr == nil {
 		statusErr = errors.New("invalid vulnerability database metadata")
 	}
 	return t, errors.Join(syftErr, grypeErr, statusErr)
+}
+
+func isGrypeAgeError(message string) bool {
+	// Grype emits a newline-separated error when age and integrity both fail.
+	return strings.HasPrefix(message, "the vulnerability database was built ") &&
+		strings.Contains(message, " ago (max allowed age is ") && !strings.Contains(message, "\n")
 }
 
 func (e *engine) importDB(ctx context.Context) error {

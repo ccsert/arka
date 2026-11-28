@@ -3,7 +3,7 @@ replicaCount: 2
 image:
   repository: ghcr.io/ccsert/arka
   # Empty uses Chart.appVersion. A digest takes precedence over the tag.
-  tag: "0.5.0"
+  tag: ""
   digest: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []
@@ -143,11 +143,20 @@ devDependencies:
     image: rustfs/rustfs:1.0.4
     rpcSecret: ""
 
+networkPolicy:
+  # Opt in to configurable Updater egress. The Scanner always denies all egress.
+  enabled: false
 
 scanner:
   enabled: false
   replicaCount: 1
-  image: ghcr.io/ccsert/arka-scanner:0.5.0
+  # Legacy values files can still set scanner.image to a full image reference string.
+  image:
+    repository: ghcr.io/ccsert/arka-scanner
+    # Empty uses Chart.appVersion. A digest takes precedence over the tag.
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
   existingSecret: arka-scanner
   dbExistingClaim: ""
   dbMaxAllowedBuiltAge: "120h"
@@ -159,3 +168,49 @@ scanner:
     limits:
       cpu: "2"
       memory: 4Gi
+  dbUpdater:
+    enabled: false
+    schedule: "0 */12 * * *"
+    concurrencyPolicy: Forbid
+    successfulJobsHistoryLimit: 2
+    failedJobsHistoryLimit: 2
+    image:
+      # Empty fields inherit the Scanner image; an explicit tag overrides an inherited digest.
+      repository: ""
+      tag: ""
+      digest: ""
+      pullPolicy: ""
+    dbSource:
+      # Empty uses the upstream Grype listing. Set at most one URL.
+      updateURL: ""
+      archiveURL: ""
+      # Optional Secret keys: HTTPS_PROXY, HTTP_PROXY, NO_PROXY.
+      proxySecretName: ""
+      # The key must contain a PEM bundle of the mirror's CA certificates.
+      caConfigMapName: ""
+      caConfigMapKey: ca.crt
+    # Separate names directly under /var/lib/grype, on the same PVC.
+    stagingDir: releases
+    currentLink: current
+    keepReleases: 2
+    maxDbAgeHours: 96
+    rolloutRestart: false
+    rolloutRestartImage: curlimages/curl:8.16.0
+    networkPolicy:
+      # Native Kubernetes NetworkPolicy egress rules. Allow only the required mirror/proxy,
+      # DNS if needed, and the Kubernetes API if rolloutRestart is enabled.
+      egress: []
+    resources:
+      requests:
+        cpu: 250m
+        memory: 256Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: [ALL]
+      seccompProfile:
+        type: RuntimeDefault

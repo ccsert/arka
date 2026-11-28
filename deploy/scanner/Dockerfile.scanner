@@ -3,12 +3,17 @@ ARG SYFT_IMAGE=anchore/syft:v1.42.2@sha256:15952b4306fd990724afaaf7f1c71fcd03546
 ARG GRYPE_IMAGE=anchore/grype:v0.110.0@sha256:af65fbc0c664691067788fe95ff88760b435543e45595eb2ca6f102fc476fbe1
 FROM ${SYFT_IMAGE} AS syft
 FROM ${GRYPE_IMAGE} AS grype
-FROM golang:1.26-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+ARG TARGETOS
+ARG TARGETARCH
+ARG GO_LDFLAGS="-s -w"
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
 COPY cmd/arka-scanner/ ./cmd/arka-scanner/
+COPY internal/buildinfo/ ./internal/buildinfo/
 COPY internal/scanner/ ./internal/scanner/
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/arka-scanner ./cmd/arka-scanner
+RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
+    go build -trimpath -ldflags="$GO_LDFLAGS" -o /out/arka-scanner ./cmd/arka-scanner
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates

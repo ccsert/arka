@@ -18,16 +18,18 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ccsert/arka/internal/buildinfo"
 	"github.com/ccsert/arka/internal/scanner/wire"
 )
 
 type Server struct {
 	cfg                         Config
+	version                     string
 	tools                       *engine
 	disk                        disk
 	tokenHash                   [sha256.Size]byte
 	admitted, running           chan struct{}
-	toolchain                   atomic.Pointer[wire.Toolchain]
+	toolchain                   atomic.Pointer[toolchainStatus]
 	importFailed                atomic.Bool
 	queueRejected, diskRejected atomic.Uint64
 }
@@ -56,7 +58,8 @@ func New(cfg Config) (*Server, error) {
 		}
 	}
 	return &Server{
-		cfg: cfg, tools: &engine{cfg: cfg}, disk: disk{cfg: cfg}, tokenHash: sha256.Sum256([]byte(cfg.Token)),
+		cfg: cfg, version: buildinfo.Current().Version,
+		tools: &engine{cfg: cfg}, disk: disk{cfg: cfg}, tokenHash: sha256.Sum256([]byte(cfg.Token)),
 		admitted: make(chan struct{}, cfg.MaxConcurrent+cfg.MaxQueue),
 		running:  make(chan struct{}, cfg.MaxConcurrent),
 	}, nil
@@ -115,15 +118,12 @@ func (s *Server) Handler() http.Handler {
 	return mux
 }
 
-func (s *Server) status() wire.Status {
-	var chain wire.Toolchain
-	if cached := s.toolchain.Load(); cached != nil {
-		chain = *cached
-	}
+func (s *Server) status(chain toolchainStatus) wire.Status {
 	free, used, reserved, err := s.disk.snapshot()
 	active := len(s.running)
 	st := wire.Status{
-		Toolchain: chain,
+		Toolchain: chain.Toolchain,
+		Version:   s.version,
 		Active:    active, MaxConcurrent: s.cfg.MaxConcurrent, QueueDepth: max(0, len(s.admitted)-active), MaxQueueDepth: s.cfg.MaxQueue,
 		DiskAvailableBytes: free, DiskUsedBytes: used, DiskReservedBytes: reserved, DiskQuotaBytes: s.cfg.DiskQuota,
 		QueueRejectedTotal: s.queueRejected.Load(), DiskRejectedTotal: s.diskRejected.Load(),
@@ -131,11 +131,14 @@ func (s *Server) status() wire.Status {
 	st.DiskReady = err == nil && max(used, reserved)+s.cfg.MaxWorkspace <= s.cfg.DiskQuota &&
 		free >= s.cfg.MinFree+reserved+s.cfg.MaxWorkspace
 	switch {
-	case s.importFailed.Load():
-		st.DBReady = false
+	case chain.importFailed:
 		st.Reason = "offline database archive import failed"
 	case chain.SyftVersion == "" || chain.GrypeVersion == "":
 		st.Reason = "scanner toolchain unavailable"
+	case chain.dbState == dbExpired:
+		st.Reason = "vulnerability database expired"
+	case chain.dbState == dbMissing:
+		st.Reason = "vulnerability database missing"
 	case !chain.DBReady:
 		st.Reason = "vulnerability database unavailable or invalid"
 	case err != nil || free <= s.cfg.MinFree:
@@ -147,7 +150,7 @@ func (s *Server) status() wire.Status {
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	st := s.status()
+	st := s.status(s.currentToolchain(time.Now()))
 	code := http.StatusOK
 	if r.URL.Path == wire.ReadyPath && !st.Ready {
 		code = http.StatusServiceUnavailable
@@ -156,11 +159,14 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) metrics(w http.ResponseWriter, _ *http.Request) {
-	st := s.status()
+	now := time.Now()
+	chain := s.currentToolchain(now)
+	st := s.status(chain)
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	fmt.Fprintf(w, "arka_scanner_active %d\narka_scanner_queue_depth %d\narka_scanner_queue_rejected_total %d\n"+
 		"arka_scanner_disk_rejected_total %d\narka_scanner_disk_available_bytes %d\narka_scanner_disk_used_bytes %d\narka_scanner_disk_reserved_bytes %d\narka_scanner_disk_quota_bytes %d\n",
 		st.Active, st.QueueDepth, st.QueueRejectedTotal, st.DiskRejectedTotal, st.DiskAvailableBytes, st.DiskUsedBytes, st.DiskReservedBytes, st.DiskQuotaBytes)
+	writeDatabaseMetrics(w, chain, s.cfg.DBMaxAge, now)
 }
 
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) bool {
@@ -187,8 +193,8 @@ func (s *Server) scan(w http.ResponseWriter, r *http.Request) {
 		reject(w, http.StatusRequestEntityTooLarge, "artifact exceeds scanner input limit")
 		return
 	}
-	chain := s.toolchain.Load()
-	if chain == nil || !chain.DBReady || s.importFailed.Load() || chain.SyftVersion == "" || chain.GrypeVersion == "" {
+	chain := s.currentToolchain(time.Now())
+	if !chain.DBReady || chain.SyftVersion == "" || chain.GrypeVersion == "" {
 		reject(w, http.StatusServiceUnavailable, "scanner toolchain or vulnerability database is unavailable")
 		return
 	}
@@ -227,7 +233,7 @@ func (s *Server) scan(w http.ResponseWriter, r *http.Request) {
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = http.NewResponseController(w).SetReadDeadline(deadline)
 	}
-	result, err := s.scanArtifact(ctx, r.Body, work, filename, digest, *chain)
+	result, err := s.scanArtifact(ctx, r.Body, work, filename, digest, chain.Toolchain)
 	if cause := context.Cause(ctx); cause != nil {
 		err = cause
 	}

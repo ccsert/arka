@@ -300,8 +300,11 @@ func startScannerProcess(t *testing.T, binary, dbDir string) string {
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		raw, _ := os.ReadFile(logfile)
 		for _, line := range strings.Split(string(raw), "\n") {
-			if _, addr, ok := strings.Cut(line, "arka-scanner listening addr="); ok && addr != "" {
-				return "http://" + strings.TrimSpace(addr)
+			if _, fields, ok := strings.Cut(line, "arka-scanner listening addr="); ok {
+				addr, _, _ := strings.Cut(fields, " ")
+				if addr != "" {
+					return "http://" + addr
+				}
 			}
 		}
 	}
