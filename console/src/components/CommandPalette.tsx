@@ -29,7 +29,11 @@ import {
 } from '../lib/m2Payloads';
 import { getCommandShortcutLabel, useDebouncedValue } from '../lib/hooks';
 import { useI18n } from '../lib/i18n';
-import { useTheme } from '../lib/theme';
+import {
+  resolveTransitionOrigin,
+  useTheme,
+  type ThemeTransitionTrigger,
+} from '../lib/theme';
 import { FormatIcon } from './ui/FormatIcon';
 
 interface CommandItem {
@@ -38,7 +42,7 @@ interface CommandItem {
   label: string;
   meta?: string;
   icon: React.ReactNode;
-  run: () => void;
+  run: (trigger?: ThemeTransitionTrigger) => void;
 }
 
 export function CommandPalette({
@@ -147,9 +151,10 @@ export function CommandPalette({
         group: gPrefs,
         label: t('theme.light'),
         icon: <Sun className="h-3.5 w-3.5" />,
-        run: () => {
-          setMode('light');
+        run: (trigger) => {
+          const origin = resolveTransitionOrigin(trigger);
           onOpenChange(false);
+          setMode('light', origin);
         },
       },
       {
@@ -157,9 +162,10 @@ export function CommandPalette({
         group: gPrefs,
         label: t('theme.dark'),
         icon: <Moon className="h-3.5 w-3.5" />,
-        run: () => {
-          setMode('dark');
+        run: (trigger) => {
+          const origin = resolveTransitionOrigin(trigger);
           onOpenChange(false);
+          setMode('dark', origin);
         },
       },
       {
@@ -267,7 +273,10 @@ export function CommandPalette({
               setActiveIdx((i) => Math.max(i - 1, 0));
             } else if (e.key === 'Enter' && items[activeIdx]) {
               e.preventDefault();
-              items[activeIdx].run();
+              const activeEl = listRef.current?.querySelector<HTMLElement>(
+                `[data-cmd-idx="${activeIdx}"]`,
+              );
+              items[activeIdx].run(activeEl ?? undefined);
             }
           }}
         >
@@ -313,7 +322,7 @@ export function CommandPalette({
                         type="button"
                         data-cmd-idx={flatIdx}
                         onMouseEnter={() => setActiveIdx(flatIdx)}
-                        onClick={item.run}
+                        onClick={(e) => item.run(e)}
                         className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-[13px] transition-colors"
                         style={{
                           backgroundColor: selected ? 'var(--bg-active)' : 'transparent',
