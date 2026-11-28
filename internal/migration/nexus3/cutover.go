@@ -56,7 +56,11 @@ func (d *Driver) PlanCutover(ctx context.Context, src domain.MigrationSource, na
 	}
 	plan.SecurityReadable = true
 	plan.Items = append(plan.Items, cutoverItem(spi.MigrationRepository, "security_export", spi.MigrationSucceeded, ""))
-	planSecurity(&plan, data, name, target)
+	collector := src.Username
+	if src.BearerToken != "" {
+		collector = ""
+	}
+	planSecurity(&plan, data, name, target, collector)
 	return plan, ctx.Err()
 }
 
@@ -73,7 +77,7 @@ func (d *Driver) planCutoverRepository(ctx context.Context, src domain.Migration
 		item.Status, item.Reason = spi.MigrationBlocked, "Nexus export differs from the requested repository name, type or target format"
 		return
 	}
-	if settings.Online == nil || !*settings.Online || !target.Online {
+	if !target.Online || settings.Online != nil && !*settings.Online {
 		item.Status, item.Reason = spi.MigrationBlocked, "source and target repositories must both be online"
 		return
 	}
@@ -81,23 +85,50 @@ func (d *Driver) planCutoverRepository(ctx context.Context, src domain.Migration
 	if routing == nil {
 		routing = settings.Attributes.RoutingRuleName
 	}
-	// The format-specific proxy API is the authoritative source of routing
-	// bindings. Generic repository details can omit routingRuleName.
-	if target.Type == domain.RepoTypeProxy {
-		endpoint = "repositories/" + url.PathEscape(settings.Format) + "/proxy/" + url.PathEscape(name)
-		var proxy nexusCutoverSettings
-		if _, err := d.probe(ctx, src, endpoint, &proxy); err != nil {
+	writePolicy := settings.Storage.WritePolicy
+	if writePolicy == "" {
+		writePolicy = settings.Attributes.Storage.WritePolicy
+	}
+	// Nexus OSS 3.76.1 generic details may omit online, storage and routing
+	// settings. Its format-specific proxy API is authoritative for bindings.
+	if target.Type == domain.RepoTypeProxy || settings.Online == nil ||
+		target.Type == domain.RepoTypeHosted && writePolicy == "" {
+		endpoint = "repositories/" + url.PathEscape(nexusRepositoryAPISlug(settings.Format)) +
+			"/" + url.PathEscape(string(target.Type)) + "/" + url.PathEscape(name)
+		var typed nexusCutoverSettings
+		p, err := d.probe(ctx, src, endpoint, &typed)
+		if err != nil && (p.status != http.StatusNotFound || target.Type == domain.RepoTypeProxy || settings.Online == nil) {
 			item.Status, item.Reason = spi.MigrationBlocked, err.Error()
 			return
 		}
-		if proxy.RoutingRuleName != nil || routing == nil {
-			routing = proxy.RoutingRuleName
+		if err == nil {
+			if typed.Name != "" && typed.Name != name ||
+				typed.Format != "" && normalizeNexusFormat(typed.Format) != target.Format ||
+				typed.Type != "" && !strings.EqualFold(typed.Type, string(target.Type)) {
+				item.Status, item.Reason = spi.MigrationBlocked, "Nexus type-specific settings differ from repository identity"
+				return
+			}
+			if typed.Online != nil {
+				settings.Online = typed.Online
+			}
+			if typed.Storage.WritePolicy != "" {
+				writePolicy = typed.Storage.WritePolicy
+			}
 		}
-		upstream := proxy.Proxy.RemoteURL
-		if target.Upstream == nil || upstream == "" || !sameUpstream(target.Upstream.URL, upstream) {
-			item.Status, item.Reason = spi.MigrationBlocked, "target proxy upstream differs from Nexus"
-			return
+		if target.Type == domain.RepoTypeProxy {
+			if typed.RoutingRuleName != nil || routing == nil {
+				routing = typed.RoutingRuleName
+			}
+			upstream := typed.Proxy.RemoteURL
+			if target.Upstream == nil || upstream == "" || !sameUpstream(target.Upstream.URL, upstream) {
+				item.Status, item.Reason = spi.MigrationBlocked, "target proxy upstream differs from Nexus"
+				return
+			}
 		}
+	}
+	if settings.Online == nil || !*settings.Online {
+		item.Status, item.Reason = spi.MigrationBlocked, "source and target repositories must both be online"
+		return
 	}
 	var rules []nexusRoutingRule
 	if _, err := d.probe(ctx, src, "routing-rules", &rules); err != nil || rules == nil {
@@ -137,20 +168,7 @@ func (d *Driver) planCutoverRepository(ctx context.Context, src domain.Migration
 	}
 	switch target.Type {
 	case domain.RepoTypeHosted:
-		raw := settings.Storage.WritePolicy
-		if raw == "" {
-			raw = settings.Attributes.Storage.WritePolicy
-		}
-		if raw == "" {
-			var hosted nexusCutoverSettings
-			p, err := d.probe(ctx, src, "repositories/"+url.PathEscape(settings.Format)+"/hosted/"+url.PathEscape(name), &hosted)
-			if err == nil {
-				raw = hosted.Storage.WritePolicy
-			} else if p.status != http.StatusNotFound {
-				item.Status, item.Reason = spi.MigrationBlocked, err.Error()
-			}
-		}
-		plan.WritePolicy = domain.WritePolicy(strings.ToLower(raw))
+		plan.WritePolicy = domain.WritePolicy(strings.ToLower(writePolicy))
 		if !plan.WritePolicy.Valid() {
 			item.Status, item.Reason = spi.MigrationBlocked, "Nexus hosted write policy is unavailable or unsupported"
 		}
@@ -160,6 +178,13 @@ func (d *Driver) planCutoverRepository(ctx context.Context, src domain.Migration
 		}
 	}
 	plan.RepositoryValid = item.Status == spi.MigrationSucceeded
+}
+
+func nexusRepositoryAPISlug(format string) string {
+	if format == "maven2" {
+		return "maven"
+	}
+	return format
 }
 
 func sameUpstream(a, b string) bool {

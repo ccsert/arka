@@ -28,14 +28,15 @@ type RemoteRepository struct {
 
 // RemoteAsset describes a single downloadable asset discovered from an external source repository.
 type RemoteAsset struct {
-	Path        string
-	ModifiedAt  *time.Time
-	DownloadURL string
-	ContentType string
-	SizeBytes   int64
-	SHA256      string
-	SHA1        string
-	MD5         string
+	Path         string
+	ModifiedAt   *time.Time
+	DownloadURL  string
+	SourceFormat string
+	ContentType  string
+	SizeBytes    int64
+	SHA256       string
+	SHA1         string
+	MD5          string
 }
 
 // RemoteAssetPage is a paginated inventory slice from a MigrationSource.

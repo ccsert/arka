@@ -13,6 +13,7 @@ import (
 )
 
 const unloadedNexusPassword = "arka-migration-password-reset-required"
+const existingCutoverAdmin = "preexisting target administrator and credentials retained"
 
 func migrationEntityID(scope uuid.UUID, kind, key string) uuid.UUID {
 	return uuid.NewSHA1(scope, []byte(kind+"\x00"+key))
@@ -187,6 +188,20 @@ func applyMigrationSecurity(ctx context.Context, tx pgx.Tx, state spi.MigrationC
 
 func applyMigrationUser(ctx context.Context, tx pgx.Tx, state spi.MigrationCutoverState, u spi.MigrationCutoverUser) (domain.UserID, spi.MigrationItem, error) {
 	item := spi.MigrationItem{Kind: spi.MigrationUser, Key: u.Key, Status: spi.MigrationSucceeded}
+	if u.RequireExistingAdministrator {
+		var verified bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE username=$1 AND role='admin'
+			AND NOT disabled AND btrim(password_hash) <> '' AND password_hash <> $2)`,
+			u.Key, unloadedNexusPassword).Scan(&verified); err != nil {
+			return domain.UserID{}, item, domain.Internal("check existing target administrator", err)
+		}
+		if verified {
+			item.Reason = existingCutoverAdmin
+		} else {
+			item.Status, item.Reason = spi.MigrationManual, "no equivalent preexisting active local administrator on target"
+		}
+		return domain.UserID{}, item, nil
+	}
 	id := domain.UserID{UUID: migrationEntityID(state.Job.SourceID.UUID, "user", u.Key)}
 	if _, err := tx.Exec(ctx, `INSERT INTO users(id,username,display_name,email,role,password_hash,disabled)
 		VALUES($1,$2,$3,$4,'member',$5,$6) ON CONFLICT(username) DO NOTHING`,

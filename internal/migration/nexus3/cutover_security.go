@@ -14,10 +14,13 @@ import (
 type nexusRole struct {
 	ID, Source        string
 	Roles, Privileges []string
+	ReadOnly          bool
 }
 type nexusPrivilege struct {
 	Name, Type, Format, Repository, ContentSelector string
+	Pattern                                         string
 	Actions                                         []string
+	ReadOnly                                        bool
 }
 type nexusUser struct {
 	UserID, FirstName, LastName, EmailAddress, Source, Status string
@@ -99,7 +102,7 @@ func duplicateOrBlank[T any](items []T, key func(T) string) bool {
 	return false
 }
 
-func planSecurity(plan *spi.MigrationCutoverPlan, data nexusSecurity, repo string, target domain.Repository) {
+func planSecurity(plan *spi.MigrationCutoverPlan, data nexusSecurity, repo string, target domain.Repository, collector string) {
 	if *data.anonymous.Enabled {
 		plan.Items = append(plan.Items, cutoverItem(spi.MigrationRepository, "anonymous_access", spi.MigrationManual,
 			"Nexus anonymous identity requires an explicit equivalent Arka access policy"))
@@ -128,6 +131,10 @@ func planSecurity(plan *spi.MigrationCutoverPlan, data nexusSecurity, repo strin
 	for _, role := range data.roles {
 		roles[role.ID] = role
 	}
+	privileges := make(map[string]nexusPrivilege, len(data.privileges))
+	for _, p := range data.privileges {
+		privileges[p.Name] = p
+	}
 	for _, user := range data.users {
 		key := user.UserID
 		if user.Source != "default" {
@@ -144,6 +151,11 @@ func planSecurity(plan *spi.MigrationCutoverPlan, data nexusSecurity, repo strin
 			item.Reason = "external user and role memberships require explicit identity mapping"
 		case user.Status != "active" && user.Status != "disabled":
 			item.Reason = "unsupported Nexus account status: " + user.Status
+		case user.UserID == collector && isNexusBootstrapAdmin(user, roles["nx-admin"], privileges["nx-all"]):
+			builtin := cutoverUser(user)
+			builtin.RequireExistingAdministrator = true
+			plan.Users = append(plan.Users, builtin)
+			continue
 		case len(user.Roles) == 0:
 			// User entries still migrate even when they carry no grants.
 			plan.Users = append(plan.Users, cutoverUser(user))
@@ -163,10 +175,6 @@ func planSecurity(plan *spi.MigrationCutoverPlan, data nexusSecurity, repo strin
 		}
 	}
 
-	privileges := make(map[string]nexusPrivilege, len(data.privileges))
-	for _, p := range data.privileges {
-		privileges[p.Name] = p
-	}
 	items := make(map[string]spi.MigrationItem, len(data.privileges))
 	for _, p := range data.privileges {
 		items[p.Name] = cutoverItem(spi.MigrationPrivilege, p.Name, spi.MigrationSkipped, "privilege is unused or outside this repository")
@@ -190,6 +198,16 @@ func planSecurity(plan *spi.MigrationCutoverPlan, data nexusSecurity, repo strin
 	for _, item := range items {
 		plan.Items = append(plan.Items, item)
 	}
+}
+
+// Recognize only Nexus's built-in local collector. Its role must already
+// exist on the target; a migration must never create or elevate an admin.
+func isNexusBootstrapAdmin(user nexusUser, role nexusRole, privilege nexusPrivilege) bool {
+	return user.UserID == "admin" && user.Source == "default" && user.Status == "active" &&
+		len(user.ExternalRoles) == 0 && slices.Equal(user.Roles, []string{"nx-admin"}) &&
+		role.ID == "nx-admin" && role.Source == "default" && role.ReadOnly && len(role.Roles) == 0 &&
+		slices.Equal(role.Privileges, []string{"nx-all"}) &&
+		privilege.Name == "nx-all" && privilege.Type == "wildcard" && privilege.Pattern == "nexus:*" && privilege.ReadOnly
 }
 
 func cutoverUser(user nexusUser) spi.MigrationCutoverUser {
@@ -258,7 +276,9 @@ func roleGrants(keys []string, privileges map[string]nexusPrivilege, items map[s
 		}
 		set := grouped[scope]
 		set.keys = append(set.keys, key)
-		set.actions = append(set.actions, p.Actions...)
+		for _, action := range p.Actions {
+			set.actions = append(set.actions, strings.ToLower(action))
+		}
 		grouped[scope] = set
 	}
 	var grants []spi.MigrationCutoverGrant
