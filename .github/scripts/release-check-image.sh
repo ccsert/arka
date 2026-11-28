@@ -66,8 +66,11 @@ for arch in amd64 arm64; do
   if [[ $kind == arka ]]; then
     docker run --rm --pull=never --platform "$platform" "$local_image" openapi |
       jq -e '.openapi | startswith("3.")' >/dev/null
+    test "$(docker run --rm --pull=never --platform "$platform" "$local_image" --version)" = "$version"
     docker run --rm --pull=never --platform "$platform" --entrypoint /usr/local/bin/arkactl \
-      "$local_image" version --json | jq -e --arg version "$version" '.version == $version' >/dev/null
+      "$local_image" version --json |
+      jq -e --arg version "$version" --arg commit "$COMMIT" --arg created "$CREATED" \
+        '.version == $version and .commit == $commit and .buildDate == $created' >/dev/null
   else
     scanner_id=$(docker run --detach --pull=never --platform "$platform" \
       --read-only --tmpfs /tmp:rw,nosuid,nodev,size=1g,mode=1777 \
@@ -76,16 +79,19 @@ for arch in amd64 arm64; do
     # Liveness and tool versions must be available even without a Grype DB.
     curl --fail --silent --show-error --retry 20 --retry-all-errors \
       --retry-delay 1 --max-time 3 "http://$scanner_address/healthz" |
-      jq -e '.ready == false and .dbReady == false' >/dev/null
+      jq -e --arg version "$version" '.version == $version and .ready == false and .dbReady == false' >/dev/null
     test "$(curl --silent --show-error --max-time 3 --output /dev/null \
       --write-out '%{http_code}' "http://$scanner_address/readyz")" = 503
+    curl --fail --silent --show-error --max-time 3 "http://$scanner_address/metrics" > "$stage/scanner.metrics"
+    for metric in ready built_at_timestamp_seconds age_seconds max_age_seconds status; do
+      grep -Fx "# TYPE arka_scanner_db_$metric gauge" "$stage/scanner.metrics" >/dev/null
+    done
+    grep -Fx 'arka_scanner_db_ready 0' "$stage/scanner.metrics" >/dev/null
     for tool in syft grype; do
       docker exec "$scanner_id" "$tool" version -o json |
         jq -e '.version | strings | length > 0' >/dev/null
     done
-    if [[ -d internal/buildinfo ]]; then
-      docker logs "$scanner_id" 2>&1 | grep -F " version=$version " >/dev/null
-    fi
+    docker logs "$scanner_id" 2>&1 | grep -F " version=$version commit=$COMMIT buildDate=$CREATED" >/dev/null
     docker rm -f "$scanner_id" >/dev/null
     scanner_id=
   fi

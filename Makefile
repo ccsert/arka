@@ -1,7 +1,9 @@
 .PHONY: help build version-ldflags test test-arch test-e2e test-s3 test-cli-matrix verify-deploy openapi client-gen console-gen console-build console-test run run-rustfs db-up db-down verify
 
 BIN_DIR := bin
-VERSION ?= 0.5.0
+VERSION ?= 1.0.0-rc.1
+COMMIT ?= $(shell git rev-parse --verify HEAD 2>/dev/null)
+BUILD_DATE ?= $(shell TZ=UTC git show -s --format=%cd --date=iso-strict-local HEAD 2>/dev/null)
 VERSION_PACKAGE ?= github.com/ccsert/arka/internal/buildinfo
 CLI_VERSION_SYMBOL := github.com/ccsert/arka/internal/cli.Version
 VERSION_LDFLAGS = -X $(CLI_VERSION_SYMBOL)=$(VERSION) -X $(VERSION_PACKAGE).Version=$(VERSION) \

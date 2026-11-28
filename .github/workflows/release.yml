@@ -67,6 +67,8 @@ jobs:
         env:
           ARKA_VERIFY_DEPLOY_STRICT: '1'
           VERSION: ${{ steps.meta.outputs.version }}
+          COMMIT: ${{ steps.meta.outputs.commit }}
+          BUILD_DATE: ${{ steps.meta.outputs.created }}
         run: |
           make verify
           drift=$(git status --porcelain=v1 --untracked-files=all -- api/openapi.json pkg/client console/src/client)
@@ -152,7 +154,9 @@ jobs:
           $buildId = go tool buildid $exe
           if ($LASTEXITCODE -ne 0 -or $buildId -cne "$env:TAG/$env:COMMIT/$env:CREATED") { throw "Unexpected build ID" }
           $result = & $exe version --json | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $result.version -cne $env:VERSION) { throw "Unexpected Windows CLI version" }
+          if ($LASTEXITCODE -ne 0 -or $result.version -cne $env:VERSION -or $result.commit -cne $env:COMMIT -or $result.buildDate -cne $env:CREATED) {
+            throw "Unexpected Windows CLI build metadata"
+          }
           $result | ConvertTo-Json -Compress
       - uses: actions/upload-artifact@v7
         with:
@@ -217,6 +221,8 @@ jobs:
           provenance: mode=max
       - name: Check both architectures, attached attestations and runtime probes
         env:
+          COMMIT: ${{ needs.verify.outputs.commit }}
+          CREATED: ${{ needs.verify.outputs.created }}
           DIGEST: ${{ steps.build.outputs.digest }}
           KIND: ${{ matrix.kind }}
         run: |

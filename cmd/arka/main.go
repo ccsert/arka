@@ -64,9 +64,11 @@ import (
 
 func main() {
 	root := &cobra.Command{
-		Use:   "arka",
-		Short: "Arka — cloud-native artifact registry with drop-in Nexus 3 compatibility",
+		Use:     "arka",
+		Short:   "Arka — cloud-native artifact registry with drop-in Nexus 3 compatibility",
+		Version: buildinfo.Current().Version,
 	}
+	root.SetVersionTemplate("{{.Version}}\n")
 
 	root.AddCommand(serveCmd(), migrateCmd(), openapiCmd())
 

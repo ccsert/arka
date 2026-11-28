@@ -15,7 +15,10 @@ for os in linux darwin; do
       test "$(go tool buildid "$stage/bin/$binary")" = "$build_id"
     done
     if [[ $os == "$(go env GOHOSTOS)" && $arch == "$(go env GOHOSTARCH)" ]]; then
-      "$stage/bin/arkactl" version --json | jq -e --arg version "$VERSION" '.version == $version' >/dev/null
+      test "$("$stage/bin/arka" --version)" = "$VERSION"
+      "$stage/bin/arkactl" version --json |
+        jq -e --arg version "$VERSION" --arg commit "$COMMIT" --arg created "$CREATED" \
+          '.version == $version and .commit == $commit and .buildDate == $created' >/dev/null
     fi
     tar czf "$output/arka-$TAG-$os-$arch.tar.gz" -C "$stage" bin console BUILDINFO
     tar czf "$output/arkactl-$TAG-$os-$arch.tar.gz" -C "$stage" bin/arkactl BUILDINFO

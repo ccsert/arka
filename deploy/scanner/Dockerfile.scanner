@@ -10,7 +10,8 @@ ARG GO_LDFLAGS="-s -w"
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd/arka-scanner/ ./cmd/arka-scanner/
-COPY internal/ ./internal/
+COPY internal/buildinfo/ ./internal/buildinfo/
+COPY internal/scanner/ ./internal/scanner/
 RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
     go build -trimpath -ldflags="$GO_LDFLAGS" -o /out/arka-scanner ./cmd/arka-scanner
 
