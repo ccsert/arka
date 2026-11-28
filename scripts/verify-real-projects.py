@@ -614,6 +614,38 @@ if (!req('esbuild').transformSync('let x: number = 1', {loader: 'ts'}).code ||
                 if final_sums is None:
                     final_sums = sums
                 self.validate(sums == final_sums, f"{name}: verified checksum set differs from cold baseline")
+        self.go_offline_tile(endpoint)
+
+    def go_offline_tile(self, endpoint):
+        # Select a hash tile from the Go client's authenticated on-disk cache,
+        # then request a shorter prefix the measured clients did not cache.
+        base = Path(".matrix/modules/cache/download/sumdb")
+        caches = [self.output / "clients" / f"go-{phase}" / base for phase in ("cold", "hot", "offline")]
+        pattern = re.compile(r"^(sum\.golang\.org/tile/(\d+)/\d+/(?:x\d{3}/)*\d{3})(?:\.p/(\d+))?$")
+        for folder in caches[:2]:
+            for tile in sorted(folder.rglob("*"), key=lambda p: (not p.parent.name.endswith(".p"), p)):
+                match = pattern.match(tile.relative_to(folder).as_posix())
+                if not match or not tile.is_file():
+                    continue
+                path, height, width = match.groups()
+                count = int(width) if width else 1 << int(height)
+                data = tile.read_bytes()
+                if count < 2 or len(data) != count * 32:
+                    continue
+                shorter = f"{path}.p/{count - 1}"
+                if any((cache / shorter).is_file() for cache in caches):
+                    continue
+                before = self.metrics("go").get("upstream", 0)
+                status, _, body = status_request(endpoint + "sumdb/" + shorter)
+                upstream = self.metrics("go").get("upstream", 0) - before
+                matches = body == data[:-32]
+                (self.output / "go-offline-hash-tile.json").write_text(json.dumps({
+                    "source": tile.relative_to(folder).as_posix(), "request": shorter, "status": status,
+                    "bytes": len(body), "matches_cached_prefix": matches, "upstream": upstream,
+                }, indent=2) + "\n")
+                self.validate(status == 200 and matches and upstream == 0, "Go offline hash tile prefix failed")
+                return
+        self.failures.append("Go offline hash tile probe could not select a cached wider tile")
 
     def pypi(self):
         endpoint = self.pair("pypi", "pypi") + "simple/"
