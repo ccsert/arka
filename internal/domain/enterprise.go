@@ -98,6 +98,22 @@ type RetentionRunResult struct {
 	DeletedAssets  int64
 	ReclaimedBytes int64
 	DeletedPaths   []string
+	Semantic       *RetentionSemanticSummary
+}
+
+type RetentionGrouping string
+
+const (
+	RetentionByAsset          RetentionGrouping = "asset"
+	RetentionBySnapshotBuild  RetentionGrouping = "maven_snapshot_build"
+	RetentionByManifestDigest RetentionGrouping = "oci_manifest_digest"
+)
+
+type RetentionSemanticSummary struct {
+	Grouping              RetentionGrouping
+	RetainedGroups        int64
+	DeletedGroups         int64
+	ProtectedSharedLayers int64
 }
 
 // BlobGCResult summarizes an unreferenced physical blob garbage collection pass.

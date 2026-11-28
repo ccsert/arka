@@ -32,10 +32,24 @@ type MavenMetadata struct {
 
 // MavenVersioning holds the <versioning> element inside maven-metadata.xml.
 type MavenVersioning struct {
-	Latest      string   `xml:"latest,omitempty"`
-	Release     string   `xml:"release,omitempty"`
-	Versions    []string `xml:"versions>version,omitempty"`
-	LastUpdated string   `xml:"lastUpdated,omitempty"`
+	Latest           string                 `xml:"latest,omitempty"`
+	Release          string                 `xml:"release,omitempty"`
+	Versions         []string               `xml:"versions>version,omitempty"`
+	LastUpdated      string                 `xml:"lastUpdated,omitempty"`
+	Snapshot         *MavenSnapshot         `xml:"snapshot,omitempty"`
+	SnapshotVersions []MavenSnapshotVersion `xml:"snapshotVersions>snapshotVersion,omitempty"`
+}
+
+type MavenSnapshot struct {
+	Timestamp   string `xml:"timestamp"`
+	BuildNumber uint64 `xml:"buildNumber"`
+}
+
+type MavenSnapshotVersion struct {
+	Classifier string `xml:"classifier,omitempty"`
+	Extension  string `xml:"extension"`
+	Value      string `xml:"value"`
+	Updated    string `xml:"updated"`
 }
 
 // ParseMavenMetadata parses raw maven-metadata.xml bytes into a MavenMetadata struct.
@@ -367,28 +381,28 @@ func qualifierRank(tok string) int {
 	}
 }
 
-func serveMetadataBytes(w http.ResponseWriter, r *http.Request, xmlBytes []byte, checksumAlgo string) {
-	sum256 := sha256.Sum256(xmlBytes)
-	sum1 := sha1.Sum(xmlBytes)
-	sumMD5 := md5.Sum(xmlBytes)
-	hex256 := hex.EncodeToString(sum256[:])
-	hex1 := hex.EncodeToString(sum1[:])
-	hexMD5 := hex.EncodeToString(sumMD5[:])
+func metadataChecksum(raw []byte, algo string) string {
+	switch algo {
+	case "sha512":
+		sum := sha512.Sum512(raw)
+		return hex.EncodeToString(sum[:])
+	case "sha256":
+		sum := sha256.Sum256(raw)
+		return hex.EncodeToString(sum[:])
+	case "sha1":
+		sum := sha1.Sum(raw)
+		return hex.EncodeToString(sum[:])
+	case "md5":
+		sum := md5.Sum(raw)
+		return hex.EncodeToString(sum[:])
+	default:
+		return ""
+	}
+}
 
+func serveMetadataBytes(w http.ResponseWriter, r *http.Request, xmlBytes []byte, checksumAlgo string) {
 	if checksumAlgo != "" {
-		var digest string
-		switch checksumAlgo {
-		case "sha512":
-			sum := sha512.Sum512(xmlBytes)
-			digest = hex.EncodeToString(sum[:])
-		case "sha256":
-			digest = hex256
-		case "sha1":
-			digest = hex1
-		case "md5":
-			digest = hexMD5
-		}
-		body := []byte(digest)
+		body := []byte(metadataChecksum(xmlBytes, checksumAlgo))
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 		w.WriteHeader(http.StatusOK)
@@ -397,6 +411,9 @@ func serveMetadataBytes(w http.ResponseWriter, r *http.Request, xmlBytes []byte,
 		}
 		return
 	}
+	hex256 := metadataChecksum(xmlBytes, "sha256")
+	hex1 := metadataChecksum(xmlBytes, "sha1")
+	hexMD5 := metadataChecksum(xmlBytes, "md5")
 
 	w.Header().Set("Content-Type", "application/xml")
 	w.Header().Set("Content-Length", strconv.Itoa(len(xmlBytes)))
