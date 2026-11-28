@@ -94,6 +94,9 @@ func withHardening(cfg config.HTTPHardening, next http.Handler, compatibilityPre
 		h.Set("X-Request-Id", reqID)
 		ip := clientIP(r, cfg.TrustedProxies)
 		ctx := auth.WithClientIP(auth.WithRequestID(r.Context(), reqID), ip)
+		if isTrustedProxyPeer(r, cfg.TrustedProxies) {
+			ctx = auth.WithTrustedProxy(ctx)
+		}
 		// The Distribution token exchange still needs Basic authentication in the inner middleware.
 		distributionToken := r.URL.Path == "/v2/token" && (r.Method == http.MethodGet || r.Method == http.MethodPost)
 		isCompat := compatibilityPrefix != "" && strings.HasPrefix(r.URL.Path, compatibilityPrefix)

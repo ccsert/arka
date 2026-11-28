@@ -76,6 +76,7 @@ func (s *Server) registerStoragePoolRoutes() {
 					RootDir:  &b.RootDir, Endpoint: &b.Endpoint, PublicEndpoint: &b.PublicEndpoint, Region: &b.Region,
 					Bucket: &b.Bucket, AccessKey: &b.AccessKey, SecretKey: &b.SecretKey, PathStyle: b.PathStyle, AutoCreateBucket: b.AutoCreateBucket,
 					AccountName: &b.AccountName, Container: &b.Container, Prefix: &b.Prefix, AccountKey: &b.AccountKey, SASToken: &b.SASToken,
+					FSAccelEnabled: b.FSAccelEnabled, FSAccelPrefix: &b.FSAccelPrefix, FSAccelHeader: &b.FSAccelHeader,
 				},
 			})
 			return storagePoolOutput(ctx, pool, err)
@@ -105,6 +106,7 @@ func (s *Server) registerStoragePoolRoutes() {
 					RootDir:  b.RootDir, Endpoint: b.Endpoint, PublicEndpoint: b.PublicEndpoint, Region: b.Region,
 					Bucket: b.Bucket, AccessKey: b.AccessKey, SecretKey: b.SecretKey, PathStyle: b.PathStyle, AutoCreateBucket: b.AutoCreateBucket,
 					AccountName: b.AccountName, Container: b.Container, Prefix: b.Prefix, AccountKey: b.AccountKey, SASToken: b.SASToken,
+					FSAccelEnabled: b.FSAccelEnabled, FSAccelPrefix: b.FSAccelPrefix, FSAccelHeader: b.FSAccelHeader,
 				},
 			})
 			return storagePoolOutput(ctx, pool, err)

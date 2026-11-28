@@ -70,7 +70,7 @@ func (o *options) jobs() *cobra.Command {
 
 func (o *options) pools() *cobra.Command {
 	var in api.CreateStoragePoolRequest
-	var pathStyle, autoCreate bool
+	var pathStyle, autoCreate, accelEnabled bool
 	create := o.operationWithBody("create", "createStoragePool", "name", func(cmd *cobra.Command, args []string) (any, error) {
 		if len(args) != 1 {
 			return nil, fmt.Errorf("provide the pool name or a JSON body")
@@ -91,12 +91,14 @@ func (o *options) pools() *cobra.Command {
 		}
 		result.PathStyle = changedFlag(cmd, "path-style", &pathStyle)
 		result.AutoCreateBucket = changedFlag(cmd, "auto-create-bucket", &autoCreate)
+		result.FSAccelEnabled = changedFlag(cmd, "fs-accel-enabled", &accelEnabled)
 		return result, nil
 	})
 	create.Flags().StringVar(&in.AuthMode, "auth-mode", "", "Object storage credential source")
 	create.Flags().StringVar(&in.Driver, "driver", "fs", "Storage driver (fs, s3, azure_blob)")
 	bindPoolFlags(create, &in.RootDir, &in.Endpoint, &in.PublicEndpoint, &in.Region, &in.Bucket, &in.IsDefault, &pathStyle, &autoCreate)
 	bindAzurePoolFlags(create, &in.AccountName, &in.Container, &in.Prefix)
+	bindFSAccelFlags(create, &accelEnabled, &in.FSAccelPrefix, &in.FSAccelHeader)
 	return group("pools", "Manage blob storage pools", o.operation("list", "listStoragePools"), o.operation("get", "getStoragePool"), o.operation("usage", "getStoragePoolUsage"),
 		create, o.poolUpdate(), o.operation("delete", "deleteStoragePool"), o.operation("test", "testStoragePool"))
 }
@@ -105,7 +107,8 @@ func (o *options) poolUpdate() *cobra.Command {
 	var name, root, endpoint, publicEndpoint, region, bucket, authMode string
 	var accountName, container, prefix string
 	var isDefault, pathStyle, autoCreate, replaceCredentials bool
-	var replaceAzureKey, replaceAzureSAS bool
+	var replaceAzureKey, replaceAzureSAS, accelEnabled bool
+	var accelPrefix, accelHeader string
 	cmd := o.operationWithBody("update", "updateStoragePool", "", func(cmd *cobra.Command, _ []string) (any, error) {
 		in := api.UpdateStoragePoolRequest{
 			AuthMode: changedFlag(cmd, "auth-mode", &authMode),
@@ -117,6 +120,9 @@ func (o *options) poolUpdate() *cobra.Command {
 			AccountName:      changedFlag(cmd, "account-name", &accountName),
 			Container:        changedFlag(cmd, "container", &container), Prefix: changedFlag(cmd, "prefix", &prefix),
 		}
+		in.FSAccelEnabled = changedFlag(cmd, "fs-accel-enabled", &accelEnabled)
+		in.FSAccelPrefix = changedFlag(cmd, "fs-accel-prefix", &accelPrefix)
+		in.FSAccelHeader = changedFlag(cmd, "fs-accel-header", &accelHeader)
 		if replaceCredentials {
 			key, secret := os.Getenv("ARKA_S3_ACCESS_KEY"), os.Getenv("ARKA_S3_SECRET_KEY")
 			if key == "" || secret == "" {
@@ -150,6 +156,7 @@ func (o *options) poolUpdate() *cobra.Command {
 	cmd.Flags().BoolVar(&replaceAzureSAS, "replace-azure-sas", false, "Replace the Azure SAS credential from ARKA_AZURE_SAS_TOKEN")
 	bindPoolFlags(cmd, &root, &endpoint, &publicEndpoint, &region, &bucket, &isDefault, &pathStyle, &autoCreate)
 	bindAzurePoolFlags(cmd, &accountName, &container, &prefix)
+	bindFSAccelFlags(cmd, &accelEnabled, &accelPrefix, &accelHeader)
 	return cmd
 }
 
@@ -168,4 +175,10 @@ func bindAzurePoolFlags(cmd *cobra.Command, account, container, prefix *string) 
 	cmd.Flags().StringVar(account, "account-name", "", "Azure storage account name")
 	cmd.Flags().StringVar(container, "container", "", "Existing Azure Blob container")
 	cmd.Flags().StringVar(prefix, "prefix", "", "Azure Blob object prefix")
+}
+
+func bindFSAccelFlags(cmd *cobra.Command, enabled *bool, prefix, header *string) {
+	cmd.Flags().BoolVar(enabled, "fs-accel-enabled", false, "Enable trusted-proxy filesystem downloads")
+	cmd.Flags().StringVar(prefix, "fs-accel-prefix", "", "Internal URI prefix for X-Accel-Redirect")
+	cmd.Flags().StringVar(header, "fs-accel-header", "", "X-Accel-Redirect or X-Sendfile")
 }

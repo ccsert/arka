@@ -1551,6 +1551,22 @@
             "description": "S3 service endpoint or optional Azure account endpoint (including the account path for Azurite)",
             "type": "string"
           },
+          "fsAccelEnabled": {
+            "description": "Enable internal reverse-proxy file serving on trusted connections",
+            "type": "boolean"
+          },
+          "fsAccelHeader": {
+            "description": "Defaults to X-Accel-Redirect when enabled",
+            "enum": [
+              "X-Accel-Redirect",
+              "X-Sendfile"
+            ],
+            "type": "string"
+          },
+          "fsAccelPrefix": {
+            "description": "Internal URI prefix for X-Accel-Redirect",
+            "type": "string"
+          },
           "isDefault": {
             "type": "boolean"
           },
@@ -5323,6 +5339,19 @@
           "endpoint": {
             "type": "string"
           },
+          "fsAccelEnabled": {
+            "type": "boolean"
+          },
+          "fsAccelHeader": {
+            "enum": [
+              "X-Accel-Redirect",
+              "X-Sendfile"
+            ],
+            "type": "string"
+          },
+          "fsAccelPrefix": {
+            "type": "string"
+          },
           "hasAccessKey": {
             "type": "boolean"
           },
@@ -5908,6 +5937,19 @@
             "type": "string"
           },
           "endpoint": {
+            "type": "string"
+          },
+          "fsAccelEnabled": {
+            "type": "boolean"
+          },
+          "fsAccelHeader": {
+            "enum": [
+              "X-Accel-Redirect",
+              "X-Sendfile"
+            ],
+            "type": "string"
+          },
+          "fsAccelPrefix": {
             "type": "string"
           },
           "isDefault": {

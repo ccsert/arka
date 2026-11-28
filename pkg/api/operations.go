@@ -40,6 +40,9 @@ type StoragePoolConfigView struct {
 	Prefix           string `json:"prefix,omitempty"`
 	HasAccountKey    bool   `json:"hasAccountKey,omitempty"`
 	HasSASToken      bool   `json:"hasSasToken,omitempty"`
+	FSAccelEnabled   bool   `json:"fsAccelEnabled,omitempty"`
+	FSAccelPrefix    string `json:"fsAccelPrefix,omitempty"`
+	FSAccelHeader    string `json:"fsAccelHeader,omitempty" enum:"X-Accel-Redirect,X-Sendfile"`
 }
 
 type CreateStoragePoolRequest struct {
@@ -61,6 +64,9 @@ type CreateStoragePoolRequest struct {
 	Prefix           string `json:"prefix,omitempty" doc:"Optional Azure Blob object prefix"`
 	AccountKey       string `json:"accountKey,omitempty" writeOnly:"true" doc:"Azure shared key"`
 	SASToken         string `json:"sasToken,omitempty" writeOnly:"true" doc:"Azure SAS credential"`
+	FSAccelEnabled   *bool  `json:"fsAccelEnabled,omitempty" doc:"Enable internal reverse-proxy file serving on trusted connections"`
+	FSAccelPrefix    string `json:"fsAccelPrefix,omitempty" doc:"Internal URI prefix for X-Accel-Redirect"`
+	FSAccelHeader    string `json:"fsAccelHeader,omitempty" enum:"X-Accel-Redirect,X-Sendfile" doc:"Defaults to X-Accel-Redirect when enabled"`
 }
 
 type UpdateStoragePoolRequest struct {
@@ -81,6 +87,9 @@ type UpdateStoragePoolRequest struct {
 	Prefix           *string `json:"prefix,omitempty"`
 	AccountKey       *string `json:"accountKey,omitempty" writeOnly:"true"`
 	SASToken         *string `json:"sasToken,omitempty" writeOnly:"true"`
+	FSAccelEnabled   *bool   `json:"fsAccelEnabled,omitempty"`
+	FSAccelPrefix    *string `json:"fsAccelPrefix,omitempty"`
+	FSAccelHeader    *string `json:"fsAccelHeader,omitempty" enum:"X-Accel-Redirect,X-Sendfile"`
 }
 
 type StoragePoolTestResponse struct {

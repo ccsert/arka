@@ -46,6 +46,12 @@ type RangeBlobStore interface {
 	OpenRange(ctx context.Context, sha256Hex string, start, end int64) (io.ReadCloser, error)
 }
 
+// InternalRedirectBlobStore supplies a reverse-proxy target for an authorized
+// blob download. A false result requests normal streaming.
+type InternalRedirectBlobStore interface {
+	InternalRedirect(sha256Hex string) (header, value string, ok bool)
+}
+
 // BlobStoreFactory constructs a BlobStore from pool JSON configuration.
 type BlobStoreFactory func(ctx context.Context, config json.RawMessage) (BlobStore, error)
 

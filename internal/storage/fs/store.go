@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 
+	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 )
 
@@ -22,12 +23,16 @@ var hexSHA256Re = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 // Config configures the local content-addressed filesystem BlobStore.
 type Config struct {
-	RootDir string `json:"rootDir"`
+	RootDir        string `json:"rootDir"`
+	FSAccelEnabled bool   `json:"fsAccelEnabled"`
+	FSAccelPrefix  string `json:"fsAccelPrefix"`
+	FSAccelHeader  string `json:"fsAccelHeader"`
 }
 
 // Store implements spi.BlobStore on local POSIX filesystems using atomic temp+rename writes.
 type Store struct {
-	root string
+	root                           string
+	redirectHeader, redirectPrefix string
 }
 
 func Factory(_ context.Context, raw json.RawMessage) (spi.BlobStore, error) {
@@ -35,7 +40,19 @@ func Factory(_ context.Context, raw json.RawMessage) (spi.BlobStore, error) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return nil, fmt.Errorf("invalid fs storage config: %w", err)
 	}
-	return New(cfg.RootDir)
+	if cfg.FSAccelEnabled {
+		if err := cfg.validateRedirect(); err != nil {
+			return nil, domain.InvalidInput(err.Error())
+		}
+	}
+	s, err := New(cfg.RootDir)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.FSAccelEnabled {
+		s.redirectHeader, s.redirectPrefix = cfg.FSAccelHeader, cfg.FSAccelPrefix
+	}
+	return s, nil
 }
 
 func New(rootDir string) (*Store, error) {
