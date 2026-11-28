@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="420" viewBox="0 0 1280 420" role="img" aria-labelledby="title desc" font-family="Arial, Helvetica, sans-serif">
+  <title id="title">Nexus 3 zero-downtime cutover</title>
+  <desc id="desc">Five stages: live Nexus 3 source; preflight and topology; full checksum-verified cutover with fail-closed governance; per-item retry and incremental watermark sync with zero duplicate transfers; arkactl migration cutover-check exit 0 and optional 12-route compatibility switchover. In the live Nexus OSS 3.76.1-01 verification, all 3,376 assets passed SHA-256 verification and peak RSS was 51 MiB.</desc>
+  <rect x="0" y="0" width="1280" height="420" fill="#F8FAFC"/>
+  <rect x="0.5" y="0.5" width="1279" height="419" fill="none" stroke="#C8D5E7" rx="10"/>
+  <text x="44" y="32" fill="#1D4ED8" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="1.45">ARKA  /  MIGRATION</text>
+  <text x="44" y="66" fill="#0F172A" font-size="35" font-weight="700" letter-spacing="-.75">Nexus 3 zero-downtime cutover</text>
+  <text x="45" y="89" fill="#364760" font-size="14" font-weight="400">Keep the source live through verification, then switch CI traffic after the readiness gate passes.</text>
+  <g data-box="44 115 220 194">
+    <rect x="44.5" y="115.5" width="219" height="193" fill="#FFFFFF" stroke="#C8D5E7" rx="8"/>
+    <rect x="60.5" y="131.5" width="32" height="26" fill="#F4F8FE" stroke="#C8D5E7" rx="5"/>
+    <text x="76.5" y="149" fill="#1D4ED8" font-size="12" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">01</text>
+    <text x="60" y="188" fill="#0F172A" font-size="20" font-weight="700" letter-spacing="-.25">Live source</text>
+    <text x="60" y="212" fill="#364760" font-size="13.5" font-weight="400">Nexus 3.x source</text>
+    <text x="60" y="229" fill="#364760" font-size="13.5" font-weight="400">continues serving CI.</text>
+    <path d="M60 255.5H248V255.5" fill="none" stroke="#C8D5E7"/>
+    <text x="60" y="270.0" fill="#1D4ED8" font-size="12.5" font-weight="600">Read the source inventory.</text>
+  </g>
+  <path d="M267 208.5H283V208.5" fill="none" stroke="#1D4ED8"/>
+  <path d="M279 205.0L283 208.5l-4 3.5" fill="none" stroke="#1D4ED8" stroke-linecap="round" stroke-linejoin="round"/>
+  <g data-box="287 115 220 194">
+    <rect x="287.5" y="115.5" width="219" height="193" fill="#FFFFFF" stroke="#C8D5E7" rx="8"/>
+    <rect x="303.5" y="131.5" width="32" height="26" fill="#F4F8FE" stroke="#C8D5E7" rx="5"/>
+    <text x="319.5" y="149" fill="#036789" font-size="12" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">02</text>
+    <text x="303" y="188" fill="#0F172A" font-size="20" font-weight="700" letter-spacing="-.25">Preflight &amp; topology</text>
+    <text x="303" y="212" fill="#364760" font-size="13.5" font-weight="400">Probe source health</text>
+    <text x="303" y="229" fill="#364760" font-size="13.5" font-weight="400">and access.</text>
+    <path d="M303 255.5H491V255.5" fill="none" stroke="#C8D5E7"/>
+    <text x="303" y="270.0" fill="#036789" font-size="12.5" font-weight="600">Map hosted, proxy and group</text>
+    <text x="303" y="284.5" fill="#036789" font-size="12.5" font-weight="600">repositories.</text>
+  </g>
+  <path d="M510 208.5H526V208.5" fill="none" stroke="#1D4ED8"/>
+  <path d="M522 205.0L526 208.5l-4 3.5" fill="none" stroke="#1D4ED8" stroke-linecap="round" stroke-linejoin="round"/>
+  <g data-box="530 115 220 194">
+    <rect x="530.5" y="115.5" width="219" height="193" fill="#FFFFFF" stroke="#C8D5E7" rx="8"/>
+    <rect x="546.5" y="131.5" width="32" height="26" fill="#F4F8FE" stroke="#C8D5E7" rx="5"/>
+    <text x="562.5" y="149" fill="#965908" font-size="12" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">03</text>
+    <text x="546" y="188" fill="#0F172A" font-size="20" font-weight="700" letter-spacing="-.25">Full cutover</text>
+    <text x="546" y="212" fill="#364760" font-size="13.5" font-weight="400">Copy assets and verify</text>
+    <text x="546" y="229" fill="#364760" font-size="13.5" font-weight="400">SHA-256 checksums.</text>
+    <path d="M546 255.5H734V255.5" fill="none" stroke="#C8D5E7"/>
+    <text x="546" y="270.0" fill="#965908" font-size="12.5" font-weight="600">Fail closed on users, roles,</text>
+    <text x="546" y="284.5" fill="#965908" font-size="12.5" font-weight="600">CSEL / JEXL, routing, and</text>
+    <text x="546" y="299.0" fill="#965908" font-size="12.5" font-weight="600">write policies.</text>
+  </g>
+  <path d="M753 208.5H769V208.5" fill="none" stroke="#1D4ED8"/>
+  <path d="M765 205.0L769 208.5l-4 3.5" fill="none" stroke="#1D4ED8" stroke-linecap="round" stroke-linejoin="round"/>
+  <g data-box="773 115 220 194">
+    <rect x="773.5" y="115.5" width="219" height="193" fill="#FFFFFF" stroke="#C8D5E7" rx="8"/>
+    <rect x="789.5" y="131.5" width="32" height="26" fill="#F4F8FE" stroke="#C8D5E7" rx="5"/>
+    <text x="805.5" y="149" fill="#1D4ED8" font-size="12" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">04</text>
+    <text x="789" y="188" fill="#0F172A" font-size="20" font-weight="700" letter-spacing="-.25">Retry &amp; sync</text>
+    <text x="789" y="212" fill="#364760" font-size="13.5" font-weight="400">Retry failed items only.</text>
+    <text x="789" y="229" fill="#364760" font-size="13.5" font-weight="400">Sync from the incremental</text>
+    <text x="789" y="246" fill="#364760" font-size="13.5" font-weight="400">watermark.</text>
+    <path d="M789 255.5H977V255.5" fill="none" stroke="#C8D5E7"/>
+    <text x="789" y="270.0" fill="#1D4ED8" font-size="12.5" font-weight="600">0 duplicate transfers</text>
+  </g>
+  <path d="M996 208.5H1012V208.5" fill="none" stroke="#1D4ED8"/>
+  <path d="M1008 205.0L1012 208.5l-4 3.5" fill="none" stroke="#1D4ED8" stroke-linecap="round" stroke-linejoin="round"/>
+  <g data-box="1016 115 220 194">
+    <rect x="1016.5" y="115.5" width="219" height="193" fill="#FFFFFF" stroke="#C8D5E7" rx="8"/>
+    <rect x="1032.5" y="131.5" width="32" height="26" fill="#F4F8FE" stroke="#C8D5E7" rx="5"/>
+    <text x="1048.5" y="149" fill="#047857" font-size="12" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">05</text>
+    <text x="1032" y="188" fill="#0F172A" font-size="20" font-weight="700" letter-spacing="-.25">Gate &amp; switch</text>
+    <text x="1032" y="212" fill="#364760" font-size="13.5" font-weight="400" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace">arkactl migration</text>
+    <text x="1032" y="229" fill="#364760" font-size="13.5" font-weight="400" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace">cutover-check  /  exit 0</text>
+    <path d="M1032 255.5H1220V255.5" fill="none" stroke="#C8D5E7"/>
+    <text x="1032" y="270.0" fill="#047857" font-size="12.5" font-weight="600">Switch CI traffic. Optional</text>
+    <text x="1032" y="284.5" fill="#047857" font-size="12.5" font-weight="600">12-route compatibility adapter.</text>
+  </g>
+  <g data-box="44 325 1192 63">
+    <rect x="44.5" y="325.5" width="1191" height="62" fill="#EAF2FF" stroke="#C8D5E7" rx="8"/>
+    <circle cx="64" cy="356.5" r="4" fill="#047857"/>
+    <text x="79" y="351" fill="#047857" font-size="10.5" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="1">LIVE BLACK-BOX VERIFICATION</text>
+    <text x="79" y="370" fill="#0F172A" font-size="14" font-weight="700">Nexus OSS 3.76.1-01</text>
+    <path d="M381.5 339H381.5V374" fill="none" stroke="#C8D5E7"/>
+    <text x="409" y="363" fill="#0F172A" font-size="21" font-weight="700">3,376 / 3,376</text>
+    <text x="555" y="362" fill="#364760" font-size="14" font-weight="400">SHA-256 verified</text>
+    <path d="M781.5 339H781.5V374" fill="none" stroke="#C8D5E7"/>
+    <text x="810" y="363" fill="#0F172A" font-size="21" font-weight="700">51 MiB</text>
+    <text x="889" y="362" fill="#364760" font-size="14" font-weight="400">Peak RSS</text>
+  </g>
+</svg>

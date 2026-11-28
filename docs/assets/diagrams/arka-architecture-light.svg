@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="700" viewBox="0 0 1280 700" role="img" aria-labelledby="title desc" font-family="Arial, Helvetica, sans-serif">
+  <title id="title">Arka system architecture</title>
+  <desc id="desc">Official ecosystem clients and legacy CI pass through an ingress and authorization gate. Stateless Arka replicas serve protocol traffic, proxy governance, optional Nexus 3 compatibility, and management. PostgreSQL 16, blob storage offload, and a standalone supply-chain scanner support the replicas.</desc>
+  <rect x="0" y="0" width="1280" height="700" fill="#F8FAFC"/>
+  <rect x="0.5" y="0.5" width="1279" height="699" fill="none" stroke="#C8D5E7" rx="10"/>
+  <text x="44" y="32" fill="#1D4ED8" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="1.45">ARKA  /  ARCHITECTURE</text>
+  <text x="44" y="66" fill="#0F172A" font-size="35" font-weight="700" letter-spacing="-.75">System architecture</text>
+  <text x="45" y="89" fill="#364760" font-size="14" font-weight="400">Client traffic, policy enforcement, and shared backends across Arka replicas.</text>
+  <g data-box="44 108 173 78">
+    <rect x="44.5" y="108.5" width="32" height="20" fill="#FFFFFF" stroke="#C8D5E7" rx="4"/>
+    <text x="60.5" y="122" fill="#1D4ED8" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">01</text>
+    <text x="44" y="152" fill="#0F172A" font-size="17" font-weight="700">Clients &amp; CI</text>
+  </g>
+  <g data-box="44 218 173 78">
+    <rect x="44.5" y="218.5" width="32" height="20" fill="#FFFFFF" stroke="#C8D5E7" rx="4"/>
+    <text x="60.5" y="232" fill="#036789" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">02</text>
+    <text x="44" y="262" fill="#0F172A" font-size="17" font-weight="700">Edge &amp;</text>
+    <text x="44" y="282" fill="#0F172A" font-size="17" font-weight="700">security gate</text>
+  </g>
+  <g data-box="44 331 173 78">
+    <rect x="44.5" y="331.5" width="32" height="20" fill="#FFFFFF" stroke="#C8D5E7" rx="4"/>
+    <text x="60.5" y="345" fill="#1D4ED8" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">03</text>
+    <text x="44" y="375" fill="#0F172A" font-size="17" font-weight="700">Stateless</text>
+    <text x="44" y="395" fill="#0F172A" font-size="17" font-weight="700">execution</text>
+  </g>
+  <g data-box="44 515 173 78">
+    <rect x="44.5" y="515.5" width="32" height="20" fill="#FFFFFF" stroke="#C8D5E7" rx="4"/>
+    <text x="60.5" y="529" fill="#047857" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">04</text>
+    <text x="44" y="559" fill="#0F172A" font-size="17" font-weight="700">State, offload</text>
+    <text x="44" y="579" fill="#0F172A" font-size="17" font-weight="700">&amp; sidecar</text>
+  </g>
+  <g aria-hidden="true">
+    <path d="M554.5 194v10.5H1069.5V194M430.5 214v-9.5H554.5" fill="none" stroke="#6689B7"/>
+    <path d="M427.0 208L430.5 212l3.5 -4" fill="none" stroke="#1D4ED8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M636 259.5H659V259.5" fill="none" stroke="#1D4ED8"/>
+    <path d="M655 256.0L659 259.5l-4 3.5" fill="none" stroke="#1D4ED8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M948.5 306H948.5V328" fill="none" stroke="#6689B7"/>
+    <path d="M945.0 322L948.5 326l3.5 -4" fill="none" stroke="#1D4ED8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M731.5 483v16.5H388.5V513M731.5 499.5h342V513M731.5 499.5V513" fill="none" stroke="#6689B7" stroke-dasharray="3 3"/>
+    <path d="M385.0 507L388.5 511l3.5 -4" fill="none" stroke="#047857" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M728.0 507L731.5 511l3.5 -4" fill="none" stroke="#047857" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M1070.0 507L1073.5 511l3.5 -4" fill="none" stroke="#047857" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g data-box="226 106 657 88">
+    <rect x="226.5" y="106.5" width="656" height="87" fill="#FFFFFF" stroke="#C8D5E7" rx="7"/>
+    <text x="242" y="131" fill="#0F172A" font-size="18" font-weight="700">26 Official Ecosystem CLIs</text>
+    <text x="242" y="155" fill="#364760" font-size="15" font-weight="400">Maven · npm · pnpm · Yarn · PyPI · OCI · Go · Cargo · Helm · NuGet</text>
+    <text x="242" y="173" fill="#364760" font-size="15" font-weight="400">APT · RPM · Conan · Swift · Hex · Terraform · and more</text>
+  </g>
+  <g data-box="900 106 336 88">
+    <rect x="900.5" y="106.5" width="335" height="87" fill="#FFFFFF" stroke="#C8D5E7" rx="7"/>
+    <text x="916" y="131" fill="#0F172A" font-size="18" font-weight="700">Legacy Nexus 3 CI Scripts</text>
+    <text x="916" y="155" fill="#364760" font-size="15" font-weight="400">Existing package and CI clients</text>
+    <text x="916" y="173" fill="#364760" font-size="15" font-weight="400">Allowlisted /service/rest/v1/* calls</text>
+  </g>
+  <g data-box="226 214 409 92">
+    <rect x="226.5" y="214.5" width="408" height="91" fill="#FFFFFF" stroke="#C8D5E7" rx="7"/>
+    <text x="242" y="239" fill="#0F172A" font-size="18" font-weight="700">Reverse Proxy / Ingress</text>
+    <text x="242" y="264" fill="#364760" font-size="15" font-weight="400">Trusted proxy CIDRs · Rate limits</text>
+    <text x="242" y="282" fill="#364760" font-size="15" font-weight="400">TLS / Private CA</text>
+  </g>
+  <g data-box="661 214 575 92">
+    <rect x="661.5" y="214.5" width="574" height="91" fill="#FFFFFF" stroke="#C8D5E7" rx="7"/>
+    <text x="677" y="239" fill="#0F172A" font-size="18" font-weight="700">AuthN / AuthZ</text>
+    <text x="677" y="264" fill="#364760" font-size="15" font-weight="400">OIDC JWKS / nonce · LDAP · API tokens</text>
+    <text x="677" y="282" fill="#364760" font-size="15" font-weight="400">Delegated capabilities · Portable CSEL</text>
+  </g>
+  <g data-box="226 328 1010 155">
+    <rect x="226.5" y="328.5" width="1009" height="154" fill="#FFFFFF" stroke="#C8D5E7" rx="7"/>
+    <text x="243" y="355" fill="#0F172A" font-size="20" font-weight="700">Stateless Arka Replicas</text>
+    <text x="1218" y="354" fill="#1D4ED8" font-size="12" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="end">SINGLE GO BINARY  /  ~35 MiB IDLE RSS</text>
+    <g data-box="242 368 184 99">
+      <rect x="242.5" y="368.5" width="183" height="98" fill="#F4F8FE" stroke="#C8D5E7" rx="7"/>
+      <text x="254" y="393" fill="#0F172A" font-size="15" font-weight="700">26 Protocol Drivers</text>
+      <text x="254" y="413" fill="#364760" font-size="13" font-weight="400">Hosted · Proxy · Group</text>
+      <text x="254" y="429" fill="#364760" font-size="13" font-weight="400">Nested groups</text>
+    </g>
+    <g data-box="436 368 344 99">
+      <rect x="436.5" y="368.5" width="343" height="98" fill="#F4F8FE" stroke="#C8D5E7" rx="7"/>
+      <text x="448" y="393" fill="#0F172A" font-size="15" font-weight="700">Proxy Governance Engine</text>
+      <text x="448" y="413" fill="#364760" font-size="13" font-weight="400">Routing rules · four-ecosystem release-age cooldown</text>
+      <text x="448" y="429" fill="#364760" font-size="13" font-weight="400">Offline serve-cache-only · streaming downloads</text>
+      <text x="448" y="445" fill="#364760" font-size="13" font-weight="400">Scan gate forces buffered downloads</text>
+    </g>
+    <g data-box="790 368 200 99">
+      <rect x="790.5" y="368.5" width="199" height="98" fill="#F4F8FE" stroke="#C8D5E7" rx="7"/>
+      <text x="802" y="393" fill="#0F172A" font-size="15" font-weight="700">Nexus 3 Compatibility</text>
+      <text x="802" y="413" fill="#364760" font-size="13" font-weight="400">internal/compat/nexus3</text>
+      <text x="802" y="429" fill="#364760" font-size="13" font-weight="400">Opt-in · off by default</text>
+      <text x="802" y="445" fill="#364760" font-size="13" font-weight="400">12 allowlisted CI routes</text>
+    </g>
+    <g data-box="1000 368 220 99">
+      <rect x="1000.5" y="368.5" width="219" height="98" fill="#F4F8FE" stroke="#C8D5E7" rx="7"/>
+      <text x="1012" y="393" fill="#0F172A" font-size="15" font-weight="700">Management &amp; Console</text>
+      <text x="1012" y="413" fill="#364760" font-size="13" font-weight="400">Embedded React 19 Console</text>
+      <text x="1012" y="429" fill="#364760" font-size="13" font-weight="400">Precision Vault · OpenAPI 3.1</text>
+      <text x="1012" y="445" fill="#364760" font-size="13" font-weight="400">arkactl management CLI</text>
+    </g>
+  </g>
+  <g data-box="226 513 325 145">
+    <rect x="226.5" y="513.5" width="324" height="144" fill="#FFFFFF" stroke="#C8D5E7" rx="7"/>
+    <text x="242" y="538" fill="#0F172A" font-size="18" font-weight="700">PostgreSQL 16</text>
+    <text x="242" y="562" fill="#364760" font-size="13" font-weight="400">Authoritative metadata · policy_generations</text>
+    <text x="242" y="580" fill="#364760" font-size="13" font-weight="400">Shared LISTEN/NOTIFY for cross-replica sync</text>
+    <text x="242" y="598" fill="#364760" font-size="13" font-weight="400">pg_trgm GIN indexes for millions of assets</text>
+    <text x="242" y="616" fill="#364760" font-size="13" font-weight="400">AES-256-GCM versioned credentials</text>
+  </g>
+  <g data-box="569 513 325 145">
+    <rect x="569.5" y="513.5" width="324" height="144" fill="#FFFFFF" stroke="#C8D5E7" rx="7"/>
+    <text x="585" y="538" fill="#0F172A" font-size="17" font-weight="700">Blob Storage &amp; Zero-Copy Offload</text>
+    <text x="585" y="562" fill="#364760" font-size="13" font-weight="400">S3 / RustFS · AWS IAM · 302 presign</text>
+    <text x="585" y="580" fill="#364760" font-size="13" font-weight="400">Azure Blob · SAS / managed identity</text>
+    <text x="585" y="598" fill="#364760" font-size="13" font-weight="400">Local filesystem · X-Accel-Redirect</text>
+  </g>
+  <g data-box="912 513 324 145">
+    <rect x="912.5" y="513.5" width="323" height="144" fill="#FFFFFF" stroke="#C8D5E7" rx="7"/>
+    <text x="928" y="538" fill="#0F172A" font-size="18" font-weight="700">Standalone arka-scanner</text>
+    <text x="928" y="562" fill="#364760" font-size="13" font-weight="400">Syft · CycloneDX / SPDX SBOMs</text>
+    <text x="928" y="580" fill="#364760" font-size="13" font-weight="400">Grype · offline vulnerability database</text>
+    <text x="928" y="598" fill="#364760" font-size="13" font-weight="400">Group SHA-256 digest evidence reuse</text>
+    <text x="928" y="616" fill="#364760" font-size="13" font-weight="400">Queue and disk backpressure</text>
+  </g>
+  <g>
+    <path d="M226 678.5H252V678.5" fill="none" stroke="#1D4ED8"/>
+    <path d="M248 675.0L252 678.5l-4 3.5" fill="none" stroke="#1D4ED8" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="261" y="682" fill="#4C617E" font-size="11" font-weight="400">Request path</text>
+    <path d="M350 678.5H376V678.5" fill="none" stroke="#047857" stroke-dasharray="3 3"/>
+    <path d="M372 675.0L376 678.5l-4 3.5" fill="none" stroke="#047857" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="385" y="682" fill="#4C617E" font-size="11" font-weight="400">Backend integration</text>
+  </g>
+</svg>
