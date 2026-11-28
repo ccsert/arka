@@ -53,9 +53,9 @@ For high-traffic proxy repositories (Maven Central, npmjs, PyPI, HuggingFace Hub
 - **`negativeCacheTtlSeconds`**: Set `30`–`120` to shield upstream registries from repeated `404` probes in large Group repositories.
 
 ### C. PostgreSQL 16 Tuning (1,000+ Repositories)
-- **Connection Pool**: Arka uses a single shared `*pgxpool.Pool` per replica (`MaxConns` tuned via `pool_max_conns` query param in `ARKA_DATABASE_URL`, e.g. `pool_max_conns=25`). Size total across HPA `maxReplicas` below PostgreSQL `max_connections` (or deploy PgBouncer in transaction mode with `default_query_exec_mode=simple_protocol`).
+- **Connection Pool**: Arka uses a single shared `*pgxpool.Pool` per replica (`MaxConns` tuned via `pool_max_conns` query param in `ARKA_DATABASE_URL`, e.g. `pool_max_conns=25`). Size total across HPA `maxReplicas` below PostgreSQL `max_connections` (Arka requires session-level `LISTEN/NOTIFY` and `pg_advisory_lock`, so do not use PgBouncer transaction pooling mode).
 - **Autovacuum**: For high-churn `async_jobs` and `audit_events` tables, set `autovacuum_vacuum_scale_factor = 0.05` and partition or archive `audit_events` older than your retention window.
-- **Indexes**: Embedded migrations (`0001`–`0005`) pre-create B-tree and `text_pattern_ops` indexes for repository prefix scans, scoped grants, `FOR UPDATE SKIP LOCKED` job claiming, and vulnerability scan lookups.
+- **Indexes**: Embedded migrations (`0001`–`0021`) pre-create B-tree, trigram, and `text_pattern_ops` indexes for repository prefix scans, scoped grants, `FOR UPDATE SKIP LOCKED` job claiming, vulnerability scans, and SBOM license compliance queries.
 
 ### D. Kubernetes HPA, Ingress & Multi-Replica Workers
 - **Stateless Replicas**: Run `>= 2` replicas in production (`deploy/helm/arka` and `deploy/kustomize/overlays/prod` configure `PodDisruptionBudget` + `HPA` scaling `3–6` replicas).

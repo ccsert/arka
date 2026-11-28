@@ -6,10 +6,13 @@ description: One Go binary. 26 artifact formats. PostgreSQL-native speed.
 
 <!-- The documentation site supplies the illustrated landing page. -->
 
-## Further reading
+## Start Here
 
-- [Quickstart](quickstart.md) · [Self-hosted demo and docs](DEMO_AND_DOCS.md) · [Production deployment](../deploy/README.md)
-- [System architecture](ARCHITECTURE.md) · [Operations handbook](OPERATIONS.md) · [Performance and tuning](PERFORMANCE.md) · [Roadmap](ROADMAP.md)
-- [OpenAPI contract](../api/openapi.json) · [API stability](API_STABILITY.md) · [Nexus 3 compatibility ADR](adr/0001-nexus3-compat-adapter.md)
-- [External scanner](guides/scanner.md) · [Azure Blob storage pools](guides/azure-blob.md) · [Filesystem download offload](guides/filesystem-offload.md)
-- [Contributing](../CONTRIBUTING.md) · [Code of conduct](../CODE_OF_CONDUCT.md) · [Security policy](../SECURITY.md) · [Changelog](../CHANGELOG.md)
+- [Installation & Quickstart](quickstart.md) — 4-path install matrix (Docker Compose, Binary/VM + PG 16, Kubernetes OCI Helm, standalone `arkactl`)
+- [Production Kubernetes & Storage Deployment](../deploy/README.md) · [Release Verification & Offline Deployment](release-verification.md) · [Troubleshooting FAQ](troubleshooting.md)
+- [Security, Scanner & SBOM License Gate](security-and-governance.md) · [External Scanner & DB Rotation](guides/scanner.md) · [Operations & `arkactl` Reference](operations-and-cli.md)
+- [Nexus 3 Migration & Cutover](migration-nexus3.md) · [Self-Hosted Demo & Docs](DEMO_AND_DOCS.md)
+- [System Architecture](ARCHITECTURE.md) · [Production Operations Handbook](OPERATIONS.md) · [Performance & Tuning](PERFORMANCE.md) · [Roadmap](ROADMAP.md)
+- [OpenAPI Contract](../api/openapi.json) · [API Stability](API_STABILITY.md) · [Nexus 3 Compatibility ADR](adr/0001-nexus3-compat-adapter.md)
+- [Azure Blob Storage Pools](guides/azure-blob.md) · [Filesystem Download Offload](guides/filesystem-offload.md)
+- [Contributing](../CONTRIBUTING.md) · [Code of Conduct](../CODE_OF_CONDUCT.md) · [Security Policy](../SECURITY.md) · [Changelog](../CHANGELOG.md)

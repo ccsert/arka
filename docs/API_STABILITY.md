@@ -22,7 +22,7 @@ Within the `v1.x` release line, Arka guarantees strict backward compatibility fo
 4. **Zero Secret Leakage Guarantee**:
    - Credential fields (`passwordHash`, `tokenHash`, `clientSecret`, `bindPassword`, `privateKeyPem`, upstream passwords/tokens, webhook secrets) are **never** serialized in any response DTO. Write-only status is communicated exclusively via boolean flags (`hasPassword`, `hasClientSecret`, `hasBindPassword`, `hasPrivateKey`, `hasSecret`).
 5. **Data-Plane Protocol Compatibility**:
-   - `/repository/{name}/{path...}` (Nexus 3 drop-in compatible) and `/v2/{name}/...` (OCI Distribution v2) remain stable across all 15 registered format plugins.
+   - `/repository/{name}/{path...}` (Nexus 3 drop-in compatible) and `/v2/{name}/...` (OCI Distribution v2) remain stable across all 26 registered format plugins.
 
 ## 2. Automated Enforcement
 

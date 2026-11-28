@@ -135,27 +135,36 @@ export default defineConfig({
       themeConfig: {
         langMenuLabel: 'English',
         nav: [
-          { text: 'Quickstart', link: '/quickstart' },
-          { text: 'Guides', link: '/guides/', activeMatch: '/guides/' },
-          { text: 'Architecture', link: '/ARCHITECTURE' },
-          { text: 'Nexus 3 Cutover', link: '/migration-nexus3' },
+          { text: 'Install', link: '/quickstart' },
+          { text: 'Production', link: '/deployment' },
+          { text: 'Security & Licenses', link: '/security-and-governance' },
+          { text: '26 Formats', link: '/guides/', activeMatch: '/guides/' },
+          { text: 'FAQ', link: '/troubleshooting' },
           { text: 'API Reference', link: '/api-reference' },
         ],
         sidebar: [
           { text: 'Overview', items: [{ text: 'Documentation home', link: '/' }] },
           {
-            text: 'Quickstart & Demo',
+            text: 'Install & Deploy',
             items: [
-              { text: 'Quickstart', link: '/quickstart' },
-              { text: 'Production deployment', link: '/deployment' },
-              { text: 'Self-hosted demo & docs', link: '/DEMO_AND_DOCS' },
-              { text: 'Nexus 3 cutover', link: '/migration-nexus3' },
-              { text: 'Security & proxy governance', link: '/security-and-governance' },
-              { text: 'Operations & CLI', link: '/operations-and-cli' },
+              { text: 'Installation & quickstart', link: '/quickstart' },
+              { text: 'Production Kubernetes & storage', link: '/deployment' },
+              { text: 'Release verification & air-gap', link: '/release-verification' },
+              { text: 'Troubleshooting FAQ', link: '/troubleshooting' },
             ],
           },
           {
-            text: 'Architecture & ADR',
+            text: 'Security, Cutover & Ops',
+            items: [
+              { text: 'Security & license compliance', link: '/security-and-governance' },
+              { text: 'External scanner & DB rotation', link: '/guides/scanner' },
+              { text: 'Nexus 3 cutover', link: '/migration-nexus3' },
+              { text: 'Operations & arkactl CLI', link: '/operations-and-cli' },
+              { text: 'Self-hosted demo & docs', link: '/DEMO_AND_DOCS' },
+            ],
+          },
+          {
+            text: 'Architecture & Deep Dives',
             collapsed: true,
             items: [
               { text: 'System architecture', link: '/ARCHITECTURE' },
@@ -169,7 +178,6 @@ export default defineConfig({
           },
           { text: '26 Format Guides', link: '/guides/' },
           ...formatSidebar('en', ''),
-          { text: 'External Scanner', link: '/guides/scanner' },
           {
             text: 'OpenAPI Reference',
             items: [
@@ -197,29 +205,36 @@ export default defineConfig({
         docFooter: { prev: '上一篇', next: '下一篇' },
         skipToContentLabel: '跳到正文',
         nav: [
-          { text: '快速开始', link: '/zh-CN/quickstart' },
+          { text: '安装与上手', link: '/zh-CN/quickstart' },
           { text: '生产部署', link: '/zh-CN/deployment' },
-          { text: 'Nexus 3 切换', link: '/zh-CN/migration-nexus3' },
+          { text: '安全与许可证', link: '/zh-CN/security-and-governance' },
           { text: '26 种格式', link: '/zh-CN/guides/', activeMatch: '/zh-CN/guides/' },
-          { text: '安全与治理', link: '/zh-CN/security-and-governance' },
+          { text: '排障 FAQ', link: '/zh-CN/troubleshooting' },
           { text: 'API 参考', link: '/zh-CN/api-reference' },
         ],
         sidebar: [
+          { text: '总览', items: [{ text: '中文文档首页', link: '/zh-CN/' }] },
           {
-            text: '核心手册',
+            text: '安装与生产部署',
             items: [
-              { text: '总览', link: '/zh-CN/' },
-              { text: '1 分钟快速开始', link: '/zh-CN/quickstart' },
-              { text: '生产部署与存储', link: '/zh-CN/deployment' },
+              { text: '安装与快速开始', link: '/zh-CN/quickstart' },
+              { text: '生产 Kubernetes 与存储', link: '/zh-CN/deployment' },
+              { text: '发行版验签与离线部署', link: '/zh-CN/release-verification' },
+              { text: '常见安装与排障 FAQ', link: '/zh-CN/troubleshooting' },
+            ],
+          },
+          {
+            text: '安全、切换与运维',
+            items: [
+              { text: '安全扫描与许可证门禁', link: '/zh-CN/security-and-governance' },
+              { text: '独立扫描器与双阶段轮换', link: '/zh-CN/guides/scanner' },
               { text: 'Nexus 3 零停机切换', link: '/zh-CN/migration-nexus3' },
-              { text: '安全与代理治理', link: '/zh-CN/security-and-governance' },
-              { text: '运维、清理与 CLI', link: '/zh-CN/operations-and-cli' },
+              { text: '运维、清理与 arkactl', link: '/zh-CN/operations-and-cli' },
               { text: '自托管演示与文档站', link: '/zh-CN/DEMO_AND_DOCS' },
             ],
           },
           { text: '26 种格式接入指南', link: '/zh-CN/guides/' },
           ...formatSidebar('zh-CN', '/zh-CN'),
-          { text: '独立扫描器', link: '/zh-CN/guides/scanner' },
           { text: 'OpenAPI 参考', link: '/zh-CN/api-reference' },
         ],
         footer: { message: '采用 Apache 2.0 许可证发布。' },

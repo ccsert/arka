@@ -13,7 +13,7 @@
 [![OpenAPI 3.1](https://img.shields.io/badge/OpenAPI-3.1%20Code--First-6BA539)](./api/openapi.json)
 [![License Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-[Quickstart](#quick-start-1-minute) · [Console](#console-showcase-precision-vault-cobalt) · [Architecture](#system-architecture) · [Nexus 3 cutover](#nexus-3-cutover) · [Format guides](#26-format-matrix-and-native-cli-verification) · [Community](#community-security--release)
+[Install & Quickstart](#install--quickstart) · [Console](#console-showcase-precision-vault-cobalt) · [Architecture](#system-architecture) · [Nexus 3 cutover](#nexus-3-cutover) · [Format guides](#26-format-matrix-and-native-cli-verification) · [Docs](https://ccsert.github.io/arka/)
 
 **Arka** is a clean-room, cloud-native universal artifact registry built as a **drop-in replacement for Sonatype Nexus Repository 3**. It ships as a single Go binary with PostgreSQL 16, S3/Azure/filesystem storage, and an embedded React 19 Console.
 
@@ -133,58 +133,33 @@ Follow the [cutover and rollback playbook](docs/OPERATIONS.md) or run the [live 
 
 ---
 
-## Quick Start (1 Minute)
+## Install & Quickstart
 
-### 1. Local Quickstart (`docker-compose.quickstart.yml`)
+Pick the path that fits your environment—every path is self-contained with copy-paste commands and exact environment variables:
 
-From a source checkout, start PostgreSQL 16, RustFS (S3-compatible object storage), and the Arka Console on an isolated loopback port (`127.0.0.1:18080`) and verify an end-to-end Raw upload:
+| Path | Best For | Key Command / Entry | Full Guide |
+| :--- | :--- | :--- | :--- |
+| **Path A · 3-Min Local Tryout (Docker Compose)** | Try Arka locally with PostgreSQL 16 + RustFS + Console on `127.0.0.1:18080` (`admin` / `arka-admin-dev`) | `ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0-rc.1 ./scripts/quickstart.sh --verify` (or `--build --verify` from source) | [Quickstart · Path A](docs/quickstart.md#path-a) |
+| **Path B · Single Host / VM (Binary + PG 16)** | Linux / macOS host without Kubernetes (`arka-v1.0.0-rc.1-*.tar.gz` + PostgreSQL 16 + `ARKA_CREDENTIAL_KEY`) | Download release tarball → verify `SHA256SUMS.txt` → `arka migrate` → `arka serve` → `GET /api/v1/ready` | [Quickstart · Path B](docs/quickstart.md#path-b) |
+| **Path C · Production Kubernetes (OCI Helm)** | Multi-replica HA with external PostgreSQL 16, S3/RustFS/Azure, Ingress TLS & optional `arka-scanner` + DB rotation | `helm upgrade --install arka oci://ghcr.io/ccsert/charts/arka --version 1.0.0-rc.1 -n arka -f values-prod.yaml --post-renderer ./arka-post-renderer` | [Production Deployment](deploy/README.md) |
+| **Path D · Client Only (`arkactl`)** | Manage an existing Arka server from Linux, macOS, or **Windows (`amd64.zip`)** | Download `arkactl-v1.0.0-rc.1-*` → verify checksum/Cosign → `arkactl --url https://... login` | [Quickstart · Path D](docs/quickstart.md#path-d) |
 
-```bash
-./scripts/quickstart.sh --build --verify
-```
+> **Pre-release & offline verification**: Dual-arch images (`linux/amd64`, `linux/arm64`) publish to `ghcr.io/ccsert/arka:<version>` and `ghcr.io/ccsert/arka-scanner:<version>`. Pre-releases (`-rc.*`) **never** move `:latest`—always pin an explicit version or `@sha256:...` digest. For online Cosign verification or 100% air-gapped verification (`scripts/verify-release-offline.sh`), see [Release Verification & Offline Deployment](docs/release-verification.md).
 
-Open the [Console](http://127.0.0.1:18080/login) or [Public Portal](http://127.0.0.1:18080/public) (`admin` / `arka-admin-dev`). Use `./scripts/quickstart.sh --stop` to preserve data for the next run. See [docs/quickstart.md](docs/quickstart.md) for release images, credential keys, upgrades, and the four-client acceptance matrix.
-
-### 2. Self-Hosted Read-Only Demo & Static Docs Site (`docker-compose.demo.yml`)
-
-Launch an isolated read-only showcase registry (pre-seeded with Raw, Maven, PyPI, Helm, Proxy Routing Rules, Quota warnings, and Portable CSEL demos on `http://127.0.0.1:18081`):
-
-```bash
-umask 077
-export ARKA_DEMO_ENV_FILE="$HOME/.config/arka-demo/demo.env"
-mkdir -p "$(dirname "$ARKA_DEMO_ENV_FILE")"
-test -e "$ARKA_DEMO_ENV_FILE" || printf 'ARKA_BOOTSTRAP_ADMIN_PASSWORD=%s\n' \
-  "$(openssl rand -hex 24)" > "$ARKA_DEMO_ENV_FILE"
-./scripts/seed-demo.sh --build
-```
-
-Build the static VitePress documentation site (including all 26 format guides, deployment handbook, and generated OpenAPI 3.1 operation reference):
+### Quick Local Smoke Test (After Path A Starts)
 
 ```bash
-site="$(mktemp -d)"
-pnpm --dir docs-site install --frozen-lockfile
-ARKA_DOCS_BASE=/ ./deploy/demo/build-docs.sh "$site"
-ARKA_DOCS_BASE=/ ARKA_DOCS_OUT_DIR="$site" pnpm --dir docs-site run preview --port 18881
+BASE="http://127.0.0.1:18080"
+curl -fsS -u admin:arka-admin-dev -H 'Content-Type: application/json' \
+  -d '{"name":"my-raw","format":"raw","type":"hosted"}' "$BASE/api/v1/repositories"
+printf 'hello from Arka\n' | curl -fsS -u admin:arka-admin-dev -T - "$BASE/repository/my-raw/hello.txt"
+curl -fsS -u admin:arka-admin-dev "$BASE/repository/my-raw/hello.txt"
 ```
 
-See [docs/DEMO_AND_DOCS.md](docs/DEMO_AND_DOCS.md) for reverse-proxy and cleanup details.
+### Contributors & Demo
 
-### 3. Development Setup
-
-```bash
-# 1. Start PostgreSQL + RustFS (S3-compatible object storage)
-make db-up
-
-# 2. Run Arka server backed by RustFS (auto-migrates schema, creates bucket & seeds bootstrap admin)
-make run-rustfs
-# (Or `make run` for local filesystem storage)
-
-# 3. Run full verification (Go -race tests, archtest guardrails, OpenAPI export, Console SDK & build, deploy renders)
-make verify
-
-# 4. Use arkactl CLI
-./bin/arkactl formats list
-```
+- **Development loop**: `make db-up` → `make run-rustfs` (or `make run`) → `make verify`.
+- **Self-hosted read-only demo & static docs**: See [docs/DEMO_AND_DOCS.md](docs/DEMO_AND_DOCS.md).
 
 ---
 
@@ -198,12 +173,12 @@ make verify
 
 ---
 
-## Capabilities (`v0.9` Pre-GA)
+## Capabilities (`v1.0.0-rc.1` & `v1.1+`)
 
 - **26 Self-Contained Format Plugins** (Hosted / Proxy / Group, zero core switches, zero format SQL enums): `raw`, `maven`, `npm`, `pypi`, `oci` (Docker/OCI v2), `go` (+ offline `sumdb` proxy), `cargo`, `helm`, `conan`, `nuget` (v3), `apt` (Debian/Ubuntu + OpenPGP auto-refresh), `rpm` (YUM/DNF + split indices + OpenPGP), `composer` (Packagist v2), `rubygems`, `huggingface` (AI Models + Git LFS), `alpine` (APK), `conda`, `terraform` (Provider & Module), `ohpm` (OpenHarmony), `gitlfs`, `pub` (Dart/Flutter v2), `swift` (SE-0292), `cocoapods` (CDN Trunk), `cran` (R), `ansible` (Galaxy v3), and `hex` (Elixir/Erlang).
-- **Zero-Drift Contract-Generated SDK & Full Cobra CLI**: `api/openapi.json` auto-generates both the Console TypeScript SDK and the Go `pkg/client` SDK (100% operation coverage, zero handwritten `/api/v1` routes), backed by `arkactl` covering 100% of non-browser management APIs with multi-profile config, shell completions, `arkactl api call`, and CI contract gates.
-- **Cloud-Native Data Plane, Storage & HA**: RustFS/S3 302 presigned download offloading, Azure Blob Storage pools (Static / SAS / Managed Identity), Filesystem `X-Accel-Redirect` / `X-Sendfile` proxy offload, HTTP `Range` (206) / `ETag` (304), smart split-TTL & minimum-release-age proxy caching, opted-in streaming proxy downloads, per-repository & global outbound HTTP/HTTPS/SOCKS5 proxies, Routing Rules, multi-storage-pool hot-reload & capacity quotas (`HTTP 507`), PostgreSQL `LISTEN/NOTIFY` HA invalidation & `FOR UPDATE SKIP LOCKED` async workers, semantic Maven/OCI + RE2 retention & Blob GC, Prometheus `/metrics`, Grafana dashboard (`deploy/grafana/`), OTLP tracing, and Helm + Kustomize Kubernetes delivery (`deploy/`).
-- **Enterprise Identity, Search & Supply-Chain Security**: Teams with live role inheritance, Portable CSEL content selectors & prefix/coordinate-scoped RBAC grants across all 26 formats, RBAC-filtered global cross-repository search (`GET /api/v1/search`, `/search` UI, `arkactl search`), OIDC PKCE + pure-Go RFC 4511 LDAP/AD with external group sync, standalone `arka-scanner` Sidecar (Syft + Grype with air-gapped static DB & concurrency/disk backpressure), Group cross-member SHA-256 scan evidence reuse, fail-closed download quarantine with CVE/GHSA allowlists, SPDX 2.3 & CycloneDX 1.5 SBOMs, Cosign/DSSE verification, and staged pure-Go RFC 4880 OpenPGP signing key rotation.
+- **Unified Multi-Arch Delivery & Air-Gapped Verification**: Dual-arch (`linux/amd64`, `linux/arm64`) `ghcr.io/ccsert/arka` & `arka-scanner` images, OCI Helm Chart (`oci://ghcr.io/ccsert/charts/arka`), Unix + Windows `arkactl` standalone archives, Cosign Keyless OIDC signatures, and zero-network verification via `scripts/verify-release-offline.sh`.
+- **Cloud-Native Data Plane, Storage & HA**: RustFS/S3 302 presigned download offloading, Azure Blob Storage pools (Static / SAS / Managed Identity), Filesystem `X-Accel-Redirect` / `X-Sendfile` proxy offload, HTTP `Range` (206) / `ETag` (304), smart split-TTL & minimum-release-age proxy caching, opted-in streaming proxy downloads, per-repository & global outbound HTTP/HTTPS/SOCKS5 proxies, Routing Rules, multi-storage-pool hot-reload & capacity quotas (`HTTP 507`), PostgreSQL `LISTEN/NOTIFY` HA invalidation & `FOR UPDATE SKIP LOCKED` async workers, semantic Maven/OCI + RE2 retention & Blob GC, Prometheus `/metrics`, Grafana dashboard (`deploy/grafana/`), and OTLP tracing.
+- **Supply-Chain Security, Automated Scanner DB Rotation & SBOM License Gate**: Teams with live role inheritance, Portable CSEL & prefix/coordinate-scoped RBAC grants, OIDC PKCE + pure-Go RFC 4511 LDAP/AD, isolated `arka-scanner` Sidecar (Syft + Grype, read-only DB + zero-egress `egress: []`, two-stage `scanner.dbUpdater` CronJob rotation with `keepReleases: 2`, and always-200 DB freshness `/metrics` with 96h warning ahead of 120h expiry), Group SHA-256 scan evidence reuse, fail-closed download quarantine, **SBOM License Compliance Gate** (`off`/`audit`/`enforce`, pure-Go SPDX 2.3 parser with `AND`/`OR`/`WITH`/`LicenseRef` + expiring exemptions), Cosign/DSSE verification, and staged pure-Go OpenPGP signing key rotation.
 - **Drop-In Nexus 3 Zero-Downtime Cutover**: Preflight health & topology probe, `preserve_topology` provisioning, resumable SHA-256 multi-format sync, Cutover Readiness Workbench (`verified` / `manual_required` / `blocked`), item-level `retry-failed`, incremental watermark sync, `arkactl migration cutover-check --source-wide`, and opt-in `/service/rest/v1/*` compatibility adapter.
 
 ---
@@ -269,16 +244,14 @@ Use `--wave core`, `--wave wave2`, or `--wave wave3` to run a single wave. Set `
 
 ## Documentation
 
-- [Engineering Constitution (`AGENTS.md`)](./AGENTS.md) — non-negotiable architectural invariants, extension playbooks, and Definition of Done.
-- [Documentation Index (`docs/index.md`)](docs/index.md) and [Self-Hosted Read-Only Demo & Docs](docs/DEMO_AND_DOCS.md) — static VitePress guide and isolated showcase instance.
-- [Quickstart Guide (`docs/quickstart.md`)](docs/quickstart.md) — release images, credential keys, upgrades, and four-client acceptance matrix.
-- [Deployment Handbook (`deploy/README.md`)](deploy/README.md) — Docker Compose, Helm, Kustomize, Grafana dashboards, and `arka-scanner` Sidecar deployment.
-- [System Architecture (`docs/ARCHITECTURE.md`)](./docs/ARCHITECTURE.md) — tech stack, layered diagrams, SPI contracts, and format plugin model.
-- [Roadmap (`docs/ROADMAP.md`)](./docs/ROADMAP.md) — `v0.1` → `v1.0` GA milestones and acceptance gates.
-- [Scale & Performance Tuning (`docs/PERFORMANCE.md`)](./docs/PERFORMANCE.md) — 1,000-repository benchmarks (`scripts/bench.sh`, `scripts/perf/`) and PostgreSQL/RustFS tuning guide.
-- [Operations Handbook (`docs/OPERATIONS.md`)](./docs/OPERATIONS.md) — PostgreSQL + RustFS backup/restore drills (`scripts/backup-drill.sh`), secret rotation SOP, and Nexus 3 cutover/rollback playbook.
-- [`/api/v1` Stability Contract (`docs/API_STABILITY.md`)](./docs/API_STABILITY.md) — GA backward-compatibility guarantees enforced in CI.
-- [External Scanner Sidecar (`docs/guides/scanner.md`)](docs/guides/scanner.md) · [Azure Blob Storage (`docs/guides/azure-blob.md`)](docs/guides/azure-blob.md) · [Filesystem Offload (`docs/guides/filesystem-offload.md`)](docs/guides/filesystem-offload.md).
+- **Online Docs Site**: [https://ccsert.github.io/arka/](https://ccsert.github.io/arka/) ([简体中文](https://ccsert.github.io/arka/zh-CN/))
+- [Installation & Quickstart (`docs/quickstart.md`)](docs/quickstart.md) — 4-path install matrix (Compose, Binary/VM + PG 16, Kubernetes OCI Helm, standalone `arkactl`).
+- [Production Kubernetes & Storage Deployment (`deploy/README.md`)](deploy/README.md) — OCI Helm Chart (`oci://ghcr.io/ccsert/charts/arka`), `ARKA_CREDENTIAL_KEY` wiring, `scanner.dbUpdater`, Kustomize, S3/Azure/FS offload.
+- [Release Verification & Offline Deployment (`docs/release-verification.md`)](docs/release-verification.md) — Cosign keyless verification, `scripts/verify-release-offline.sh`, and air-gapped image relocation.
+- [Security, Scanner & SBOM License Gate (`docs/security-and-governance.md`)](docs/security-and-governance.md) & [External Scanner Guide (`docs/guides/scanner.md`)](docs/guides/scanner.md) — two-stage DB rotation, 96h DB alerts, and `off`/`audit`/`enforce` SPDX 2.3 license policies.
+- [Installation & Operations Troubleshooting FAQ (`docs/troubleshooting.md`)](docs/troubleshooting.md) — PG 16, required keys, S3 path-style, Scanner 503, and large-upload reverse proxies.
+- [Operations & `arkactl` Reference (`docs/operations-and-cli.md`)](docs/operations-and-cli.md) & [Production Operations Handbook (`docs/OPERATIONS.md`)](docs/OPERATIONS.md) — CLI cheatsheet, retention/GC, backup/restore drills, and secret rotation SOP.
+- [System Architecture (`docs/ARCHITECTURE.md`)](./docs/ARCHITECTURE.md) · [Performance & Tuning (`docs/PERFORMANCE.md`)](./docs/PERFORMANCE.md) · [`/api/v1` Stability Contract (`docs/API_STABILITY.md`)](./docs/API_STABILITY.md) · [Roadmap (`docs/ROADMAP.md`)](./docs/ROADMAP.md) · [Engineering Constitution (`AGENTS.md`)](./AGENTS.md).
 
 ---
 

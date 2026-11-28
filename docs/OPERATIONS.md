@@ -38,7 +38,7 @@ Environment overrides for production staging drills:
    ```bash
    curl -fsS http://127.0.0.1:8080/api/v1/ready | jq .
    ```
-4. Re-enable `ARKA_JOB_WORKER_ENABLED=true` replicas and run a dry-run Blob GC check (`arkactl jobs enqueue --kind blob_gc --dry-run`) to confirm zero unexpected orphan blobs.
+4. Re-enable `ARKA_JOB_WORKER_ENABLED=true` replicas and run a dry-run Blob GC check (`arkactl jobs enqueue blob_gc --dry-run`) to confirm zero unexpected orphan blobs.
 
 ---
 
@@ -46,7 +46,15 @@ Environment overrides for production staging drills:
 
 All secrets are loaded via environment variables or Kubernetes `existingSecret` (Helm/Kustomize) and are never emitted in `/api/v1` responses or structured logs.
 
-### A. `ARKA_AUTH_SIGNING_KEY` (Session & OCI Bearer Token HMAC Key)
+### A. `ARKA_CREDENTIAL_KEY` (AES-256-GCM Credential Envelope Master Key)
+- **Impact**: Encrypts recoverable secrets stored in PostgreSQL (upstream passwords, storage pool keys, LDAP/OIDC secrets, migration credentials) using versioned `enc:v1:<key-id>:...` envelopes.
+- **Zero-downtime rotation**:
+  1. Back up PostgreSQL and generate a new 32-byte key (`openssl rand -hex 32`) with a new `ARKA_CREDENTIAL_KEY_ID` (e.g. `key-2026-12`).
+  2. Roll all replicas with the new key added to `ARKA_CREDENTIAL_PREVIOUS_KEYS` (`{"key-2026-12":"<new-key>"}`).
+  3. Promote the new key to `ARKA_CREDENTIAL_KEY` / `ARKA_CREDENTIAL_KEY_ID`, move the previous key into `ARKA_CREDENTIAL_PREVIOUS_KEYS`, and roll all replicas.
+  4. Run `ARKA_CREDENTIAL_REENCRYPT=true arka migrate` to re-encrypt legacy envelopes, verify pools/upstreams/SSO, and retire the old key once no active replica or backup needs it.
+
+### B. `ARKA_AUTH_SIGNING_KEY` (Session & OCI Bearer Token HMAC Key)
 - **Impact**: Rotating `ARKA_AUTH_SIGNING_KEY` invalidates active `arka1.*` browser sessions and short-lived OCI bearer tokens; long-lived CI `arkat_*` API tokens (hashed with SHA-256 in PostgreSQL) are **unaffected**.
 - **Procedure**:
   1. Generate a new 32+ byte high-entropy key (`openssl rand -hex 32`).
@@ -54,22 +62,22 @@ All secrets are loaded via environment variables or Kubernetes `existingSecret` 
   3. Perform a rolling restart of all `arka` Deployment replicas (`kubectl rollout restart deployment/arka`).
   4. Verify `/api/v1/ready` returns `200 ready` across all pods. Console users re-authenticate cleanly via local/LDAP/OIDC login.
 
-### B. PostgreSQL Credentials (`ARKA_DATABASE_URL`)
+### C. PostgreSQL Credentials (`ARKA_DATABASE_URL`)
 1. Create a dual-password or secondary role in PostgreSQL with identical grants on the `arka` database.
 2. Update `ARKA_DATABASE_URL` in the cluster Secret and roll the `arka` Deployment.
 3. Confirm `pg_stat_activity` shows zero connections from the old role, then revoke/drop the old credentials.
 
-### C. RustFS / S3 Storage Pool Credentials
+### D. RustFS / S3 Storage Pool Credentials
 1. Create a second access key pair on RustFS/S3 with identical bucket permissions.
 2. Update the pool via **Console → Storage Pools → Edit** or `PATCH /api/v1/storage-pools/{id}` (leaving `secretKey` blank preserves existing secrets; supplying the new pair triggers immediate cross-replica hot-reload).
 3. Click **Test** (`POST /api/v1/storage-pools/{id}/test`) to verify live `PutObject`/`GetObject`/`DeleteObject` before retiring the old S3 key.
 
-### D. LDAP Bind Password & OIDC Client Secret
+### E. LDAP Bind Password & OIDC Client Secret
 1. Generate a new service-account bind password in AD/LDAP (or rotate the OIDC client secret in your IdP).
 2. Update via **Console → Platform → LDAP / OIDC** or `POST /api/v1/auth/ldap/providers` / `POST /api/v1/auth/oidc/providers`.
 3. Verify immediately with **Test Connection** (`POST /api/v1/auth/ldap/providers/{id}/test`) before revoking the previous credential.
 
-### E. OpenPGP & Cosign Signing Keys (`/api/v1/security/signing-keys`)
+### F. OpenPGP & Cosign Signing Keys (`/api/v1/security/signing-keys`)
 1. Generate the replacement keypair (`POST /api/v1/security/signing-keys/generate`) — `rsa-2048`/`rsa-4096` for APT/RPM or `ecdsa-p256` for Cosign.
 2. Distribute the new armored public key (`/repository/<apt-repo>/key.gpg` or `/api/v1/security/signing-keys/{id}/public-key`) to client fleets and CI verifiers.
 3. Once clients trust both old and new keys, remove the superseded key (`DELETE /api/v1/security/signing-keys/{id}`). For APT/RPM hosted repos, Arka immediately signs new `InRelease`/`Release.gpg`/`repomd.xml.asc` responses with the new active key.
@@ -85,11 +93,11 @@ Arka's drop-in `/repository/<name>/` and `/v2/<name>/` URL compatibility allows 
 2. Run **Discover** and **Provision Pull-Through Proxies** (`mode: "pull_through_proxy"`): Arka creates proxy repositories pointing at Nexus 3 with `pullThroughPersist: true` so every read is durably cached in Arka.
 3. Mirror or bulk-import existing hosted repositories using resumable SHA-256 verified jobs (`POST /api/v1/migrations/jobs`).
 
-### Phase 2 — Checksum Parity & Shadow-Read Gate (`arkactl migrate verify`)
+### Phase 2 — Checksum Parity & Shadow-Read Gate (`arkactl migration verify`)
 Before cutting over DNS or Ingress traffic, run a parity audit + live shadow-read verification against each repository:
 
 ```bash
-arkactl migrate verify \
+arkactl migration verify \
   --source "$SOURCE_ID" \
   --source-repo maven-releases \
   --target-repo "$TARGET_REPO_ID" \
@@ -101,12 +109,12 @@ arkactl migrate verify \
   - `missingCount == 0` (every remote Nexus asset exists in Arka under its normalized path)
   - `checksumMismatchCount == 0` (SHA-256 / SHA-1 / MD5 parity matches 100%)
   - `shadowReadFailed == 0` (live byte streams from Nexus and Arka match bit-for-bit)
-- `arkactl migrate verify` exits with code `0` when ready and non-zero otherwise, making it directly usable as a CI/CD cutover gate.
+- `arkactl migration verify` exits with code `0` when ready and non-zero otherwise, making it directly usable as a CI/CD cutover gate. Combine with `arkactl migration cutover-check "$JOB_ID" --source-wide --json` for source-wide governance readiness.
 
 ### Phase 3 — Traffic Cutover & Promotion
 1. Flip your Ingress / DNS / Load Balancer read traffic for `/repository/*` and `/v2/*` to Arka while keeping Nexus 3 online in read-only mode.
 2. Monitor `/metrics` and Console **Platform → Observability**: verify HTTP `5xx` rate is `0%`, RustFS 302 presign offloading is active, and proxy cache hit rates stabilize.
-3. Freeze writes to Nexus 3, run one final incremental migration sync + `arkactl migrate verify`, then **Promote** any pull-through proxy repositories to `Hosted` (`POST /api/v1/repositories/{id}/promote`) and enable CI writes to Arka.
+3. Freeze writes to Nexus 3, run one final incremental migration sync + `arkactl migration verify`, then **Promote** any pull-through proxy repositories to `Hosted` (`POST /api/v1/repositories/{id}/promote`) and enable CI writes to Arka.
 
 ### Phase 4 — Instant Rollback Procedure
 If an unexpected client issue occurs during Phase 3:

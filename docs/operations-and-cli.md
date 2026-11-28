@@ -1,19 +1,131 @@
-# Operations, cleanup, and arkactl
+# Operations, Cleanup & `arkactl` CLI Reference
 
-Use an `arkactl` profile for the target instance. Use `--json` for CI and capture the final state as well as any initial job response. The [production operations handbook](OPERATIONS.md) covers backup, restore, key rotation, and disaster recovery.
+`arkactl` shares Arka's generated Go SDK (`pkg/client`) and covers 100% of non-browser `/api/v1/*` management operations. Use an administrator profile for platform operations and scoped `arkat_*` tokens for CI/CD.
 
-## Routine checks
+---
 
-- Check service health and readiness separately. Review PostgreSQL, blob storage, background jobs, and scanner availability in the Console.
-- Inspect usage from the storage pool through to individual repositories. Review configured quotas and alarm thresholds against the current repository and pool usage.
-- Compare Prometheus signals with a real client operation when diagnosing latency or errors. Review upstream cache behavior and download redirects as separate steps.
+## 1. `arkactl` Authentication & Command Cheatsheet
 
-## Retention and directory deletion
+```bash
+# Authenticate and save to ~/.config/arka/config.json under profile "prod"
+arkactl --url https://registry.example.com --profile prod login \
+  --username admin --password "$ARKA_ADMIN_PASSWORD"
 
-Preview retention candidates before applying policy. Keep the exact preview and inspect the affected repositories, paths, and object counts. Because multiple assets can reference a blob, review the result of asset cleanup separately from blob garbage collection.
+arkactl --profile prod auth whoami --json
+arkactl --profile prod ready --json
+```
 
-For a Hosted directory, use the directory deletion preview and verify the exact path and descendant asset counts. Archive the preview before confirmation. Check repository visibility and audit records after deleting the directory. See the [management API reference](api-reference.md) for operations and request schemas.
+Precedence order: `--url` / `--token` flags → `ARKA_URL` / `ARKA_TOKEN` environment variables → selected profile in `~/.config/arka/config.json` → `http://localhost:8080`. Always pass `--json` in CI scripts and check the exit code. Generate shell completions with `arkactl completion bash|zsh|fish|powershell`.
 
-## Rehearse changes with isolated data
+| Area | Commands |
+| :--- | :--- |
+| **Health, Identity & Version** | `health`, `ready`, `auth whoami`, `auth logout`, `auth change-password`, `version`, `overview`, `observability` |
+| **Formats & Repositories** | `formats list`, `repo list`, `repo get <id>`, `repo create`, `repo update <id>`, `repo delete <id>`, `repo snippets <id>`, `repo promote <id>` |
+| **Assets & Global Search** | `asset list <repo-id>`, `asset tree <repo-id>`, `asset inspect <repo-id>`, `asset upload <repo-name> <remote-path> <local-file>`, `asset download <repo-name> <remote-path> <local-file>`, `search --sha256 <hash>` |
+| **Users, Teams & Grants** | `users`, `teams`, `grants`, `tokens create --name ci --expires-in-days 30`, `tokens revoke <id>`, `ldap`, `oidc` |
+| **Supply Chain & Licenses** | `security scanner status`, `security policy get|set <repo-id>`, `security licenses get|set|summary <repo-id>`, `security scans list|get|trigger`, `security allowlists`, `security sboms`, `security signatures`, `security signing-keys` |
+| **Governance & Audits** | `outbound-proxy get|set`, `routing-rules list|create|update|delete|test`, `content-selectors list|create|update|delete|preview`, `audits list|export`, `webhook` |
+| **Storage Pools & Jobs** | `pools list`, `pools usage <id>`, `pools test <id>`, `pools create|update|delete`, `jobs list`, `jobs get <id>`, `jobs enqueue <kind>`, `jobs retry <id>`, `jobs cancel <id>` |
+| **Retention, GC & Migration** | `retention get|set|run <repo-id>`, `repo delete-directory <repo-id> <prefix>`, `gc run --dry-run`, `migration preflight|provision|start|reconciliation|retry-failed|sync|verify|cutover-check`, `nexus3-compat` |
 
-Run the [native client matrix](../scripts/cli-matrix-all.sh) by wave or selected formats. Use the [Nexus cutover verification](../scripts/verify-nexus3-live-migration.sh) to rehearse migration, retries, and gates. Verify recovery in an isolated project with the matching PostgreSQL backup, blob snapshot, and credential keys before reopening production traffic.
+Call any operation from the embedded OpenAPI 3.1 catalog directly:
+
+```bash
+arkactl api list --json
+arkactl api call getStoragePoolUsage --param "id=$POOL_ID" --json
+```
+
+---
+
+## 2. Storage Pool Usage & Quotas
+
+Inspect deduplicated physical usage, reclaimable bytes, and per-repository logical usage:
+
+```bash
+arkactl pools list --json
+arkactl pools usage "$POOL_ID" --json
+arkactl repo get "$REPO_ID" --json
+```
+
+Repository quotas (`quotaBytes`, `quotaWarnPercent`) count logical bytes per repository; uploading past a hard quota fails atomically with `HTTP 507 quota_exceeded`. Unreferenced physical bytes are freed by Blob GC.
+
+---
+
+## 3. Retention Policies, Hosted Directory Deletion & Blob GC
+
+Always dry-run retention and GC first and archive the preview output:
+
+```bash
+# Configure and dry-run retention
+arkactl retention set "$REPO_ID" --enabled --keep-last-versions 5 --max-age-days 30 \
+  --path-prefix org/example/ --exclude-regex 'keep/' --json
+arkactl retention run "$REPO_ID" --dry-run --json
+
+# Execute retention once the preview matches expectations
+arkactl retention run "$REPO_ID" --dry-run=false --json
+
+# Preview and run Blob GC (note: job kind is a positional argument)
+arkactl gc run --dry-run --json
+arkactl jobs enqueue blob_gc --dry-run --json
+```
+
+- **Maven**: `keepLastVersions` groups timestamped SNAPSHOT builds (`maven_snapshot_build`) and regenerates `maven-metadata.xml` on Hosted repos.
+- **OCI**: `keepLastVersions` counts distinct tagged manifest digests (`oci_manifest_digest`) and protects all layers still reachable by retained manifests/indexes.
+- **Hosted Directory Deletion** (24 of 26 formats; excludes OCI & Git LFS):
+  ```bash
+  prefix="old-builds/widgets"
+  arkactl repo delete-directory "$REPO_ID" "$prefix" --dry-run --json
+  arkactl repo delete-directory "$REPO_ID" "$prefix" --confirm "$prefix" --json
+  ```
+
+Default background schedules: `ARKA_RETENTION_SCHEDULE_INTERVAL=1h`, `ARKA_GC_SCHEDULE_INTERVAL=6h`.
+
+---
+
+## 4. Prometheus Metrics & Health Probes
+
+- **Arka Server**: Liveness `GET /api/v1/health`, Readiness `GET /api/v1/ready`, Prometheus `GET /metrics` (dedicated port `:9090` in Helm/Kustomize prod, or `:8080` with `ARKA_METRICS_AUTH_TOKEN`). Grafana dashboard: `deploy/grafana/arka-dashboard.json`.
+- **Arka Scanner**: Liveness `GET :8091/healthz`, Readiness `GET :8091/readyz`, Prometheus `GET :8091/metrics` (always HTTP `200`, even when `/readyz` returns `503`).
+
+| Signal | Prometheus Metrics |
+| :--- | :--- |
+| **HTTP Traffic & Latency** | `arka_http_requests_total`, `arka_http_request_duration_seconds` |
+| **Proxy Cache & Upstream** | `arka_proxy_cache_requests_total`, `arka_proxy_upstream_duration_seconds` |
+| **Offload & Blob Storage** | `arka_presign_redirects_total`, `arka_http_range_requests_total`, `arka_http_not_modified_total`, `arka_blobstore_operations_total`, `arka_blobstore_operation_duration_seconds` |
+| **License Compliance Gate** | `arka_license_policy_evaluations_total{mode,outcome}` |
+| **Jobs, GC & Storage Size** | `arka_async_job_queue_depth`, `arka_async_job_attempt_duration_seconds`, `arka_gc_deleted_blobs_total`, `arka_gc_reclaimed_bytes_total`, `arka_storage_total_bytes`, `arka_repository_bytes`, `arka_repository_assets` |
+| **Scanner DB Freshness** | `arka_scanner_db_ready`, `arka_scanner_db_built_at_timestamp_seconds`, `arka_scanner_db_age_seconds`, `arka_scanner_db_max_age_seconds`, `arka_scanner_db_status{state}` |
+
+---
+
+<a id="backup-and-restore"></a>
+
+## 5. Backup & Disaster Recovery
+
+PostgreSQL is the consistency anchor; blobs are immutable and content-addressed by SHA-256.
+
+1. **Back up secrets separately**: Store `ARKA_CREDENTIAL_KEY`, `ARKA_CREDENTIAL_KEY_ID`, `ARKA_CREDENTIAL_PREVIOUS_KEYS`, and `ARKA_AUTH_SIGNING_KEY` outside the database dump.
+2. **Protect blobs before dumping PostgreSQL**: Enable bucket versioning/snapshots or pause Blob GC during cold backup windows so referenced blobs are never deleted ahead of the DB snapshot.
+3. **Restore into an isolated PostgreSQL 16 instance**:
+   ```bash
+   pg_restore --clean --if-exists --no-owner --dbname="$ARKA_DATABASE_URL" arka-backup.dump
+   arka migrate
+   ```
+4. **Verify before reopening traffic**: Check `/api/v1/ready`, spot-check artifact SHA-256 downloads, run `arkactl gc run --dry-run --json`, and rehearse locally with `./scripts/backup-drill.sh`. Full DR and secret rotation runbook: [Production Operations Handbook](OPERATIONS.md).
+
+---
+
+## 6. Reproducible Verification Suites
+
+Run against isolated environments from a repository checkout:
+
+```bash
+# 26-format native package manager matrix
+./scripts/cli-matrix-all.sh --wave all --report-dir "$(mktemp -d)"
+
+# Real-world npm/pnpm/Yarn, Go + sumdb, PyPI, and Maven workloads
+./scripts/verify-real-projects.sh --ecosystems npm,go,pypi,maven --output "$(mktemp -d)"
+
+# Live Sonatype Nexus OSS 3.76.1 migration & cutover suite
+ARKA_NEXUS_LIVE_EVIDENCE="$(mktemp -d)" ./scripts/verify-nexus3-live-migration.sh
+```

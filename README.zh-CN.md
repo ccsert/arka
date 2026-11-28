@@ -13,7 +13,7 @@
 [![OpenAPI 3.1](https://img.shields.io/badge/OpenAPI-3.1%20Code--First-6BA539)](./api/openapi.json)
 [![Apache-2.0 许可证](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-[快速开始](#1-分钟快速开始) · [管理台](#管理台实景) · [系统架构](#系统架构) · [Nexus 3 切换](#nexus-3-切换) · [格式指南](#26-种格式与原生客户端验证) · [社区与安全](#社区安全与发布)
+[安装与快速开始](#安装与快速开始) · [管理台](#管理台实景) · [系统架构](#系统架构) · [Nexus 3 切换](#nexus-3-切换) · [格式指南](#26-种格式与原生客户端验证) · [在线文档](https://ccsert.github.io/arka/zh-CN/)
 
 **Arka** 是一款采用洁净室方式独立实现的云原生通用制品库，设计目标是平滑替换 **Sonatype Nexus Repository 3**。服务以单个 Go 二进制交付，使用 PostgreSQL 16，支持 S3、Azure Blob 和文件系统存储，并内嵌 React 19 管理台。
 
@@ -133,58 +133,33 @@ flowchart LR
 
 ---
 
-## 1 分钟快速开始
+## 安装与快速开始
 
-### 本地 Quickstart（`docker-compose.quickstart.yml`）
+先按你的实际场景选择一条安装路径，每条路径彼此独立、命令可直接复制运行：
 
-在源码目录启动 PostgreSQL 16、RustFS（兼容 S3）和 Arka 管理台，并执行 Raw 上传与下载验收。实例默认只监听本机 `127.0.0.1:18080`。
+| 路径 | 适用场景 | 关键命令 / 入口 | 完整指南 |
+| :--- | :--- | :--- | :--- |
+| **路径 A · 本机 3 分钟体验（Docker Compose）** | 本机拉起 PostgreSQL 16 + RustFS + 管理台（`127.0.0.1:18080`，`admin` / `arka-admin-dev`） | `ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0-rc.1 ./scripts/quickstart.sh --verify`（源码构建用 `--build --verify`） | [安装与快速开始 · 路径 A](docs/zh-CN/quickstart.md#path-a) |
+| **路径 B · 单机 / VM 部署（二进制 + PG 16）** | 无 Kubernetes 的 Linux / macOS 主机（`arka-v1.0.0-rc.1-*.tar.gz` + PG 16 + `ARKA_CREDENTIAL_KEY`） | 下载归档 → 核对 `SHA256SUMS.txt` → `arka migrate` → `arka serve` → `GET /api/v1/ready` | [安装与快速开始 · 路径 B](docs/zh-CN/quickstart.md#path-b) |
+| **路径 C · 生产 Kubernetes（OCI Helm Chart）** | 多副本高可用、外置 PostgreSQL 16 + S3/RustFS/Azure + Ingress TLS + 可选 `arka-scanner` 与漏洞库自动轮换 | `helm upgrade --install arka oci://ghcr.io/ccsert/charts/arka --version 1.0.0-rc.1 -n arka -f values-prod.yaml --post-renderer ./arka-post-renderer` | [生产 Kubernetes 部署](docs/zh-CN/deployment.md) |
+| **路径 D · 仅安装客户端 `arkactl`** | Linux / macOS / **Windows（`amd64.zip`）** 运维与 CI 节点管理已有 Arka 服务 | 下载 `arkactl-v1.0.0-rc.1-*` → 验签 → `arkactl --url https://... login` | [安装与快速开始 · 路径 D](docs/zh-CN/quickstart.md#path-d) |
 
-```bash
-./scripts/quickstart.sh --build --verify
-```
+> **Pre-release 与断网离线验签**：双架构镜像（`linux/amd64` + `linux/arm64`）发布至 `ghcr.io/ccsert/arka:<version>` 与 `ghcr.io/ccsert/arka-scanner:<version>`。**`-rc.*` 预发布版绝不移动 `:latest`**，生产请务必固定版本或 `@sha256:...` 摘要。联网 Cosign 验签与纯断网离线验签（`scripts/verify-release-offline.sh`）见[发行版验签与离线部署指南](docs/zh-CN/release-verification.md)。
 
-打开[管理台](http://127.0.0.1:18080/login)或[公开门户](http://127.0.0.1:18080/public)，初始管理账号为 `admin` / `arka-admin-dev`。`./scripts/quickstart.sh --stop` 会保留数据。发布镜像、凭据密钥、升级和四客户端验收见[快速开始手册](docs/zh-CN/quickstart.md)。
-
-### 自托管只读 Demo 与静态文档站（`docker-compose.demo.yml`）
-
-启动独立的[只读 Demo](http://127.0.0.1:18081/)，预置 Raw、Maven、PyPI、Helm、Proxy 路由规则、配额告警和 Portable CSEL 样本。
-
-```bash
-umask 077
-export ARKA_DEMO_ENV_FILE="$HOME/.config/arka-demo/demo.env"
-mkdir -p "$(dirname "$ARKA_DEMO_ENV_FILE")"
-test -e "$ARKA_DEMO_ENV_FILE" || printf 'ARKA_BOOTSTRAP_ADMIN_PASSWORD=%s\n' \
-  "$(openssl rand -hex 24)" > "$ARKA_DEMO_ENV_FILE"
-./scripts/seed-demo.sh --build
-```
-
-下面的命令生成[静态文档站](http://127.0.0.1:18881/)，包括 26 种格式指南、部署手册和由 OpenAPI 3.1 生成的操作索引。[仓库内中文文档入口](docs/zh-CN/index.md)
+### 启动后 10 秒验证建仓与推拉包
 
 ```bash
-site="$(mktemp -d)"
-pnpm --dir docs-site install --frozen-lockfile
-ARKA_DOCS_BASE=/ ./deploy/demo/build-docs.sh "$site"
-ARKA_DOCS_BASE=/ ARKA_DOCS_OUT_DIR="$site" pnpm --dir docs-site run preview --port 18881
+BASE="http://127.0.0.1:18080"
+curl -fsS -u admin:arka-admin-dev -H 'Content-Type: application/json' \
+  -d '{"name":"my-raw","format":"raw","type":"hosted"}' "$BASE/api/v1/repositories"
+printf 'hello from Arka\n' | curl -fsS -u admin:arka-admin-dev -T - "$BASE/repository/my-raw/hello.txt"
+curl -fsS -u admin:arka-admin-dev "$BASE/repository/my-raw/hello.txt"
 ```
 
-反向代理与清理步骤见[快速开始手册](docs/zh-CN/quickstart.md#启动只读演示站)。
+### 贡献者开发与只读演示
 
-### 开发环境
-
-```bash
-# 1. 启动 PostgreSQL 和 RustFS（兼容 S3）
-make db-up
-
-# 2. 以 RustFS 为存储启动 Arka，自动迁移数据库、创建桶并初始化管理员
-make run-rustfs
-# 本地文件系统存储可改用 make run
-
-# 3. 完整验收，包括 Go 竞态测试、架构检查、OpenAPI、SDK、管理台和部署渲染
-make verify
-
-# 4. 使用 arkactl
-./bin/arkactl formats list
-```
+- **本地开发环路**：`make db-up` → `make run-rustfs`（或 `make run`）→ `make verify`。
+- **自托管只读 Demo 与静态文档站**：见 [docs/zh-CN/DEMO_AND_DOCS.md](docs/zh-CN/DEMO_AND_DOCS.md)。
 
 ---
 
@@ -198,12 +173,12 @@ make verify
 
 ---
 
-## 功能（`v0.9`，GA 前）
+## 功能全景（`v1.0.0-rc.1` & `v1.1+`）
 
-- **26 个独立格式插件**。覆盖 Hosted、Proxy 和 Group，按驱动能力启用。包括 `raw`、`maven`、`npm`、`pypi`、`oci`（Docker/OCI v2）、`go`（含离线 `sumdb` 代理）、`cargo`、`helm`、`conan`、`nuget`（v3）、`apt`（Debian/Ubuntu，OpenPGP 自动刷新）、`rpm`（YUM/DNF、分拆索引和 OpenPGP）、`composer`（Packagist v2）、`rubygems`、`huggingface`（AI 模型及 Git LFS）、`alpine`（APK）、`conda`、`terraform`（Provider 与 Module）、`ohpm`（OpenHarmony）、`gitlfs`、`pub`（Dart/Flutter v2）、`swift`（SE-0292）、`cocoapods`（CDN Trunk）、`cran`（R）、`ansible`（Galaxy v3）和 `hex`（Elixir/Erlang）。
-- **自动生成的 SDK 与完整 Cobra CLI**。`api/openapi.json` 生成管理台 TypeScript SDK 和 Go `pkg/client`，覆盖全部操作，无需手写 `/api/v1` 路由客户端。`arkactl` 覆盖全部非浏览器管理 API，支持多 profile、Shell 补全、`arkactl api call` 和 CI 契约门禁。
-- **云原生数据面、存储与高可用**。RustFS/S3 302 预签名、Azure Blob 存储池（静态密钥、SAS、托管身份）、文件系统 `X-Accel-Redirect` / `X-Sendfile` 下载卸载。支持 HTTP `Range`（206）、`ETag`（304）、代理索引和制品分设 TTL、最小发布时长、按需启用流式代理下载、全局及逐仓 HTTP/HTTPS/SOCKS5 出站代理、路由规则、存储池热更新与容量配额（HTTP 507）、PostgreSQL `LISTEN/NOTIFY` 跨副本失效、`FOR UPDATE SKIP LOCKED` 异步任务、Maven/OCI 语义化及 RE2 保留规则、Blob GC、Prometheus `/metrics`、Grafana 仪表板（`deploy/grafana/`）、OTLP 追踪，以及 Helm 和 Kustomize。
-- **企业身份、搜索与供应链安全**。Teams 动态继承角色，26 种格式支持 Portable CSEL、路径前缀和坐标范围授权。跨仓搜索按 RBAC 过滤（`GET /api/v1/search`、`/search`、`arkactl search`）。支持 OIDC PKCE、纯 Go RFC 4511 LDAP/AD 与外部组同步，独立 `arka-scanner`（Syft + Grype、离线漏洞库及并发和磁盘背压），按 SHA-256 在 Group 成员间复用证据，下载隔离、CVE/GHSA 允许列表、SPDX 2.3 与 CycloneDX 1.5 SBOM、Cosign/DSSE 验证及纯 Go RFC 4880 OpenPGP 分阶段密钥轮换。
+- **26 个独立格式插件**。覆盖 Hosted、Proxy 和 Group，按驱动能力启用：包括 `raw`、`maven`、`npm`、`pypi`、`oci`（Docker/OCI v2）、`go`（含离线 `sumdb` 代理）、`cargo`、`helm`、`conan`、`nuget`（v3）、`apt`（Debian/Ubuntu + OpenPGP 自动刷新）、`rpm`（YUM/DNF + 分拆索引 + OpenPGP）、`composer`（Packagist v2）、`rubygems`、`huggingface`（AI 模型 + Git LFS）、`alpine`（APK）、`conda`、`terraform`（Provider 与 Module）、`ohpm`（OpenHarmony）、`gitlfs`、`pub`（Dart/Flutter v2）、`swift`（SE-0292）、`cocoapods`（CDN Trunk）、`cran`（R）、`ansible`（Galaxy v3）和 `hex`（Elixir/Erlang）。
+- **统一双架构交付与离线验签**。双架构（`linux/amd64` + `linux/arm64`）`ghcr.io/ccsert/arka` 与 `arka-scanner` 镜像、OCI Helm Chart（`oci://ghcr.io/ccsert/charts/arka`）、Unix + Windows 独立 `arkactl` 归档、Cosign Keyless OIDC 签名，以及零外网 `scripts/verify-release-offline.sh` 离线校验。
+- **云原生数据面、存储与高可用**。RustFS/S3 302 预签名、Azure Blob 存储池（静态密钥、SAS、托管身份）、文件系统 `X-Accel-Redirect` / `X-Sendfile` 零拷贝卸载、HTTP `Range`（206）/`ETag`（304）、分设 TTL 与发布冷却期、流式代理下载、出站代理、Routing Rules、存储池热更新与容量配额（HTTP 507）、PostgreSQL `LISTEN/NOTIFY` 跨副本失效与 `FOR UPDATE SKIP LOCKED` 异步任务、Maven/OCI 语义化及 RE2 保留规则、Blob GC、Prometheus `/metrics`、Grafana 仪表板与 OTLP 追踪。
+- **供应链安全、漏洞库自动轮换与 SBOM 许可证门禁**。Teams 角色继承、Portable CSEL、OIDC PKCE + 纯 Go RFC 4511 LDAP/AD、独立 `arka-scanner` Sidecar（只读漏洞库 + 零外网 `egress: []`、双阶段 `scanner.dbUpdater` CronJob 原子轮换保留 `keepReleases: 2` 代际、`/readyz` 503 时 `/metrics` 仍 200 并暴露 96h 预警指标）、Group SHA-256 证据复用、下载隔离、**SBOM 许可证合规门禁**（`off`/`audit`/`enforce`，纯 Go SPDX 2.3 支持 `AND`/`OR`/`WITH`/`LicenseRef` 与带过期时间豁免）、Cosign/DSSE 验签与 OpenPGP 分阶段密钥轮换。
 - **Nexus 3 零停机切换**。健康与拓扑预检、`preserve_topology` 建仓、可恢复的多格式 SHA-256 同步、切换就绪工作台（`verified` / `manual_required` / `blocked`）、逐项 `retry-failed`、按水位增量同步、`arkactl migration cutover-check --source-wide`，以及按需启用的 `/service/rest/v1/*` 适配器。
 
 ---
@@ -270,16 +245,14 @@ make verify
 
 ## 文档
 
-- 架构约束、扩展步骤和提交标准。[工程守则](AGENTS.md)
-- 中文文档和自托管演示及文档站。[中文文档首页](docs/zh-CN/index.md) · [Demo 与文档站](docs/zh-CN/DEMO_AND_DOCS.md)
-- 发布镜像、凭据密钥、升级和四客户端验收。[快速开始](docs/zh-CN/quickstart.md)
-- Docker Compose、Helm、Kustomize、Grafana 和 `arka-scanner` 部署。[生产部署](docs/zh-CN/deployment.md)
-- 技术栈、分层图、SPI 契约和格式插件模型。[系统架构](docs/ARCHITECTURE.md)
-- `v0.1` 至 `v1.0` GA 的里程碑与验收门槛。[路线图](docs/ROADMAP.md)
-- 千仓基准（`scripts/bench.sh`、`scripts/perf/`）与 PostgreSQL/RustFS 调优。[规模与性能](docs/PERFORMANCE.md)
-- PostgreSQL 与 RustFS 备份恢复（`scripts/backup-drill.sh`）、密钥轮换、Nexus 3 切换与回滚。[运维与 CLI](docs/zh-CN/operations-and-cli.md) · [安全与治理](docs/zh-CN/security-and-governance.md) · [Nexus 3 迁移](docs/zh-CN/migration-nexus3.md)
-- `/api/v1` 的 GA 向后兼容约定与 CI 检查。[API 稳定性契约](docs/API_STABILITY.md)
-- 存储与安全专项接入。[独立扫描器](docs/zh-CN/guides/scanner.md) · [Azure Blob 存储池](docs/guides/azure-blob.md) · [文件系统下载卸载](docs/guides/filesystem-offload.md)
+- **在线双语文档站**：[https://ccsert.github.io/arka/zh-CN/](https://ccsert.github.io/arka/zh-CN/)（[English](https://ccsert.github.io/arka/)）
+- [安装与快速开始](docs/zh-CN/quickstart.md) — 四路径安装矩阵（Compose 体验、单机二进制 + PG 16、Kubernetes OCI Helm、独立 `arkactl`）。
+- [生产 Kubernetes 与存储部署](docs/zh-CN/deployment.md) — OCI Helm Chart（`oci://ghcr.io/ccsert/charts/arka`）、`ARKA_CREDENTIAL_KEY` 注入、`scanner.dbUpdater`、Kustomize 与存储卸载。
+- [发行版验签与离线部署指南](docs/zh-CN/release-verification.md) — Cosign Keyless 在线验签、`scripts/verify-release-offline.sh` 断网验签与内网镜像搬运。
+- [安全扫描与许可证合规门禁](docs/zh-CN/security-and-governance.md) · [独立扫描器指南](docs/zh-CN/guides/scanner.md) — 双阶段漏洞库轮换、96h 告警与 `off`/`audit`/`enforce` SPDX 2.3 许可证策略。
+- [常见安装与排障 FAQ](docs/zh-CN/troubleshooting.md) — PG 16、必填密钥、S3 Path Style、Scanner 503 与大文件上传反代调优。
+- [运维、清理与 `arkactl`](docs/zh-CN/operations-and-cli.md) · [Nexus 3 迁移与切换](docs/zh-CN/migration-nexus3.md) · [Demo 与静态文档站](docs/zh-CN/DEMO_AND_DOCS.md)。
+- [工程守则](AGENTS.md) · [系统架构](docs/ARCHITECTURE.md) · [规模与性能](docs/PERFORMANCE.md) · [API 稳定性契约](docs/API_STABILITY.md) · [路线图](docs/ROADMAP.md)。
 
 ---
 

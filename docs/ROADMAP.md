@@ -13,8 +13,10 @@
 | **v0.1** | Clean-Room Micro-Kernel & Core Parity | **Done** | 9 formats, RustFS/S3 storage, Nexus 3 migration, enterprise foundation, Linear Console, 9 archtest guardrails |
 | **v0.2** | Production Protocol Fidelity & Performance | **Done** | Real CLI golden regression matrix (9/9), RustFS 302 presigned offloading, Range/ETag/304, smart proxy TTL, Prometheus & OTel |
 | **v0.3** | Cloud-Native Operations & Horizontal HA | **Done** | K8s Helm/Kustomize in `deploy/`, multi-replica advisory-locked jobs, multi-pool CRUD & quotas, async job center |
-| **v0.4** | Enterprise Supply Chain & Format Wave 3 | **Next** | Vulnerability scanning hooks, SBOM/Cosign verification, Teams/LDAP RBAC, NuGet/APT/RPM/AI Model formats |
-| **v1.0** | GA Stability & Large-Scale Nexus 3 Cutover | Planned | TB-scale RustFS benchmarks, backup/DR SOP, shadow-traffic/checksum verification kit |
+| **v0.4** | Enterprise Supply Chain & Format Wave 3 | **Done** | Vulnerability scanning hooks, SBOM/Cosign verification, Teams/LDAP RBAC, NuGet/APT/RPM/AI Model formats |
+| **v0.5–v0.9** | Cutover Fidelity, 26 Formats & Enterprise Parity | **Done** | 26/26 official CLIs verified, generated SDK/CLI, Nexus 3 cutover workbench, Portable CSEL, outbound proxy, global search |
+| **v1.0.0-rc.1** | Unified Release, GA Ops Hardening & Offline Verification | **Done** | Dual-arch GHCR images, OCI Helm Chart, standalone `arkactl` (Unix + Windows), Cosign keyless + air-gapped verification, Scanner two-stage DB rotation & DB metrics |
+| **v1.1+** | Post-GA Governance & Ecosystem Expansion | **In Progress** | SBOM License Compliance Gate (`off`/`audit`/`enforce`, pure-Go SPDX 2.3, expiring exemptions) shipped on `main` |
 
 ---
 
@@ -120,7 +122,7 @@
 ## ✅ v0.5 — Cutover Parity, Scale Benchmarks & Operations Foundation (Completed)
 
 - [x] **Scale & Performance Verification**: Published reproducible benchmark suite (`scripts/bench.sh`, `internal/e2e/v10_ga_scale_cutover_e2e_test.go`) & tuning guide ([docs/PERFORMANCE.md](./PERFORMANCE.md)) verified at **1,000 repositories** on real PostgreSQL 16 + RustFS (admin list `60.6ms`, lookup `0.21ms`, 16-concurrency protocol throughput `652 ops/s`, scoped RBAC `33,042 ops/s`).
-- [x] **Zero-Downtime Cutover Toolkit**: Added `POST /api/v1/migrations/sources/{id}/verify`, `arkactl migrate verify --shadow-read N --json` (CI exit-code gating), and Console **Verify Parity** cutover audit panel (`MigrationsPage.tsx`) for checksum parity auditing + live byte-stream shadow-read validation and documented instant rollback.
+- [x] **Zero-Downtime Cutover Toolkit**: Added `POST /api/v1/migrations/sources/{id}/verify`, `arkactl migration verify --shadow-read N --json` (CI exit-code gating), and Console **Verify Parity** cutover audit panel (`MigrationsPage.tsx`) for checksum parity auditing + live byte-stream shadow-read validation and documented instant rollback.
 - [x] **Operations Handbook & `/api/v1` Contract Gate**: Published [docs/OPERATIONS.md](./OPERATIONS.md) (automated [`scripts/backup-drill.sh`](../scripts/backup-drill.sh) PostgreSQL + RustFS restore drill, secret rotation SOP, Nexus 3 cutover/rollback playbook) and [docs/API_STABILITY.md](./API_STABILITY.md) enforced by automated OpenAPI contract guardrails (`internal/archtest/openapi_compat_test.go`).
 
 ---
@@ -134,10 +136,12 @@
 
 ---
 
-## 🎯 v1.0 — Production GA (Ready for Release Tagging)
+## 🎯 v1.0.0-rc.1 & v1.1+ — Unified Release, Ops Hardening & License Compliance
 
-- [x] Complete all `v0.6`–`v0.9` milestones surpassing the `kkRepo` minimum GA bar.
-- [ ] Run final GA release review & promote version tag to `1.0.0`.
+- [x] **Phase 1 · Unified Release (`v1.0.0-rc.1`)**: Dual-arch `ghcr.io/ccsert/arka` & `arka-scanner` images (`-rc.*` never moves `:latest`), OCI Helm Chart (`oci://ghcr.io/ccsert/charts/arka`), standalone Unix + Windows `arkactl` archives, and Cosign Keyless OIDC signatures + `release-manifest.json`.
+- [x] **Phase 2 · GA Ops Hardening**: Two-stage `scanner.dbUpdater` CronJob rotation (read-only scanner + `egress: []`), Scanner DB freshness Prometheus gauges (96h warning ahead of 120h expiry), and air-gapped offline verification (`scripts/verify-release-offline.sh`).
+- [x] **Phase 3 · SBOM License Compliance Gate (`v1.1+`)**: Repository-level `off`/`audit`/`enforce` license policy gate with pure-Go SPDX 2.3 expression evaluation (`AND`/`OR`/`WITH`/`LicenseRef`), expiring exemptions, Console Licenses tab & Component Licenses inspector, and `arkactl security licenses` commands.
+- [ ] Run final GA release review & promote stable tag `v1.0.0`.
 
 ---
 

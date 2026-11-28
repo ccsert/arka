@@ -1,113 +1,146 @@
-# 供应链安全、权限与代理治理
+# 安全扫描、许可证合规门禁与代理治理
 
-将发布、消费、平台维护和安全审核分配给独立身份。按仓库和路径授予权限，明确规定代理的出站路径，再按制品类型启用下载隔离。上线前用生产同类的账号、上游及客户端验证允许和拒绝请求。
+将身份认证、细粒度授权、代理出站控制、漏洞扫描隔离和 SBOM 许可证门禁组合使用，让进入与离开 Arka 的每个制品都满足 Fail-Closed 安全基线。
 
 <a id="credential-rotation"></a>
 
-## 凭据加密与轮换
+## 1. 凭据加密与在线无感轮换
 
-Arka 以版本化 AES-256-GCM 信封 `enc:v1:<key-id>:…` 保护需要回读的凭据，包括上游和出站代理密码、存储池密钥、LDAP bind 密码、OIDC client secret、迁移源凭据和其他可恢复密钥。写入使用当前主密钥，已有记录按信封的 key ID 解密。API 读回只展示状态或掩码，有些配置以 `hasPassword` 一类字段标记是否已保存。
+Arka 以版本化 AES-256-GCM 信封（`enc:v1:<key-id>:...`）加密 PostgreSQL 中的可恢复密钥，涵盖上游及出站代理密码、S3/Azure 存储池密钥、LDAP bind 密码、OIDC client secret 与迁移源凭据。管理 API 永不回传明文，只返回 `hasPassword` 等状态布尔位。
 
-- `ARKA_CREDENTIAL_KEY` 是标准 Base64 或 64 个十六进制字符编码的 32 字节随机值。`openssl rand -hex 32` 可生成新值，生成结果应直接交由 Secret 管理系统保管。
-- `ARKA_CREDENTIAL_KEY_ID` 默认 `primary`。轮换换用新的 ID。`ARKA_CREDENTIAL_PREVIOUS_KEYS` 是形如 `{"key-2026-01":"<32-byte key encoded in hex or Base64>"}` 的 JSON 对象，用于补充可读取的 key ID。当前 ID 不得重复写入该对象。
-- 滚动轮换前备份数据库及其所需密钥。先为仍使用旧主密钥的全部副本补上新密钥作为可读键，确认部署完成。然后滚动切换所有副本和迁移任务，使新键成为主密钥、旧键成为可读键。全体切换后，在受控环境用 `ARKA_CREDENTIAL_REENCRYPT=true arka migrate` 重加密已有信封。核对存储池连接、私有上游、LDAP/OIDC 登录和迁移源，随后恢复默认设置。仅在运行实例和保留备份都满足解密要求时撤下旧密钥。
-- `ARKA_AUTH_SIGNING_KEY` 独立管理。更换后浏览器会话 `arka1.*` 和短期 OCI Bearer Token 需重新获取。长期 CI `arkat_*` Token 的摘要保存在 PostgreSQL，签名密钥轮换后仍可使用。[凭据实现](../../internal/security/crypto/envelope.go) · [部署与密钥注入](deployment.md)
+- `ARKA_CREDENTIAL_KEY`：严格 32 字节（`openssl rand -hex 32` 生成 64 位十六进制，或标准 Base64）。生产环境对 `arka migrate` 与 `arka serve` 均为必填。
+- `ARKA_CREDENTIAL_KEY_ID`：当前主密钥 ID，默认 `primary`。
+- `ARKA_CREDENTIAL_PREVIOUS_KEYS`：轮换期间附加的可读历史密钥 JSON 映射，例如 `{"key-2026-01":"<32字节密钥>"}`，不可与当前主密钥 ID 重复。
+- **零停机轮换步骤**：
+  1. 先备份数据库，并将新旧密钥与数据库备份分离保存。
+  2. 先把新密钥加入所有副本的 `ARKA_CREDENTIAL_PREVIOUS_KEYS` 并滚动上线。
+  3. 再把新密钥切为主密钥（`ARKA_CREDENTIAL_KEY` / `ARKA_CREDENTIAL_KEY_ID`）、旧密钥移入 `ARKA_CREDENTIAL_PREVIOUS_KEYS`，滚动重启全部副本。
+  4. 执行 `ARKA_CREDENTIAL_REENCRYPT=true arka migrate` 对历史密文重加密，核验存储池、私有上游与 LDAP/OIDC 正常后，确认无保留备份依赖旧密钥再撤下旧密钥。
+- **`ARKA_AUTH_SIGNING_KEY`** 独立管理：轮换会使浏览器会话（`arka1.*`）和短期 OCI Bearer Token 失效，但长期 CI `arkat_*` Token（数据库中存 SHA-256 摘要）不受影响。
 
-## OIDC、LDAP 与授权
+---
 
-在平台管理中创建 OIDC 或 LDAP 提供方，使用实际管理台公开地址配置回调与 TLS。在正式目录中先用测试群组验证正反例，再启用生产账号。
+## 2. OIDC、LDAP、RBAC 与 Capability 委托
 
-- **OIDC** 使用授权码和 PKCE。回调检查 state 和一次性 nonce，使用提供方 JWKS 验证 ID Token 的签名，并核对 issuer、audience、到期时间及 nonce。UserInfo 的 subject 要与 ID Token 一致。回读外部组、角色与本地团队同步结果，检查被移出组后权限是否收回。管理 API 为 `/api/v1/auth/oidc/providers`。
-- **LDAP / Active Directory** 优先使用 `ldaps://` 或启用 StartTLS。服务 bind 用于查找用户 DN，然后以用户 DN 重新 bind 校验密码。可通过 `memberOf` 或 `groupBaseDn` 查组并同步到本地。使用 `POST /api/v1/auth/ldap/providers/{id}/test` 或管理台的连接测试验证基础配置，再实际登录核对角色。更新 bind 密码或 client secret 后完成登录和权限验证，再停用旧凭据。
-- **RBAC** 使用用户与 Teams 的授权，并支持路径前缀、坐标约束和内容选择器。读 Group 时检查 Group 及目标成员路径，跨仓搜索也按调用者权限过滤。登录成功只建立身份，权限计算失败时默认拒绝。
-- **Capability 委托** 可按团队分配 `audit:read`、`security:scan:read`、`security:waiver:manage`、`routing:manage`、`selector:manage`、`repo:admin`。检查每项操作本身的授权，一些扫描读取与豁免操作也接受相应的仓库权限。授予委托后用目标账号验证资源可见性及范围，限制有权改动团队和委托的人员。[安全政策](../../SECURITY.md) · [Capability 定义](../../internal/domain/governance.go)
+- **OIDC（授权码 + PKCE）**：校验 state、一次性 nonce、JWKS 签名、issuer、audience、有效期与 UserInfo subject，并自动同步外部组到本地 Teams（`/api/v1/auth/oidc/providers`）。
+- **LDAP / Active Directory**：纯 Go RFC 4511，优先使用 `ldaps://` 或 StartTLS，通过服务 bind 查用户 DN 再以用户 DN 重 bind，支持 `memberOf` / `groupBaseDn` 组同步；启用前用 `POST /api/v1/auth/ldap/providers/{id}/test` 验证。
+- **Fail-Closed RBAC 与 Teams**：支持用户/团队动态角色继承、路径/坐标前缀与 Portable CSEL 授权；经 Group 读取时会同时校验 Group 与成员仓库的访问权限。
+- **Capability 委托**：可按团队下放 `audit:read`、`security:scan:read`、`security:waiver:manage`、`routing:manage`、`selector:manage`、`repo:admin`，避免过度授予平台管理员权限。
 
-## Portable CSEL 与预览
+---
 
-Portable CSEL 在规范化的 `format` 和 `path` 上运算。路径以 `/` 开头，`maven2` 可规范化为 `maven`。支持单引号或双引号字面量、`==`、`!=`、`=^`（前缀）、`=~`（整值 RE2 匹配），以及括号、`and`/`&&`、`or`/`||`。AND 优先于 OR。字面量中的反斜杠须写双反斜杠。表达式上限 8,192 字符、1,024 token 和 64 层嵌套分组。
+## 3. Portable CSEL 与代理治理
 
-```text
-format == 'raw' && path =^ '/samples/'
-format == 'maven' and (path =^ '/org/acme/' or path =~ '/org/example/.*')
-```
+### Portable CSEL 内容选择器
 
-在管理台用保存的 selector 或草稿预览，也可使用 `POST /api/v1/security/content-selectors/preview`。预览仅对调用者有权读取的资产求值，最多检查仓库中 10,000 项候选，最多返回 10 条匹配样本。查看 `scanned`、`total`、`totalExact` 和 `truncated`。超出候选窗口时，`total` 是已扫描结果，仍需用实际下载校验边界。表达式用于授权后，分别测试相邻目录、不同成员仓库和同名不同格式。
+Portable CSEL 基于规范化 `format` 与前导 `/` 的 `path` 求值（`maven2` 自动规范化为 `maven`），支持 `==`、`!=`、`=^`（前缀）、`=~`（整值 RE2）、括号、`and`/`&&`、`or`/`||`（AND 优先于 OR）。绑定授权前先预览命中样本：
 
 ```bash
 arkactl content-selectors preview --repository-id "$REPO_ID" \
   --expression "format == 'raw' && path =^ '/samples/'" --json
 ```
 
-不可移植的 Nexus JEXL 按人工处置。迁移前确认等价的允许路径，并测试明确应拒绝的请求。[Nexus 3 权限对账](migration-nexus3.md)
+### Routing Rules、出站代理、单仓断网与发布冷却期
 
-## Routing Rules 在线测试器
+- **Routing Rules**：对 Proxy 规范化路径做全路径 RE2 `allow` / `block` 匹配，绑定到仓库 `routingRuleId` 前先在线测试：
+  ```bash
+  arkactl routing-rules test --rule-id "$RULE_ID" --path blocked/demo.txt --json
+  ```
+- **出站代理（`inherit` / `repo` / `direct`）**：配置全局 HTTP/HTTPS/SOCKS5 出站代理（`arkactl outbound-proxy set`），并按仓设置 `proxyPolicy.outboundProxyMode`。
+- **单仓仅缓存断网模式**：设 `proxyPolicy.outboundBlocked: true` 后仅读取已缓存资产，彻底拒绝回源：
+  ```bash
+  arkactl repo update "$REPO_ID" --data '{"proxyPolicy":{"outboundBlocked":true}}'
+  ```
+- **最小发布冷却期**：npm、Maven、PyPI、Go 的 Proxy 支持 `proxyPolicy.minimumReleaseAgeMinutes`（`0`–`5256000`），阻断刚发布未满冷却期的版本（上游缺失可信发布时间时默认拒绝）。
 
-Routing Rules 对 Proxy 的规范化仓库路径匹配全路径 RE2。`allow` 模式放行匹配的路径，`block` 模式拒绝匹配的路径。管理员或持有 `routing:manage` 的用户可以通过管理台测试已保存规则或草稿。`POST /api/v1/routing-rules/test` 接收 `ruleId` 或 `draft`，回读 `normalizedPath`、`allowed`、`matched` 和命中表达式 `matcher`。将规则通过仓库的 `routingRuleId` 绑定，再从客户端验证真实的冷请求和缓存请求。空字符串可解除绑定。
+---
 
-```bash
-arkactl routing-rules test --rule-id "$RULE_ID" --path blocked/demo.txt --json
-arkactl routing-rules test --data \
-  '{"draft":{"mode":"block","matchers":["/blocked/.*"]},"path":"blocked/demo.txt"}' --json
-```
+## 4. 漏洞扫描、下载隔离与 `arka-scanner`
 
-## 出站代理、单仓断网与发布冷却期
+在仓库安全策略中设置 `scannerDriver=grype` 与 `scannerExecution=sidecar`（或简写 `scannerDriver=sidecar`），开启 `scanOnPublish: true`；按需开启 `quarantineEnabled: true` 与 `blockUnscanned: true`，即可在存在高危漏洞或尚未取得扫描证据时按 Fail-Closed 原则返回 HTTP `403`。
 
-在平台的出站代理配置全局 HTTP、HTTPS 或 SOCKS5 代理及可绕过的主机。通过仓库的 `proxyPolicy.outboundProxyMode` 控制具体 Proxy 的路径。
+- **隔离 Sidecar 架构**：`arka-scanner`（双架构镜像 `ghcr.io/ccsert/arka-scanner:<version>`）内置 Syft（生成 CycloneDX 1.5 / SPDX 2.3 SBOM）与 Grype，只读挂载离线漏洞库，**无需数据库或对象存储凭据，且 NetworkPolicy 强制零外网出口（`egress: []`）**。
+- **双阶段漏洞库自动轮换（`scanner.dbUpdater.enabled=true`）**：Helm 内置单写者 CronJob（`concurrencyPolicy: Forbid`），先在暂存目录拉取并校验新库，通过后原子切换 `/var/lib/grype/current` 软链并保留 `keepReleases: 2` 代际，扫描器主 Pod 全程只读无外网。
+- **漏洞库库龄监控与 96h 提前告警**：即使 `/readyz` 因库过期/缺失返回 HTTP `503`，`/metrics` 依然稳定返回 HTTP `200`，暴露 `arka_scanner_db_ready`、`arka_scanner_db_built_at_timestamp_seconds`、`arka_scanner_db_age_seconds`、`arka_scanner_db_max_age_seconds` 和 `arka_scanner_db_status`。建议在 **96 小时（`345600s`）** 触发告警，远早于 Grype 默认 **120 小时（`432000s`）** 过期门槛。
+- **Group 跨成员 SHA-256 证据复用**：在 Group 安全策略开启 `groupScanReuse: true`，可在摘要和扫描输入配置相同的成员间复用已验证的 Sidecar 扫描结果和 SBOM，同时独立应用 Group 自身阈值与豁免。
 
-| 模式 | 行为 |
-| --- | --- |
-| `inherit` | 使用全局代理设置及其绕过规则。 |
-| `repo` | 使用该仓库自己的出站代理和凭据。 |
-| `direct` | 直接连接上游。 |
+详细部署、96h Prometheus 告警规则与纯断网手动搬运漏洞库步骤见[独立扫描器与双阶段漏洞库轮换指南](guides/scanner.md)。
 
-全局配置使用 `GET /api/v1/platform/outbound-proxy` 与 `PUT /api/v1/platform/outbound-proxy`。仓级策略随 `PATCH /api/v1/repositories/{id}` 更新，省略的策略字段保留。`allowedRedirectHosts` 控制允许的跨源重定向主机。私有上游证书按部署手册加载信任，转接后核对索引与实际下载端点。[TLS 与私有 CA](deployment.md)
+---
 
-将单仓 `proxyPolicy.outboundBlocked` 设为 `true`，运行时只读取已缓存资产，不发起该仓的回源或重验证请求。缓存未命中时拒绝从上游补齐。RBAC、路由规则和下载策略仍生效。先暖缓存并用冷客户端回放，再在隔离网络确认命中、未命中和上游调用计数。
+<a id="license-compliance-gate"></a>
 
-```bash
-arkactl repo update "$REPO_ID" --data '{"proxyPolicy":{"outboundBlocked":true}}'
-arkactl repo get "$REPO_ID" --json
-```
+## 5. SBOM 许可证合规门禁（`v1.1+`）
 
-npm、Maven、PyPI、Go 的 Proxy 支持 `proxyPolicy.minimumReleaseAgeMinutes`，取值 `0` 至 `5256000`，`0` 关闭冷却。启用后，从该上游可信的发布时间计算最早可用时刻，按驱动在索引或直接文件下载链路限制未到期的版本。判断所需的发布时间缺失时默认拒绝。切换策略前分别用原生客户端、固定版本 URL、冷及热缓存验收，确认年龄足够的版本可用，未到期或无法建立证据的版本按策略处理。
+Arka 提供仓库级 **SBOM 许可证合规门禁**，在每次受保护下载时基于摘要绑定的扫描器 SBOM（CycloneDX / SPDX），通过内置纯 Go **SPDX 2.3 表达式引擎**实时判定合规性。
 
-## 流式代理下载与扫描门禁
+### 三态策略与 SPDX 2.3 语义
 
-Raw 和 OCI 的适用 Blob 可在 Proxy 的 `upstream.streamingDownloadEnabled` 打开后，边下载边写缓存，减少冷下载首字节等待。仅对满足条件的完整 GET 走流式路径。Range、条件请求、特殊内容校验、发布冷却要求或有效扫描门禁会回到缓冲路径。Group 一路适用的策略也参与判断。检查 `X-Arka-Proxy-Download-Mode` 和 `X-Arka-Proxy-Download-Reason`。流式过程中一旦发生故障，连接会终止以免客户端把截断的传输当作成功。
+| 模式 | 下载行为 | 推荐上线阶段 |
+| :--- | :--- | :--- |
+| `off` | 继续展示扫描 SBOM 中的许可证信息，暂停门禁判定 | 既有仓库默认状态 |
+| `audit` | 实时计算合规结果、展示违规清单并上报 Prometheus 指标，**不阻断下载** | **强烈建议灰度先开**：先摸清真实违规率与未知许可证占比 |
+| `enforce` | 对未豁免的违规下载返回 **HTTP 403** 及结构化 `LicensePolicyProblem` JSON 响应 | 确认 `audit` 零误报且必要豁免已配置后再切换 |
 
-对必须审核后才可下载的 Hosted 或 Proxy，设置 `scanOnPublish`、`quarantineEnabled` 与 `blockUnscanned`，并按规则设置严重度与 CVE/GHSA 例外。强制缓冲先取得完整结果和证据，再决定放行。扫描器、库或证据不可用时确认下载仍被门禁拦截。对签名、SBOM 和例外分别验证，记录豁免作用域、原因和到期时间。[安全策略实现](../../internal/core/proxy_download.go)
+纯 Go SPDX 2.3 解析引擎的关键防误杀设计：
+- **双许可（`OR`）防误杀**：`MIT OR GPL-3.0-only` 在允许 `MIT`（或仅拒绝 `GPL-3.0-only`）时会**放行**，因为使用方可以合法选择 `MIT` 分支。
+- **合取许可（`AND`）**：`MIT AND GPL-3.0-only` 在拒绝 `GPL-3.0-only`（或不在非空允许清单内）时会被**拦截**。
+- **例外条款（`WITH`）与自定义标识**：完整支持 `GPL-2.0-only WITH Classpath-exception-2.0`、`LicenseRef-*`、`DocumentRef-*:LicenseRef-*` 及旧写法规范化（如 `GPL-3.0+` → `GPL-3.0-or-later`）。
+- **未知许可证（`NONE`、`NOASSERTION`、空值或非法表达式）**：由独立开关 `blockUnknownLicense`（`--block-unknown`）控制。灰度初期建议保持 `false`。
+- **带过期时间的豁免**：按精确 `purl`、`packageName` 或仓内相对 `assetPath` 匹配（可叠加 `licenseExpression`），强制填写 `reason` 与 RFC 3339 `expiresAt`，到期自动失效。
 
-## 部署 arka-scanner 与离线漏洞库
+### 推荐渐进上线步骤（`audit` → `enforce`）
 
-独立 `arka-scanner` 通过 HTTP 接收作业 worker 提交的 Blob 和 SHA-256，校验摘要后用 Syft 生成 CycloneDX / SPDX SBOM，并用 Grype 读取 Syft 结果生成漏洞发现。扫描器无需 PostgreSQL 或对象存储凭据。主服务通过 `ARKA_SCANNER_URL` 指向私有扫描器地址，两边注入同一随机 `ARKA_SCANNER_TOKEN`，跨主机或信任边界时使用 HTTPS。
+#### 第 1 步：确认仓库已产生扫描器 SBOM 证据
 
-在联网环境使用与实际扫描镜像同版本的 Grype。下面示例更新数据库并读取状态。
+许可证门禁依赖 `arka-scanner` 生成的摘要绑定 SBOM，请先确认目标仓库已开启 `scanOnPublish` 与 `scannerExecution=sidecar`。
 
-```bash
-docker build -t registry.example/arka-scanner:0.5.0 \
-  -f deploy/scanner/Dockerfile.scanner .
-export SCANNER_IMAGE=registry.example/arka-scanner:0.5.0
-export DB_STAGE="$(mktemp -d)"
-mkdir "$DB_STAGE/grype"
-docker run --rm --entrypoint /usr/local/bin/grype --user "$(id -u):$(id -g)" \
-  --mount "type=bind,src=$DB_STAGE/grype,dst=/var/lib/grype" \
-  "$SCANNER_IMAGE" db update
-docker run --rm --entrypoint /usr/local/bin/grype --user "$(id -u):$(id -g)" \
-  --mount "type=bind,src=$DB_STAGE/grype,dst=/var/lib/grype,readonly" \
-  "$SCANNER_IMAGE" db status -o json
-```
+#### 第 2 步：先开启 `audit` 观测模式（Console 或 CLI）
 
-1. 打包整个 `grype` 目录，包括 schema 目录中的 `import.json`，连同镜像传入隔离区，传输前后校验归档的 SHA-256。把目录恢复到只读挂载或 PVC，确保 UID/GID `10001` 可读。若直接提供官方数据库归档，可设置 `ARKA_SCANNER_GRYPE_DB_ARCHIVE` 与 `ARKA_SCANNER_GRYPE_DB_ARCHIVE_SHA256`，并为启动导入提供可写的 `ARKA_SCANNER_GRYPE_DB_DIR`。校验失败会阻止扫描器就绪。
-2. Compose 通过 `deploy/scanner/docker-compose.scanner.yml` 加入独立服务，预装镜像后用 `--no-build --pull never`，并设置 `ARKA_SCANNER_DB_PATH`、`ARKA_SCANNER_IMAGE`。Helm 配置 `scanner.enabled=true`、`scanner.existingSecret`、`scanner.dbExistingClaim`、`scanner.image`，Secret 的键为 `token`。Kustomize 可使用 `deploy/scanner/kustomize`，预建名为 `arka-scanner` 的 Secret 与 `arka-scanner-grype-db` PVC。
-3. 在仓库策略使用 `scannerDriver=grype` 和 `scannerExecution=sidecar`。写入简式 `scannerDriver=sidecar` 等效。`arkactl security scanner status --json` 或 `GET /api/v1/security/scanner/status` 检查连接、版本与容量。扫描器自身 `/readyz` 在工具或校验过的数据库不可用时返回 503。用 `/metrics` 监控各实例的活跃 worker、队列、临时磁盘与拒绝。满队列返回 429，临时磁盘或数据库不可用返回 503，单件超限返回 413。
-4. 使用 `GRYPE_DB_AUTO_UPDATE=false` 离线运行时，将经过校验的新库装到新卷后滚动更新。仍要检查库龄。通过 `GRYPE_DB_MAX_ALLOWED_BUILT_AGE` 设置业务能接受的最大库龄并监控数据库状态。为 `ARKA_SCANNER_WORK_DIR` 使用单独的受限空间，按并发及单个扫描保留空间给 tmpfs 和内存配额。[离线镜像、安装与容量参数](guides/scanner.md)
+**Console 入口**：进入目标仓库 → **安全与合规（Security）** → **许可证（Licenses）**，将门禁模式选为「**审计观测（audit）**」，添加拒绝清单或允许清单后保存；查看单个资产的组件明细请打开**资产详情 → 组件许可证**面板。
 
-### 按 SHA-256 在 Group 复用证据
-
-在 Group 安全策略设 `groupScanReuse=true`。成员制品的 SHA-256 和扫描输入 profile 相同，且数据库版本、证据及权限符合要求时，可复用已验证的 Sidecar 结果。Group 与成员分别用当前阈值、例外和有效期作决定，签名仍按源资产验证。策略变更推进 `policyRevision`，可直接用既有原始发现重新判定。复用扫描状态记录 `reused=true`。
+**CLI（`arkactl`）**：
 
 ```bash
-arkactl security sboms get "$ASSET_ID" --repository-id "$GROUP_ID" --format cyclonedx --json
+# 1. 查看当前仓库安全与许可证策略
+arkactl security licenses get "$REPO_ID" --json
+
+# 2. 先开 audit 观测（配置常见强传染许可证拒绝清单，不阻断下载）
+arkactl security licenses set "$REPO_ID" \
+  --mode audit \
+  --deny AGPL-3.0-only \
+  --deny GPL-3.0-only \
+  --deny SSPL-1.0 \
+  --json
+
+# 3. 查看全仓许可证合规总览、未知占比、SPDX 分布与需关注资产
+arkactl security licenses summary "$REPO_ID" --json
+arkactl security licenses summary "$REPO_ID" --outcome attention --limit 50 --json
 ```
 
-`GET /api/v1/assets/{id}/sbom` 可传 `repositoryId` 和 `format`。无 SBOM 时返回空列表，同一摘要和格式下优先使用生成文档。哈希以 PostgreSQL 的 JSON 表示为准，重新格式化会改变字节级摘要。[Scanner 接入](guides/scanner.md)
+#### 第 3 步：录入带过期时间的豁免，再切 `enforce` 强阻断
+
+通过 `--data` 配置带过期时间的豁免（或在 Console「**仓库 → 安全与合规 → 许可证 → 许可证豁免**」图形化录入）：
+
+```bash
+arkactl security licenses set "$REPO_ID" --data '{
+  "licensePolicyMode": "enforce",
+  "deniedLicenses": ["AGPL-3.0-only", "GPL-3.0-only", "SSPL-1.0"],
+  "blockUnknownLicense": false,
+  "licenseExemptions": [
+    {
+      "purl": "pkg:npm/legacy-lib@1.2.3",
+      "licenseExpression": "GPL-3.0-only",
+      "reason": "LEGAL-1042 法务审批内部工具临时豁免",
+      "expiresAt": "2027-06-01T00:00:00Z"
+    }
+  ]
+}' --json
+```
+
+- 在 Prometheus 中通过 `arka_license_policy_evaluations_total{mode="...",outcome="..."}` 观测实际放行/审计/阻断/豁免趋势。
+- 如需清空允许清单或拒绝清单，可在 `arkactl security licenses set` 中使用 `--clear-allowlist` 或 `--clear-denylist`。
+- 遇突发误阻断需要秒级回退时，直接切回 `audit` 即可：
+  ```bash
+  arkactl security licenses set "$REPO_ID" --mode audit --json
+  ```
