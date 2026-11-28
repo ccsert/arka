@@ -2791,6 +2791,55 @@
         ],
         "type": "object"
       },
+      "Nexus3CompatRoute": {
+        "additionalProperties": false,
+        "properties": {
+          "method": {
+            "type": "string"
+          },
+          "path": {
+            "description": "Compatibility route template",
+            "type": "string"
+          }
+        },
+        "required": [
+          "method",
+          "path"
+        ],
+        "type": "object"
+      },
+      "Nexus3CompatStatusResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/Nexus3CompatStatusResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "routes": {
+            "description": "Active compatibility routes; empty while disabled",
+            "items": {
+              "$ref": "#/components/schemas/Nexus3CompatRoute"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "routes"
+        ],
+        "type": "object"
+      },
       "OIDCCallbackRequest": {
         "additionalProperties": false,
         "properties": {
@@ -8222,6 +8271,37 @@
           }
         },
         "summary": "Get high-level registry metrics",
+        "tags": [
+          "System"
+        ]
+      }
+    },
+    "/api/v1/platform/compat/nexus3": {
+      "get": {
+        "operationId": "getNexus3CompatStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nexus3CompatStatusResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Inspect the Nexus 3 REST compatibility adapter (admin only)",
         "tags": [
           "System"
         ]

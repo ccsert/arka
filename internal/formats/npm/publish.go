@@ -5,6 +5,7 @@ package npm
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -14,10 +15,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
 )
 
 type publishPayload struct {
@@ -33,9 +37,10 @@ func (p *publishPayload) close() {
 }
 
 type attachment struct {
-	offset, size int64
-	contentType  string
-	digests      tarballDigests
+	offset, size                              int64
+	contentType                               string
+	digests                                   tarballDigests
+	expectedSHA256, expectedSHA1, expectedMD5 string
 }
 type tarballDigests struct{ sha1Hex, sha1Base64, sha256Base64, sriSHA512 string }
 
@@ -92,7 +97,7 @@ func (p *publishPayload) parse(src io.Reader) (map[string]json.RawMessage, map[s
 						return err
 					}
 					haveData = true
-					return p.spool(&a, src)
+					return p.spool(&a, base64.NewDecoder(base64.StdEncoding, src))
 				}
 				v, err := r.value()
 				if err != nil {
@@ -141,7 +146,7 @@ func (p *publishPayload) spool(a *attachment, src io.Reader) error {
 	}
 	h1, h256, h512 := sha1.New(), sha256.New(), sha512.New()
 	out := bufio.NewWriterSize(p.file, 64<<10)
-	n, err := io.Copy(io.MultiWriter(out, h1, h256, h512), base64.NewDecoder(base64.StdEncoding, src))
+	n, err := io.Copy(io.MultiWriter(out, h1, h256, h512), src)
 	if err != nil {
 		return fmt.Errorf("read attachment data: %w", err)
 	}
@@ -353,4 +358,180 @@ func (s *base64String) check(b []byte) (int, error) {
 		return len(b), nil
 	}
 	return 0, fmt.Errorf("invalid base64 data after padding")
+}
+
+func (d *Driver) publish(ctx context.Context, req spi.ProtocolRequest, pkg, scope, pkgName string, rt spi.Runtime, incoming map[string]json.RawMessage, attachments map[string]attachment, source *os.File) error {
+	return domain.Publish(ctx, rt, req.Repository.ID, func(ctx context.Context) error {
+		// Parse incoming versions
+		incomingVersions := make(map[string]map[string]json.RawMessage)
+		if rawVers, ok := incoming["versions"]; ok && len(rawVers) > 0 {
+			if err := json.Unmarshal(rawVers, &incomingVersions); err != nil {
+				return domain.InvalidInput("invalid versions payload")
+			}
+		}
+
+		// Map tarball filename -> version metadata so we can verify shasum/integrity and pick accurate coordinates.
+		versionByFile := make(map[string]string)
+		for ver, vObj := range incomingVersions {
+			expectedFile := defaultTarballFilename(pkgName, ver)
+			versionByFile[expectedFile] = ver
+			if distMap, ok := parseDistMap(vObj); ok {
+				if rawTB, ok := distMap["tarball"]; ok {
+					var tbURL string
+					if json.Unmarshal(rawTB, &tbURL) == nil && tbURL != "" {
+						if base := remoteFilename(tbURL); base != "" {
+							versionByFile[base] = ver
+						}
+					}
+				}
+			}
+		}
+
+		// Track stored attachment filenames by version so we rewrite versions[v].dist.tarball accurately.
+		storedFileByVersion := make(map[string]string)
+		storedDigestByVersion := make(map[string]tarballDigests)
+
+		for attKey, att := range attachments {
+			tarballFilename := path.Base(strings.ReplaceAll(attKey, "\\", "/"))
+			if tarballFilename == "" || tarballFilename == "." || tarballFilename == ".." {
+				return domain.InvalidInput(fmt.Sprintf("invalid attachment filename %q", attKey))
+			}
+
+			ver := versionByFile[tarballFilename]
+			if ver == "" {
+				ver = extractVersionFromTarball(pkgName, tarballFilename)
+			}
+
+			// Verify shasum/integrity if present on the matching version manifest.
+			var expectedSHA1 string
+			if vObj, ok := incomingVersions[ver]; ok {
+				if distMap, ok := parseDistMap(vObj); ok {
+					if rawSum, ok := distMap["shasum"]; ok {
+						var shasum string
+						if json.Unmarshal(rawSum, &shasum) == nil && shasum != "" {
+							expectedSHA1 = strings.TrimSpace(shasum)
+						}
+					}
+					if rawInt, ok := distMap["integrity"]; ok {
+						var integrity string
+						if json.Unmarshal(rawInt, &integrity) == nil && integrity != "" {
+							if err := att.digests.verifySRI(integrity); err != nil {
+								return err
+							}
+						}
+					}
+				}
+			}
+
+			digests := att.digests
+			if expectedSHA1 != "" && !strings.EqualFold(expectedSHA1, digests.sha1Hex) {
+				return domain.ChecksumMismatch(fmt.Sprintf("shasum mismatch for %s: expected %s, got %s", tarballFilename, expectedSHA1, digests.sha1Hex))
+			}
+
+			if att.expectedSHA1 != "" {
+				expectedSHA1 = att.expectedSHA1
+			}
+			ct := att.contentType
+			if ct == "" {
+				ct = "application/gzip"
+			}
+			relTarballPath := fmt.Sprintf("%s/-/%s", pkg, tarballFilename)
+			_, err := rt.PutAsset(ctx, spi.PutAssetRequest{
+				Repository:     req.Repository,
+				RelPath:        relTarballPath,
+				ContentType:    ct,
+				Body:           io.NewSectionReader(source, att.offset, att.size),
+				Coordinate:     publishCoordinate(scope, pkgName, ver, incomingVersions[ver], incoming),
+				ExpectedSHA256: att.expectedSHA256,
+				ExpectedSHA1:   expectedSHA1,
+				ExpectedMD5:    att.expectedMD5,
+			})
+			if err != nil {
+				return err
+			}
+
+			if ver != "" {
+				storedFileByVersion[ver] = tarballFilename
+				storedDigestByVersion[ver] = digests
+			}
+		}
+
+		// Rewrite versions[v].dist.tarball (and populate shasum/integrity if missing).
+		for ver, vObj := range incomingVersions {
+			tarballFilename := storedFileByVersion[ver]
+			if tarballFilename == "" {
+				tarballFilename = resolveTarballFilename(pkgName, ver, vObj)
+			}
+			distMap, _ := parseDistMap(vObj)
+			if distMap == nil {
+				distMap = make(map[string]json.RawMessage)
+			}
+			tbURL := buildTarballURL(req.BaseURL, req.Repository.Name, pkg, tarballFilename)
+			distMap["tarball"] = mustMarshalRaw(tbURL)
+			if dig, ok := storedDigestByVersion[ver]; ok {
+				if _, exists := distMap["shasum"]; !exists {
+					distMap["shasum"] = mustMarshalRaw(dig.sha1Hex)
+				}
+				if _, exists := distMap["integrity"]; !exists {
+					distMap["integrity"] = mustMarshalRaw(dig.sriSHA512)
+				}
+			}
+			vObj["dist"] = mustMarshalRaw(distMap)
+			incomingVersions[ver] = vObj
+		}
+
+		// Strip _attachments from persisted packument.
+		delete(incoming, "_attachments")
+		incoming["_id"] = mustMarshalRaw(pkg)
+		incoming["name"] = mustMarshalRaw(pkg)
+		incoming["versions"] = mustMarshalRaw(incomingVersions)
+
+		// Load existing packument if present and merge.
+		packumentPath := pkg + "/packument.json"
+		merged := incoming
+		if _, rc, err := rt.GetAsset(ctx, req.Repository, packumentPath); err == nil {
+			existingBytes, readErr := io.ReadAll(rc)
+			_ = rc.Close()
+			if readErr == nil {
+				var existing map[string]json.RawMessage
+				if json.Unmarshal(existingBytes, &existing) == nil && existing != nil {
+					merged = mergePackuments(existing, incoming, true)
+				}
+			}
+		}
+
+		// Update time metadata.
+		nowISO := time.Now().UTC().Format(time.RFC3339Nano)
+		timeMap := make(map[string]string)
+		if rawTime, ok := merged["time"]; ok {
+			_ = json.Unmarshal(rawTime, &timeMap)
+		}
+		if _, ok := timeMap["created"]; !ok {
+			timeMap["created"] = nowISO
+		}
+		timeMap["modified"] = nowISO
+		for ver := range incomingVersions {
+			if _, ok := timeMap[ver]; !ok {
+				timeMap[ver] = nowISO
+			}
+		}
+		merged["time"] = mustMarshalRaw(timeMap)
+
+		packumentBytes, err := json.Marshal(merged)
+		if err != nil {
+			return domain.Internal("serialize packument", err)
+		}
+
+		_, err = rt.PutAsset(ctx, spi.PutAssetRequest{
+			Repository:  req.Repository,
+			RelPath:     packumentPath,
+			ContentType: "application/json",
+			Body:        bytes.NewReader(packumentBytes),
+		})
+		if err != nil {
+			return err
+		}
+
+		return nil
+	})
 }

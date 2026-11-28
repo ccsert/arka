@@ -270,7 +270,7 @@ func runServer() error {
 		return fmt.Errorf("bootstrap admin user: %w", err)
 	}
 
-	apiServer := httpapi.NewServer(httpapi.ServerOptions{
+	apiOptions := httpapi.ServerOptions{
 		Hardening:  cfg.Hardening,
 		Kernel:     kernel,
 		Enterprise: pgStore,
@@ -284,7 +284,9 @@ func runServer() error {
 		ConsoleDistDir:   cfg.ConsoleDistDir,
 		DisableMetrics:   !cfg.MetricsEnabled || cfg.MetricsListenAddr != "",
 		MetricsAuthToken: cfg.MetricsAuthToken,
-	})
+	}
+	configureNexus3Compatibility(cfg, kernel, &apiOptions)
+	apiServer := httpapi.NewServer(apiOptions)
 
 	worker := jobs.NewWorker(jobs.Options{
 		ObserveAttempt:  metrics.ObserveJobAttempt,

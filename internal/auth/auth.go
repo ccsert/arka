@@ -291,6 +291,15 @@ func (s *Service) RefreshPrincipal(ctx context.Context, actor domain.Principal) 
 
 // AuthenticateRequest resolves Bearer tokens, Basic Auth, and native repository API tokens.
 func (s *Service) AuthenticateRequest(ctx context.Context, r *http.Request) (domain.Principal, error) {
+	return s.authenticateRequest(ctx, r, strings.HasPrefix(r.URL.Path, "/repository/"))
+}
+
+// AuthenticateArtifactRequest also accepts a native API token as the Authorization value.
+func (s *Service) AuthenticateArtifactRequest(ctx context.Context, r *http.Request) (domain.Principal, error) {
+	return s.authenticateRequest(ctx, r, true)
+}
+
+func (s *Service) authenticateRequest(ctx context.Context, r *http.Request, allowRawToken bool) (domain.Principal, error) {
 	authz := strings.TrimSpace(r.Header.Get("Authorization"))
 	if authz == "" {
 		if strings.HasPrefix(r.URL.Path, "/repository/") {
@@ -304,7 +313,7 @@ func (s *Service) AuthenticateRequest(ctx context.Context, r *http.Request) (dom
 		return domain.AnonymousPrincipal(), nil
 	}
 	// Some repository protocols send the API token directly as the header value.
-	if strings.HasPrefix(r.URL.Path, "/repository/") && strings.HasPrefix(authz, "arkat_") {
+	if allowRawToken && strings.HasPrefix(authz, "arkat_") {
 		return s.authenticateAPIToken(ctx, authz)
 	}
 	if strings.HasPrefix(authz, "Bearer ") {
