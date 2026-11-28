@@ -1,0 +1,51 @@
+site_name: Arka Documentation
+site_description: Artifact registry integration, deployment and API guides
+docs_dir: docs
+theme: mkdocs
+plugins:
+  - search
+markdown_extensions:
+  - tables
+  - fenced_code
+nav:
+  - Home: index.md
+  - Get started:
+      - Quickstart: quickstart.md
+      - Demo and docs: DEMO_AND_DOCS.md
+  - Format guides:
+      - Maven: guides/maven.md
+      - npm: guides/npm.md
+      - PyPI: guides/pypi.md
+      - OCI / Docker: guides/oci.md
+      - Go: guides/go.md
+      - Cargo: guides/cargo.md
+      - Helm: guides/helm.md
+      - NuGet: guides/nuget.md
+      - RubyGems: guides/rubygems.md
+      - APT: guides/apt.md
+      - RPM: guides/rpm.md
+      - Conan: guides/conan.md
+      - Alpine: guides/alpine.md
+      - Composer: guides/composer.md
+      - Dart / Pub: guides/pub.md
+      - OHPM: guides/ohpm.md
+      - Raw: guides/raw.md
+      - Ansible Galaxy: guides/ansible.md
+      - CocoaPods: guides/cocoapods.md
+      - Conda / Mamba: guides/conda.md
+      - R / CRAN: guides/cran.md
+      - Git LFS: guides/gitlfs.md
+      - Hex: guides/hex.md
+      - Hugging Face: guides/huggingface.md
+      - Swift: guides/swift.md
+      - Terraform: guides/terraform.md
+  - Operate:
+      - Deployment: deployment.md
+      - Operations: OPERATIONS.md
+      - Performance: PERFORMANCE.md
+  - Develop:
+      - API operations: api-reference.md
+      - API stability: API_STABILITY.md
+      - Architecture: ARCHITECTURE.md
+      - Roadmap: ROADMAP.md
+      - Nexus compatibility ADR: adr/0001-nexus3-compat-adapter.md

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arka Registry Demo</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.6 system-ui, sans-serif; }
+  body { max-width: 42rem; margin: 9vh auto; padding: 0 1.25rem; }
+  h1 { font-size: clamp(2rem, 6vw, 3.25rem); line-height: 1.1; letter-spacing: -.04em; }
+  section { margin-top: 2.5rem; border-top: 1px solid GrayText; }
+  code { font-size: .93em; }
+</style>
+<main>
+  <h1>Arka Registry Demo</h1>
+  <p>Browse sample Raw, Maven, PyPI and Helm artifacts and download them without an account.</p>
+  <a href="/public">Browse public repositories</a>
+  <section>
+    <h2>Read-only account</h2>
+    <p>Use <code>demo-viewer</code> / <code>arka-demo-viewer</code> to try an account with a content selector grant. The selector allows the <code>samples/</code> prefix in <code>demo-selector</code>.</p>
+    <a href="/login">Sign in to the demo</a>
+    <p><a href="/repositories">Browse repositories you can access</a></p>
+  </section>
+</main>
+</html>
