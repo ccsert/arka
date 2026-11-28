@@ -1,5 +1,7 @@
 # Arka 文档
 
+[简体中文文档](zh-CN/index.md) · [English README](../README.md)
+
 **Arka** 是面向 Sonatype Nexus Repository 3 平滑替代的云原生全生态制品库（Go 1.26 单二进制 + PostgreSQL 16 + S3/Azure/FS + React 19 Console）：空载内存 **35 MiB RSS**、**26/26 官方客户端全通过**、百万资产精确 SHA-256 检索 **p95 1.58 ms**、真实 Nexus OSS 3.76.1 **3,376 资产 100% SHA-256 无损切流**。
 
 - [本地 Quickstart](quickstart.md) · [自托管 Demo 与文档站](DEMO_AND_DOCS.md)

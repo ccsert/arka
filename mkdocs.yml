@@ -52,3 +52,38 @@ nav:
       - Architecture: ARCHITECTURE.md
       - Roadmap: ROADMAP.md
       - Nexus compatibility ADR: adr/0001-nexus3-compat-adapter.md
+  - 中文文档 (简体中文):
+      - 中文文档首页: zh-CN/index.md
+      - 1 分钟快速开始: zh-CN/quickstart.md
+      - 生产部署与存储: zh-CN/deployment.md
+      - Nexus 3 迁移与切换: zh-CN/migration-nexus3.md
+      - 供应链安全、权限与代理治理: zh-CN/security-and-governance.md
+      - 运维、清理与 arkactl: zh-CN/operations-and-cli.md
+      - 格式指南:
+          - Maven: zh-CN/guides/maven.md
+          - npm: zh-CN/guides/npm.md
+          - PyPI: zh-CN/guides/pypi.md
+          - OCI / Docker: zh-CN/guides/oci.md
+          - Go: zh-CN/guides/go.md
+          - Cargo: zh-CN/guides/cargo.md
+          - Helm: zh-CN/guides/helm.md
+          - NuGet: zh-CN/guides/nuget.md
+          - RubyGems: zh-CN/guides/rubygems.md
+          - APT: zh-CN/guides/apt.md
+          - RPM: zh-CN/guides/rpm.md
+          - Conan: zh-CN/guides/conan.md
+          - Alpine: zh-CN/guides/alpine.md
+          - Composer: zh-CN/guides/composer.md
+          - Dart / Pub: zh-CN/guides/pub.md
+          - OHPM: zh-CN/guides/ohpm.md
+          - Raw: zh-CN/guides/raw.md
+          - Ansible Galaxy: zh-CN/guides/ansible.md
+          - CocoaPods: zh-CN/guides/cocoapods.md
+          - Conda / Mamba: zh-CN/guides/conda.md
+          - R / CRAN: zh-CN/guides/cran.md
+          - Git LFS: zh-CN/guides/gitlfs.md
+          - Hex: zh-CN/guides/hex.md
+          - Hugging Face: zh-CN/guides/huggingface.md
+          - Swift: zh-CN/guides/swift.md
+          - Terraform: zh-CN/guides/terraform.md
+      - 独立扫描器: zh-CN/guides/scanner.md
