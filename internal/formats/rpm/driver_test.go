@@ -183,7 +183,7 @@ func TestRPMProxyGroupAndImport(t *testing.T) {
 	request(t, d, rt, private, "PUT", "hidden-1.0-1.noarch.rpm", rpmPackage("hidden", "1.0", "1", "noarch", "Private"), nil, 201)
 	rt.denied[private.ID] = true
 
-	sources, _, err := d.metadataSources(ctx, rt, mirror, []spi.MetadataMember{spi.MaintenanceMetadataMember(mirror)})
+	sources, _, err := d.metadataSources(ctx, rt, mirror, []spi.MetadataMember{spi.MaintenanceMetadataMember(mirror)}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

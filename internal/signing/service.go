@@ -16,11 +16,22 @@ var _ spi.MetadataSigner = (*Service)(nil)
 func NewService(store spi.SecurityStore) *Service { return &Service{store: store} }
 
 func (s *Service) Generate(ctx context.Context, name, algorithm string, repo *domain.RepoID) (domain.SigningKey, error) {
+	return s.generate(ctx, name, algorithm, repo, true)
+}
+
+func (s *Service) Stage(ctx context.Context, name, algorithm string, repo *domain.RepoID) (domain.SigningKey, error) {
+	if repo == nil || repo.IsZero() {
+		return domain.SigningKey{}, domain.InvalidInput("staged signing keys require a repository")
+	}
+	return s.generate(ctx, name, algorithm, repo, false)
+}
+
+func (s *Service) generate(ctx context.Context, name, algorithm string, repo *domain.RepoID, enabled bool) (domain.SigningKey, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || strings.ContainsAny(name, "\r\n\x00") {
 		return domain.SigningKey{}, domain.InvalidInput("invalid signing key name")
 	}
-	k := domain.SigningKey{ID: domain.NewSigningKeyID(), Name: name, Algorithm: algorithm, RepoID: repo, Enabled: true}
+	k := domain.SigningKey{ID: domain.NewSigningKeyID(), Name: name, Algorithm: algorithm, RepoID: repo, Enabled: enabled}
 	var err error
 	switch algorithm {
 	case "rsa-2048", "rsa-4096":
@@ -41,6 +52,16 @@ func (s *Service) Generate(ctx context.Context, name, algorithm string, repo *do
 		return k, domain.Internal("generate signing key", err)
 	}
 	return s.store.CreateSigningKey(ctx, k)
+}
+
+func (s *Service) Activate(ctx context.Context, id domain.SigningKeyID) (domain.SigningKey, error) {
+	store, ok := s.store.(interface {
+		ActivateRepositorySigningKey(context.Context, domain.SigningKeyID) (domain.SigningKey, error)
+	})
+	if !ok {
+		return domain.SigningKey{}, domain.StorageError("signing key activation unavailable", nil)
+	}
+	return store.ActivateRepositorySigningKey(ctx, id)
 }
 
 func (s *Service) key(ctx context.Context, repo domain.Repository) (domain.SigningKey, bool, error) {

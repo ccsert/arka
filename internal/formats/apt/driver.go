@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -22,6 +23,8 @@ type Driver struct {
 	cache    spi.MetadataFileCache
 	controls spi.RevisionCache[control]
 	axes     spi.RevisionCache[releaseAxes]
+	releases spi.RevisionCache[releaseBundle]
+	now      func() time.Time
 }
 
 var (
@@ -41,7 +44,7 @@ func (*Driver) AllowsOverwrite(key string) bool {
 	return false
 }
 
-func New() *Driver { return &Driver{} }
+func New() *Driver { return &Driver{now: time.Now} }
 
 func (*Driver) Descriptor() spi.FormatDescriptor {
 	return spi.FormatDescriptor{Name: "apt", DisplayName: "APT (Debian)",
@@ -49,10 +52,12 @@ func (*Driver) Descriptor() spi.FormatDescriptor {
 }
 
 type config struct {
-	Distribution  string   `json:"distribution"`
-	Distributions []string `json:"distributions"`
-	Components    []string `json:"components"`
-	Architectures []string `json:"architectures"`
+	Distribution             string   `json:"distribution"`
+	Distributions            []string `json:"distributions"`
+	Components               []string `json:"components"`
+	Architectures            []string `json:"architectures"`
+	SignatureRefreshSeconds  int      `json:"aptSignatureRefreshSeconds"`
+	SignatureValiditySeconds int      `json:"aptSignatureValiditySeconds"`
 }
 
 func readConfig(raw json.RawMessage) (config, error) {
@@ -69,6 +74,18 @@ func readConfig(raw json.RawMessage) (config, error) {
 				return cfg, domain.InvalidInput("invalid APT distribution, component or architecture")
 			}
 		}
+	}
+	if cfg.SignatureRefreshSeconds == 0 {
+		return cfg, nil
+	}
+	if cfg.SignatureRefreshSeconds < 60 || cfg.SignatureRefreshSeconds > 604800 {
+		return cfg, domain.InvalidInput("APT signature refresh interval must be between 60 and 604800 seconds")
+	}
+	if cfg.SignatureValiditySeconds == 0 {
+		cfg.SignatureValiditySeconds = max(86400, 3*cfg.SignatureRefreshSeconds)
+	}
+	if cfg.SignatureValiditySeconds <= cfg.SignatureRefreshSeconds || cfg.SignatureValiditySeconds > 2592000 {
+		return cfg, domain.InvalidInput("APT signature validity must exceed the refresh interval and be at most 2592000 seconds")
 	}
 	return cfg, nil
 }
@@ -202,7 +219,11 @@ func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 			writeError(w, serveDeb(w, r, req, rt))
 			return
 		}
-		writeError(w, d.serveIndex(w, r, req, rt))
+		err := d.serveIndex(w, r, req, rt)
+		if domain.IsCode(err, domain.ErrCodeConflict) {
+			err = d.serveIndex(w, r, req, rt)
+		}
+		writeError(w, err)
 	default:
 		w.Header().Set("Allow", "GET, HEAD, PUT, POST, DELETE")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

@@ -202,6 +202,12 @@ func TestPublishDistTagsAndDelete(t *testing.T) {
 	call(http.MethodGet, tag+"/latest", "", 404)
 	call(http.MethodDelete, archive, "", 204)
 	call(http.MethodGet, pkg, "", 404)
+
+	const nativePublication = `{"name":"@org/demo","versions":{"1.2.4":{"dist":{"tarball":"https://old.test/@org/demo/-/@org/demo-1.2.4.har"}}},"dist-tags":{"latest":"1.2.4"},"_attachments":{"@org/demo-1.2.4.har":{"data":"YWJj","length":3}}}`
+	call(http.MethodPut, pkg, nativePublication, 201)
+	if body := call(http.MethodGet, pkg+"/-/demo-1.2.4.har", "", 200); body != "abc" {
+		t.Fatal(body)
+	}
 }
 
 func TestImportedHARMetadata(t *testing.T) {

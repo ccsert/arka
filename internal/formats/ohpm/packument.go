@@ -310,7 +310,11 @@ func publish(r *http.Request, rt spi.Runtime, repo domain.Repository, p route) e
 	} else if err != nil {
 		return err
 	}
-	files := make(map[string]string)
+	type upload struct {
+		version string
+		payload []byte
+	}
+	files := make(map[string]upload)
 	for version, meta := range incoming.Versions {
 		if !versionPattern.MatchString(version) {
 			return domain.InvalidInput("invalid OHPM version")
@@ -323,10 +327,15 @@ func publish(r *http.Request, rt spi.Runtime, repo domain.Repository, p route) e
 			return domain.Conflict("OHPM version already exists")
 		}
 		payload, exists := input.Attachments[file]
-		if !exists || len(payload.Data) == 0 || (payload.Length != nil && len(payload.Data) != *payload.Length) || files[file] != "" {
+		if !exists && strings.HasPrefix(p.pkg, "@") {
+			// The native client prepends the package scope to attachment filenames.
+			scope, _, _ := strings.Cut(p.pkg, "/")
+			payload, exists = input.Attachments[scope+"/"+file]
+		}
+		if !exists || len(payload.Data) == 0 || (payload.Length != nil && len(payload.Data) != *payload.Length) || files[file].version != "" {
 			return domain.InvalidInput("invalid OHPM attachment")
 		}
-		files[file] = version
+		files[file] = upload{version: version, payload: payload.Data}
 		setJSON(dist, "tarball", p.archive(file))
 		setJSON(meta, "dist", dist)
 		setJSON(meta, "name", p.pkg)
@@ -355,8 +364,8 @@ func publish(r *http.Request, rt spi.Runtime, repo domain.Repository, p route) e
 			_ = rt.DeleteAsset(context.WithoutCancel(ctx), repo, p.archive(file))
 		}
 	}
-	for file, version := range files {
-		if _, err := putArchive(ctx, rt, repo, p, file, version, bytes.NewReader(input.Attachments[file].Data), ""); err != nil {
+	for file, item := range files {
+		if _, err := putArchive(ctx, rt, repo, p, file, item.version, bytes.NewReader(item.payload), ""); err != nil {
 			rollback()
 			return err
 		}

@@ -164,6 +164,9 @@ func (s *Service) RepositoryAccess(ctx context.Context, p domain.Principal, repo
 	}, nil
 }
 func (s *Service) repositoryAccess(ctx context.Context, p domain.Principal, repo domain.Repository, perm domain.Permission) (func(ResourceScope) bool, error) {
+	if !p.PublishRepoID.IsZero() && (p.PublishRepoID != repo.ID || perm == domain.PermAdmin || p.Role == domain.RoleAdmin) {
+		return nil, domain.Forbidden("publication token is restricted to its repository")
+	}
 	if !repo.Online {
 		return nil, domain.InvalidState(fmt.Sprintf("repository %q is offline", repo.Name))
 	}

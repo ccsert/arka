@@ -150,6 +150,7 @@ type GenerateSigningKeyRequest struct {
 	Name      string `json:"name" minLength:"1" maxLength:"200"`
 	Algorithm string `json:"algorithm" enum:"rsa-2048,rsa-4096,ecdsa-p256"`
 	RepoID    string `json:"repoId,omitempty" format:"uuid"`
+	Staged    bool   `json:"staged,omitempty" doc:"Generate an inactive repository key so clients can trust its public key before activation"`
 }
 type VulnerabilityScanList struct {
 	Items []VulnerabilityScan `json:"items"`

@@ -108,7 +108,8 @@ func withHardening(cfg config.HTTPHardening, next http.Handler, compatibilityPre
 			basicCompat = basic && !strings.HasPrefix(password, "arkat_")
 			retry = compatibilityLimiter.retryAfter(ip, time.Now())
 		}
-		if retry == 0 && (loginExchange(r) || distributionToken || basicCompat) {
+		nativeLogin := r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/repository/") && strings.HasSuffix(r.URL.Path, "/login")
+		if retry == 0 && (loginExchange(r) || distributionToken || basicCompat || nativeLogin) {
 			retry = limiter.retryAfter(ip, time.Now())
 			message = "too many login attempts"
 		}

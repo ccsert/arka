@@ -42,7 +42,26 @@ func (s *Server) registerSigningKeyRoutes() {
 				}
 				repo = &repository.ID
 			}
-			key, err := s.signingService.Generate(ctx, in.Body.Name, in.Body.Algorithm, repo)
+			generate := s.signingService.Generate
+			if in.Body.Staged {
+				generate = s.signingService.Stage
+			}
+			key, err := generate(ctx, in.Body.Name, in.Body.Algorithm, repo)
+			return securityResponse(ctx, key, err, mapSigningKey)
+		})
+	huma.Register(s.humaAPI, securityOp("activateSigningKey", http.MethodPost, path+"/{id}/activate", "Activate a repository signing key atomically", 200),
+		func(ctx context.Context, in *signingKeyPath) (*securityBody[api.SigningKey], error) {
+			if err := s.requireSecurityAdmin(ctx); err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+			if s.signingService == nil {
+				return nil, toAPIError(ctx, domain.StorageError("signing service unavailable", nil))
+			}
+			id, err := parseSecurityID(in.ID, domain.ParseSigningKeyID)
+			if err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+			key, err := s.signingService.Activate(ctx, id)
 			return securityResponse(ctx, key, err, mapSigningKey)
 		})
 	huma.Register(s.humaAPI, securityOp("getSigningPublicKey", http.MethodGet, path+"/{id}/public-key", "Get public signing key material", 200),

@@ -1,6 +1,6 @@
 # HarmonyOS OHPM 仓库、HAR 分发与客户端兼容性
 
-Arka 可存储 HAR、提供包版本元数据和归档下载。官方 OHPM 5.0.2 可以从直接上传的 HAR 安装指定版本。
+Arka 可存储 HAR、提供包版本元数据和归档下载。官方 OHPM 5.0.2 可通过 RSA 签名登录或 Arka API Token 发布，并安装指定版本。
 
 ## 创建仓库
 
@@ -33,7 +33,23 @@ ohpm info widget --registry "$READ/"
 ohpm install widget@1.2.3 --registry "$READ/"
 ```
 
-华为 ohpm-repo 支持其自有的发布身份、密钥或路径限定 `:_auth` / `:_read_auth` 凭据。Arka 数据面支持 Basic 和 Arka Bearer Token。本次未验证两者的发布凭据交换；部署前使用目标 CLI 及服务账号测试私有读写。官方命令的形式为 `ohpm publish widget.har --publish_registry "$WRITE"`。
+## 签名登录与发布
+
+为发布者创建独立 Arka 成员账号，授予 Hosted 仓库及目标包路径的写权限。由平台管理员登记发布 ID、成员 UUID 和 RSA 公钥。每个发布身份使用独立 ID。私钥留在发布端，使用非空口令加密。
+
+```bash
+ssh-keygen -t rsa -b 3072 -m PEM -f ohpm-publisher
+jq -n --arg userId "$PUBLISHER_USER_ID" --rawfile publicKey ohpm-publisher.pub \
+  '{ohpmPublishKeys:[{publishId:"project-a-publisher",userId:$userId,publicKey:$publicKey}]}' \
+  > ohpm-format.json
+arkactl repo update "$HOSTED_REPO_ID" --format-config ohpm-format.json
+ohpm publish widget.har --publish_registry "$WRITE/" --publish_id project-a-publisher \
+  --key_path "$PWD/ohpm-publisher"
+```
+
+更新 `formatConfig.ohpmPublishKeys` 会替换绑定列表，空数组可清除绑定。签名登录使用客户端原生的 RSA-SHA256 v1 请求，校验时间戳并在 PostgreSQL 中保证 nonce 单次使用。交换出的 5 分钟令牌仅能发起对应仓的发布类请求，每次请求仍执行 RBAC 和内容选择器。禁用成员或撤销仓写权限会阻止继续发布。
+
+自动化发布也可通过私有配置文件，将 `//packages.example.org/repository/ohpm-hosted/:_auth` 设为有写权限的 Arka API Token。私有安装将 Group 路径限定的 `:_read_auth` 设为消费账号的 Token。
 
 ## 通过数据面交付并检查 HAR
 

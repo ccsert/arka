@@ -57,7 +57,8 @@ func (o *options) security() *cobra.Command {
 		group("signatures", "Manage asset signatures", o.operation("list", "listAssetSignatures"),
 			o.operation("attach", "attachAssetSignature"), o.operation("delete", "deleteAssetSignature")),
 		group("signing-keys", "Manage signing keys", o.operation("list", "listSigningKeys"),
-			o.operation("generate", "generateSigningKey"), publicKey, o.operation("delete", "deleteSigningKey")),
+			o.operation("generate", "generateSigningKey"), o.operation("activate", "activateSigningKey"),
+			publicKey, o.operation("delete", "deleteSigningKey")),
 	)
 }
 

@@ -88,6 +88,10 @@ func (s *Server) registerRepositoryRoutes() {
 		if rule != nil && rule.IsZero() {
 			rule = nil
 		}
+		config, err := repositoryFormatConfig(ctx, input.Body.FormatConfig)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
 		repo, err := s.kernel.CreateRepository(ctx, auth.PrincipalFrom(ctx), core.CreateRepositoryInput{
 			RoutingRuleID: rule, ProxyPolicy: domain.ProxyPolicy(*proxyPolicyOrEmpty(input.Body.ProxyPolicy)),
 			Name:             input.Body.Name,
@@ -102,6 +106,7 @@ func (s *Server) registerRepositoryRoutes() {
 			QuotaBytes:       input.Body.QuotaBytes,
 			WritePolicy:      domain.WritePolicy(input.Body.WritePolicy),
 			QuotaWarnPercent: input.Body.QuotaWarnPercent,
+			FormatConfig:     config,
 		})
 		if err != nil {
 			return nil, toAPIError(ctx, err)
@@ -168,6 +173,10 @@ func (s *Server) registerRepositoryRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
+		config, err := repositoryFormatConfig(ctx, input.Body.FormatConfig)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
 		repo, err := s.kernel.UpdateRepository(ctx, auth.PrincipalFrom(ctx), core.UpdateRepositoryInput{
 			RoutingRuleID: rule, ProxyPolicy: (*domain.ProxyPolicyPatch)(input.Body.ProxyPolicy),
 			ID:                    id,
@@ -182,6 +191,7 @@ func (s *Server) registerRepositoryRoutes() {
 			QuotaBytes:            input.Body.QuotaBytes,
 			WritePolicy:           input.Body.WritePolicy,
 			QuotaWarnPercent:      input.Body.QuotaWarnPercent,
+			FormatConfigPatch:     config,
 		})
 		if err != nil {
 			return nil, toAPIError(ctx, err)
@@ -441,6 +451,7 @@ func mapRepository(baseURL string, r domain.Repository, assetCount, totalBytes i
 		policy = &p
 	}
 	return api.Repository{AllowedActions: r.AllowedActions, RoutingRuleID: rule, ProxyPolicy: policy,
+		FormatConfig:      repositoryFormatConfigView(r.FormatConfig),
 		ID:                r.ID.String(),
 		Name:              r.Name,
 		Format:            r.Format,

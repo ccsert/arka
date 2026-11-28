@@ -41,12 +41,18 @@ func (p *repositoryProxyFlags) apply(cmd *cobra.Command, in *api.UpstreamConfigI
 func (o *options) repositories() *cobra.Command {
 	var createInput api.CreateRepositoryRequest
 	var createProxy repositoryProxyFlags
+	var createConfig repositoryFormatFlags
 	var upstreamURL string
 	create := o.operationWithBody("create", "createRepository", "", func(cmd *cobra.Command, _ []string) (any, error) {
 		if createInput.Name == "" {
 			return nil, fmt.Errorf("provide --name or a JSON body")
 		}
 		in := createInput
+		cfg, err := createConfig.value(cmd)
+		if err != nil {
+			return nil, err
+		}
+		in.FormatConfig = cfg
 		if upstreamURL != "" || createProxy.changed(cmd) {
 			if upstreamURL == "" {
 				return nil, fmt.Errorf("provide --upstream-url when configuring an outbound proxy")
@@ -63,6 +69,7 @@ func (o *options) repositories() *cobra.Command {
 	create.Flags().BoolVar(&createInput.AnonymousRead, "anonymous-read", false, "Allow unauthenticated downloads")
 	create.Flags().StringVar(&upstreamURL, "upstream-url", "", "Repository upstream URL")
 	createProxy.bind(create)
+	createConfig.bind(create)
 	create.Flags().StringSliceVar(&createInput.MemberIDs, "member", nil, "Group member repository IDs")
 
 	var desc string
@@ -71,12 +78,18 @@ func (o *options) repositories() *cobra.Command {
 	var warning int
 	var members []string
 	var updateProxy repositoryProxyFlags
+	var updateConfig repositoryFormatFlags
 	update := o.operationWithBody("update", "updateRepository", "", func(cmd *cobra.Command, _ []string) (any, error) {
 		in := api.UpdateRepositoryRequest{
 			Description: changedFlag(cmd, "description", &desc), AnonymousRead: changedFlag(cmd, "anonymous-read", &anonymous),
 			Online: changedFlag(cmd, "online", &online), QuotaBytes: changedFlag(cmd, "quota-bytes", &quota),
 			QuotaWarnPercent: changedFlag(cmd, "quota-warn-percent", &warning), MemberIDs: members,
 		}
+		cfg, err := updateConfig.value(cmd)
+		if err != nil {
+			return nil, err
+		}
+		in.FormatConfig = cfg
 		if updateProxy.changed(cmd) {
 			in.Upstream = &api.UpstreamConfigInput{}
 			updateProxy.apply(cmd, in.Upstream)
@@ -90,6 +103,7 @@ func (o *options) repositories() *cobra.Command {
 	update.Flags().IntVar(&warning, "quota-warn-percent", 0, "Quota warning threshold (percent)")
 	update.Flags().StringSliceVar(&members, "member", nil, "Group member repository IDs")
 	updateProxy.bind(update)
+	updateConfig.bind(update)
 
 	cmd := group("repo", "Manage repositories", o.operation("list", "listRepositories"),
 		o.operation("get", "getRepository"), create, update, o.operation("delete", "deleteRepository"),

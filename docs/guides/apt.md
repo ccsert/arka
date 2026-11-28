@@ -53,6 +53,31 @@ apt-get download widget=1.2.3
 dpkg-deb -I widget_1.2.3_arm64.deb
 ```
 
+## 自动刷新签名与轮换密钥
+
+为已绑定 RSA 签名密钥的 Hosted 或 Group 开启刷新。下例每 6 小时生成新的 Release，声明 24 小时有效期。
+
+```bash
+arkactl repo update "$REPO_ID" --apt-signature-refresh-seconds 21600 \
+  --apt-signature-validity-seconds 86400
+arkactl jobs enqueue metadata_reindex --repo-id "$HOSTED_REPO_ID"
+```
+
+API 对应 `formatConfig.aptSignatureRefreshSeconds` 和 `formatConfig.aptSignatureValiditySeconds`。刷新间隔为 60–604800 秒，填 0 关闭。有效期须长于刷新间隔，最长 30 天，省略时取 24 小时与三倍刷新间隔中的较大值。Hosted 和 Group 在读取索引时按时间窗口、包内容及活动密钥生成签名。直连 Proxy 继续使用上游签名。Hosted 的元数据重建任务也会生成三个文件。
+
+检查 `Release`、`InRelease` 或 `Release.gpg` 响应的 `X-Arka-APT-Signed-At`、`X-Arka-APT-Refresh-At` 和 `X-Arka-APT-Valid-Until`。临近到期的响应带有 `Warning`。客户端以 Release 正文的 `Valid-Until` 为准。
+
+轮换时先创建预置密钥，再把旧公钥和新公钥一起分发到客户端 keyring。确认客户端已部署更新后，原子激活新密钥。新的索引请求自动使用新密钥签名。待旧 Release 的有效期结束后，可从客户端移除旧公钥。
+
+```bash
+jq -n --arg id "$REPO_ID" \
+  '{name:"apt-next",algorithm:"rsa-2048",repoId:$id,staged:true}' > apt-next.json
+new_key=$(arkactl --json security signing-keys generate apt-next.json | jq -er .id)
+arkactl --json security signing-keys public-key "$new_key" | jq -er .publicKeyArmored > apt-next.asc
+# 分发并核对客户端 keyring，再启用。
+arkactl security signing-keys activate "$new_key"
+```
+
 | 现象 | 定位与处理 |
 |---|---|
 | 上传返回 unsupported Debian control archive compression | 将构建切换为 `dpkg-deb -Zgzip`，再检查 control 压缩格式。 |
