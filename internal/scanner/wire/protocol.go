@@ -63,6 +63,7 @@ func (t Toolchain) EngineVersion() string { return t.SyftVersion + "/" + t.Grype
 
 type Status struct {
 	Toolchain
+	Version            string `json:"version"`
 	Reason             string `json:"reason,omitempty"`
 	Ready              bool   `json:"ready"`
 	Active             int    `json:"active"`

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ccsert/arka/internal/auth"
+	"github.com/ccsert/arka/internal/buildinfo"
 	"github.com/ccsert/arka/internal/config"
 	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
@@ -108,7 +109,8 @@ func migrateCmd() *cobra.Command {
 			if err := store.Migrate(cmd.Context()); err != nil {
 				return err
 			}
-			slog.Info("database migrations applied cleanly")
+			build := buildinfo.Current()
+			slog.Info("database migrations applied cleanly", "version", build.Version, "commit", build.Commit, "buildDate", build.BuildDate)
 			return nil
 		},
 	}
@@ -341,9 +343,13 @@ func runServer() error {
 	}
 
 	errCh := make(chan error, 1)
+	build := buildinfo.Current()
 	go func() {
 		slog.Info("arka server listening",
 			"addr", cfg.ListenAddr,
+			"version", build.Version,
+			"commit", build.Commit,
+			"buildDate", build.BuildDate,
 			"baseUrl", cfg.BaseURL,
 			"storageDriver", cfg.StorageDriver,
 			"presignRedirect", cfg.StoragePresignRedirect,

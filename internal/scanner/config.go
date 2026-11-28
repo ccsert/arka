@@ -12,10 +12,10 @@ import (
 type Config struct {
 	Addr, Token, WorkDir, DBDir, DBArchive, DBArchiveSHA256 string
 	Syft, Grype                                             string
-	DBAutoUpdate                                            bool
+	DBAutoUpdate, DBValidateAge                             bool
 	MaxConcurrent, MaxQueue                                 int
 	MaxArtifact, MaxWorkspace, DiskQuota, MinFree           int64
-	Timeout, DBPoll                                         time.Duration
+	Timeout, DBPoll, DBMaxAge                               time.Duration
 }
 
 func LoadConfig() (Config, error) {
@@ -43,6 +43,14 @@ func LoadConfig() (Config, error) {
 	conf.DBAutoUpdate, err = strconv.ParseBool(envOr("GRYPE_DB_AUTO_UPDATE", "false"))
 	if err != nil {
 		return conf, fmt.Errorf("invalid GRYPE_DB_AUTO_UPDATE: %w", err)
+	}
+	conf.DBValidateAge, err = strconv.ParseBool(envOr("GRYPE_DB_VALIDATE_AGE", "true"))
+	if err != nil {
+		return conf, fmt.Errorf("invalid GRYPE_DB_VALIDATE_AGE: %w", err)
+	}
+	conf.DBMaxAge, err = time.ParseDuration(envOr("GRYPE_DB_MAX_ALLOWED_BUILT_AGE", "120h"))
+	if err != nil {
+		return conf, fmt.Errorf("invalid GRYPE_DB_MAX_ALLOWED_BUILT_AGE: %w", err)
 	}
 	if conf.DBArchive != "" && (conf.DBDir == "" || !validDigest(conf.DBArchiveSHA256)) {
 		return conf, fmt.Errorf("database archive requires ARKA_SCANNER_GRYPE_DB_DIR and a lowercase SHA-256")

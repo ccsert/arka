@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ccsert/arka/internal/buildinfo"
 	"github.com/ccsert/arka/internal/scanner"
 )
 
@@ -49,7 +50,8 @@ func run() error {
 	}
 	closed := make(chan error, 1)
 	wg.Go(func() { closed <- server.Serve(listener) })
-	slog.Info("arka-scanner listening", "addr", listener.Addr())
+	build := buildinfo.Current()
+	slog.Info("arka-scanner listening", "addr", listener.Addr(), "version", build.Version, "commit", build.Commit, "buildDate", build.BuildDate)
 	select {
 	case err = <-closed:
 		stop()
