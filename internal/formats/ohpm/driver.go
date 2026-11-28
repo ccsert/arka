@@ -22,7 +22,7 @@ func (*Driver) AllowsOverwrite(key string) bool { return strings.HasSuffix(key, 
 func New() *Driver                                   { return &Driver{} }
 func (*Driver) ValidateConfig(json.RawMessage) error { return nil }
 func (*Driver) Descriptor() spi.FormatDescriptor {
-	return spi.FormatDescriptor{Name: "ohpm", DisplayName: "OpenHarmony Package Manager", Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true}}
+	return spi.FormatDescriptor{Name: "ohpm", DisplayName: "OpenHarmony Package Manager", Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true, HostedDirectoryDelete: true}}
 }
 
 var packageName = regexp.MustCompile(`^(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$`)

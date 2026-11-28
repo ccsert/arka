@@ -274,6 +274,21 @@ func (s *Service) Login(ctx context.Context, username, password string) (domain.
 	return s.issueUserSession(ctx, user)
 }
 
+// RefreshPrincipal resolves role and team membership against the current store snapshot.
+func (s *Service) RefreshPrincipal(ctx context.Context, actor domain.Principal) (domain.Principal, error) {
+	if !actor.Authenticated || actor.UserID.IsZero() || s.store == nil {
+		return domain.Principal{}, domain.Unauthorized("account unavailable")
+	}
+	user, err := s.store.GetUser(ctx, actor.UserID)
+	if domain.IsCode(err, domain.ErrCodeNotFound) {
+		return domain.Principal{}, domain.Unauthorized("account unavailable")
+	}
+	if err != nil {
+		return domain.Principal{}, err
+	}
+	return s.resolveEffectivePrincipal(ctx, user, actor.AuthMethod)
+}
+
 // AuthenticateRequest resolves Bearer tokens, Basic Auth, and native repository API tokens.
 func (s *Service) AuthenticateRequest(ctx context.Context, r *http.Request) (domain.Principal, error) {
 	authz := strings.TrimSpace(r.Header.Get("Authorization"))

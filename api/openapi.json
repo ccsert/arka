@@ -1772,6 +1772,121 @@
         ],
         "type": "object"
       },
+      "DeleteDirectoryRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/DeleteDirectoryRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "confirmPrefix": {
+            "description": "Must exactly match the submitted prefix",
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "prefix": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "prefix",
+          "confirmPrefix"
+        ],
+        "type": "object"
+      },
+      "DirectoryDeletePreviewResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/DirectoryDeletePreviewResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "allowed": {
+            "type": "boolean"
+          },
+          "deniedCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "matchedCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "prefix": {
+            "description": "Normalized repository-relative directory prefix",
+            "type": "string"
+          },
+          "samplePaths": {
+            "description": "Up to 20 deletable paths in lexical order",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "totalBytes": {
+            "description": "Logical size of all matching assets",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "prefix",
+          "matchedCount",
+          "totalBytes",
+          "samplePaths",
+          "deniedCount",
+          "allowed"
+        ],
+        "type": "object"
+      },
+      "DirectoryDeleteResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/DirectoryDeleteResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deletedBytes": {
+            "description": "Logical repository bytes released; shared blobs are reclaimed by GC",
+            "format": "int64",
+            "type": "integer"
+          },
+          "deletedCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "prefix": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "prefix",
+          "deletedCount",
+          "deletedBytes"
+        ],
+        "type": "object"
+      },
       "EnqueueJobRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1828,6 +1943,9 @@
           "hosted": {
             "type": "boolean"
           },
+          "hostedDirectoryDelete": {
+            "type": "boolean"
+          },
           "nexusPathCompat": {
             "type": "boolean"
           },
@@ -1839,7 +1957,8 @@
           "hosted",
           "proxy",
           "group",
-          "nexusPathCompat"
+          "nexusPathCompat",
+          "hostedDirectoryDelete"
         ],
         "type": "object"
       },
@@ -3070,6 +3189,29 @@
           "assetCount",
           "usedBytes",
           "quotaBytes"
+        ],
+        "type": "object"
+      },
+      "PreviewDirectoryDeleteRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/PreviewDirectoryDeleteRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "prefix": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "prefix"
         ],
         "type": "object"
       },
@@ -8742,6 +8884,110 @@
           }
         },
         "summary": "Browse immediate children of a repository directory",
+        "tags": [
+          "Artifacts"
+        ]
+      }
+    },
+    "/api/v1/repositories/{id}/directories/delete": {
+      "post": {
+        "operationId": "deleteRepositoryDirectory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteDirectoryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryDeleteResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Confirm and atomically delete assets under a hosted repository directory",
+        "tags": [
+          "Artifacts"
+        ]
+      }
+    },
+    "/api/v1/repositories/{id}/directories/delete-preview": {
+      "post": {
+        "operationId": "previewDirectoryDelete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewDirectoryDeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryDeletePreviewResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Preview deletion of assets under a hosted repository directory",
         "tags": [
           "Artifacts"
         ]

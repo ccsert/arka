@@ -26,7 +26,7 @@ var namePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 func New() *Driver                                   { return &Driver{} }
 func (*Driver) ValidateConfig(json.RawMessage) error { return nil }
 func (*Driver) Descriptor() spi.FormatDescriptor {
-	return spi.FormatDescriptor{Name: "hex", DisplayName: "Elixir / Erlang Hex", Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true}}
+	return spi.FormatDescriptor{Name: "hex", DisplayName: "Elixir / Erlang Hex", Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true, HostedDirectoryDelete: true}}
 }
 
 func packagePath(c *spi.Coordinate) string { return "api/packages/" + c.Name }

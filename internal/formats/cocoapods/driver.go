@@ -31,7 +31,7 @@ var shardIndex = regexp.MustCompile(`^all_pods_versions_([0-9a-f])_([0-9a-f])_([
 func New() *Driver                                   { return &Driver{} }
 func (*Driver) ValidateConfig(json.RawMessage) error { return nil }
 func (*Driver) Descriptor() spi.FormatDescriptor {
-	return spi.FormatDescriptor{Name: "cocoapods", DisplayName: "CocoaPods", Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true}}
+	return spi.FormatDescriptor{Name: "cocoapods", DisplayName: "CocoaPods", Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true, HostedDirectoryDelete: true}}
 }
 
 func shard(name string) string {

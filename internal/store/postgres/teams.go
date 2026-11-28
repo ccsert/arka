@@ -54,7 +54,7 @@ func (s *Store) ListTeams(ctx context.Context) ([]domain.Team, error) {
 }
 
 func (s *Store) ListUserTeams(ctx context.Context, id domain.UserID) ([]domain.Team, error) {
-	return queryTeams(ctx, s.pool, "JOIN team_members m ON m.team_id = t.id WHERE m.user_id = $1", []any{id})
+	return queryTeams(ctx, s.readQueries(ctx), "JOIN team_members m ON m.team_id = t.id WHERE m.user_id = $1", []any{id})
 }
 
 type teamQuerier interface {

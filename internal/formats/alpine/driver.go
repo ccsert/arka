@@ -22,7 +22,7 @@ var _ spi.RepositoryReindexer = (*Driver)(nil)
 func New() *Driver { return &Driver{} }
 
 func (*Driver) Descriptor() spi.FormatDescriptor {
-	return spi.FormatDescriptor{Name: "alpine", DisplayName: "Alpine Linux APK", Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true}}
+	return spi.FormatDescriptor{Name: "alpine", DisplayName: "Alpine Linux APK", Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true, HostedDirectoryDelete: true}}
 }
 
 func (*Driver) ValidateConfig(json.RawMessage) error { return nil }

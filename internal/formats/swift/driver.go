@@ -26,7 +26,7 @@ var namePattern = regexp.MustCompile(`(?i)^[a-z0-9]+(?:[-_][a-z0-9]+)*$`)
 func New() *Driver                                   { return &Driver{} }
 func (*Driver) ValidateConfig(json.RawMessage) error { return nil }
 func (*Driver) Descriptor() spi.FormatDescriptor {
-	return spi.FormatDescriptor{Name: "swift", DisplayName: "Swift Package Registry", Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true}}
+	return spi.FormatDescriptor{Name: "swift", DisplayName: "Swift Package Registry", Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true, HostedDirectoryDelete: true}}
 }
 
 const (

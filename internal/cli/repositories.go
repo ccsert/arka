@@ -94,7 +94,7 @@ func (o *options) repositories() *cobra.Command {
 	cmd := group("repo", "Manage repositories", o.operation("list", "listRepositories"),
 		o.operation("get", "getRepository"), create, update, o.operation("delete", "deleteRepository"),
 		o.operation("promote", "promoteRepository"), o.operation("snippets", "getRepositorySnippets"),
-		o.operation("artifacts", "listRepositoryArtifacts"))
+		o.operation("artifacts", "listRepositoryArtifacts"), o.directoryDelete())
 	cmd.Aliases = []string{"repos"}
 	return cmd
 }

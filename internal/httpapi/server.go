@@ -188,6 +188,7 @@ func NewServer(opts ServerOptions) *Server {
 	}
 
 	s.registerSystemRoutes()
+	s.registerDirectoryDeleteRoutes()
 	s.registerIdentityRoutes()
 	s.registerRBACRoutes()
 	s.registerRepositoryRoutes()
