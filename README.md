@@ -50,7 +50,8 @@ make verify
 ## Documentation
 
 - [Engineering Constitution (`AGENTS.md`)](./AGENTS.md) — non-negotiable architectural invariants, extension playbooks, and Definition of Done.
-- [Format guides and native CLI results](#format-guides-and-native-cli-results) — configuration and acceptance results for 16 ecosystems.
+- [Format guides and native CLI results](#format-guides-and-native-cli-results) — configuration and acceptance coverage for all 26 formats.
+- [Documentation site](docs/index.md) and [self-hosted read-only Demo](docs/DEMO_AND_DOCS.md) — build the static guide and run an isolated example registry.
 - [System Architecture (`docs/ARCHITECTURE.md`)](./docs/ARCHITECTURE.md) — tech stack, layered diagrams, SPI contracts, and format plugin model.
 - [Roadmap (`docs/ROADMAP.md`)](./docs/ROADMAP.md) — `v0.1` → `v1.0` GA completed milestones.
 - [Scale & Performance Tuning (`docs/PERFORMANCE.md`)](./docs/PERFORMANCE.md) — 1,000-repository benchmarks (`scripts/bench.sh`) and PostgreSQL/RustFS tuning guide.
@@ -59,7 +60,7 @@ make verify
 
 ### Format guides and native CLI results
 
-An isolated Quickstart built from `0435d1c` on 2026-11-28 ran both client matrices against PostgreSQL and RustFS. Of the 16 formats exercised, 13 passed and 3 failed. The wave-two cases use authenticated writes to temporary Hosted repositories with anonymous reads. The guides also describe private repositories and Proxy/Group configuration.
+On 2026-11-28 the three client waves ran against isolated Quickstart instances built from `ada896f` with PostgreSQL and RustFS. The matrix covers all 26 drivers. Wave 3 verifies publishing to a private Hosted origin, cold Proxy/Group consumption, and sample contents. Native client errors remain failures when a separate protocol diagnostic succeeds.
 
 | Format guide | Native client | Result | Flow exercised |
 |---|---|---|---|
@@ -69,26 +70,36 @@ An isolated Quickstart built from `0435d1c` on 2026-11-28 ran both client matric
 | [OCI / Docker](docs/guides/oci.md) | crane | PASS | Push, digest-pinned pulls and root filesystem comparison. |
 | [Go](docs/guides/go.md) | Go 1.26.9 | PASS | Upload info/mod/zip, download via GOPROXY, check versions, hashes and cached files. |
 | [Cargo](docs/guides/cargo.md) | Cargo 1.85.1 | PASS | Sparse registry publish, fresh consumer fetch and offline execution, yank and verify index. |
-| [Helm](docs/guides/helm.md) | Helm 3.19.0 | PASS | Package chart, multipart upload, repo add/update, versioned pull and byte comparison. |
-| [NuGet](docs/guides/nuget.md) | .NET SDK 8.0.428 | FAIL | Native push appends a slash and receives HTTP 400. Direct upload to the advertised path and native restore both succeed. |
+| [Helm](docs/guides/helm.md) | Helm 3.17.3 | PASS | Package chart, multipart upload, repo add/update, versioned pull and byte comparison. |
+| [NuGet](docs/guides/nuget.md) | .NET SDK 8.0.428 | PASS | Native push and cold restore with byte comparison. |
 | [RubyGems](docs/guides/rubygems.md) | RubyGems 3.6.7 | PASS | Build, authenticated gem push, fetch from the configured source and compare. |
 | [APT](docs/guides/apt.md) | APT 2.6.1 | PASS | Build/upload a Debian package, update an isolated unsigned index and download the exact version. |
 | [RPM](docs/guides/rpm.md) | DNF 5.2.18 / rpm | PASS | Upload RPM, makecache, download and compare the package, inspect its identity. |
-| [Conan](docs/guides/conan.md) | Conan 2.22.2 | FAIL | Login and upload succeed. Download by name receives HTTP 400 on revision search. Download by full binary reference passes. |
+| [Conan](docs/guides/conan.md) | Conan 2.22.2 | PASS | Native login, upload and cold download by name, then binary comparison. |
 | [Alpine](docs/guides/alpine.md) | apk-tools 2.14.12 | PASS | Upload a distribution APK, update the generated unsigned index, fetch and compare to the original. |
 | [Composer](docs/guides/composer.md) | Composer 2.11.3 | PASS | Upload dist ZIP, resolve via packages.json/p2, install with Packagist disabled, check lockfile and contents. |
 | [Dart / Pub](docs/guides/pub.md) | Dart 3.14.1 | PASS | Upload tarball, resolve with a fresh PUB_CACHE and execute code importing that package. |
-| [OHPM](docs/guides/ohpm.md) | Huawei OHPM 5.0.2 | FAIL | Direct HAR upload, packument and archive bytes pass. Official install rejects the metadata before fetching the archive. |
+| [OHPM](docs/guides/ohpm.md) | Huawei OHPM 5.0.2 | PASS | HAR upload, packument inspection and official install with file comparison. |
+| [Raw](docs/guides/raw.md) | curl 8.23 | PASS | Authenticated PUT, cold Group download and SHA-256 comparison. |
+| [Ansible Galaxy](docs/guides/ansible.md) | Ansible Core 2.19.9 | FAIL | Basic authentication works. Native Galaxy multipart publishing returns HTTP 400. |
+| [CocoaPods](docs/guides/cocoapods.md) | CocoaPods 1.16.2 | PASS | Upload archive and podspec, resolve CDN shard, install and compare source. |
+| [Conda / Mamba](docs/guides/conda.md) | micromamba 2.3.3 | PASS | Upload noarch package, resolve repodata, compare cold-cache archive and installed bytes. |
+| [R / CRAN](docs/guides/cran.md) | R 4.5.2 | PASS | Build, upload and install a source package. Compare the archive and installed bytes. |
+| [Git LFS](docs/guides/gitlfs.md) | Git LFS 3.7.1 | PASS | Native batch upload/verify, new clone and LFS pull. Compare the object OID. |
+| [Hex](docs/guides/hex.md) | Hex 2.7.0 | FAIL | Build and authenticated tarball PUT succeed. Native dependency resolution receives HTTP 400 on `/packages/<name>`. |
+| [Hugging Face](docs/guides/huggingface.md) | hf 0.34.6 | PASS | Upload a pinned model file, perform a cold native download and compare bytes. |
+| [Swift](docs/guides/swift.md) | SwiftPM 6.2.4 | FAIL | Native login succeeds. Native multipart publishing returns HTTP 400. |
+| [Terraform](docs/guides/terraform.md) | Terraform 1.13.5 | PASS | Serve HTTPS discovery, fetch a cold Group module with `terraform init`, and validate its source. |
 
-Run the second matrix against a dedicated test instance. Set `ARKA_MATRIX_USER` and `ARKA_MATRIX_PASSWORD` to its administrator credentials. Docker clients must be able to reach the same public URL as the host. Loopback URLs require host networking on Linux or Docker Desktop. To include Huawei's official CLI in Docker mode, set `ARKA_MATRIX_OHPM_HOME` to the extracted `ohpm` directory containing `bin/pm-cli.js`.
+The total matrix builds a dedicated Quickstart per wave, assigns a fresh loopback port, removes its containers, volumes and network, and emits a Markdown summary. Set `ARKA_MATRIX_OHPM_HOME` to the extracted official OHPM directory containing `bin/pm-cli.js`. Set `ARKA_MATRIX_MAVEN_CENTRAL` if the runner needs a reachable Maven Central mirror. An image containing the Helm CLI can be supplied via `ARKA_MATRIX_IMAGE_HELM` when the runner cannot download Helm.
 
 ```bash
-./scripts/cli-matrix-wave2.sh --base-url "$ARKA_URL" --docker-clients \
-  --report-json wave2.json --report-md wave2.md
-./scripts/cli-matrix-wave2.sh --base-url "$ARKA_URL" --formats go,cargo
+./scripts/cli-matrix-all.sh --wave all --report-dir "$(mktemp -d)"
+./scripts/cli-matrix-wave3.sh --report-dir "$(mktemp -d)"
+./scripts/cli-matrix-wave3.sh --formats ansible,hex,swift --report-dir "$(mktemp -d)"
 ```
 
-A missing native tool or image is reported as `SKIPPED`. Protocol-only OHPM checks never count as a native pass. Exit status is 0 for all passes, 1 for a failure, and 2 for skipped cases or invalid arguments. The ten other drivers (Raw, Hugging Face, Conda, Terraform, Git LFS, Swift, CocoaPods, CRAN, Ansible and Hex) are outside this 16-format run.
+Use `--wave core`, `--wave wave2`, or `--wave wave3` to run a single wave. Missing tools and missing results appear as FAIL in the total summary. The runner returns 0 if every selected format passes, 1 on a test or environment failure, and 2 for invalid arguments. The Wave 3 JSON report retains client output and HTTP status with credentials redacted.
 
 ## Project Layout
 
