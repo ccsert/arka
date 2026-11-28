@@ -87,7 +87,7 @@ export function StatusBadge({
           style={{ backgroundColor: palette.base }}
         />
       )}
-      <span>{children}</span>
+      <span className="inline-flex items-center gap-1">{children}</span>
     </span>
   );
 }

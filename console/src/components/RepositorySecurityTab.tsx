@@ -8,10 +8,13 @@ import {
   ExternalLink,
   FileCode2,
   Plus,
+  Repeat2,
   ScanSearch,
+  Server,
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   attachAssetSignature,
@@ -45,6 +48,15 @@ import { Textarea } from './ui/Textarea';
 import { useToast } from './ui/Toast';
 import { formatDate, unwrap, unwrapVoid } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import {
+  buildUpsertSecurityPolicyBody,
+  MAX_IGNORED_VULN_IDS,
+  normalizeIgnoredVulnerabilityIds,
+  normalizeVulnerabilityId,
+  resolveScannerModeOption,
+  validateVulnerabilityId,
+  type ScannerModeOption,
+} from '../lib/m4Payloads';
 
 interface RepositorySecurityTabProps {
   repoId: string;
@@ -84,7 +96,7 @@ export function RepositorySecurityTab({
   const toast = useToast();
   const qc = useQueryClient();
   const isGroup = repoType === 'group';
-  const canEditPolicy = canAdmin && !isGroup;
+  const canEditPolicy = canAdmin;
 
   // Dialog open states
   const [scanDialogOpen, setScanDialogOpen] = useState(false);
@@ -97,16 +109,20 @@ export function RepositorySecurityTab({
 
   // Policy form state
   const [scanOnPublish, setScanOnPublish] = useState(false);
+  const [groupScanReuse, setGroupScanReuse] = useState(false);
   const [quarantineEnabled, setQuarantineEnabled] = useState(false);
   const [blockSeverity, setBlockSeverity] = useState<'critical' | 'high' | 'medium' | 'low'>('critical');
   const [blockUnscanned, setBlockUnscanned] = useState(false);
   const [requireSignature, setRequireSignature] = useState(false);
-  const [scannerDriver, setScannerDriver] = useState<'builtin' | 'trivy' | 'grype'>('builtin');
+  const [scannerMode, setScannerMode] = useState<ScannerModeOption>('builtin');
+  const [ignoredVulns, setIgnoredVulns] = useState<string[]>([]);
+  const [ignoredVulnDraft, setIgnoredVulnDraft] = useState('');
+  const [ignoredVulnError, setIgnoredVulnError] = useState('');
   const [policySaved, setPolicySaved] = useState(false);
 
   // Trigger scan state
   const [scanPath, setScanPath] = useState('');
-  const [scanDriver, setScanDriver] = useState<'builtin' | 'trivy' | 'grype'>('builtin');
+  const [scanDriver, setScanDriver] = useState<'__policy__' | 'builtin' | 'trivy' | 'grype' | 'sidecar'>('__policy__');
   const [expandedScanId, setExpandedScanId] = useState('');
 
   // Allowlist form state
@@ -172,12 +188,15 @@ export function RepositorySecurityTab({
     const p = policyQuery.data;
     if (!p) return;
     setScanOnPublish(p.scanOnPublish);
+    setGroupScanReuse(Boolean(p.groupScanReuse));
     setQuarantineEnabled(p.quarantineEnabled);
     setBlockSeverity(p.blockSeverity);
     setBlockUnscanned(p.blockUnscanned);
     setRequireSignature(p.requireSignature);
-    setScannerDriver(p.scannerDriver);
-    setScanDriver(p.scannerDriver);
+    setScannerMode(resolveScannerModeOption(p));
+    setIgnoredVulns(normalizeIgnoredVulnerabilityIds(p.ignoredVulnerabilityIds ?? []));
+    setIgnoredVulnDraft('');
+    setIgnoredVulnError('');
   }, [policyQuery.data]);
 
   const assetOptions = useMemo(
@@ -207,14 +226,17 @@ export function RepositorySecurityTab({
       unwrap(
         await upsertRepositorySecurityPolicy({
           path: { id: repoId },
-          body: {
-            scanOnPublish,
-            quarantineEnabled,
+          body: buildUpsertSecurityPolicyBody({
+            repoType,
+            scannerMode,
             blockSeverity,
+            scanOnPublish,
+            groupScanReuse,
+            quarantineEnabled,
             blockUnscanned,
             requireSignature,
-            scannerDriver,
-          },
+            ignoredVulnerabilityIds: ignoredVulns,
+          }),
         }),
       ),
     onSuccess: () => {
@@ -226,12 +248,44 @@ export function RepositorySecurityTab({
     onError: (err) => toast.apiError(err),
   });
 
+  const handleAddIgnoredVuln = () => {
+    const tokens = ignoredVulnDraft
+      .split(/[\s,;]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (tokens.length === 0) return;
+
+    for (const tok of tokens) {
+      const err = validateVulnerabilityId(tok);
+      if (err === 'invalid_format') {
+        setIgnoredVulnError(t('sec.ignoredVulnsInvalid'));
+        return;
+      }
+    }
+
+    const next = normalizeIgnoredVulnerabilityIds([
+      ...ignoredVulns,
+      ...tokens.map(normalizeVulnerabilityId),
+    ]);
+    if (next.length >= MAX_IGNORED_VULN_IDS && ignoredVulns.length >= MAX_IGNORED_VULN_IDS) {
+      setIgnoredVulnError(t('sec.ignoredVulnsLimit'));
+      return;
+    }
+
+    setIgnoredVulns(next);
+    setIgnoredVulnDraft('');
+    setIgnoredVulnError('');
+  };
+
   const triggerScanMut = useMutation({
     mutationFn: async () =>
       unwrap(
         await triggerRepositoryScan({
           path: { id: repoId },
-          body: { assetPath: scanPath.trim(), scanner: scanDriver },
+          body: {
+            assetPath: scanPath.trim(),
+            scanner: scanDriver === '__policy__' ? undefined : scanDriver,
+          },
         }),
       ),
     onSuccess: () => {
@@ -427,10 +481,15 @@ export function RepositorySecurityTab({
         <section className="space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h2 className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-                <ShieldCheck className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-                {t('sec.policyTitle')}
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  <ShieldCheck className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+                  {t('sec.policyTitle')}
+                </h2>
+                <StatusBadge tone="info" dot={false} className="tabular-nums font-mono text-[10px]">
+                  {t('sec.policyRevisionBadge', { rev: policyQuery.data?.policyRevision ?? 0 })}
+                </StatusBadge>
+              </div>
               <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
                 {t('sec.policyHint')}
               </p>
@@ -459,27 +518,30 @@ export function RepositorySecurityTab({
             <div
               className="rounded-md border px-3 py-2 text-xs"
               style={{
-                borderColor: 'var(--border-subtle)',
-                backgroundColor: 'var(--bg-subtle)',
-                color: 'var(--text-secondary)',
+                borderColor: 'var(--status-info-border)',
+                backgroundColor: 'var(--status-info-bg)',
+                color: 'var(--status-info-text)',
               }}
             >
-              {t('sec.groupPolicyNote')}
+              {t('sec.groupPolicyEditNote')}
             </div>
           )}
 
           <div className="grid max-w-4xl grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <AppSelect
               label={t('sec.scannerDriver')}
-              value={scannerDriver}
+              value={scannerMode}
               disabled={!canEditPolicy}
               onValueChange={(v) => {
-                if (v === 'builtin' || v === 'trivy' || v === 'grype') setScannerDriver(v);
+                if (v === 'builtin' || v === 'trivy' || v === 'grype_local' || v === 'grype_sidecar') {
+                  setScannerMode(v);
+                }
               }}
               options={[
-                { value: 'builtin', label: 'Builtin (SBOM / Advisory)' },
-                { value: 'trivy', label: 'Trivy (CLI)' },
-                { value: 'grype', label: 'Grype (CLI)' },
+                { value: 'builtin', label: t('sec.scannerBuiltin') },
+                { value: 'trivy', label: t('sec.scannerTrivyLocal') },
+                { value: 'grype_local', label: t('sec.scannerGrypeLocal') },
+                { value: 'grype_sidecar', label: t('sec.scannerGrypeSidecar') },
               ]}
             />
             <AppSelect
@@ -499,9 +561,27 @@ export function RepositorySecurityTab({
           </div>
 
           <div className="grid max-w-4xl grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <div className="rounded-md border px-3 py-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}>
-              <AppSwitch checked={scanOnPublish} disabled={!canEditPolicy} onCheckedChange={setScanOnPublish} label={t('sec.scanOnPublish')} description={t('sec.scanOnPublishHint')} />
-            </div>
+            {isGroup ? (
+              <div className="rounded-md border px-3 py-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}>
+                <AppSwitch
+                  checked={groupScanReuse}
+                  disabled={!canEditPolicy}
+                  onCheckedChange={setGroupScanReuse}
+                  label={t('sec.groupScanReuse')}
+                  description={t('sec.groupScanReuseHint')}
+                />
+              </div>
+            ) : (
+              <div className="rounded-md border px-3 py-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}>
+                <AppSwitch
+                  checked={scanOnPublish}
+                  disabled={!canEditPolicy}
+                  onCheckedChange={setScanOnPublish}
+                  label={t('sec.scanOnPublish')}
+                  description={t('sec.scanOnPublishHint')}
+                />
+              </div>
+            )}
             <div className="rounded-md border px-3 py-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}>
               <AppSwitch checked={quarantineEnabled} disabled={!canEditPolicy} onCheckedChange={setQuarantineEnabled} label={t('sec.quarantineEnabled')} description={t('sec.quarantineEnabledHint')} />
             </div>
@@ -511,6 +591,109 @@ export function RepositorySecurityTab({
             <div className="rounded-md border px-3 py-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}>
               <AppSwitch checked={requireSignature} disabled={!canEditPolicy} onCheckedChange={setRequireSignature} label={t('sec.requireSignature')} description={t('sec.requireSignatureHint')} />
             </div>
+          </div>
+
+          {/* Ignored Vulnerability IDs Chip Editor */}
+          <div
+            className="max-w-4xl space-y-2.5 rounded-lg border p-3.5"
+            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+                  {t('sec.ignoredVulnsLabel')}
+                </div>
+                <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  {t('sec.ignoredVulnsHint')}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="tabular-nums font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  {ignoredVulns.length} / {MAX_IGNORED_VULN_IDS}
+                </span>
+                {canEditPolicy && ignoredVulns.length > 0 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setIgnoredVulns([]);
+                      setIgnoredVulnError('');
+                    }}
+                  >
+                    {t('sec.ignoredVulnsClear')}
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {canEditPolicy && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleAddIgnoredVuln();
+                }}
+                className="flex flex-wrap items-start gap-2"
+              >
+                <div className="min-w-[220px] flex-1">
+                  <TextInput
+                    value={ignoredVulnDraft}
+                    onChange={(v) => {
+                      setIgnoredVulnDraft(v);
+                      setIgnoredVulnError('');
+                    }}
+                    placeholder={t('sec.ignoredVulnsPlaceholder')}
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="secondary"
+                  disabled={!ignoredVulnDraft.trim() || ignoredVulns.length >= MAX_IGNORED_VULN_IDS}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {t('sec.ignoredVulnsAdd')}
+                </Button>
+              </form>
+            )}
+
+            {ignoredVulnError && (
+              <div className="text-[11px]" style={{ color: 'var(--status-danger-text)' }}>
+                {ignoredVulnError}
+              </div>
+            )}
+
+            {ignoredVulns.length === 0 ? (
+              <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                {t('sec.ignoredVulnsEmpty')}
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {ignoredVulns.map((cve) => (
+                  <span
+                    key={cve}
+                    className="inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[11px]"
+                    style={{
+                      borderColor: 'var(--border-strong)',
+                      backgroundColor: 'var(--bg-surface)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <span>{cve}</span>
+                    {canEditPolicy && (
+                      <button
+                        type="button"
+                        onClick={() => setIgnoredVulns((prev) => prev.filter((item) => item !== cve))}
+                        className="cursor-pointer rounded p-0.5 transition-colors hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-text)]"
+                        style={{ color: 'var(--text-muted)' }}
+                        aria-label={`${t('common.delete')} ${cve}`}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           {savePolicyMut.isError && (
@@ -556,12 +739,16 @@ export function RepositorySecurityTab({
                       label={t('sec.triggerScanner')}
                       value={scanDriver}
                       onValueChange={(v) => {
-                        if (v === 'builtin' || v === 'trivy' || v === 'grype') setScanDriver(v);
+                        if (v === '__policy__' || v === 'builtin' || v === 'trivy' || v === 'grype' || v === 'sidecar') {
+                          setScanDriver(v);
+                        }
                       }}
                       options={[
-                        { value: 'builtin', label: 'builtin' },
-                        { value: 'trivy', label: 'trivy' },
-                        { value: 'grype', label: 'grype' },
+                        { value: '__policy__', label: t('sec.scanTriggerPolicyDefault') },
+                        { value: 'sidecar', label: t('sec.scannerGrypeSidecar') },
+                        { value: 'grype', label: t('sec.scannerGrypeLocal') },
+                        { value: 'trivy', label: t('sec.scannerTrivyLocal') },
+                        { value: 'builtin', label: t('sec.scannerBuiltin') },
                       ]}
                     />
                     {triggerScanMut.isError && (
@@ -630,8 +817,49 @@ export function RepositorySecurityTab({
                               <CopyButton value={scan.sha256} />
                             </div>
                           </td>
-                          <td className="whitespace-nowrap px-4 py-2.5 font-mono" style={{ color: 'var(--text-secondary)' }}>
-                            {scan.scanner}
+                          <td className="px-4 py-2.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {scan.scanner === 'sidecar' ? (
+                                <StatusBadge tone="info" dot={false} className="font-mono text-[10px]">
+                                  <Server className="h-2.5 w-2.5" />
+                                  {t('sec.scanSidecarBadge')}
+                                </StatusBadge>
+                              ) : (
+                                <span className="font-mono" style={{ color: 'var(--text-secondary)' }}>
+                                  {scan.scanner}
+                                </span>
+                              )}
+                              <span
+                                className="tabular-nums rounded border px-1.5 py-0.25 font-mono text-[10px]"
+                                style={{
+                                  borderColor: 'var(--border-subtle)',
+                                  backgroundColor: 'var(--bg-subtle)',
+                                  color: 'var(--text-muted)',
+                                }}
+                              >
+                                {t('sec.scanRevBadge', { rev: scan.policyRevision })}
+                              </span>
+                              {scan.reused && (
+                                <StatusBadge tone="success" dot={false} className="text-[10px]">
+                                  <Repeat2 className="h-2.5 w-2.5" />
+                                  {t('sec.scanReusedBadge')}
+                                </StatusBadge>
+                              )}
+                            </div>
+                            {(scan.scannerEngine || scan.scannerDbVersion) && (
+                              <div className="mt-0.5 font-mono text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                {[
+                                  scan.scannerEngine
+                                    ? scan.scannerEngineVersion
+                                      ? `${scan.scannerEngine} ${scan.scannerEngineVersion}`
+                                      : scan.scannerEngine
+                                    : '',
+                                  scan.scannerDbVersion ? `DB ${scan.scannerDbVersion}` : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </div>
+                            )}
                           </td>
                           <td className="whitespace-nowrap px-4 py-2.5">
                             <StatusBadge

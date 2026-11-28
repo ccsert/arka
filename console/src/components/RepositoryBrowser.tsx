@@ -40,6 +40,7 @@ import type {
   Repository,
   VulnerabilityScan,
 } from '../client/types.gen';
+import { AssetSbomSection } from './AssetSbomSection';
 import { DirectoryDeleteModal } from './DirectoryDeleteModal';
 import { MultiFileUploadModal } from './MultiFileUploadModal';
 import { Button } from './ui/Button';
@@ -448,6 +449,7 @@ export function RepositoryBrowser({
               </div>
             ) : detailQuery.data ? (
               <AssetInspectorPane
+                repo={repo}
                 detail={detailQuery.data}
                 canDelete={canWrite && repo.type === 'hosted'}
                 deleting={deletingAsset}
@@ -927,12 +929,14 @@ function PaginationFooter({
 }
 
 function AssetInspectorPane({
+  repo,
   detail,
   canDelete,
   deleting,
   onDelete,
   onSelectSibling,
 }: {
+  repo: Pick<Repository, 'id' | 'type'>;
   detail: AssetDetailResponse;
   canDelete: boolean;
   deleting: boolean;
@@ -1162,6 +1166,13 @@ function AssetInspectorPane({
           <MetaRow label={t('inspector.updatedAt')} value={formatDate(detail.asset.updatedAt)} />
         </dl>
       </section>
+
+      {/* Asset SBOM Inspector (M4) */}
+      <AssetSbomSection
+        assetId={detail.asset.id}
+        filename={detail.filename || detail.asset.path}
+        repo={repo}
+      />
 
       {/* Usage Snippets */}
       {snippets.length > 0 && activeSnippet && (

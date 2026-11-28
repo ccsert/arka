@@ -13,6 +13,7 @@ import {
   Globe,
   HardDrive,
   Info,
+  Layers,
   Lock,
   RefreshCw,
   Shield,
@@ -20,6 +21,7 @@ import {
   Trash2,
   User as UserIcon,
   Users,
+  Zap,
 } from 'lucide-react';
 import {
   deleteRepositoryAsset,
@@ -42,7 +44,15 @@ import {
   upsertRepositoryGrant,
   upsertRepositoryRetention,
 } from '../client/sdk.gen';
-import type { ContentSelector, Team, UpstreamConfigInput, User, VulnerabilityScan } from '../client/types.gen';
+import type {
+  ContentSelector,
+  RepositoryFormatConfig,
+  Team,
+  UpstreamConfigInput,
+  User,
+  VulnerabilityScan,
+} from '../client/types.gen';
+import { FormatAdvancedConfigSection } from '../components/FormatAdvancedConfigSection';
 import { ProxyGovernanceSection } from '../components/ProxyGovernanceSection';
 import { RepositoryBrowser } from '../components/RepositoryBrowser';
 import { RepositorySecurityTab } from '../components/RepositorySecurityTab';
@@ -80,6 +90,12 @@ import {
   isPlatformAdmin,
 } from '../lib/m2Payloads';
 import { canShowDirectoryDeleteEntry } from '../lib/m3Payloads';
+import {
+  buildStreamingDownloadPatch,
+  hasSemanticRetentionSummary,
+  isM4AdvancedConfigFormat,
+  resolveRetentionVersionGrouping,
+} from '../lib/m4Payloads';
 
 export function RepositoryDetailPage({ publicMode = false }: { publicMode?: boolean }) {
   const { id = '' } = useParams();
@@ -136,6 +152,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
   const [proxyNegTtl, setProxyNegTtl] = useState(0);
   const [proxyPersist, setProxyPersist] = useState(true);
   const [proxySaved, setProxySaved] = useState(false);
+  const [streamingSaved, setStreamingSaved] = useState(false);
 
   const [writePolicy, setWritePolicy] = useState<WritePolicy>('allow');
   const [writePolicySaved, setWritePolicySaved] = useState(false);
@@ -378,6 +395,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
       quotaWarnPercent?: number;
       memberIds?: string[];
       upstream?: UpstreamConfigInput;
+      formatConfig?: RepositoryFormatConfig;
     }) => unwrap(await updateRepository({ path: { id }, body: patch })),
     onSuccess: () => {
       toast.success(t('toast.saved'));
@@ -681,104 +699,289 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
 
         {isAdmin && (
           <Tabs.Content value="retention" className="min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden">
-            <div className="max-w-2xl space-y-5 px-6 py-5">
-            <div>
-              <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-                {t('repoDetail.retentionTitle')}
-              </div>
-              {retentionQuery.data && (
-                <div className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {t('repoDetail.lastRun', { time: formatDate(retentionQuery.data.lastRunAt) })}
+            {(() => {
+              const grouping = resolveRetentionVersionGrouping(retentionQuery.data, repo.format);
+              const groupingLabel =
+                grouping === 'maven_snapshot_build'
+                  ? t('retention.groupingMavenSnapshot')
+                  : grouping === 'oci_manifest_digest'
+                    ? t('retention.groupingOciManifest')
+                    : t('retention.groupingAsset');
+              const keepUnitHint =
+                grouping === 'maven_snapshot_build'
+                  ? t('retention.keepUnitMaven')
+                  : grouping === 'oci_manifest_digest'
+                    ? t('retention.keepUnitOci')
+                    : t('retention.keepUnitAsset');
+              const runResult = runRetentionMut.data;
+              const semantic = hasSemanticRetentionSummary(runResult) ? runResult.semantic : null;
+              const deletedPaths = runResult?.deletedPaths ?? [];
+
+              return (
+                <div className="max-w-3xl space-y-5 px-6 py-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+                          {t('repoDetail.retentionTitle')}
+                        </span>
+                        <StatusBadge
+                          tone={grouping === 'asset' ? 'neutral' : 'info'}
+                          dot={false}
+                          className="font-mono text-[10px]"
+                        >
+                          <Layers className="h-3 w-3" />
+                          {grouping}
+                        </StatusBadge>
+                      </div>
+                      {retentionQuery.data && (
+                        <div className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                          {t('repoDetail.lastRun', { time: formatDate(retentionQuery.data.lastRunAt) })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Dynamic Version Grouping & Keep-Last Unit Explanation */}
+                  <div
+                    className="flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs"
+                    style={{
+                      backgroundColor: grouping === 'asset' ? 'var(--bg-subtle)' : 'var(--status-info-bg)',
+                      borderColor: grouping === 'asset' ? 'var(--border-subtle)' : 'var(--status-info-border)',
+                      color: grouping === 'asset' ? 'var(--text-secondary)' : 'var(--status-info-text)',
+                    }}
+                  >
+                    <Layers className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    <div className="space-y-0.5">
+                      <div className="font-semibold">
+                        {t('retention.groupingLabel')}: {groupingLabel}
+                      </div>
+                      <p className="text-[11px] leading-relaxed opacity-90">{keepUnitHint}</p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <NumberInput
+                      label={t('repoDetail.keepLast')}
+                      value={keepLastVersions}
+                      onChange={setKeepLastVersions}
+                      min={0}
+                      max={10000}
+                    />
+                    <NumberInput
+                      label={t('repoDetail.maxAge')}
+                      value={maxAgeDays}
+                      onChange={setMaxAgeDays}
+                      min={0}
+                      max={3650}
+                      unit="d"
+                    />
+                    <TextInput
+                      label={t('repoDetail.pathPrefix')}
+                      value={pathPrefix}
+                      onChange={setPathPrefix}
+                      placeholder="snapshots/"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <TextInput
+                      label={t('repoDetail.includeRegex')}
+                      value={includeRegex}
+                      onChange={setIncludeRegex}
+                      placeholder=".*-SNAPSHOT\\..*"
+                    />
+                    <TextInput
+                      label={t('repoDetail.excludeRegex')}
+                      value={excludeRegex}
+                      onChange={setExcludeRegex}
+                      placeholder="^releases/.*"
+                    />
+                    <NumberInput
+                      label={t('repoDetail.minSizeBytes')}
+                      value={minSizeBytes}
+                      onChange={setMinSizeBytes}
+                      min={0}
+                      max={10737418240}
+                      step={1048576}
+                      unit="B"
+                    />
+                  </div>
+
+                  <AppSwitch
+                    checked={retentionEnabled}
+                    onCheckedChange={setRetentionEnabled}
+                    label={t('repoDetail.enablePolicy')}
+                  />
+
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="primary" disabled={saveRetentionMut.isPending} onClick={() => saveRetentionMut.mutate()}>
+                      {saveRetentionMut.isPending ? t('common.saving') : t('common.save')}
+                    </Button>
+                    <Button variant="secondary" disabled={runRetentionMut.isPending} onClick={() => runRetentionMut.mutate(true)}>
+                      {t('repoDetail.dryRun')}
+                    </Button>
+                    <Button variant="danger" disabled={runRetentionMut.isPending} onClick={() => setConfirmExecRetentionOpen(true)}>
+                      {t('repoDetail.execCleanup')}
+                    </Button>
+                  </div>
+
+                  {runResult && (
+                    <div
+                      className="space-y-3 rounded-lg border p-4"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-strong)',
+                      }}
+                      data-testid="retention-run-result"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                            {runResult.dryRun
+                              ? t('retention.semanticPreviewTitle')
+                              : t('retention.semanticExecutedTitle')}
+                          </span>
+                          <StatusBadge tone={runResult.dryRun ? 'info' : 'warning'} dot={false}>
+                            {runResult.dryRun ? t('platform.modeDryRun') : t('repoDetail.modeExecuted')}
+                          </StatusBadge>
+                        </div>
+                        {semantic && semantic.protectedSharedLayers > 0 && (
+                          <StatusBadge tone="success" className="text-[11px]">
+                            <ShieldCheck className="h-3 w-3" />
+                            {t('retention.protectedSharedBadge')} ({semantic.protectedSharedLayers})
+                          </StatusBadge>
+                        )}
+                      </div>
+
+                      {/* Prominent 3-Column Semantic Summary */}
+                      {semantic && (
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                          <div
+                            className="rounded-md border px-3.5 py-2.5"
+                            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+                          >
+                            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              {t('retention.retainedGroups')}
+                            </div>
+                            <div
+                              className="tabular-nums mt-1 font-mono text-lg font-semibold"
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              {semantic.retainedGroups}
+                            </div>
+                          </div>
+
+                          <div
+                            className="rounded-md border px-3.5 py-2.5"
+                            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+                          >
+                            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              {runResult.dryRun
+                                ? t('retention.deletedGroupsPreview')
+                                : t('retention.deletedGroupsExecuted')}
+                            </div>
+                            <div
+                              className="tabular-nums mt-1 font-mono text-lg font-semibold"
+                              style={{
+                                color:
+                                  semantic.deletedGroups > 0
+                                    ? 'var(--status-warning-text)'
+                                    : 'var(--text-primary)',
+                              }}
+                            >
+                              {semantic.deletedGroups}
+                            </div>
+                          </div>
+
+                          <div
+                            className="rounded-md border px-3.5 py-2.5"
+                            style={{
+                              borderColor:
+                                semantic.protectedSharedLayers > 0
+                                  ? 'var(--status-success-border)'
+                                  : 'var(--border-subtle)',
+                              backgroundColor:
+                                semantic.protectedSharedLayers > 0
+                                  ? 'var(--status-success-bg)'
+                                  : 'var(--bg-subtle)',
+                            }}
+                          >
+                            <div
+                              className="text-[11px]"
+                              style={{
+                                color:
+                                  semantic.protectedSharedLayers > 0
+                                    ? 'var(--status-success-text)'
+                                    : 'var(--text-muted)',
+                              }}
+                            >
+                              {t('retention.protectedSharedLayers')}
+                            </div>
+                            <div
+                              className="tabular-nums mt-1 font-mono text-lg font-semibold"
+                              style={{
+                                color:
+                                  semantic.protectedSharedLayers > 0
+                                    ? 'var(--status-success-text)'
+                                    : 'var(--text-primary)',
+                              }}
+                            >
+                              {semantic.protectedSharedLayers}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      <div
+                        className="rounded-md border px-3 py-2 text-xs"
+                        style={{
+                          backgroundColor: 'var(--bg-subtle)',
+                          borderColor: 'var(--border-subtle)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        <div>
+                          {t('repoDetail.retentionSummary', {
+                            mode: runResult.dryRun
+                              ? t('platform.modeDryRun')
+                              : t('repoDetail.modeExecuted'),
+                            evaluated: runResult.evaluatedCount,
+                            deleted: runResult.deletedAssets,
+                            bytes: formatBytes(runResult.reclaimedBytes),
+                          })}
+                        </div>
+                        <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          {t('retention.gcReclaimNote')}
+                        </div>
+                      </div>
+
+                      {deletedPaths.length > 0 && (
+                        <div className="space-y-1">
+                          <div className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                            {t('retention.affectedPaths', { count: deletedPaths.length })}
+                          </div>
+                          <div
+                            className="max-h-36 space-y-1 overflow-y-auto rounded border p-2 font-mono text-[11px]"
+                            style={{
+                              borderColor: 'var(--border-subtle)',
+                              backgroundColor: 'var(--bg-code)',
+                              color: 'var(--text-code)',
+                            }}
+                          >
+                            {deletedPaths.slice(0, 20).map((p) => (
+                              <div key={p} className="truncate">
+                                {p}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <NumberInput
-                label={t('repoDetail.keepLast')}
-                value={keepLastVersions}
-                onChange={setKeepLastVersions}
-                min={0}
-                max={10000}
-              />
-              <NumberInput
-                label={t('repoDetail.maxAge')}
-                value={maxAgeDays}
-                onChange={setMaxAgeDays}
-                min={0}
-                max={3650}
-                unit="d"
-              />
-              <TextInput
-                label={t('repoDetail.pathPrefix')}
-                value={pathPrefix}
-                onChange={setPathPrefix}
-                placeholder="snapshots/"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <TextInput
-                label={t('repoDetail.includeRegex')}
-                value={includeRegex}
-                onChange={setIncludeRegex}
-                placeholder=".*-SNAPSHOT\\..*"
-              />
-              <TextInput
-                label={t('repoDetail.excludeRegex')}
-                value={excludeRegex}
-                onChange={setExcludeRegex}
-                placeholder="^releases/.*"
-              />
-              <NumberInput
-                label={t('repoDetail.minSizeBytes')}
-                value={minSizeBytes}
-                onChange={setMinSizeBytes}
-                min={0}
-                max={10737418240}
-                step={1048576}
-                unit="B"
-              />
-            </div>
-
-            <AppSwitch
-              checked={retentionEnabled}
-              onCheckedChange={setRetentionEnabled}
-              label={t('repoDetail.enablePolicy')}
-            />
-
-            <div className="flex flex-wrap gap-2">
-              <Button variant="primary" onClick={() => saveRetentionMut.mutate()}>
-                {saveRetentionMut.isPending ? t('common.saving') : t('common.save')}
-              </Button>
-              <Button variant="secondary" onClick={() => runRetentionMut.mutate(true)}>
-                {t('repoDetail.dryRun')}
-              </Button>
-              <Button variant="danger" onClick={() => setConfirmExecRetentionOpen(true)}>
-                {t('repoDetail.execCleanup')}
-              </Button>
-            </div>
-
-            {runRetentionMut.data && (
-              <div
-                className="rounded-md border px-3 py-2.5 text-xs"
-                style={{
-                  backgroundColor: 'var(--bg-subtle)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-primary)',
-                }}
-              >
-                {t('repoDetail.retentionSummary', {
-                  mode: runRetentionMut.data.dryRun
-                    ? t('platform.modeDryRun')
-                    : t('repoDetail.modeExecuted'),
-                  evaluated: runRetentionMut.data.evaluatedCount,
-                  deleted: runRetentionMut.data.deletedAssets,
-                  bytes: formatBytes(runRetentionMut.data.reclaimedBytes),
-                })}
-              </div>
-            )}
-            </div>
+              );
+            })()}
           </Tabs.Content>
         )}
 
@@ -933,6 +1136,84 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
                       {t('repoDetail.groupSaved')}
                     </span>
                   )}
+                </div>
+              </section>
+            )}
+
+            {/* Format-Specific Advanced Settings (RPM / APT / OHPM) */}
+            {isM4AdvancedConfigFormat(repo.format) && (
+              <FormatAdvancedConfigSection
+                repo={repo}
+                isAdmin={isAdmin}
+                users={usersQuery.data?.items ?? []}
+                saving={updateSettingsMut.isPending}
+                onSave={(formatConfig, onDone) => {
+                  updateSettingsMut.mutate(
+                    { formatConfig },
+                    {
+                      onSuccess: onDone,
+                    },
+                  );
+                }}
+              />
+            )}
+
+            {/* Proxy Progressive Streaming Download (Single-Field Dirty PATCH) */}
+            {repo.type === 'proxy' && repo.upstream && (
+              <section
+                className="max-w-3xl space-y-3 px-6 py-5"
+                style={{ borderColor: 'var(--border-subtle)' }}
+                data-testid="proxy-streaming-section"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    <Zap className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                    <span>{t('proxyStream.title')}</span>
+                  </div>
+                  {streamingSaved && (
+                    <span className="inline-flex items-center gap-1 text-xs" style={{ color: 'var(--status-success-text)' }}>
+                      <Check className="h-3.5 w-3.5" />
+                      {t('proxyStream.saved')}
+                    </span>
+                  )}
+                </div>
+
+                <div
+                  className="rounded-lg border px-3.5 py-3"
+                  style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+                >
+                  <AppSwitch
+                    checked={Boolean(repo.upstream.streamingDownloadEnabled)}
+                    disabled={updateSettingsMut.isPending}
+                    onCheckedChange={(checked) => {
+                      const patch = buildStreamingDownloadPatch(
+                        Boolean(repo.upstream?.streamingDownloadEnabled),
+                        checked,
+                      );
+                      if (!patch) return;
+                      setStreamingSaved(false);
+                      updateSettingsMut.mutate(patch, {
+                        onSuccess: () => {
+                          setStreamingSaved(true);
+                          setTimeout(() => setStreamingSaved(false), 2500);
+                        },
+                      });
+                    }}
+                    label={t('proxyStream.label')}
+                    description={t('proxyStream.hint')}
+                  />
+                </div>
+
+                <div
+                  className="flex items-start gap-2 rounded-md border px-3 py-2 text-[11px] leading-relaxed"
+                  style={{
+                    backgroundColor: 'var(--status-info-bg)',
+                    borderColor: 'var(--status-info-border)',
+                    color: 'var(--status-info-text)',
+                  }}
+                >
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t('proxyStream.bufferedGuardNote')}</span>
                 </div>
               </section>
             )}

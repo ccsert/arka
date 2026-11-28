@@ -42,6 +42,18 @@ import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { buildCreateRepositoryWritePolicy, type WritePolicy } from '../lib/m1Payloads';
 import { hasRepoAction, isPlatformAdmin } from '../lib/m2Payloads';
+import {
+  APT_REFRESH_MAX_SECONDS,
+  APT_REFRESH_PRESETS,
+  APT_VALIDITY_MAX_SECONDS,
+  buildAptFormatConfig,
+  buildRpmFormatConfig,
+  computeAptAutoValiditySeconds,
+  RPM_REPODATA_DEPTH_MAX,
+  RPM_REPODATA_DEPTH_MIN,
+  validateAptFormatConfig,
+  validateRpmFormatConfig,
+} from '../lib/m4Payloads';
 
 const MIB = 1024 * 1024;
 
@@ -648,11 +660,27 @@ function CreateRepositoryModal({
   const [cacheTtlSeconds, setCacheTtlSeconds] = useState(3600);
   const [metadataCacheTtlSeconds, setMetadataCacheTtlSeconds] = useState(300);
   const [negativeCacheTtlSeconds, setNegativeCacheTtlSeconds] = useState(60);
+  const [streamingDownloadEnabled, setStreamingDownloadEnabled] = useState(false);
+  const [repodataDepth, setRepodataDepth] = useState(0);
+  const [aptRefreshSeconds, setAptRefreshSeconds] = useState(0);
+  const [aptValiditySeconds, setAptValiditySeconds] = useState(0);
+  const [formatConfigError, setFormatConfigError] = useState('');
   const [memberIds, setMemberIds] = useState<string[]>([]);
 
   useEffect(() => {
     if (initialFormat) setFormat(initialFormat);
   }, [initialFormat]);
+
+  const buildCreateFormatConfig = () => {
+    if (format === 'rpm') return buildRpmFormatConfig(repodataDepth);
+    if (format === 'apt') {
+      return buildAptFormatConfig({
+        aptSignatureRefreshSeconds: aptRefreshSeconds,
+        aptSignatureValiditySeconds: aptValiditySeconds,
+      });
+    }
+    return undefined;
+  };
 
   const createMut = useMutation({
     mutationFn: async () =>
@@ -663,6 +691,7 @@ function CreateRepositoryModal({
             format,
             type,
             writePolicy: buildCreateRepositoryWritePolicy(type, writePolicy),
+            formatConfig: buildCreateFormatConfig(),
             poolId: poolId === '__default__' ? undefined : poolId,
             quotaBytes: quotaMiB > 0 ? quotaMiB * MIB : 0,
             quotaWarnPercent,
@@ -679,6 +708,7 @@ function CreateRepositoryModal({
                     metadataCacheTtlSeconds,
                     negativeCacheTtlSeconds,
                     pullThroughPersist: true,
+                    streamingDownloadEnabled,
                   }
                 : undefined,
             memberIds: type === 'group' ? memberIds : undefined,
@@ -699,6 +729,11 @@ function CreateRepositoryModal({
       setCacheTtlSeconds(3600);
       setMetadataCacheTtlSeconds(300);
       setNegativeCacheTtlSeconds(60);
+      setStreamingDownloadEnabled(false);
+      setRepodataDepth(0);
+      setAptRefreshSeconds(0);
+      setAptValiditySeconds(0);
+      setFormatConfigError('');
       setMemberIds([]);
       onCreated();
     },
@@ -708,6 +743,33 @@ function CreateRepositoryModal({
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
+    setFormatConfigError('');
+    if (format === 'rpm' && validateRpmFormatConfig(repodataDepth)) {
+      setFormatConfigError(t('formatCfg.rpmDepthInvalid'));
+      return;
+    }
+    if (format === 'apt') {
+      const aptErr = validateAptFormatConfig({
+        aptSignatureRefreshSeconds: aptRefreshSeconds,
+        aptSignatureValiditySeconds: aptValiditySeconds,
+      });
+      if (aptErr === 'refresh_out_of_range') {
+        setFormatConfigError(t('formatCfg.aptErrRefreshRange'));
+        return;
+      }
+      if (aptErr === 'validity_requires_refresh') {
+        setFormatConfigError(t('formatCfg.aptErrValidityNeedsRefresh'));
+        return;
+      }
+      if (aptErr === 'validity_must_exceed_refresh') {
+        setFormatConfigError(t('formatCfg.aptErrValidityMustExceed'));
+        return;
+      }
+      if (aptErr === 'validity_out_of_range') {
+        setFormatConfigError(t('formatCfg.aptErrValidityRange'));
+        return;
+      }
+    }
     createMut.mutate();
   };
 
@@ -864,6 +926,133 @@ function CreateRepositoryModal({
                 unit="s"
               />
             </div>
+            <div
+              className="rounded-md border px-3 py-2.5"
+              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+            >
+              <AppSwitch
+                checked={streamingDownloadEnabled}
+                onCheckedChange={setStreamingDownloadEnabled}
+                label={t('proxyStream.label')}
+                description={t('proxyStream.hint')}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Format-Specific Advanced Settings on Create (RPM / APT / OHPM) */}
+        {format === 'rpm' && (
+          <div
+            className="space-y-2 rounded-lg border p-3"
+            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+          >
+            <div className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+              {t('formatCfg.rpmTitle')}
+            </div>
+            <NumberInput
+              label={t('formatCfg.rpmDepthLabel')}
+              value={repodataDepth}
+              onChange={(v) => {
+                setRepodataDepth(v);
+                setFormatConfigError('');
+              }}
+              min={RPM_REPODATA_DEPTH_MIN}
+              max={RPM_REPODATA_DEPTH_MAX}
+              step={1}
+            />
+            <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              {t('formatCfg.rpmDepthHint')}
+            </p>
+          </div>
+        )}
+
+        {format === 'apt' && (
+          <div
+            className="space-y-2.5 rounded-lg border p-3"
+            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+          >
+            <div className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+              {t('formatCfg.aptTitle')}
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <NumberInput
+                label={t('formatCfg.aptRefreshLabel')}
+                value={aptRefreshSeconds}
+                onChange={(v) => {
+                  setAptRefreshSeconds(v);
+                  if (v === 0) setAptValiditySeconds(0);
+                  setFormatConfigError('');
+                }}
+                min={0}
+                max={APT_REFRESH_MAX_SECONDS}
+                step={3600}
+                unit="s"
+              />
+              <NumberInput
+                label={t('formatCfg.aptValidityLabel')}
+                value={aptValiditySeconds}
+                onChange={(v) => {
+                  setAptValiditySeconds(v);
+                  setFormatConfigError('');
+                }}
+                min={0}
+                max={APT_VALIDITY_MAX_SECONDS}
+                step={3600}
+                unit="s"
+                disabled={aptRefreshSeconds === 0}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {APT_REFRESH_PRESETS.map((preset) => {
+                const active = aptRefreshSeconds === preset.seconds;
+                const label =
+                  preset.key === 'off'
+                    ? t('formatCfg.aptPresetOff')
+                    : preset.key === '12h'
+                      ? t('formatCfg.aptPreset12h')
+                      : t('formatCfg.aptPreset24h');
+                return (
+                  <button
+                    key={preset.key}
+                    type="button"
+                    onClick={() => {
+                      setAptRefreshSeconds(preset.seconds);
+                      if (preset.seconds === 0) setAptValiditySeconds(0);
+                      setFormatConfigError('');
+                    }}
+                    className="cursor-pointer rounded border px-2 py-0.5 text-[11px] font-medium"
+                    style={{
+                      borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                      backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                      color: active ? 'var(--accent-text)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+              {aptRefreshSeconds > 0 && aptValiditySeconds === 0 && (
+                <span className="tabular-nums text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  {t('formatCfg.aptAutoValidityNote', {
+                    seconds: computeAptAutoValiditySeconds(aptRefreshSeconds),
+                    hours: Math.round(computeAptAutoValiditySeconds(aptRefreshSeconds) / 3600),
+                  })}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
+        {format === 'ohpm' && (
+          <div
+            className="rounded-md border px-3 py-2 text-[11px] leading-relaxed"
+            style={{
+              backgroundColor: 'var(--status-info-bg)',
+              borderColor: 'var(--status-info-border)',
+              color: 'var(--status-info-text)',
+            }}
+          >
+            {t('formatCfg.ohpmLoginNote', { name: name.trim() || '<repo>' })}
           </div>
         )}
 
@@ -892,7 +1081,7 @@ function CreateRepositoryModal({
           />
         </div>
 
-        {createMut.isError && (
+        {(formatConfigError || createMut.isError) && (
           <div
             className="rounded-md border px-2.5 py-2 text-xs"
             style={{
@@ -901,7 +1090,7 @@ function CreateRepositoryModal({
               color: 'var(--status-danger-text)',
             }}
           >
-            {createMut.error.message}
+            {formatConfigError || createMut.error?.message}
           </div>
         )}
 
