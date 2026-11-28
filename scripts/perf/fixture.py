@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 DB = "arka_perf_bench"
 CONTAINER = "arka-postgres-1"
-BASE = "a47ea1162b5f915376f5bdba6e60aecf2dcc6d40"
+BASE = "01abb510bb29d3143df9013881321600374da22f"
 
 
 def run(args, **kwargs):

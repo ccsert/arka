@@ -9,6 +9,7 @@
 [![Container Image](https://img.shields.io/badge/Alpine%20Image-~36--45%20MB-2563EB)](./Dockerfile)
 [![Idle Memory](https://img.shields.io/badge/Idle%20RSS-35%20MiB-2563EB)](#why-arka--measured-benchmarks)
 [![OpenAPI 3.1](https://img.shields.io/badge/OpenAPI-3.1%20Code--First-6BA539)](./api/openapi.json)
+[![License Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 [Quickstart](#quick-start-1-minute) · [Console](#console-showcase-precision-vault-cobalt) · [Architecture](#system-architecture) · [Nexus 3 cutover](#nexus-3-cutover) · [Format guides](#26-format-matrix-and-native-cli-verification) · [Community](#community-security--release)
 
@@ -206,7 +207,7 @@ make verify
 
 ## 26-Format Matrix and Native CLI Verification
 
-All 26 format drivers are verified end-to-end against isolated Quickstart instances (PostgreSQL 16 + RustFS) using official native package managers — **26 / 26 PASS (0 FAIL / 0 SKIPPED)** after native protocol completions in `21a18f9` & `913238f` and black-box hardening in `b063840`. Every entry links to its production client setup guide.
+All 26 format drivers are verified end-to-end against isolated Quickstart instances (PostgreSQL 16 + RustFS) using official native package managers — **26 / 26 PASS (0 FAIL / 0 SKIPPED)** after native protocol completions in `6eb3006` & `a2060ba` and black-box hardening in `57d38b8`. Every entry links to its production client setup guide.
 
 | Format Guide | Native Client | Status | Flow Exercised |
 | :--- | :--- | :---: | :--- |
@@ -317,3 +318,4 @@ scripts/                # Quickstart, 26-format CLI matrix, real-project stress,
 - [Contributing](CONTRIBUTING.md) and the [Contributor Covenant](CODE_OF_CONDUCT.md) describe how to work with the project.
 - Use the [security policy](SECURITY.md) for supported versions and private vulnerability reporting.
 - Read the [changelog](CHANGELOG.md) and download the [GitHub social preview](docs/assets/brand/arka-social-preview.png).
+- Arka is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.

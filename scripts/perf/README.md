@@ -13,7 +13,7 @@
 
 首次自动建库、执行 `arka migrate`、灌数并执行 `VACUUM (ANALYZE, PARALLEL 0)`。种子事务提交后保存完成标记，后续复用同一份数据。单次运行会在输出目录生成 `arka-perf-baseline-a.{json,md}` 或 `arka-perf-candidate-b.{json,md}` 及唯一的原始数据目录。对比文件是 `arka-perf-comparison.{json,md}`。保留历次报告可为每轮指定不同输出目录。
 
-`--rebuild` 从头重建，`--clean` 删除压测库并退出。两者仅接受完整库名 `arka_perf_bench`。Baseline 检查业务源码与 `a47ea1162b5f915376f5bdba6e60aecf2dcc6d40` 一致。Candidate 复用 A 数据后执行当前提交的迁移，再对隔离库执行 ANALYZE，为回填列和新表达式索引生成统计信息。如果 B 需要从空库启动，脚本先用固定基线的迁移加载相同种子，再运行 B 的迁移，让计数回填等迁移能看到百万行数据。回到旧版本时如隔离库已有新版迁移，可使用 `--rebuild`。
+`--rebuild` 从头重建，`--clean` 删除压测库并退出。两者仅接受完整库名 `arka_perf_bench`。Baseline 检查业务源码与 `01abb510bb29d3143df9013881321600374da22f` 一致。Candidate 复用 A 数据后执行当前提交的迁移，再对隔离库执行 ANALYZE，为回填列和新表达式索引生成统计信息。如果 B 需要从空库启动，脚本先用固定基线的迁移加载相同种子，再运行 B 的迁移，让计数回填等迁移能看到百万行数据。回到旧版本时如隔离库已有新版迁移，可使用 `--rebuild`。
 
 ## 固定数据
 

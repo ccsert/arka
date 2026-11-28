@@ -89,7 +89,7 @@
 
 ## 3. Definition of Done (Before Every Commit)
 
-Run from `<repo-root>`:
+Run these commands from the repository root:
 
 ```bash
 # 1. Full unit tests (-race), architecture guardrails, OpenAPI export, Console SDK codegen, TS typecheck, Vite build, and Go binaries
