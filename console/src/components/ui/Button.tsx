@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import type { ButtonHTMLAttributes, MouseEvent, ReactNode } from 'react';
 import { Languages, Monitor, Moon, Sun } from 'lucide-react';
 import { useI18n } from '../../lib/i18n';
 import { useTheme, type ThemeMode } from '../../lib/theme';
@@ -66,10 +66,10 @@ export function ThemeLangControls({ compact = false }: { compact?: boolean }) {
   const { mode, setMode } = useTheme();
   const { locale, toggleLocale, t } = useI18n();
 
-  const cycleTheme = () => {
+  const cycleTheme = (event: MouseEvent<HTMLButtonElement>) => {
     const order: ThemeMode[] = ['light', 'dark', 'system'];
     const next = order[(order.indexOf(mode) + 1) % order.length] ?? 'light';
-    setMode(next);
+    setMode(next, event);
   };
 
   const ThemeIcon = mode === 'light' ? Sun : mode === 'dark' ? Moon : Monitor;
@@ -81,6 +81,8 @@ export function ThemeLangControls({ compact = false }: { compact?: boolean }) {
     <div className="flex items-center gap-1">
       <button
         type="button"
+        data-testid="theme-toggle"
+        data-theme-mode={mode}
         onClick={cycleTheme}
         title={themeLabel}
         aria-label={themeLabel}
