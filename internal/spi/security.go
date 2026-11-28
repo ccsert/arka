@@ -6,6 +6,12 @@ import (
 	"github.com/ccsert/arka/internal/domain"
 )
 
+type ScannerEvidenceStore interface {
+	GetScannerEvidence(context.Context, string, string, string, string) (domain.ScannerEvidence, error)
+	GetScannerFindings(context.Context, string, string) ([]domain.VulnerabilityFinding, error)
+	CompleteScannerScan(context.Context, domain.VulnerabilityScan, domain.ScannerEvidence) (domain.VulnerabilityScan, error)
+}
+
 type SecurityStore interface {
 	ReadAssetSecuritySummary(context.Context, domain.Asset) (domain.AssetSecuritySummary, error)
 	GetSecurityPolicyByRepo(context.Context, domain.RepoID) (domain.SecurityPolicy, error)

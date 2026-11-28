@@ -39,6 +39,9 @@ type SecurityPolicy struct {
 	ScanOnPublish, QuarantineEnabled, BlockUnscanned, RequireSignature bool
 	BlockSeverity                                                      Severity
 	ScannerDriver                                                      string
+	PolicyRevision                                                     int64
+	GroupScanReuse                                                     bool
+	IgnoredVulnerabilityIDs                                            []string
 	CreatedAt, UpdatedAt                                               time.Time
 }
 
@@ -64,8 +67,19 @@ type VulnerabilityScan struct {
 	CriticalCount, HighCount, MediumCount, LowCount, UnknownCount int
 	Findings                                                      []VulnerabilityFinding
 	ErrorMessage                                                  string
+	PolicyRevision                                                int64
+	ScannerEngine, ScannerEngineVersion, ScannerDBVersion         string
+	ScannerInputProfile                                           string
+	Reused                                                        bool
 	ScannedAt                                                     *time.Time
 	CreatedAt, UpdatedAt                                          time.Time
+}
+
+type ScannerEvidence struct {
+	SHA256, InputProfile, Engine, EngineVersion, DBVersion string
+	DBBuiltAt, CreatedAt                                   time.Time
+	Findings                                               []VulnerabilityFinding
+	CycloneDX, SPDX                                        json.RawMessage
 }
 
 type QuarantineAllowlist struct {

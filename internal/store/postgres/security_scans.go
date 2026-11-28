@@ -31,10 +31,10 @@ func securityRowError(action string, err error) error {
 	return nil
 }
 
-const policyColumns = "id, repo_id, scan_on_publish, quarantine_enabled, block_severity, block_unscanned, require_signature, scanner_driver, created_at, updated_at"
+const policyColumns = "id, repo_id, scan_on_publish, quarantine_enabled, block_severity, block_unscanned, require_signature, scanner_driver, policy_revision, group_scan_reuse, ignored_vulnerability_ids, created_at, updated_at"
 
 func readSecurityPolicy(row pgx.Row) (v domain.SecurityPolicy, err error) {
-	err = row.Scan(&v.ID, &v.RepoID, &v.ScanOnPublish, &v.QuarantineEnabled, &v.BlockSeverity, &v.BlockUnscanned, &v.RequireSignature, &v.ScannerDriver, &v.CreatedAt, &v.UpdatedAt)
+	err = row.Scan(&v.ID, &v.RepoID, &v.ScanOnPublish, &v.QuarantineEnabled, &v.BlockSeverity, &v.BlockUnscanned, &v.RequireSignature, &v.ScannerDriver, &v.PolicyRevision, &v.GroupScanReuse, &v.IgnoredVulnerabilityIDs, &v.CreatedAt, &v.UpdatedAt)
 	return v, securityRowError("read security policy", err)
 }
 
@@ -43,20 +43,32 @@ func (s *Store) GetSecurityPolicyByRepo(ctx context.Context, id domain.RepoID) (
 }
 
 func (s *Store) UpsertSecurityPolicy(ctx context.Context, v domain.SecurityPolicy) (domain.SecurityPolicy, error) {
+	if v.IgnoredVulnerabilityIDs == nil {
+		v.IgnoredVulnerabilityIDs = []string{}
+	}
 	return readSecurityPolicy(s.pool.QueryRow(ctx, `
- INSERT INTO security_policies (id, repo_id, scan_on_publish, quarantine_enabled, block_severity, block_unscanned, require_signature, scanner_driver)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+ INSERT INTO security_policies (id, repo_id, scan_on_publish, quarantine_enabled, block_severity, block_unscanned, require_signature, scanner_driver, group_scan_reuse, ignored_vulnerability_ids)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
  ON CONFLICT (repo_id) DO UPDATE SET scan_on_publish=EXCLUDED.scan_on_publish,
  quarantine_enabled=EXCLUDED.quarantine_enabled, block_severity=EXCLUDED.block_severity,
  block_unscanned=EXCLUDED.block_unscanned, require_signature=EXCLUDED.require_signature,
- scanner_driver=EXCLUDED.scanner_driver, updated_at=NOW() RETURNING `+policyColumns,
-		v.ID, v.RepoID, v.ScanOnPublish, v.QuarantineEnabled, v.BlockSeverity, v.BlockUnscanned, v.RequireSignature, v.ScannerDriver))
+  scanner_driver=EXCLUDED.scanner_driver, group_scan_reuse=EXCLUDED.group_scan_reuse,
+ ignored_vulnerability_ids=EXCLUDED.ignored_vulnerability_ids,
+ policy_revision=security_policies.policy_revision + CASE WHEN
+ (security_policies.scan_on_publish,security_policies.quarantine_enabled,security_policies.block_severity,
+  security_policies.block_unscanned,security_policies.require_signature,security_policies.scanner_driver,
+  security_policies.group_scan_reuse,security_policies.ignored_vulnerability_ids) IS DISTINCT FROM
+ (EXCLUDED.scan_on_publish,EXCLUDED.quarantine_enabled,EXCLUDED.block_severity,
+  EXCLUDED.block_unscanned,EXCLUDED.require_signature,EXCLUDED.scanner_driver,
+  EXCLUDED.group_scan_reuse,EXCLUDED.ignored_vulnerability_ids) THEN 1 ELSE 0 END,
+ updated_at=NOW() RETURNING `+policyColumns,
+		v.ID, v.RepoID, v.ScanOnPublish, v.QuarantineEnabled, v.BlockSeverity, v.BlockUnscanned, v.RequireSignature, v.ScannerDriver, v.GroupScanReuse, v.IgnoredVulnerabilityIDs))
 }
 
-const scanColumns = "id, repo_id, asset_id, asset_path, sha256, scanner, status, critical_count, high_count, medium_count, low_count, unknown_count, findings, error_message, scanned_at, created_at, updated_at"
+const scanColumns = "id, repo_id, asset_id, asset_path, sha256, scanner, status, critical_count, high_count, medium_count, low_count, unknown_count, findings, error_message, scanned_at, created_at, updated_at, policy_revision, scanner_engine, scanner_engine_version, scanner_db_version, scanner_input_profile, reused"
 
 func readVulnerabilityScan(row pgx.Row) (v domain.VulnerabilityScan, err error) {
-	err = row.Scan(&v.ID, &v.RepoID, &v.AssetID, &v.AssetPath, &v.SHA256, &v.Scanner, &v.Status, &v.CriticalCount, &v.HighCount, &v.MediumCount, &v.LowCount, &v.UnknownCount, &v.Findings, &v.ErrorMessage, &v.ScannedAt, &v.CreatedAt, &v.UpdatedAt)
+	err = row.Scan(&v.ID, &v.RepoID, &v.AssetID, &v.AssetPath, &v.SHA256, &v.Scanner, &v.Status, &v.CriticalCount, &v.HighCount, &v.MediumCount, &v.LowCount, &v.UnknownCount, &v.Findings, &v.ErrorMessage, &v.ScannedAt, &v.CreatedAt, &v.UpdatedAt, &v.PolicyRevision, &v.ScannerEngine, &v.ScannerEngineVersion, &v.ScannerDBVersion, &v.ScannerInputProfile, &v.Reused)
 	return v, securityRowError("read vulnerability scan", err)
 }
 
@@ -81,28 +93,35 @@ func insertVulnerabilityScan(ctx context.Context, db rowQuerier, v domain.Vulner
 		v.Findings = []domain.VulnerabilityFinding{}
 	}
 	return readVulnerabilityScan(db.QueryRow(ctx, `
- INSERT INTO vulnerability_scans (id,repo_id,asset_id,asset_path,sha256,scanner,status,critical_count,high_count,medium_count,low_count,unknown_count,findings,error_message,scanned_at)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15) RETURNING `+scanColumns,
-		v.ID, v.RepoID, v.AssetID, v.AssetPath, v.SHA256, v.Scanner, v.Status, v.CriticalCount, v.HighCount, v.MediumCount, v.LowCount, v.UnknownCount, v.Findings, v.ErrorMessage, v.ScannedAt))
+ INSERT INTO vulnerability_scans (id,repo_id,asset_id,asset_path,sha256,scanner,status,critical_count,high_count,medium_count,low_count,unknown_count,findings,error_message,scanned_at,policy_revision)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15,$16) RETURNING `+scanColumns,
+		v.ID, v.RepoID, v.AssetID, v.AssetPath, v.SHA256, v.Scanner, v.Status, v.CriticalCount, v.HighCount, v.MediumCount, v.LowCount, v.UnknownCount, v.Findings, v.ErrorMessage, v.ScannedAt, v.PolicyRevision))
 }
 
 func (s *Store) SaveVulnerabilityScan(ctx context.Context, v domain.VulnerabilityScan) (domain.VulnerabilityScan, error) {
+	return saveVulnerabilityScan(ctx, s.pool, v)
+}
+
+func saveVulnerabilityScan(ctx context.Context, db rowQuerier, v domain.VulnerabilityScan) (domain.VulnerabilityScan, error) {
 	worker, attempt := spi.JobLeaseFromContext(ctx)
 	if worker == "" {
-		return insertVulnerabilityScan(ctx, s.pool, v)
+		return insertVulnerabilityScan(ctx, db, v)
 	}
 	if v.Findings == nil {
 		v.Findings = []domain.VulnerabilityFinding{}
 	}
-	return readVulnerabilityScan(s.pool.QueryRow(ctx, `
+	return readVulnerabilityScan(db.QueryRow(ctx, `
  WITH lease AS (
-   SELECT id FROM async_jobs WHERE id=$1 AND locked_by=$11 AND attempts=$12 AND status='running'
+   SELECT id AS job_id FROM async_jobs WHERE id=$1 AND locked_by=$11 AND attempts=$12 AND status='running'
        AND lease_until>NOW() FOR UPDATE
  )
  UPDATE vulnerability_scans SET status=$2, critical_count=$3, high_count=$4, medium_count=$5,
-   low_count=$6, unknown_count=$7, findings=$8::jsonb, error_message=$9, scanned_at=$10, updated_at=NOW()
- FROM lease WHERE vulnerability_scans.id=lease.id RETURNING vulnerability_scans.*`,
-		v.ID, v.Status, v.CriticalCount, v.HighCount, v.MediumCount, v.LowCount, v.UnknownCount, v.Findings, v.ErrorMessage, v.ScannedAt, worker, attempt))
+   low_count=$6, unknown_count=$7, findings=$8::jsonb, error_message=$9, scanned_at=$10, updated_at=NOW(),
+   policy_revision=$13, scanner_engine=$14, scanner_engine_version=$15, scanner_db_version=$16,
+   scanner_input_profile=$17, reused=$18
+ FROM lease WHERE vulnerability_scans.id=lease.job_id
+ RETURNING `+scanColumns,
+		v.ID, v.Status, v.CriticalCount, v.HighCount, v.MediumCount, v.LowCount, v.UnknownCount, v.Findings, v.ErrorMessage, v.ScannedAt, worker, attempt, v.PolicyRevision, v.ScannerEngine, v.ScannerEngineVersion, v.ScannerDBVersion, v.ScannerInputProfile, v.Reused))
 }
 
 func (s *Store) GetVulnerabilityScan(ctx context.Context, id domain.VulnerabilityScanID) (domain.VulnerabilityScan, error) {

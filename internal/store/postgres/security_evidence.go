@@ -19,14 +19,46 @@ func (s *Store) ListQuarantineAllowlists(ctx context.Context, id domain.RepoID) 
 	return securityRows(rows, err, readAllowlist)
 }
 
+// Mutate the allowlist and its repository revision together. Lock the policy
+// first so concurrent policy edits and allowlist mutations have one order.
 func (s *Store) CreateQuarantineAllowlist(ctx context.Context, v domain.QuarantineAllowlist) (domain.QuarantineAllowlist, error) {
-	return readAllowlist(s.pool.QueryRow(ctx, `INSERT INTO quarantine_allowlists
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return v, securityRowError("begin quarantine exception", err)
+	}
+	defer tx.Rollback(ctx)
+	if err := bumpSecurityPolicyRevision(ctx, tx, v.RepoID); err != nil {
+		return v, err
+	}
+	out, err := readAllowlist(tx.QueryRow(ctx, `INSERT INTO quarantine_allowlists
  (id,repo_id,cve_id,asset_path,sha256,reason,created_by,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING `+allowlistColumns,
 		v.ID, v.RepoID, v.CVEID, v.AssetPath, v.SHA256, v.Reason, v.CreatedBy, v.ExpiresAt))
+	if err != nil {
+		return v, err
+	}
+	return out, securityRowError("commit quarantine exception", tx.Commit(ctx))
 }
 
 func (s *Store) DeleteQuarantineAllowlist(ctx context.Context, id domain.RepoID, entry domain.QuarantineAllowlistID) error {
-	return securityDelete(s.pool.Exec(ctx, "DELETE FROM quarantine_allowlists WHERE repo_id=$1 AND id=$2", id, entry))
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return securityRowError("begin quarantine exception deletion", err)
+	}
+	defer tx.Rollback(ctx)
+	if err := bumpSecurityPolicyRevision(ctx, tx, id); err != nil {
+		return err
+	}
+	if err := securityDelete(tx.Exec(ctx, "DELETE FROM quarantine_allowlists WHERE repo_id=$1 AND id=$2", id, entry)); err != nil {
+		return err
+	}
+	return securityRowError("commit quarantine exception deletion", tx.Commit(ctx))
+}
+
+func bumpSecurityPolicyRevision(ctx context.Context, tx pgx.Tx, id domain.RepoID) error {
+	_, err := tx.Exec(ctx, `INSERT INTO security_policies (id,repo_id,policy_revision) VALUES ($1,$2,2)
+ ON CONFLICT (repo_id) DO UPDATE SET policy_revision=security_policies.policy_revision+1,updated_at=NOW()`,
+		domain.NewSecurityPolicyID(), id)
+	return securityRowError("increment security policy revision", err)
 }
 
 const sbomColumns = "id, repo_id, asset_id, asset_path, sha256, sbom_format, spec_version, component_count, document, uploaded_by, created_at, updated_at"
