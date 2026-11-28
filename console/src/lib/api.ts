@@ -61,6 +61,34 @@ export function configureClient(): void {
 
 configureClient();
 
+function requireSuccessfulResponse(error: unknown, response?: Response): Response {
+  if (!response) {
+    throw error instanceof Error ? error : new Error(undefined, { cause: error });
+  }
+  if (response.ok) {
+    if (error === undefined) return response;
+    if (error instanceof Error) throw error;
+  }
+
+  const requestId = response.headers.get('X-Request-Id') ?? '';
+  const parsed = ProblemSchema.safeParse(error);
+  if (parsed.success && parsed.data.detail) {
+    throw new ApiError(
+      parsed.data.status ?? response.status,
+      parsed.data.code ?? 'api_error',
+      parsed.data.detail,
+      parsed.data.requestId ?? requestId,
+      parsed.data.references ?? [],
+    );
+  }
+  throw new ApiError(
+    response.status,
+    'http_error',
+    `Request failed with HTTP ${response.status}`,
+    requestId,
+  );
+}
+
 /**
  * Sound unwrap helper: validates response presence and decodes RFC 9457 Problem Details via Zod.
  * Never silently returns `undefined as T`.
@@ -68,46 +96,17 @@ configureClient();
 export function unwrap<TData>(result: {
   data?: TData;
   error?: unknown;
-  response: Response;
+  response?: Response;
 }): TData {
-  if (result.error !== undefined || !result.response.ok) {
-    const parsed = ProblemSchema.safeParse(result.error);
-    if (parsed.success && parsed.data.detail) {
-      throw new ApiError(
-        parsed.data.status ?? result.response.status,
-        parsed.data.code ?? 'api_error',
-        parsed.data.detail,
-        parsed.data.requestId ?? result.response.headers.get('X-Request-Id') ?? '',
-        parsed.data.references ?? [],
-      );
-    }
-    throw new ApiError(
-      result.response.status,
-      'http_error',
-      `Request failed with HTTP ${result.response.status}`,
-      result.response.headers.get('X-Request-Id') ?? '',
-    );
-  }
+  const response = requireSuccessfulResponse(result.error, result.response);
   if (result.data === undefined) {
-    throw new ApiError(result.response.status, 'empty_response', 'Expected JSON response body');
+    throw new ApiError(response.status, 'empty_response', 'Expected JSON response body');
   }
   return result.data;
 }
 
-export function unwrapVoid(result: { error?: unknown; response: Response }): void {
-  if (result.error !== undefined || !result.response.ok) {
-    const parsed = ProblemSchema.safeParse(result.error);
-    if (parsed.success && parsed.data.detail) {
-      throw new ApiError(
-        parsed.data.status ?? result.response.status,
-        parsed.data.code ?? 'api_error',
-        parsed.data.detail,
-        parsed.data.requestId ?? result.response.headers.get('X-Request-Id') ?? '',
-        parsed.data.references ?? [],
-      );
-    }
-    throw new ApiError(result.response.status, 'http_error', `Request failed with HTTP ${result.response.status}`);
-  }
+export function unwrapVoid(result: { error?: unknown; response?: Response }): void {
+  requireSuccessfulResponse(result.error, result.response);
 }
 
 export function formatBytes(bytes: number): string {

@@ -58,7 +58,7 @@ export function AuditsPage() {
     queryKey: ['audits', queryParams, cursor],
     queryFn: async () => {
       const result = await listAuditEvents({ query: { ...queryParams, limit: PAGE_SIZE, cursor } });
-      return { ...unwrap(result), nextCursor: result.response.headers.get('X-Next-Cursor') };
+      return { ...unwrap(result), nextCursor: result.response?.headers.get('X-Next-Cursor') ?? null };
     },
   });
 

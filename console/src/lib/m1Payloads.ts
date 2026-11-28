@@ -4,7 +4,7 @@ import type {
   StoragePool,
   StoragePoolConfigView,
   UpdateStoragePoolRequest,
-  UpstreamConfigInput,
+  UpstreamConfigInputWritable,
   UpstreamConfigView,
   UpsertOidcProviderRequest,
 } from '../client/types.gen';
@@ -264,9 +264,9 @@ export interface UpstreamFormValues {
 export function buildUpdateUpstreamPayload(
   initial: Pick<UpstreamConfigView, 'proxyUrl'> | undefined,
   values: UpstreamFormValues,
-): UpstreamConfigInput {
+): UpstreamConfigInputWritable {
   const trimmedProxyUrl = values.proxyUrl.trim();
-  const payload: UpstreamConfigInput = {
+  const payload: UpstreamConfigInputWritable = {
     url: values.url.trim(),
     cacheTtlSeconds: values.cacheTtlSeconds,
     metadataCacheTtlSeconds: values.metadataCacheTtlSeconds,

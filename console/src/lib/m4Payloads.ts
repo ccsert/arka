@@ -15,7 +15,7 @@ import type {
   StoragePoolConfigView,
   UpdateStoragePoolRequestWritable,
   UpsertSecurityPolicyRequest,
-  UpstreamConfigInput,
+  UpstreamConfigInputWritable,
 } from '../client/types.gen';
 import { ApiError } from './api';
 import {
@@ -290,7 +290,7 @@ export function hasSemanticRetentionSummary(
 export function buildStreamingDownloadPatch(
   current: boolean,
   next: boolean,
-): { upstream: Pick<UpstreamConfigInput, 'streamingDownloadEnabled'> } | null {
+): { upstream: Pick<UpstreamConfigInputWritable, 'streamingDownloadEnabled'> } | null {
   if (current === next) return null;
   return {
     upstream: {

@@ -48,7 +48,7 @@ import type {
   ContentSelector,
   RepositoryFormatConfig,
   Team,
-  UpstreamConfigInput,
+  UpstreamConfigInputWritable,
   User,
   VulnerabilityScan,
 } from '../client/types.gen';
@@ -394,7 +394,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
       quotaBytes?: number;
       quotaWarnPercent?: number;
       memberIds?: string[];
-      upstream?: UpstreamConfigInput;
+      upstream?: UpstreamConfigInputWritable;
       formatConfig?: RepositoryFormatConfig;
     }) => unwrap(await updateRepository({ path: { id }, body: patch })),
     onSuccess: () => {
