@@ -1,3 +1,5 @@
+**English** · [简体中文](./README.zh-CN.md)
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/arka-readme-banner-dark.svg">
   <img src="docs/assets/brand/arka-readme-banner-light.svg" alt="Arka · Universal Artifact Registry. One Go binary, 26 artifact formats, and PostgreSQL-native speed." width="1280">
