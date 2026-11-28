@@ -1,0 +1,7 @@
+services:
+  arka:
+    ports: !reset []
+    environment:
+      ARKA_BASE_URL: ${ARKA_DEMO_PUBLIC_URL:-http://127.0.0.1:${ARKA_DEMO_PORT:-18081}}
+      # The demo edge is the only public HTTP service. Downloads stream through it.
+      ARKA_STORAGE_PRESIGN_REDIRECT: "false"

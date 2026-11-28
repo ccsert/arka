@@ -1,8 +1,6 @@
 package hex
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -103,7 +101,10 @@ func (d *Driver) servePackage(w http.ResponseWriter, r *http.Request, req spi.Pr
 			latest.Version = versions[0].Version
 			raw, err := spi.ReadStoredPackageMetadata(ctx, rt, member, archivePath(&latest)+".json")
 			if err == nil {
-				out.Meta = json.RawMessage(raw)
+				out.Meta, err = publicPackageMetadata(raw)
+				if err != nil {
+					return err
+				}
 			} else if !spi.PackageMemberMiss(err, req) && !domain.IsCode(err, domain.ErrCodeQuarantined) && !domain.IsCode(err, domain.ErrCodeForbidden) {
 				return err
 			}
@@ -161,6 +162,10 @@ func serveRelease(w http.ResponseWriter, r *http.Request, req spi.ProtocolReques
 		if err := json.Unmarshal(raw, &meta); err != nil {
 			return err
 		}
+		raw, err = publicPackageMetadata(raw)
+		if err != nil {
+			return err
+		}
 		requirements := meta["requirements"]
 		if len(requirements) == 0 || string(requirements) == "[]" {
 			requirements = json.RawMessage("{}")
@@ -175,72 +180,14 @@ func serveRelease(w http.ResponseWriter, r *http.Request, req spi.ProtocolReques
 	return domain.NotFound("Hex release not found")
 }
 
-func (d *Driver) serveTextIndex(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, rt spi.Runtime, rel string) error {
-	ctx := r.Context()
-	members, err := spi.PackageMembers(ctx, rt, req)
-	if err != nil {
-		return err
+func publicPackageMetadata(raw []byte) (json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
 	}
-	names := map[string]bool{}
-	entries := map[string]bool{}
-	seen := map[string]bool{}
-	for _, member := range members {
-		add := func(c *spi.Coordinate) error {
-			key := c.Name + " " + c.Version
-			if seen[key] {
-				return nil
-			}
-			visible, err := spi.PackageEntryVisible(ctx, rt, req, member, archivePath(c))
-			if domain.IsCode(err, domain.ErrCodeQuarantined) {
-				seen[key] = true
-				return nil
-			}
-			if visible {
-				seen[key] = true
-				names[c.Name] = true
-				entries[key] = true
-			}
-			return err
-		}
-		if member.Type == domain.RepoTypeProxy {
-			raw, err := spi.ReadPackageMetadata(ctx, rt, member, "versions")
-			if spi.PackageMemberMiss(err, req) || domain.IsCode(err, domain.ErrCodeQuarantined) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			s := bufio.NewScanner(bytes.NewReader(raw))
-			for s.Scan() {
-				fields := strings.Fields(s.Text())
-				if len(fields) != 2 || !namePattern.MatchString(fields[0]) || !spi.ValidPackageSemver(fields[1]) {
-					continue
-				}
-				if err := add(&spi.Coordinate{Name: fields[0], Version: fields[1]}); err != nil {
-					return err
-				}
-			}
-			if err := s.Err(); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := d.walkTarballs(ctx, rt, member, "tarballs/", func(c *spi.Coordinate, _ domain.Asset) error { return add(c) }); err != nil {
-			return err
-		}
+	if _, ok := fields[innerChecksumField]; !ok {
+		return raw, nil
 	}
-	if rel == "names" {
-		entries = names
-	}
-	keys := make([]string, 0, len(entries))
-	for key := range entries {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	var body string
-	if len(keys) > 0 {
-		body = strings.Join(keys, "\n") + "\n"
-	}
-	spi.ServePackageData(w, r, "text/plain; charset=utf-8", []byte(body))
-	return nil
+	delete(fields, innerChecksumField)
+	return json.Marshal(fields)
 }

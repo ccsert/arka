@@ -2,6 +2,7 @@ package ansible
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -150,8 +151,10 @@ func (d *Driver) serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 			return err
 		}
 		if post {
-			r.Body = http.MaxBytesReader(w, r.Body, spi.PackageArchiveLimit+(1<<20))
-			file, _, err := r.FormFile("file")
+			// Include the transfer encoding expansion and standard 76-column MIME wrapping.
+			encodedLimit := base64.StdEncoding.EncodedLen(spi.PackageArchiveLimit)
+			r.Body = http.MaxBytesReader(w, r.Body, int64(encodedLimit+encodedLimit/76*2+(1<<20)))
+			file, header, err := r.FormFile("file")
 			if r.MultipartForm != nil {
 				defer r.MultipartForm.RemoveAll()
 			}
@@ -159,7 +162,11 @@ func (d *Driver) serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 				return domain.InvalidInput("Galaxy multipart upload requires file")
 			}
 			defer file.Close()
-			_, c, err := storeArchive(ctx, rt, req.Repository, nil, file, r.FormValue("sha256"), &req.Principal)
+			var body io.Reader = file
+			if strings.EqualFold(strings.TrimSpace(header.Header.Get("Content-Transfer-Encoding")), "base64") {
+				body = base64.NewDecoder(base64.StdEncoding, mimeBase64Reader{file})
+			}
+			_, c, err := storeArchive(ctx, rt, req.Repository, nil, body, r.FormValue("sha256"), &req.Principal)
 			if err != nil {
 				return err
 			}
@@ -210,6 +217,27 @@ func (d *Driver) serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 		return d.serveCollection(w, r, req, rt, c, root, strings.HasSuffix(rel, "/versions"))
 	default:
 		return domain.NotFound("Galaxy resource not found")
+	}
+}
+
+// The base64 decoder ignores CRLF. MIME transport also permits horizontal whitespace.
+type mimeBase64Reader struct{ io.Reader }
+
+func (r mimeBase64Reader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	for {
+		n, err := r.Reader.Read(p)
+		clean := p[:0]
+		for _, b := range p[:n] {
+			if b != ' ' && b != '\t' {
+				clean = append(clean, b)
+			}
+		}
+		if len(clean) > 0 || err != nil {
+			return len(clean), err
+		}
 	}
 }
 

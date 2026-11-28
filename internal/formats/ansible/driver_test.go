@@ -6,10 +6,13 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"strings"
 	"testing"
 
@@ -108,6 +111,48 @@ const (
 	publicPath       = "artifacts/org-demo-1.0.0.tar.gz"
 	indexPathFixture = "api/v3/collections/org/demo/versions/"
 )
+
+func TestGalaxyMultipartPublish(t *testing.T) {
+	archive := tgzFixture(t, "MANIFEST.json", `{"collection_info":{"namespace":"org","name":"demo","version":"1.0.0"}}`)
+	for _, encoding := range []string{"", "BaSe64"} {
+		t.Run(encoding, func(t *testing.T) {
+			repo := domain.Repository{ID: domain.NewRepoID(), Name: "local", Type: domain.RepoTypeHosted}
+			rt := &testRuntime{assets: map[domain.RepoID]map[string]testAsset{}}
+			var body bytes.Buffer
+			form := multipart.NewWriter(&body)
+			header := textproto.MIMEHeader{"Content-Disposition": {`form-data; name="file"; filename="org-demo-1.0.0.tar.gz"`}}
+			payload := archive
+			if encoding != "" {
+				header.Set("Content-Transfer-Encoding", encoding)
+				encoded := base64.StdEncoding.EncodeToString(archive)
+				payload = []byte(encoded[:40] + " \t\r\n" + encoded[40:] + "\r\n")
+			}
+			part, err := form.CreatePart(header)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := part.Write(payload); err != nil {
+				t.Fatal(err)
+			}
+			if err := form.WriteField("sha256", fmt.Sprintf("%x", sha256.Sum256(archive))); err != nil {
+				t.Fatal(err)
+			}
+			if err := form.Close(); err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/"+publishPath, &body)
+			req.Header.Set("Content-Type", form.FormDataContentType())
+			w := httptest.NewRecorder()
+			New().Serve(w, req, spi.ProtocolRequest{Repository: repo, RelPath: publishPath}, rt)
+			if w.Code != http.StatusAccepted {
+				t.Fatalf("publish: %d %s", w.Code, w.Body)
+			}
+			if got := rt.assets[repo.ID]["artifacts/org-demo-1.0.0.tar.gz"].body; !bytes.Equal(got, archive) {
+				t.Fatal("published archive differs")
+			}
+		})
+	}
+}
 
 func TestPackageLifecycle(t *testing.T) {
 	d := New()

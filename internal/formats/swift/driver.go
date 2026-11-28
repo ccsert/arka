@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 
@@ -200,44 +201,62 @@ func serveArchive(w http.ResponseWriter, r *http.Request, req spi.ProtocolReques
 }
 
 func publish(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, rt spi.Runtime, c *spi.Coordinate, root string) error {
-	var body io.Reader = r.Body
-	var metadata json.RawMessage
 	kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if kind == "multipart/form-data" {
 		r.Body = http.MaxBytesReader(w, r.Body, spi.PackageArchiveLimit+spi.PackageMetadataLimit+(1<<20))
-		if err := r.ParseMultipartForm(1 << 20); err != nil {
-			return domain.InvalidInput("invalid Swift multipart upload")
-		}
-		defer r.MultipartForm.RemoveAll()
-		parts := r.MultipartForm.File["source-archive"]
-		if len(parts) != 1 {
-			return domain.InvalidInput("exactly one source-archive is required")
-		}
-		file, err := parts[0].Open()
-		if err != nil {
+		if err := publishMultipart(r, req, rt, c); err != nil {
 			return err
 		}
-		defer file.Close()
-		body = file
-		metadata = json.RawMessage(r.FormValue("metadata"))
-		if parts := r.MultipartForm.File["metadata"]; len(parts) == 1 {
-			meta, err := parts[0].Open()
-			if err != nil {
-				return err
-			}
-			defer meta.Close()
-			metadata, err = spi.ReadArchiveMetadata(meta)
-			if err != nil {
-				return err
-			}
-		}
-	}
-	if _, err := storeRelease(r.Context(), rt, req.Repository, c, body, metadata, ""); err != nil {
+	} else if _, err := storeRelease(r.Context(), rt, req.Repository, c, r.Body, nil, ""); err != nil {
 		return err
 	}
 	w.Header().Set("Location", root+"/"+releasePath(c))
 	w.WriteHeader(http.StatusCreated)
 	return nil
+}
+
+func publishMultipart(r *http.Request, req spi.ProtocolRequest, rt spi.Runtime, c *spi.Coordinate) error {
+	form, err := r.MultipartReader()
+	if err != nil {
+		return domain.InvalidInput("invalid Swift multipart upload")
+	}
+	var file *os.File
+	var size int64
+	var metadata json.RawMessage
+	for {
+		part, err := form.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return domain.InvalidInput("invalid Swift multipart upload")
+		}
+		switch part.FormName() {
+		case "source-archive":
+			if file != nil {
+				return domain.InvalidInput("exactly one source-archive is required")
+			}
+			var cleanup func()
+			file, size, cleanup, err = spi.SpoolPackage(part, spi.PackageArchiveLimit)
+			if err != nil {
+				return err
+			}
+			defer cleanup()
+		case "metadata":
+			if metadata != nil {
+				return domain.InvalidInput("at most one metadata part is allowed")
+			}
+			metadata, err = spi.ReadArchiveMetadata(part)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	if file == nil {
+		return domain.InvalidInput("exactly one source-archive is required")
+	}
+	_, err = storeReleaseFile(r.Context(), rt, req.Repository, c, file, size, metadata, "")
+	return err
 }
 
 func (*Driver) ClientSnippets(base string, repo domain.Repository) []spi.ClientSnippet {

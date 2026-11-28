@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"path"
 	"sort"
 
@@ -31,6 +32,15 @@ type release struct {
 }
 
 func storeRelease(ctx context.Context, rt spi.Runtime, repo domain.Repository, c *spi.Coordinate, body io.Reader, meta json.RawMessage, sha string) (domain.Asset, error) {
+	file, size, cleanup, err := spi.SpoolPackage(body, spi.PackageArchiveLimit)
+	if err != nil {
+		return domain.Asset{}, err
+	}
+	defer cleanup()
+	return storeReleaseFile(ctx, rt, repo, c, file, size, meta, sha)
+}
+
+func storeReleaseFile(ctx context.Context, rt spi.Runtime, repo domain.Repository, c *spi.Coordinate, file *os.File, size int64, meta json.RawMessage, sha string) (domain.Asset, error) {
 	noMetadata := len(meta) == 0
 	if noMetadata {
 		meta = json.RawMessage("{}")
@@ -39,11 +49,6 @@ func storeRelease(ctx context.Context, rt spi.Runtime, repo domain.Repository, c
 	if len(meta) > spi.PackageMetadataLimit || json.Unmarshal(meta, &fields) != nil || fields == nil {
 		return domain.Asset{}, domain.InvalidInput("Swift release metadata must be a JSON object")
 	}
-	file, size, cleanup, err := spi.SpoolPackage(body, spi.PackageArchiveLimit)
-	if err != nil {
-		return domain.Asset{}, err
-	}
-	defer cleanup()
 	manifest, err := spi.ZipPackageFile(file, size, func(entry string) bool {
 		dir := path.Dir(entry)
 		return path.Base(entry) == "Package.swift" && (dir == "." || spi.ValidPackagePart(dir))

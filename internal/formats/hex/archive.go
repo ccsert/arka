@@ -4,18 +4,23 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 )
 
-func readPackage(body io.Reader) (map[string]any, error) {
+const innerChecksumField = "_inner_checksum"
+
+func readPackage(body *os.File) (map[string]any, error) {
 	tr := tar.NewReader(body)
-	var version, raw []byte
-	hasContents := false
+	var version, raw, checksum []byte
+	var contents *io.SectionReader
 	for {
 		header, err := tr.Next()
 		if err == io.EOF {
@@ -38,26 +43,49 @@ func readPackage(body io.Reader) (map[string]any, error) {
 				return nil, domain.InvalidInput("duplicate Hex tarball metadata.config")
 			}
 			raw, err = spi.ReadArchiveMetadata(tr)
+		case "CHECKSUM":
+			if checksum != nil || header.Size != 2*sha256.Size {
+				return nil, domain.InvalidInput("invalid Hex tarball CHECKSUM")
+			}
+			checksum, err = spi.ReadArchiveMetadata(tr)
 		case "contents.tar.gz":
-			if hasContents {
+			if contents != nil {
 				return nil, domain.InvalidInput("duplicate Hex tarball contents")
 			}
-			var gz *gzip.Reader
-			gz, err = gzip.NewReader(tr)
+			offset, err := body.Seek(0, io.SeekCurrent)
+			if err != nil {
+				return nil, err
+			}
+			contents = io.NewSectionReader(body, offset, header.Size)
+			gz, err := gzip.NewReader(io.NewSectionReader(contents, 0, header.Size))
 			if err != nil {
 				return nil, domain.InvalidInput("invalid Hex tarball contents")
 			}
 			gz.Close()
-			hasContents = true
 		}
 		if err != nil {
 			return nil, err
 		}
 	}
-	if strings.TrimSpace(string(version)) != "3" || raw == nil || !hasContents {
+	if strings.TrimSpace(string(version)) != "3" || raw == nil || contents == nil {
 		return nil, domain.InvalidInput("Hex tarball requires VERSION 3, metadata.config, and contents.tar.gz")
 	}
-	return readTerms(raw)
+	meta, err := readTerms(raw)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.New()
+	_, _ = sum.Write(version)
+	_, _ = sum.Write(raw)
+	if n, err := io.Copy(sum, contents); err != nil || n != contents.Size() {
+		return nil, domain.InvalidInput("invalid Hex tarball contents")
+	}
+	inner := hex.EncodeToString(sum.Sum(nil))
+	if checksum != nil && !strings.EqualFold(string(checksum), inner) {
+		return nil, domain.ChecksumMismatch("Hex tarball inner checksum mismatch")
+	}
+	meta[innerChecksumField] = inner
+	return meta, nil
 }
 
 func storeArchive(ctx context.Context, rt spi.Runtime, repo domain.Repository, c *spi.Coordinate, body io.Reader, sha string, principal *domain.Principal) (domain.Asset, *spi.Coordinate, error) {
@@ -72,7 +100,7 @@ func storeArchive(ctx context.Context, rt spi.Runtime, repo domain.Repository, c
 	}
 	name, _ := meta["name"].(string)
 	version, _ := meta["version"].(string)
-	if !namePattern.MatchString(name) || !spi.ValidPackageSemver(version) || (c != nil && (c.Name != name || c.Version != version)) {
+	if !namePattern.MatchString(name) || !spi.ValidPackageSemver(version) || (c != nil && (c.Name != name || (c.Version != "" && c.Version != version))) {
 		return domain.Asset{}, nil, domain.InvalidInput("Hex metadata identity differs from the tarball path")
 	}
 	c = &spi.Coordinate{Name: name, Version: version}
