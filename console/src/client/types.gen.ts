@@ -527,6 +527,53 @@ export type CurrentPrincipal = {
     username: string;
 };
 
+export type DeleteDirectoryRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Must exactly match the submitted prefix
+     */
+    confirmPrefix: string;
+    prefix: string;
+};
+
+export type DirectoryDeletePreviewResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    allowed: boolean;
+    deniedCount: number;
+    matchedCount: number;
+    /**
+     * Normalized repository-relative directory prefix
+     */
+    prefix: string;
+    /**
+     * Up to 20 deletable paths in lexical order
+     */
+    samplePaths: Array<string> | null;
+    /**
+     * Logical size of all matching assets
+     */
+    totalBytes: number;
+};
+
+export type DirectoryDeleteResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Logical repository bytes released; shared blobs are reclaimed by GC
+     */
+    deletedBytes: number;
+    deletedCount: number;
+    prefix: string;
+};
+
 export type EnqueueJobRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -551,6 +598,7 @@ export type EnqueueJobRequest = {
 export type FormatCapabilities = {
     group: boolean;
     hosted: boolean;
+    hostedDirectoryDelete: boolean;
     nexusPathCompat: boolean;
     proxy: boolean;
 };
@@ -685,6 +733,33 @@ export type MigrationChecksumMismatch = {
     remoteValue: string;
 };
 
+export type MigrationCutoverBlocker = {
+    expression: string;
+    itemId: string;
+    kind: string;
+    reason: string;
+    status: 'failed' | 'manual_required' | 'blocked';
+    suggestedAction: string;
+};
+
+export type MigrationCutoverReadinessResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    blocked: number;
+    counts: Array<MigrationEntityCount> | null;
+    failedTotal: number;
+    items: Array<MigrationRepositoryReadiness> | null;
+    manualRequired: number;
+    total: number;
+    verified: number;
+    /**
+     * Oldest complete scan among the returned repositories. Null when any scan is missing
+     */
+    watermark: string | null;
+};
+
 export type MigrationDriver = {
     displayName: string;
     driver: string;
@@ -696,6 +771,12 @@ export type MigrationDriverList = {
      */
     readonly $schema?: string;
     items: Array<MigrationDriver> | null;
+    total: number;
+};
+
+export type MigrationEntityCount = {
+    kind: string;
+    status: string;
     total: number;
 };
 
@@ -751,6 +832,53 @@ export type MigrationPreflightResponse = {
     warnings: Array<string> | null;
 };
 
+export type MigrationReconciliationItem = {
+    /**
+     * Original expression excerpt when equivalence could not be established
+     */
+    expression: string;
+    itemId: string;
+    kind: 'asset' | 'user' | 'role' | 'privilege' | 'content_selector' | 'routing_rule' | 'repository_config';
+    lastAttemptAt: string;
+    reason: string;
+    retryCount: number;
+    sourceModifiedAt: string | null;
+    status: 'succeeded' | 'failed' | 'manual_required' | 'blocked' | 'skipped';
+};
+
+export type MigrationReconciliationResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    counts: Array<MigrationEntityCount> | null;
+    failedTotal: number;
+    items: Array<MigrationReconciliationItem> | null;
+    jobId: string;
+    jobStatus: string;
+    sourceRepository: string;
+    targetRepository: string;
+    targetRepositoryId: string;
+    /**
+     * Number of items matching the filters before pagination
+     */
+    total: number;
+    verifiedAt: string | null;
+    watermark: string | null;
+};
+
+export type MigrationRepositoryReadiness = {
+    blockerTotal: number;
+    blockers: Array<MigrationCutoverBlocker> | null;
+    jobId: string;
+    sourceRepository: string;
+    status: 'verified' | 'manual_required' | 'blocked';
+    targetRepository: string;
+    targetRepositoryId: string;
+    verifiedAt: string | null;
+    watermark: string | null;
+};
+
 export type MigrationSource = {
     /**
      * A URL to the JSON Schema for this object.
@@ -776,6 +904,17 @@ export type MigrationSourceList = {
     total: number;
 };
 
+export type MigrationSyncRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Optional saved watermark. A different value is rejected
+     */
+    since?: string;
+};
+
 export type MigrationTestResponse = {
     /**
      * A URL to the JSON Schema for this object.
@@ -783,6 +922,26 @@ export type MigrationTestResponse = {
     readonly $schema?: string;
     message: string;
     ok: boolean;
+};
+
+export type Nexus3CompatRoute = {
+    method: string;
+    /**
+     * Compatibility route template
+     */
+    path: string;
+};
+
+export type Nexus3CompatStatusResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    enabled: boolean;
+    /**
+     * Active compatibility routes; empty while disabled
+     */
+    routes: Array<Nexus3CompatRoute> | null;
 };
 
 export type OidcCallbackRequest = {
@@ -892,6 +1051,14 @@ export type PoolRepositoryUsage = {
      * Logical asset bytes including duplicate references.
      */
     usedBytes: number;
+};
+
+export type PreviewDirectoryDeleteRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    prefix: string;
 };
 
 export type ProblemDetail = {
@@ -1130,6 +1297,22 @@ export type RetentionRunResult = {
     repoId: string;
 };
 
+export type RetryFailedMigrationRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Source reconciliation item IDs, such as asset paths
+     */
+    itemIds?: Array<string> | null;
+    kind?: 'asset' | 'user' | 'role' | 'privilege' | 'content_selector' | 'routing_rule' | 'repository_config';
+    /**
+     * Source repository name
+     */
+    repository?: string;
+};
+
 export type RoutingRule = {
     /**
      * A URL to the JSON Schema for this object.
@@ -1312,6 +1495,10 @@ export type StartMigrationJobRequest = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    /**
+     * Reconcile Nexus governance and persist an incremental cutover checkpoint
+     */
+    cutover?: boolean;
     dryRun?: boolean;
     sourceId: string;
     sourceRepoName: string;
@@ -2628,6 +2815,79 @@ export type GetMigrationJobResponses = {
 
 export type GetMigrationJobResponse = GetMigrationJobResponses[keyof GetMigrationJobResponses];
 
+export type GetMigrationCutoverReadinessData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        /**
+         * Aggregate enrolled cutover repositories for the same Nexus source
+         */
+        sourceWide?: boolean;
+        /**
+         * Maximum stored blocker rows per repository
+         */
+        limit?: number;
+        /**
+         * Stored blocker offset per repository
+         */
+        offset?: number;
+    };
+    url: '/api/v1/migrations/jobs/{id}/cutover-readiness';
+};
+
+export type GetMigrationCutoverReadinessErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetMigrationCutoverReadinessError = GetMigrationCutoverReadinessErrors[keyof GetMigrationCutoverReadinessErrors];
+
+export type GetMigrationCutoverReadinessResponses = {
+    /**
+     * OK
+     */
+    200: MigrationCutoverReadinessResponse;
+};
+
+export type GetMigrationCutoverReadinessResponse = GetMigrationCutoverReadinessResponses[keyof GetMigrationCutoverReadinessResponses];
+
+export type GetMigrationReconciliationData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        kind?: 'asset' | 'user' | 'role' | 'privilege' | 'content_selector' | 'routing_rule' | 'repository_config';
+        status?: 'succeeded' | 'failed' | 'manual_required' | 'blocked' | 'skipped';
+        repository?: string;
+        limit?: number;
+        offset?: number;
+    };
+    url: '/api/v1/migrations/jobs/{id}/reconciliation';
+};
+
+export type GetMigrationReconciliationErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetMigrationReconciliationError = GetMigrationReconciliationErrors[keyof GetMigrationReconciliationErrors];
+
+export type GetMigrationReconciliationResponses = {
+    /**
+     * OK
+     */
+    200: MigrationReconciliationResponse;
+};
+
+export type GetMigrationReconciliationResponse = GetMigrationReconciliationResponses[keyof GetMigrationReconciliationResponses];
+
 export type ResumeMigrationJobData = {
     body?: never;
     path: {
@@ -2654,6 +2914,60 @@ export type ResumeMigrationJobResponses = {
 };
 
 export type ResumeMigrationJobResponse = ResumeMigrationJobResponses[keyof ResumeMigrationJobResponses];
+
+export type RetryFailedMigrationItemsData = {
+    body: RetryFailedMigrationRequest;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/migrations/jobs/{id}/retry-failed';
+};
+
+export type RetryFailedMigrationItemsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type RetryFailedMigrationItemsError = RetryFailedMigrationItemsErrors[keyof RetryFailedMigrationItemsErrors];
+
+export type RetryFailedMigrationItemsResponses = {
+    /**
+     * Accepted
+     */
+    202: MigrationJob;
+};
+
+export type RetryFailedMigrationItemsResponse = RetryFailedMigrationItemsResponses[keyof RetryFailedMigrationItemsResponses];
+
+export type SyncMigrationCutoverData = {
+    body: MigrationSyncRequest;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/migrations/jobs/{id}/sync';
+};
+
+export type SyncMigrationCutoverErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type SyncMigrationCutoverError = SyncMigrationCutoverErrors[keyof SyncMigrationCutoverErrors];
+
+export type SyncMigrationCutoverResponses = {
+    /**
+     * Accepted
+     */
+    202: MigrationJob;
+};
+
+export type SyncMigrationCutoverResponse = SyncMigrationCutoverResponses[keyof SyncMigrationCutoverResponses];
 
 export type ListMigrationSourcesData = {
     body?: never;
@@ -2916,6 +3230,31 @@ export type GetOverviewResponses = {
 };
 
 export type GetOverviewResponse = GetOverviewResponses[keyof GetOverviewResponses];
+
+export type GetNexus3CompatStatusData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/platform/compat/nexus3';
+};
+
+export type GetNexus3CompatStatusErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetNexus3CompatStatusError = GetNexus3CompatStatusErrors[keyof GetNexus3CompatStatusErrors];
+
+export type GetNexus3CompatStatusResponses = {
+    /**
+     * OK
+     */
+    200: Nexus3CompatStatusResponse;
+};
+
+export type GetNexus3CompatStatusResponse = GetNexus3CompatStatusResponses[keyof GetNexus3CompatStatusResponses];
 
 export type GetOutboundProxyData = {
     body?: never;
@@ -3299,6 +3638,60 @@ export type BrowseRepositoryTreeResponses = {
 };
 
 export type BrowseRepositoryTreeResponse = BrowseRepositoryTreeResponses[keyof BrowseRepositoryTreeResponses];
+
+export type DeleteRepositoryDirectoryData = {
+    body: DeleteDirectoryRequest;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/directories/delete';
+};
+
+export type DeleteRepositoryDirectoryErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type DeleteRepositoryDirectoryError = DeleteRepositoryDirectoryErrors[keyof DeleteRepositoryDirectoryErrors];
+
+export type DeleteRepositoryDirectoryResponses = {
+    /**
+     * OK
+     */
+    200: DirectoryDeleteResponse;
+};
+
+export type DeleteRepositoryDirectoryResponse = DeleteRepositoryDirectoryResponses[keyof DeleteRepositoryDirectoryResponses];
+
+export type PreviewDirectoryDeleteData = {
+    body: PreviewDirectoryDeleteRequest;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/directories/delete-preview';
+};
+
+export type PreviewDirectoryDeleteErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type PreviewDirectoryDeleteError = PreviewDirectoryDeleteErrors[keyof PreviewDirectoryDeleteErrors];
+
+export type PreviewDirectoryDeleteResponses = {
+    /**
+     * OK
+     */
+    200: DirectoryDeletePreviewResponse;
+};
+
+export type PreviewDirectoryDeleteResponse = PreviewDirectoryDeleteResponses[keyof PreviewDirectoryDeleteResponses];
 
 export type ListRepositoryGrantsData = {
     body?: never;

@@ -68,11 +68,12 @@ func loginExchange(r *http.Request) bool {
 		(r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/callback"))
 }
 
-func withHardening(cfg config.HTTPHardening, next http.Handler) http.Handler {
+func withHardening(cfg config.HTTPHardening, next http.Handler, compatibilityPrefix string) http.Handler {
 	if cfg.LoginRatePerMinute == 0 {
 		cfg.LoginRatePerMinute = config.DefaultLoginRate
 	}
 	limiter := loginLimiter{limit: cfg.LoginRatePerMinute, windows: make(map[string]loginWindow)}
+	compatibilityLimiter := loginLimiter{limit: 600, windows: make(map[string]loginWindow)}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -95,15 +96,26 @@ func withHardening(cfg config.HTTPHardening, next http.Handler) http.Handler {
 		ctx := auth.WithClientIP(auth.WithRequestID(r.Context(), reqID), ip)
 		// The Distribution token exchange still needs Basic authentication in the inner middleware.
 		distributionToken := r.URL.Path == "/v2/token" && (r.Method == http.MethodGet || r.Method == http.MethodPost)
-		if loginExchange(r) || distributionToken {
-			if d := limiter.retryAfter(ip, time.Now()); d > 0 {
-				h.Set("Retry-After", strconv.Itoa(int((d+time.Second-1)/time.Second)))
-				h.Set("Content-Type", "application/problem+json")
-				w.WriteHeader(http.StatusTooManyRequests)
-				problem := toAPIError(ctx, &domain.Error{Code: domain.ErrCodeQuotaExceeded, Status: http.StatusTooManyRequests, Message: "too many login attempts"})
-				_ = json.NewEncoder(w).Encode(problem)
-				return
-			}
+		isCompat := compatibilityPrefix != "" && strings.HasPrefix(r.URL.Path, compatibilityPrefix)
+		var basicCompat bool
+		var retry time.Duration
+		message := "too many requests"
+		if isCompat {
+			_, password, basic := r.BasicAuth()
+			basicCompat = basic && !strings.HasPrefix(password, "arkat_")
+			retry = compatibilityLimiter.retryAfter(ip, time.Now())
+		}
+		if retry == 0 && (loginExchange(r) || distributionToken || basicCompat) {
+			retry = limiter.retryAfter(ip, time.Now())
+			message = "too many login attempts"
+		}
+		if retry > 0 {
+			h.Set("Retry-After", strconv.Itoa(int((retry+time.Second-1)/time.Second)))
+			h.Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			problem := toAPIError(ctx, &domain.Error{Code: domain.ErrCodeQuotaExceeded, Status: http.StatusTooManyRequests, Message: message})
+			_ = json.NewEncoder(w).Encode(problem)
+			return
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

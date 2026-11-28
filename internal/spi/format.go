@@ -14,10 +14,11 @@ import (
 
 // FormatCapabilities declares what repository types and features a format driver supports.
 type FormatCapabilities struct {
-	Hosted          bool
-	Proxy           bool
-	Group           bool
-	NexusPathCompat bool
+	Hosted                bool
+	Proxy                 bool
+	Group                 bool
+	NexusPathCompat       bool
+	HostedDirectoryDelete bool
 }
 
 // FormatDescriptor is static metadata exposed via /api/v1/formats so CLI & Console

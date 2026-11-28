@@ -127,6 +127,6 @@ func TestMiddlewareCapturesClientIP(t *testing.T) {
 			if got := auth.ClientIPFrom(ctx); got != tt.want {
 				t.Errorf("%+v: client IP = %q", tt, got)
 			}
-		}))).ServeHTTP(httptest.NewRecorder(), r)
+		}), false), "").ServeHTTP(httptest.NewRecorder(), r)
 	}
 }

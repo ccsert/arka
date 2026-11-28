@@ -21,7 +21,7 @@ var _ spi.RepositoryReindexer = (*Driver)(nil)
 func New() *Driver { return &Driver{} }
 
 func (*Driver) Descriptor() spi.FormatDescriptor {
-	return spi.FormatDescriptor{Name: "conda", DisplayName: "Conda / Mamba / Pixi", Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true}}
+	return spi.FormatDescriptor{Name: "conda", DisplayName: "Conda / Mamba / Pixi", Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true, HostedDirectoryDelete: true}}
 }
 
 func (*Driver) ValidateConfig(json.RawMessage) error { return nil }

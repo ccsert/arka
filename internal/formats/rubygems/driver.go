@@ -28,7 +28,7 @@ func New() *Driver { return &Driver{} }
 
 func (*Driver) Descriptor() spi.FormatDescriptor {
 	return spi.FormatDescriptor{Name: "rubygems", DisplayName: "RubyGems",
-		Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true}}
+		Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true, HostedDirectoryDelete: true}}
 }
 
 func (*Driver) ValidateConfig(json.RawMessage) error { return nil }

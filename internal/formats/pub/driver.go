@@ -33,7 +33,7 @@ var versionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[
 func New() *Driver                                   { return &Driver{} }
 func (*Driver) ValidateConfig(json.RawMessage) error { return nil }
 func (*Driver) Descriptor() spi.FormatDescriptor {
-	return spi.FormatDescriptor{Name: "pub", DisplayName: "Dart / Flutter Pub", Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true}}
+	return spi.FormatDescriptor{Name: "pub", DisplayName: "Dart / Flutter Pub", Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true, HostedDirectoryDelete: true}}
 }
 
 func archivePath(name, version string) string {

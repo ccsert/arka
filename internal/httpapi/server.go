@@ -132,21 +132,24 @@ type Server struct {
 }
 
 type ServerOptions struct {
-	Hardening        config.HTTPHardening
-	Kernel           *core.Kernel
-	Enterprise       spi.EnterpriseStore
-	Operations       spi.OperationsStore
-	Security         spi.SecurityStore
-	SecurityService  *security.Service
-	SigningService   *signing.Service
-	ReplicaID        string
-	Webhooks         *webhooks.Dispatcher
-	Retention        *retention.Service
-	OIDC             *auth.OIDCService
-	LDAP             *auth.LDAPService
-	ConsoleDistDir   string
-	DisableMetrics   bool
-	MetricsAuthToken string
+	CompatibilityPrefix  string
+	CompatibilityHandler http.Handler
+	Nexus3CompatStatus   api.Nexus3CompatStatusResponse
+	Hardening            config.HTTPHardening
+	Kernel               *core.Kernel
+	Enterprise           spi.EnterpriseStore
+	Operations           spi.OperationsStore
+	Security             spi.SecurityStore
+	SecurityService      *security.Service
+	SigningService       *signing.Service
+	ReplicaID            string
+	Webhooks             *webhooks.Dispatcher
+	Retention            *retention.Service
+	OIDC                 *auth.OIDCService
+	LDAP                 *auth.LDAPService
+	ConsoleDistDir       string
+	DisableMetrics       bool
+	MetricsAuthToken     string
 }
 
 func NewServer(opts ServerOptions) *Server {
@@ -188,6 +191,8 @@ func NewServer(opts ServerOptions) *Server {
 	}
 
 	s.registerSystemRoutes()
+	s.registerNexus3CompatStatus(opts.Nexus3CompatStatus)
+	s.registerDirectoryDeleteRoutes()
 	s.registerIdentityRoutes()
 	s.registerRBACRoutes()
 	s.registerRepositoryRoutes()
@@ -216,7 +221,16 @@ func NewServer(opts ServerOptions) *Server {
 		mux.Handle("/", spaFileServer(opts.ConsoleDistDir))
 	}
 
-	s.handler = withHardening(opts.Hardening, s.withMiddleware(mux))
+	var compatibility http.Handler
+	if opts.CompatibilityHandler != nil {
+		compatibility = s.withMiddleware(opts.CompatibilityHandler, true)
+	}
+	dispatch := withCompatibilityPrefix(opts.CompatibilityPrefix, compatibility, s.withMiddleware(mux, false))
+	basicLimitPrefix := ""
+	if compatibility != nil {
+		basicLimitPrefix = opts.CompatibilityPrefix
+	}
+	s.handler = withHardening(opts.Hardening, dispatch, basicLimitPrefix)
 	return s
 }
 
@@ -267,7 +281,7 @@ func (w *statusCaptureWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }
 
-func (s *Server) withMiddleware(next http.Handler) http.Handler {
+func (s *Server) withMiddleware(next http.Handler, protocolAuth bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		ctx := core.WithRoutingQuery(r.Context(), r.URL.RawQuery)
@@ -307,10 +321,14 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 		isMetricsStaticAuth := r.URL.Path == "/metrics" && s.metricsAuthToken != "" &&
 			subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer ")), []byte(s.metricsAuthToken)) == 1
 		if s.kernel != nil && !isMetricsStaticAuth && !loginExchange(r) {
-			principal, err := s.kernel.Auth().AuthenticateRequest(ctx, r)
+			authenticate := s.kernel.Auth().AuthenticateRequest
+			if protocolAuth {
+				authenticate = s.kernel.Auth().AuthenticateArtifactRequest
+			}
+			principal, err := authenticate(ctx, r)
 			if err != nil {
 				// Invalid explicit Authorization header fails closed immediately.
-				if strings.HasPrefix(r.URL.Path, "/repository/") || r.URL.Path == "/v2" || strings.HasPrefix(r.URL.Path, "/v2/") {
+				if protocolAuth || strings.HasPrefix(r.URL.Path, "/repository/") || r.URL.Path == "/v2" || strings.HasPrefix(r.URL.Path, "/v2/") {
 					sw.Header().Set("WWW-Authenticate", `Basic realm="Arka"`)
 					http.Error(sw, "unauthorized", http.StatusUnauthorized)
 					return

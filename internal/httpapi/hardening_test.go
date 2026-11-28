@@ -55,7 +55,7 @@ func TestLoginHardening(t *testing.T) {
 			t.Error("missing audit context")
 		}
 		w.WriteHeader(204)
-	}))
+	}), "")
 	req := func(method, path, peer, xff string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, path, nil)
@@ -93,7 +93,7 @@ func TestDistributionTokenRouteSharesLoginLimit(t *testing.T) {
 			t.Error("token exchange must authenticate the Basic header")
 		}
 		w.WriteHeader(http.StatusUnauthorized)
-	}))
+	}), "")
 	request := func(method, path string, want int) {
 		t.Helper()
 		w := httptest.NewRecorder()

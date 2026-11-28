@@ -526,6 +526,32 @@ export const zCurrentPrincipal = z.object({
     username: z.string()
 });
 
+export const zDeleteDirectoryRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    confirmPrefix: z.string().min(1).max(4096),
+    prefix: z.string().min(1).max(4096)
+});
+
+export const zDirectoryDeletePreviewResponse = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    allowed: z.boolean(),
+    deniedCount: z.coerce.bigint(),
+    matchedCount: z.coerce.bigint(),
+    prefix: z.string(),
+    samplePaths: z.union([
+        z.array(z.string()),
+        z.null()
+    ]),
+    totalBytes: z.coerce.bigint()
+});
+
+export const zDirectoryDeleteResponse = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    deletedBytes: z.coerce.bigint(),
+    deletedCount: z.coerce.bigint(),
+    prefix: z.string()
+});
+
 export const zEnqueueJobRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
     dryRun: z.boolean().optional(),
@@ -542,6 +568,7 @@ export const zEnqueueJobRequest = z.object({
 export const zFormatCapabilities = z.object({
     group: z.boolean(),
     hosted: z.boolean(),
+    hostedDirectoryDelete: z.boolean(),
     nexusPathCompat: z.boolean(),
     proxy: z.boolean()
 });
@@ -688,6 +715,71 @@ export const zMigrationChecksumMismatch = z.object({
     remoteValue: z.string()
 });
 
+export const zMigrationCutoverBlocker = z.object({
+    expression: z.string(),
+    itemId: z.string(),
+    kind: z.string(),
+    reason: z.string(),
+    status: z.enum([
+        'failed',
+        'manual_required',
+        'blocked'
+    ]),
+    suggestedAction: z.string()
+});
+
+export const zMigrationEntityCount = z.object({
+    kind: z.string(),
+    status: z.string(),
+    total: z.coerce.bigint()
+});
+
+export const zMigrationRepositoryReadiness = z.object({
+    blockerTotal: z.coerce.bigint(),
+    blockers: z.union([
+        z.array(zMigrationCutoverBlocker),
+        z.null()
+    ]),
+    jobId: z.string().uuid(),
+    sourceRepository: z.string(),
+    status: z.enum([
+        'verified',
+        'manual_required',
+        'blocked'
+    ]),
+    targetRepository: z.string(),
+    targetRepositoryId: z.string().uuid(),
+    verifiedAt: z.union([
+        z.string().datetime(),
+        z.null()
+    ]),
+    watermark: z.union([
+        z.string().datetime(),
+        z.null()
+    ])
+});
+
+export const zMigrationCutoverReadinessResponse = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    blocked: z.coerce.bigint(),
+    counts: z.union([
+        z.array(zMigrationEntityCount),
+        z.null()
+    ]),
+    failedTotal: z.coerce.bigint(),
+    items: z.union([
+        z.array(zMigrationRepositoryReadiness),
+        z.null()
+    ]),
+    manualRequired: z.coerce.bigint(),
+    total: z.coerce.bigint(),
+    verified: z.coerce.bigint(),
+    watermark: z.union([
+        z.string().datetime(),
+        z.null()
+    ])
+});
+
 export const zMigrationDriver = z.object({
     displayName: z.string(),
     driver: z.string()
@@ -757,6 +849,61 @@ export const zMigrationPreflightResponse = z.object({
     ])
 });
 
+export const zMigrationReconciliationItem = z.object({
+    expression: z.string(),
+    itemId: z.string(),
+    kind: z.enum([
+        'asset',
+        'user',
+        'role',
+        'privilege',
+        'content_selector',
+        'routing_rule',
+        'repository_config'
+    ]),
+    lastAttemptAt: z.string().datetime(),
+    reason: z.string(),
+    retryCount: z.coerce.bigint(),
+    sourceModifiedAt: z.union([
+        z.string().datetime(),
+        z.null()
+    ]),
+    status: z.enum([
+        'succeeded',
+        'failed',
+        'manual_required',
+        'blocked',
+        'skipped'
+    ])
+});
+
+export const zMigrationReconciliationResponse = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    counts: z.union([
+        z.array(zMigrationEntityCount),
+        z.null()
+    ]),
+    failedTotal: z.coerce.bigint(),
+    items: z.union([
+        z.array(zMigrationReconciliationItem),
+        z.null()
+    ]),
+    jobId: z.string().uuid(),
+    jobStatus: z.string(),
+    sourceRepository: z.string(),
+    targetRepository: z.string(),
+    targetRepositoryId: z.string().uuid(),
+    total: z.coerce.bigint(),
+    verifiedAt: z.union([
+        z.string().datetime(),
+        z.null()
+    ]),
+    watermark: z.union([
+        z.string().datetime(),
+        z.null()
+    ])
+});
+
 export const zMigrationSource = z.object({
     '$schema': z.string().url().readonly().optional(),
     baseUrl: z.string(),
@@ -782,10 +929,29 @@ export const zMigrationSourceList = z.object({
     total: z.coerce.bigint()
 });
 
+export const zMigrationSyncRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    since: z.string().datetime().optional()
+});
+
 export const zMigrationTestResponse = z.object({
     '$schema': z.string().url().readonly().optional(),
     message: z.string(),
     ok: z.boolean()
+});
+
+export const zNexus3CompatRoute = z.object({
+    method: z.string(),
+    path: z.string()
+});
+
+export const zNexus3CompatStatusResponse = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    enabled: z.boolean(),
+    routes: z.union([
+        z.array(zNexus3CompatRoute),
+        z.null()
+    ])
 });
 
 export const zOidcCallbackRequest = z.object({
@@ -883,6 +1049,11 @@ export const zPoolRepositoryUsage = z.object({
     quotaBytes: z.coerce.bigint(),
     quotaUsagePercent: z.number().optional(),
     usedBytes: z.coerce.bigint()
+});
+
+export const zPreviewDirectoryDeleteRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    prefix: z.string().min(1).max(4096)
 });
 
 export const zReadinessCheck = z.object({
@@ -1134,6 +1305,24 @@ export const zRetentionRunResult = z.object({
     repoId: z.string()
 });
 
+export const zRetryFailedMigrationRequest = z.object({
+    '$schema': z.string().url().readonly().optional(),
+    itemIds: z.union([
+        z.array(z.string()).max(200),
+        z.null()
+    ]).optional(),
+    kind: z.enum([
+        'asset',
+        'user',
+        'role',
+        'privilege',
+        'content_selector',
+        'routing_rule',
+        'repository_config'
+    ]).optional(),
+    repository: z.string().optional()
+});
+
 export const zRoutingRule = z.object({
     '$schema': z.string().url().readonly().optional(),
     createdAt: z.string().datetime(),
@@ -1324,6 +1513,7 @@ export const zSigningPublicKey = z.object({
 
 export const zStartMigrationJobRequest = z.object({
     '$schema': z.string().url().readonly().optional(),
+    cutover: z.boolean().optional(),
     dryRun: z.boolean().optional(),
     sourceId: z.string(),
     sourceRepoName: z.string().min(1),
@@ -2224,6 +2414,56 @@ export const zGetMigrationJobData = z.object({
  */
 export const zGetMigrationJobResponse = zMigrationJob;
 
+export const zGetMigrationCutoverReadinessData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.object({
+        sourceWide: z.boolean().optional(),
+        limit: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(200)).optional().default(BigInt(50)),
+        offset: z.coerce.bigint().gte(BigInt(0)).optional()
+    }).optional()
+});
+
+/**
+ * OK
+ */
+export const zGetMigrationCutoverReadinessResponse = zMigrationCutoverReadinessResponse;
+
+export const zGetMigrationReconciliationData = z.object({
+    body: z.never().optional(),
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.object({
+        kind: z.enum([
+            'asset',
+            'user',
+            'role',
+            'privilege',
+            'content_selector',
+            'routing_rule',
+            'repository_config'
+        ]).optional(),
+        status: z.enum([
+            'succeeded',
+            'failed',
+            'manual_required',
+            'blocked',
+            'skipped'
+        ]).optional(),
+        repository: z.string().optional(),
+        limit: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(200)).optional().default(BigInt(50)),
+        offset: z.coerce.bigint().gte(BigInt(0)).optional()
+    }).optional()
+});
+
+/**
+ * OK
+ */
+export const zGetMigrationReconciliationResponse = zMigrationReconciliationResponse;
+
 export const zResumeMigrationJobData = z.object({
     body: z.never().optional(),
     path: z.object({
@@ -2236,6 +2476,32 @@ export const zResumeMigrationJobData = z.object({
  * Accepted
  */
 export const zResumeMigrationJobResponse = zMigrationJob;
+
+export const zRetryFailedMigrationItemsData = z.object({
+    body: zRetryFailedMigrationRequest,
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * Accepted
+ */
+export const zRetryFailedMigrationItemsResponse = zMigrationJob;
+
+export const zSyncMigrationCutoverData = z.object({
+    body: zMigrationSyncRequest,
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * Accepted
+ */
+export const zSyncMigrationCutoverResponse = zMigrationJob;
 
 export const zListMigrationSourcesData = z.object({
     body: z.never().optional(),
@@ -2358,6 +2624,17 @@ export const zGetOverviewData = z.object({
  * OK
  */
 export const zGetOverviewResponse = zOverviewStats;
+
+export const zGetNexus3CompatStatusData = z.object({
+    body: z.never().optional(),
+    path: z.never().optional(),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zGetNexus3CompatStatusResponse = zNexus3CompatStatusResponse;
 
 export const zGetOutboundProxyData = z.object({
     body: z.never().optional(),
@@ -2542,6 +2819,32 @@ export const zBrowseRepositoryTreeData = z.object({
  * OK
  */
 export const zBrowseRepositoryTreeResponse = zAssetTreeResponse;
+
+export const zDeleteRepositoryDirectoryData = z.object({
+    body: zDeleteDirectoryRequest,
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zDeleteRepositoryDirectoryResponse = zDirectoryDeleteResponse;
+
+export const zPreviewDirectoryDeleteData = z.object({
+    body: zPreviewDirectoryDeleteRequest,
+    path: z.object({
+        id: z.string().uuid()
+    }),
+    query: z.never().optional()
+});
+
+/**
+ * OK
+ */
+export const zPreviewDirectoryDeleteResponse = zDirectoryDeletePreviewResponse;
 
 export const zListRepositoryGrantsData = z.object({
     body: z.never().optional(),

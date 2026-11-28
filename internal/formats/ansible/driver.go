@@ -30,7 +30,7 @@ var componentPattern = regexp.MustCompile(`^[a-z0-9_]+$`)
 func New() *Driver                                   { return &Driver{} }
 func (*Driver) ValidateConfig(json.RawMessage) error { return nil }
 func (*Driver) Descriptor() spi.FormatDescriptor {
-	return spi.FormatDescriptor{Name: "ansible", DisplayName: "Ansible Galaxy", Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true}}
+	return spi.FormatDescriptor{Name: "ansible", DisplayName: "Ansible Galaxy", Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true, HostedDirectoryDelete: true}}
 }
 
 func valid(c *spi.Coordinate) bool {

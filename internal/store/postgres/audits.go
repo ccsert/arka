@@ -7,13 +7,22 @@ import (
 	"time"
 
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/jackc/pgx/v5/pgconn"
 )
+
+type rowExecer interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
 
 func (s *Store) InsertAuditEvent(ctx context.Context, ev domain.AuditEvent) error {
 	if ev.ID.IsZero() {
 		ev.ID = domain.NewAuditEventID()
 	}
-	_, err := s.pool.Exec(ctx, `
+	writer := rowExecer(s.pool)
+	if p, ok := ctx.Value(publicationKey{}).(publication); ok && p.store == s {
+		writer = p.tx
+	}
+	_, err := writer.Exec(ctx, `
 		INSERT INTO audit_events (id, actor, action, resource_type, resource_id, outcome, detail, request_id, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, COALESCE(NULLIF($9::timestamptz, '0001-01-01 00:00:00+00'::timestamptz), NOW()))
 	`, ev.ID, ev.Actor, ev.Action, ev.ResourceType, ev.ResourceID, ev.Outcome, ensureJSON(ev.Detail), ev.RequestID, ev.CreatedAt)

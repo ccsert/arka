@@ -28,10 +28,11 @@ func (s *Server) registerRepositoryRoutes() {
 				DisplayName: d.DisplayName,
 				Description: d.Description,
 				Capabilities: api.FormatCapabilities{
-					Hosted:          d.Capabilities.Hosted,
-					Proxy:           d.Capabilities.Proxy,
-					Group:           d.Capabilities.Group,
-					NexusPathCompat: d.Capabilities.NexusPathCompat,
+					Hosted:                d.Capabilities.Hosted,
+					Proxy:                 d.Capabilities.Proxy,
+					Group:                 d.Capabilities.Group,
+					NexusPathCompat:       d.Capabilities.NexusPathCompat,
+					HostedDirectoryDelete: d.Capabilities.HostedDirectoryDelete,
 				},
 			})
 		}

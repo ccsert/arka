@@ -36,7 +36,7 @@ func (d *Driver) Descriptor() spi.FormatDescriptor {
 			Hosted:          true,
 			Proxy:           true,
 			Group:           true,
-			NexusPathCompat: true,
+			NexusPathCompat: true, HostedDirectoryDelete: true,
 		},
 	}
 }

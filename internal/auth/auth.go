@@ -274,8 +274,32 @@ func (s *Service) Login(ctx context.Context, username, password string) (domain.
 	return s.issueUserSession(ctx, user)
 }
 
+// RefreshPrincipal resolves role and team membership against the current store snapshot.
+func (s *Service) RefreshPrincipal(ctx context.Context, actor domain.Principal) (domain.Principal, error) {
+	if !actor.Authenticated || actor.UserID.IsZero() || s.store == nil {
+		return domain.Principal{}, domain.Unauthorized("account unavailable")
+	}
+	user, err := s.store.GetUser(ctx, actor.UserID)
+	if domain.IsCode(err, domain.ErrCodeNotFound) {
+		return domain.Principal{}, domain.Unauthorized("account unavailable")
+	}
+	if err != nil {
+		return domain.Principal{}, err
+	}
+	return s.resolveEffectivePrincipal(ctx, user, actor.AuthMethod)
+}
+
 // AuthenticateRequest resolves Bearer tokens, Basic Auth, and native repository API tokens.
 func (s *Service) AuthenticateRequest(ctx context.Context, r *http.Request) (domain.Principal, error) {
+	return s.authenticateRequest(ctx, r, strings.HasPrefix(r.URL.Path, "/repository/"))
+}
+
+// AuthenticateArtifactRequest also accepts a native API token as the Authorization value.
+func (s *Service) AuthenticateArtifactRequest(ctx context.Context, r *http.Request) (domain.Principal, error) {
+	return s.authenticateRequest(ctx, r, true)
+}
+
+func (s *Service) authenticateRequest(ctx context.Context, r *http.Request, allowRawToken bool) (domain.Principal, error) {
 	authz := strings.TrimSpace(r.Header.Get("Authorization"))
 	if authz == "" {
 		if strings.HasPrefix(r.URL.Path, "/repository/") {
@@ -289,7 +313,7 @@ func (s *Service) AuthenticateRequest(ctx context.Context, r *http.Request) (dom
 		return domain.AnonymousPrincipal(), nil
 	}
 	// Some repository protocols send the API token directly as the header value.
-	if strings.HasPrefix(r.URL.Path, "/repository/") && strings.HasPrefix(authz, "arkat_") {
+	if allowRawToken && strings.HasPrefix(authz, "arkat_") {
 		return s.authenticateAPIToken(ctx, authz)
 	}
 	if strings.HasPrefix(authz, "Bearer ") {

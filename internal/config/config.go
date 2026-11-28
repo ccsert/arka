@@ -13,33 +13,34 @@ import (
 
 // Config holds all runtime settings for the Arka server.
 type Config struct {
-	Hardening              HTTPHardening
-	ListenAddr             string
-	BaseURL                string
-	DatabaseURL            string
-	StorageDriver          string // "fs" or "s3"
-	StorageFSRoot          string
-	S3AuthMode             string
-	S3Endpoint             string
-	S3PublicEndpoint       string
-	S3Region               string
-	S3Bucket               string
-	S3AccessKey            string
-	S3SecretKey            string
-	S3PathStyle            bool
-	S3AutoCreateBucket     bool
-	StoragePresignRedirect bool
-	StoragePresignTTL      time.Duration
-	StoragePresignMinBytes int64
-	MetricsEnabled         bool
-	MetricsListenAddr      string
-	MetricsAuthToken       string
-	OTLPEndpoint           string
-	OTELServiceName        string
-	AuthSigningKey         string
-	TokenTTL               time.Duration
-	BootstrapAdmin         string
-	BootstrapPass          string
+	Nexus3CompatEnabled       bool
+	Hardening                 HTTPHardening
+	ListenAddr                string
+	BaseURL                   string
+	DatabaseURL               string
+	StorageDriver             string // "fs" or "s3"
+	StorageFSRoot             string
+	S3AuthMode                string
+	S3Endpoint                string
+	S3PublicEndpoint          string
+	S3Region                  string
+	S3Bucket                  string
+	S3AccessKey               string
+	S3SecretKey               string
+	S3PathStyle               bool
+	S3AutoCreateBucket        bool
+	StoragePresignRedirect    bool
+	StoragePresignTTL         time.Duration
+	StoragePresignMinBytes    int64
+	MetricsEnabled            bool
+	MetricsListenAddr         string
+	MetricsAuthToken          string
+	OTLPEndpoint              string
+	OTELServiceName           string
+	AuthSigningKey            string
+	TokenTTL                  time.Duration
+	BootstrapAdmin            string
+	BootstrapPass             string
 	ConsoleDistDir            string
 	ShutdownTimeout           time.Duration
 	MaxUploadBytes            int64
@@ -93,7 +94,18 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	var compat bool
+	if v := strings.TrimSpace(os.Getenv("ARKA_NEXUS3_COMPAT_ENABLED")); v != "" {
+		switch v {
+		case "true":
+			compat = true
+		case "false":
+		default:
+			return Config{}, fmt.Errorf("ARKA_NEXUS3_COMPAT_ENABLED must be true or false")
+		}
+	}
 	cfg := Config{
+		Nexus3CompatEnabled:       compat,
 		Hardening:                 hardening,
 		ListenAddr:                envOr("ARKA_LISTEN_ADDR", ":8080"),
 		BaseURL:                   strings.TrimRight(envOr("ARKA_BASE_URL", "http://localhost:8080"), "/"),

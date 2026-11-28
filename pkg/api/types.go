@@ -34,10 +34,11 @@ type OverviewStats struct {
 }
 
 type FormatCapabilities struct {
-	Hosted          bool `json:"hosted"`
-	Proxy           bool `json:"proxy"`
-	Group           bool `json:"group"`
-	NexusPathCompat bool `json:"nexusPathCompat"`
+	Hosted                bool `json:"hosted"`
+	Proxy                 bool `json:"proxy"`
+	Group                 bool `json:"group"`
+	NexusPathCompat       bool `json:"nexusPathCompat"`
+	HostedDirectoryDelete bool `json:"hostedDirectoryDelete"`
 }
 
 type FormatDescriptor struct {

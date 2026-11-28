@@ -34,7 +34,7 @@ func (s *Store) CreateUser(ctx context.Context, user domain.User) (domain.User, 
 func (s *Store) GetUser(ctx context.Context, id domain.UserID) (domain.User, error) {
 	var out domain.User
 	var role string
-	err := s.pool.QueryRow(ctx, `
+	err := s.readQueries(ctx).QueryRow(ctx, `
 		SELECT id, username, display_name, email, role, password_hash, disabled, created_at, updated_at
 		FROM users WHERE id = $1
 	`, id).Scan(
