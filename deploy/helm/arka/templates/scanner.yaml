@@ -48,6 +48,12 @@ spec:
               value: "false"
             - name: GRYPE_DB_MAX_ALLOWED_BUILT_AGE
               value: {{ .Values.scanner.dbMaxAllowedBuiltAge | quote }}
+            {{- if .Values.scanner.dbUpdater.enabled }}
+            - name: GRYPE_DB_CACHE_DIR
+              value: {{ printf "/var/lib/grype/%s" .Values.scanner.dbUpdater.currentLink | quote }}
+            - name: ARKA_SCANNER_GRYPE_DB_DIR
+              value: {{ printf "/var/lib/grype/%s" .Values.scanner.dbUpdater.currentLink | quote }}
+            {{- end }}
           ports:
             - name: http
               containerPort: 8091

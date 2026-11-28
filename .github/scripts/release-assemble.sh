@@ -12,7 +12,9 @@ jq -n --arg tag "$TAG" --arg version "$VERSION" --arg commit "$COMMIT" --arg cre
   --slurpfile scanner "$root/scanner/oci.json" --slurpfile chart "$root/chart/chart.json" '
   {
     schemaVersion: 1, tag: $tag, version: $version, commit: $commit, created: $created,
-    prerelease: $prerelease, images: {server: $server[0], scanner: $scanner[0]}, chart: $chart[0]
+    prerelease: $prerelease, images: {server: $server[0], scanner: $scanner[0]}, chart: $chart[0],
+    serverImageDigest: $server[0].digest, scannerImageDigest: $scanner[0].digest,
+    chartOciRef: ($chart[0].reference + ":" + $version)
   }
 ' > "$root/assets/release-manifest.json"
 mv "$root/chart/arka-$VERSION.tgz" "$root/assets/"

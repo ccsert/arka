@@ -80,12 +80,26 @@ if [[ $has_helm == true ]]; then
         --set-string secret.metricsAuthToken=fixture-scrape-token
     render_helm filesystem --set storage.driver=fs --set replicaCount=1 --set storage.fs.existingClaim=arka-blobs
     render_helm scanner "${scanner[@]}"
+    digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    updater=("${scanner[@]}" --set scanner.dbUpdater.enabled=true)
+    render_helm scanner-db-updater "${updater[@]}" --set networkPolicy.enabled=true \
+        --set scanner.dbUpdater.rolloutRestart=true \
+        --set-string scanner.dbUpdater.dbSource.updateURL=https://mirror.example.invalid/databases \
+        --set-string scanner.dbUpdater.dbSource.proxySecretName=fixture-proxy \
+        --set-string scanner.dbUpdater.dbSource.caConfigMapName=fixture-ca \
+        --set-json 'scanner.dbUpdater.networkPolicy.egress=[{"to":[{"ipBlock":{"cidr":"192.0.2.10/32"}}],"ports":[{"protocol":"TCP","port":443}]}]'
+    render_helm scanner-db-updater-default "${updater[@]}" --set networkPolicy.enabled=true
+    render_helm scanner-db-updater-archive "${updater[@]}" \
+        --set-string scanner.dbUpdater.dbSource.archiveURL=https://mirror.example.invalid/grype.tar.gz \
+        --set-string scanner.dbUpdater.stagingDir=generations --set-string scanner.dbUpdater.currentLink=active \
+        --set-string scanner.dbUpdater.image.repository=registry.example.invalid/grype \
+        --set-string scanner.dbUpdater.image.tag=unused --set scanner.dbUpdater.image.pullPolicy=Always \
+        --set-string scanner.dbUpdater.image.digest="$digest"
     render_helm image-tags "${scanner[@]}" \
         --set-string image.repository=registry.example.invalid/arka \
         --set-string scanner.image.repository=registry.example.invalid/arka-scanner \
         --set-string image.tag=registry-fixture --set-string scanner.image.tag=scanner-fixture \
         --set scanner.image.pullPolicy=Always
-    digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     render_helm image-digests "${scanner[@]}" \
         --set-string image.tag=unused --set-string image.digest="$digest" \
         --set-string scanner.image.tag=unused --set-string scanner.image.digest="$digest"
@@ -222,6 +236,14 @@ def check_scanner(documents, name, server_env, variant, expected_image):
     assert named(pod["volumes"], "database")["persistentVolumeClaim"] == {"claimName": claim_name, "readOnly": True}
     db_mount = named(container["volumeMounts"], "database")
     assert db_mount["mountPath"] == "/var/lib/grype" and db_mount["readOnly"] is True
+    if variant.startswith("helm-scanner-db-updater"):
+        link = "active" if variant.endswith("-archive") else "current"
+        for variable in ("GRYPE_DB_CACHE_DIR", "ARKA_SCANNER_GRYPE_DB_DIR"):
+            assert named(container["env"], variable)["value"] == f"/var/lib/grype/{link}"
+        check_scanner_updater(documents, name, labels, container, variant, claim_name)
+    else:
+        assert not {"GRYPE_DB_CACHE_DIR", "ARKA_SCANNER_GRYPE_DB_DIR"} & {env["name"] for env in container["env"]}
+        assert not any(doc["kind"] == "CronJob" for doc in documents)
 
     annotations = template["metadata"]["annotations"]
     assert annotations["prometheus.io/scrape"] == "true"
@@ -231,6 +253,70 @@ def check_scanner(documents, name, server_env, variant, expected_image):
     assert container["livenessProbe"]["httpGet"] == {"path": "/healthz", "port": "http"}
     assert container["readinessProbe"]["httpGet"] == {"path": "/readyz", "port": "http"}
     assert not service["spec"].get("publishNotReadyAddresses", False)
+
+
+def check_scanner_updater(documents, scanner_name, scanner_labels, scanner, variant, claim_name):
+    name = f"{scanner_name}-db-updater"
+    updater_docs = [doc for doc in documents if doc["metadata"]["name"] == name]
+    account = select(updater_docs, "ServiceAccount")
+    config = select(updater_docs, "ConfigMap")
+    cron = select(updater_docs, "CronJob")["spec"]
+    role = select(updater_docs, "Role", required=False)
+    binding = select(updater_docs, "RoleBinding", required=False)
+    policy = select(updater_docs, "NetworkPolicy", required=False)
+    assert account["automountServiceAccountToken"] is False
+    assert cron["concurrencyPolicy"] == "Forbid" and cron["schedule"] == "0 */12 * * *"
+    assert cron["successfulJobsHistoryLimit"] == cron["failedJobsHistoryLimit"] == 2
+    job = cron["jobTemplate"]["spec"]
+    job_template = job["template"]
+    pod = job_template["spec"]
+    restart = variant == "helm-scanner-db-updater"
+    rotate = named(pod["initContainers"] if restart else pod["containers"], "rotate")
+    check_security(pod, rotate)
+    assert pod["serviceAccountName"] == name and pod["restartPolicy"] == "Never"
+    assert job["backoffLimit"] == 0 and job["activeDeadlineSeconds"] > 0
+    assert named(pod["volumes"], "database")["persistentVolumeClaim"] == {"claimName": claim_name}
+    assert named(rotate["volumeMounts"], "database") == {"name": "database", "mountPath": "/var/lib/grype"}
+    assert named(pod["volumes"], "script")["configMap"]["name"] == name
+    assert rotate["command"] == ["/bin/sh", "/etc/arka-db-updater/rotate.sh"]
+    assert named(rotate["volumeMounts"], "script")["readOnly"] is True
+    assert config["data"]["rotate.sh"] == Path("deploy/helm/arka/files/scanner-db-rotate.sh").read_text().rstrip("\n")
+    env = {entry["name"]: entry for entry in rotate["env"]}
+    assert env["DB_KEEP_RELEASES"]["value"] == "2" and env["DB_MAX_AGE_HOURS"]["value"] == "96"
+    if variant.endswith("-archive"):
+        assert env["DB_STAGING_DIR"]["value"] == "generations" and env["DB_CURRENT_LINK"]["value"] == "active"
+        assert env["DB_ARCHIVE_URL"]["value"] == "https://mirror.example.invalid/grype.tar.gz"
+        assert "GRYPE_DB_UPDATE_URL" not in env and not policy
+        assert rotate["image"] == "registry.example.invalid/grype@sha256:" + "0123456789abcdef" * 4
+        assert rotate["imagePullPolicy"] == "Always"
+    else:
+        assert rotate["image"] == scanner["image"] and rotate["imagePullPolicy"] == scanner["imagePullPolicy"]
+        assert policy["spec"]["podSelector"]["matchLabels"] == job_template["metadata"]["labels"]
+        assert policy["spec"]["policyTypes"] == ["Egress"]
+        assert not job_template["metadata"]["labels"].items() <= scanner_labels.items()
+        if restart:
+            assert policy["spec"]["egress"] == [{"to": [{"ipBlock": {"cidr": "192.0.2.10/32"}}],
+                                                 "ports": [{"protocol": "TCP", "port": 443}]}]
+        else:
+            assert policy["spec"]["egress"] == []
+    if restart:
+        assert env["GRYPE_DB_UPDATE_URL"]["value"] == "https://mirror.example.invalid/databases"
+        assert env["HTTPS_PROXY"]["valueFrom"]["secretKeyRef"]["name"] == "fixture-proxy"
+        assert env["SSL_CERT_FILE"]["value"] == "/etc/arka-db-ca/ca.crt"
+        assert named(pod["volumes"], "db-ca")["configMap"]["name"] == "fixture-ca"
+        assert role["rules"] == [{"apiGroups": ["apps"], "resources": ["deployments"],
+                                  "resourceNames": [scanner_name], "verbs": ["patch"]}]
+        assert binding["roleRef"] == {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": name}
+        assert binding["subjects"] == [{"kind": "ServiceAccount", "name": name, "namespace": "verify-arka"}]
+        patcher = named(pod["containers"], "restart-scanner")
+        assert named(patcher["env"], "SCANNER_DEPLOYMENT")["value"] == scanner_name
+        assert named(patcher["volumeMounts"], "api")["readOnly"] is True
+        assert {"serviceAccountToken": {"path": "token", "expirationSeconds": 3600}} in (
+            named(pod["volumes"], "api")["projected"]["sources"])
+    else:
+        assert not role and not binding and not pod.get("initContainers")
+        assert not any(volume["name"] == "api" for volume in pod["volumes"])
+    assert not any(volume["name"] == "api" for volume in rotate["volumeMounts"])
 
 
 def check_ingress(ingress, service):
@@ -274,8 +360,8 @@ def check_runtime(documents, variant, chart):
         chart_version = "2.0.0-rc.1" if variant == "helm-packaged" else chart["version"]
         assert app["metadata"]["labels"]["app.kubernetes.io/version"] == app_version
         assert app["metadata"]["labels"]["helm.sh/chart"] == f"{chart['name']}-{chart_version}"
-    if variant in {"helm-scanner", "helm-image-tags", "helm-image-digests", "helm-scanner-legacy",
-                   "helm-packaged", "kustomize-scanner"}:
+    if variant.startswith("helm-scanner") or variant in {"helm-image-tags", "helm-image-digests",
+                                                        "helm-packaged", "kustomize-scanner"}:
         check_scanner(documents, f"{name}-scanner", env, variant, scanner_image)
     assert server["args"] == ["serve"]
     check_security(pod, server)

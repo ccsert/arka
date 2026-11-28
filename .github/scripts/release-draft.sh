@@ -18,13 +18,14 @@ notes="$RUNNER_TEMP/release-notes.md"
     .chart | "- Helm `\(.reference)` (version `\($version)`, digest `\(.digest)`)"
   ' "$manifest"
   printf '\nThe server archives include arka, arkactl, the Console and BUILDINFO. Standalone arkactl archives are also available.\n'
-  printf '\nDownload the required assets, SHA256SUMS.txt and SHA256SUMS.txt.bundle. Use Cosign to verify the checksum manifest.\n\n'
-  printf '    cosign verify-blob --bundle SHA256SUMS.txt.bundle \\\n'
-  printf '      --certificate-oidc-issuer https://token.actions.githubusercontent.com \\\n'
-  printf '      --certificate-identity "%s" SHA256SUMS.txt\n' "$CERTIFICATE_IDENTITY"
-  printf '\nVerify the downloaded files with sha256sum or shasum on macOS.\n\n'
-  printf '    sha256sum --check --ignore-missing SHA256SUMS.txt\n'
-  printf '    shasum -a 256 -c --ignore-missing SHA256SUMS.txt\n'
+  printf '\nFor offline verification, transfer the desired archives, release-manifest.json, SHA256SUMS.txt and SHA256SUMS.txt.bundle. Obtain the matching Sigstore trusted root independently from the public Sigstore TUF repository or a trusted copy of that root. The signed manifest records the SHA-256 of the release copy, sigstore-trusted-root.json.\n\n'
+  printf 'Use scripts/verify-release-offline.sh from this source tag with Cosign 3 and jq.\n\n'
+  printf '    scripts/verify-release-offline.sh --dir ./release-assets \\\n'
+  printf '      --trusted-root /path/to/trusted/sigstore-trusted-root.json \\\n'
+  printf "      --identity-regexp '%s' --oidc-issuer '%s'\n" \
+    "$(jq -er .certificateIdentityRegexp "$manifest")" "$CERTIFICATE_ISSUER"
+  printf "\nThe expected signer is \`%s\`. For an air-gapped image, export it with \`cosign save\` on a connected host and pass the saved directory as \`--image\`. A relocated registry reference contacts that registry.\n" \
+    "$CERTIFICATE_IDENTITY"
 } > "$notes"
 
 state=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |

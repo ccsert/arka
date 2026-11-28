@@ -78,6 +78,10 @@ jobs:
           fi
       - name: Test Console
         run: pnpm --dir console run test
+      - name: Test database rotation and offline release verification
+        run: |
+          scripts/test-scanner-db-rotation.sh
+          scripts/test-verify-release-offline.sh
       - uses: actions/upload-artifact@v7
         with:
           name: console-dist
@@ -396,14 +400,7 @@ jobs:
           name: release-assets
           path: ${{ runner.temp }}/release/assets
       - name: Sign both index digests and the shared checksum file
-        working-directory: ${{ runner.temp }}/release/assets
-        run: |
-          sha256sum --check --strict SHA256SUMS.txt
-          for kind in server scanner; do
-            reference=$(jq -er --arg kind "$kind" '.images[$kind] | .repository + "@" + .digest' release-manifest.json)
-            cosign sign --yes "$reference"
-          done
-          cosign sign-blob --yes --bundle SHA256SUMS.txt.bundle SHA256SUMS.txt
+        run: bash .github/scripts/release-sign-assets.sh "$RUNNER_TEMP/release/assets"
       - name: Create or resume draft and upload all assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -419,21 +416,21 @@ jobs:
             jq -e --argjson prerelease "$IS_PRERELEASE" '.isDraft and .isPrerelease == $prerelease' >/dev/null
           gh release download "$TAG" --pattern '*' --dir "$readback"
           diff -qr "$original" "$readback"
-          cd "$readback"
-          sha256sum --check --strict SHA256SUMS.txt
-          identity=(--certificate-oidc-issuer "$CERTIFICATE_ISSUER" --certificate-identity "$CERTIFICATE_IDENTITY")
-          cosign verify-blob "${identity[@]}" --bundle SHA256SUMS.txt.bundle SHA256SUMS.txt
+          root="$original/sigstore-trusted-root.json"
+          identity_regexp=$(jq -er .certificateIdentityRegexp "$original/release-manifest.json")
+          verification=(--dir "$readback" --trusted-root "$root" --identity-regexp "$identity_regexp"
+            --oidc-issuer "$CERTIFICATE_ISSUER")
+          scripts/verify-release-offline.sh "${verification[@]}"
           for kind in server scanner; do
-            reference=$(jq -er --arg kind "$kind" '.images[$kind] | .repository + "@" + .digest' release-manifest.json)
-            cosign verify "${identity[@]}" "$reference"
+            reference=$(jq -er --arg kind "$kind" '.images[$kind] | .repository + "@" + .digest' "$readback/release-manifest.json")
+            scripts/verify-release-offline.sh "${verification[@]}" --image "$reference"
           done
-          cp SHA256SUMS.txt SHA256SUMS.tampered.txt
-          printf '\ntampered\n' >> SHA256SUMS.tampered.txt
-          if cosign verify-blob "${identity[@]}" --bundle SHA256SUMS.txt.bundle SHA256SUMS.tampered.txt; then
+          printf '\ntampered\n' >> "$readback/SHA256SUMS.txt"
+          if scripts/verify-release-offline.sh "${verification[@]}"; then
             echo 'Cosign accepted a tampered checksum file.' >&2
             exit 1
           fi
-          manifest_sha256=$(sha256sum release-manifest.json | cut -d ' ' -f 1)
+          manifest_sha256=$(sha256sum "$readback/release-manifest.json" | cut -d ' ' -f 1)
           echo "manifest_sha256=$manifest_sha256" >> "$GITHUB_OUTPUT"
 
   publish:
