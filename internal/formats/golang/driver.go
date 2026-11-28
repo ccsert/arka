@@ -50,6 +50,7 @@ const (
 	routeInfo
 	routeMod
 	routeZip
+	routeSumDB
 )
 
 type parsedGoPath struct {
@@ -122,6 +123,9 @@ func parseGoRoute(relPath string) (parsedGoPath, error) {
 		if seg == "" || seg == "." || seg == ".." {
 			return parsedGoPath{}, domain.InvalidInput("invalid path segment in go proxy path")
 		}
+	}
+	if route, ok := parseSumDBRoute(trimmed); ok {
+		return route, nil
 	}
 
 	// Find @latest or @v marker.
@@ -284,6 +288,8 @@ func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 			d.serveLatest(w, r, req, parsed, rt)
 		case routeInfo, routeMod, routeZip:
 			d.serveVersionFile(w, r, req, parsed.cleanPath, coord, rt)
+		case routeSumDB:
+			d.serveSumDB(w, r, req, rt, parsed.cleanPath)
 		}
 
 	case http.MethodPut:
@@ -334,7 +340,7 @@ func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 		w.WriteHeader(http.StatusCreated)
 
 	case http.MethodDelete:
-		if req.Repository.Type != domain.RepoTypeHosted {
+		if req.Repository.Type != domain.RepoTypeHosted || parsed.kind == routeSumDB {
 			http.Error(w, "deletes are only supported on hosted repositories", http.StatusMethodNotAllowed)
 			return
 		}

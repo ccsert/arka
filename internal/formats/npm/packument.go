@@ -18,12 +18,24 @@ import (
 )
 
 func (d *Driver) servePackumentRead(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, pkg string, rt spi.Runtime) {
+	w.Header().Add("Vary", "Accept")
 	file, err := d.packument(r.Context(), req, pkg, rt)
 	if err != nil {
 		writeDomainError(w, err)
 		return
 	}
-	file.Serve(w, r, "application/json")
+	media := "application/json"
+	if acceptsInstallMetadata(r.Header.Values("Accept")) {
+		file, err = d.cache.File(r.Context(), "install-v1:"+file.ETag, func() ([]byte, error) {
+			return abbreviatePackument(file.Data)
+		})
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		media = installMetadataType
+	}
+	file.Serve(w, r, media)
 }
 
 func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg string, rt spi.Runtime) (spi.MetadataFile, error) {
