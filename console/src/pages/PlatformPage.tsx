@@ -4,6 +4,7 @@ import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
+  CheckCircle2,
   ExternalLink,
   Globe,
   HardDrive,
@@ -18,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  activateSigningKey,
   createWebhook,
   deleteSigningKey,
   deleteWebhook,
@@ -35,6 +37,7 @@ import {
 import { Nexus3CompatCard } from '../components/Nexus3CompatCard';
 import { OutboundProxyTab } from '../components/OutboundProxyTab';
 import { RoutingRulesTab } from '../components/RoutingRulesTab';
+import { ScannerStatusCard } from '../components/ScannerStatusCard';
 import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
@@ -46,11 +49,17 @@ import { Modal } from '../components/ui/Modal';
 import { NumberInput } from '../components/ui/NumberInput';
 import { AppSelect } from '../components/ui/Select';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { AppSwitch } from '../components/ui/Switch';
 import { useToast } from '../components/ui/Toast';
 import { formatBytes, formatDate, unwrap, unwrapVoid } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { hasCapability, isPlatformAdmin } from '../lib/m2Payloads';
+import {
+  buildGenerateSigningKeyBody,
+  canManageSigningKeys,
+  validateGenerateSigningKey,
+} from '../lib/m4Payloads';
 
 const WEBHOOK_EVENT_PRESETS = [
   'asset.upload',
@@ -69,6 +78,7 @@ export function PlatformPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const isAdmin = isPlatformAdmin(principal);
+  const canManageKeys = canManageSigningKeys(principal);
   const canRouting = hasCapability(principal, 'routing:manage');
   const defaultTab = isAdmin ? 'health' : 'routing';
   const rawTab = searchParams.get('tab') ?? defaultTab;
@@ -76,6 +86,7 @@ export function PlatformPage() {
   const [gcLimit, setGcLimit] = useState(500);
   const [confirmGcOpen, setConfirmGcOpen] = useState(false);
   const [pendingDeleteKey, setPendingDeleteKey] = useState<{ id: string; name: string } | null>(null);
+  const [pendingActivateKey, setPendingActivateKey] = useState<{ id: string; name: string } | null>(null);
   const [pendingDeleteWh, setPendingDeleteWh] = useState<{ id: string; name: string } | null>(null);
 
   const [keyDialogOpen, setKeyDialogOpen] = useState(false);
@@ -85,6 +96,8 @@ export function PlatformPage() {
   const [keyName, setKeyName] = useState('');
   const [keyRepoId, setKeyRepoId] = useState('__platform__');
   const [keyAlgo, setKeyAlgo] = useState<'rsa-2048' | 'rsa-4096' | 'ecdsa-p256'>('rsa-2048');
+  const [keyStaged, setKeyStaged] = useState(false);
+  const [keyFormError, setKeyFormError] = useState('');
 
   // Webhook form
   const [whName, setWhName] = useState('');
@@ -172,19 +185,32 @@ export function PlatformPage() {
     mutationFn: async () =>
       unwrap(
         await generateSigningKey({
-          body: {
-            name: keyName.trim(),
+          body: buildGenerateSigningKeyBody({
+            name: keyName,
             algorithm: keyAlgo,
-            repoId: keyRepoId === '__platform__' ? undefined : keyRepoId,
-          },
+            repoId: keyRepoId,
+            staged: keyStaged,
+          }),
         }),
       ),
     onSuccess: () => {
       setKeyName('');
       setKeyRepoId('__platform__');
       setKeyAlgo('rsa-2048');
+      setKeyStaged(false);
+      setKeyFormError('');
       setKeyDialogOpen(false);
       toast.success(t('toast.created'));
+      void qc.invalidateQueries({ queryKey: ['security', 'signing-keys'] });
+    },
+    onError: (err) => toast.apiError(err),
+  });
+
+  const activateKeyMut = useMutation({
+    mutationFn: async (id: string) => unwrap(await activateSigningKey({ path: { id } })),
+    onSuccess: () => {
+      setPendingActivateKey(null);
+      toast.success(t('sec.keyActivatedToast'));
       void qc.invalidateQueries({ queryKey: ['security', 'signing-keys'] });
     },
     onError: (err) => toast.apiError(err),
@@ -432,6 +458,8 @@ export function PlatformPage() {
             )}
           </section>
 
+          <ScannerStatusCard />
+
           <Nexus3CompatCard />
         </Tabs.Content>
         )}
@@ -547,6 +575,15 @@ export function PlatformPage() {
                             unconfiguredLabel={t('cred.unconfigured')}
                             size="xs"
                           />
+                          {k.enabled ? (
+                            <StatusBadge tone="success" dot={false} className="text-[10px]">
+                              {t('sec.keyStatusActive')}
+                            </StatusBadge>
+                          ) : (
+                            <StatusBadge tone="warning" className="text-[10px]">
+                              {t('sec.keyStatusStaged')}
+                            </StatusBadge>
+                          )}
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
                           <span>{k.fingerprint}</span>
@@ -555,6 +592,17 @@ export function PlatformPage() {
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
                         <CopyButton value={k.publicKeyArmored} label={t('sec.keyCopyPub')} />
+                        {canManageKeys && !k.enabled && (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            disabled={activateKeyMut.isPending}
+                            onClick={() => setPendingActivateKey({ id: k.id, name: k.name })}
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            {t('sec.keyActivateBtn')}
+                          </Button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setPendingDeleteKey({ id: k.id, name: k.name })}
@@ -710,16 +758,43 @@ export function PlatformPage() {
       </Tabs.Root>
 
       {/* Generate Signing Key Modal */}
-      <Modal open={keyDialogOpen} onOpenChange={setKeyDialogOpen} title={t('sec.keyGenerateBtn')} size="lg">
+      <Modal
+        open={keyDialogOpen}
+        onOpenChange={(open) => {
+          setKeyDialogOpen(open);
+          if (!open) setKeyFormError('');
+        }}
+        title={t('sec.keyGenerateBtn')}
+        size="lg"
+      >
         <form
           onSubmit={(e: FormEvent) => {
             e.preventDefault();
-            if (!keyName.trim()) return;
+            const err = validateGenerateSigningKey({
+              name: keyName,
+              repoId: keyRepoId,
+              staged: keyStaged,
+            });
+            if (err === 'missing_name') return;
+            if (err === 'staged_requires_repo') {
+              setKeyFormError(t('sec.keyStagedNeedsRepo'));
+              return;
+            }
+            setKeyFormError('');
             generateKeyMut.mutate();
           }}
           className="space-y-3.5"
         >
-          <TextInput label={t('sec.keyName')} value={keyName} onChange={setKeyName} required placeholder="prod-release-pgp" />
+          <TextInput
+            label={t('sec.keyName')}
+            value={keyName}
+            onChange={(v) => {
+              setKeyName(v);
+              setKeyFormError('');
+            }}
+            required
+            placeholder="prod-apt-release-2026"
+          />
           <AppSelect
             label={t('sec.keyAlgo')}
             value={keyAlgo}
@@ -735,7 +810,13 @@ export function PlatformPage() {
           <AppSelect
             label={t('sec.keyScope')}
             value={keyRepoId}
-            onValueChange={setKeyRepoId}
+            onValueChange={(v) => {
+              setKeyRepoId(v);
+              setKeyFormError('');
+              if (v === '__platform__' && keyStaged) {
+                setKeyStaged(false);
+              }
+            }}
             searchable
             options={[
               { value: '__platform__', label: t('sec.keyPlatformDefault') },
@@ -744,16 +825,39 @@ export function PlatformPage() {
                 .map((r) => ({ value: r.id, label: `${r.name} (${r.format})` })),
             ]}
           />
-          {generateKeyMut.isError && (
+          <div
+            className="rounded-md border px-3 py-2.5"
+            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+          >
+            <AppSwitch
+              checked={keyStaged}
+              disabled={keyRepoId === '__platform__'}
+              onCheckedChange={(checked) => {
+                setKeyStaged(checked);
+                setKeyFormError('');
+              }}
+              label={t('sec.keyStagedLabel')}
+              description={
+                keyRepoId === '__platform__'
+                  ? t('sec.keyStagedNeedsRepo')
+                  : t('sec.keyStagedHint')
+              }
+            />
+          </div>
+          {(keyFormError || generateKeyMut.isError) && (
             <div className="text-xs" style={{ color: 'var(--status-danger-text)' }}>
-              {generateKeyMut.error.message}
+              {keyFormError || generateKeyMut.error?.message}
             </div>
           )}
           <div className="flex justify-end gap-2 pt-1">
             <Button type="button" variant="secondary" onClick={() => setKeyDialogOpen(false)}>
               {t('common.cancel')}
             </Button>
-            <Button type="submit" variant="primary" disabled={!keyName.trim() || generateKeyMut.isPending}>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={!keyName.trim() || (keyStaged && keyRepoId === '__platform__') || generateKeyMut.isPending}
+            >
               {generateKeyMut.isPending ? t('sec.keyGenerating') : t('sec.keyGenerateBtn')}
             </Button>
           </div>
@@ -834,6 +938,22 @@ export function PlatformPage() {
         loading={deleteKeyMut.isPending}
         onConfirm={() => {
           if (pendingDeleteKey) deleteKeyMut.mutate(pendingDeleteKey.id);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingActivateKey)}
+        onOpenChange={(open) => {
+          if (!open) setPendingActivateKey(null);
+        }}
+        title={t('confirm.activateKeyTitle')}
+        description={t('confirm.activateKeyDesc')}
+        targetName={pendingActivateKey?.name}
+        confirmLabel={activateKeyMut.isPending ? t('sec.keyActivating') : t('confirm.activateKeyBtn')}
+        variant="warning"
+        loading={activateKeyMut.isPending}
+        onConfirm={() => {
+          if (pendingActivateKey) activateKeyMut.mutate(pendingActivateKey.id);
         }}
       />
 

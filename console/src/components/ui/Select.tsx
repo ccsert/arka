@@ -279,7 +279,7 @@ function SearchableSelect({
         createPortal(
           <div
             ref={popoverRef}
-            className="lin-popover fixed z-[65] overflow-hidden rounded-lg"
+            className="lin-popover pointer-events-auto fixed z-[65] overflow-hidden rounded-lg"
             style={{ top: coords.top, left: coords.left, width: coords.width }}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {

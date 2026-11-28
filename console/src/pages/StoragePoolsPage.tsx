@@ -9,13 +9,16 @@ import {
   HardDrive,
   Info,
   Key,
+  KeyRound,
   Pencil,
   PlugZap,
   Plus,
+  Server,
   ShieldCheck,
   Trash2,
   X,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import {
   createStoragePool,
@@ -40,13 +43,25 @@ import { useToast } from '../components/ui/Toast';
 import { formatBytes, unwrap, unwrapVoid } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import {
-  buildCreateStoragePoolBody,
-  buildUpdateStoragePoolBody,
   needsSwitchToAwsDefaultConfirm,
   resolvePoolAuthMode,
   validateS3PoolCredentials,
   type S3AuthMode,
 } from '../lib/m1Payloads';
+import {
+  buildCreateStoragePoolM4Body,
+  buildUpdateStoragePoolM4Body,
+  needsAzureAuthModeSwitchNotice,
+  resolveAzureAuthMode,
+  resolveFsAccelHeader,
+  resolveFsAccelHeaderChange,
+  validateAzureStoragePool,
+  validateFsAccelConfig,
+  type AzureAuthMode,
+  type FsAccelHeader,
+  type StoragePoolDriverM4,
+  type StoragePoolFormValuesM4,
+} from '../lib/m4Payloads';
 
 export function StoragePoolsPage() {
   const { t } = useI18n();
@@ -205,7 +220,9 @@ export function StoragePoolsPage() {
               pools.map((pool) => {
                 const probe = testResults[pool.id];
                 const isS3 = pool.driver === 's3';
+                const isAzure = pool.driver === 'azure_blob';
                 const authMode = resolvePoolAuthMode(pool.config);
+                const azureAuthMode = resolveAzureAuthMode(pool.config);
                 return (
                   <tr key={pool.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
                     <td className="px-6 py-3">
@@ -258,7 +275,7 @@ export function StoragePoolsPage() {
                             color: 'var(--text-secondary)',
                           }}
                         >
-                          {isS3 ? 'S3 / RustFS' : 'FS'}
+                          {isS3 ? 'S3 / RustFS' : isAzure ? 'Azure Blob' : 'FS'}
                         </span>
                         {isS3 &&
                           (authMode === 'aws_default' ? (
@@ -282,6 +299,50 @@ export function StoragePoolsPage() {
                               size="xs"
                             />
                           ))}
+                        {isAzure &&
+                          (azureAuthMode === 'default_credential' ? (
+                            <span
+                              title={t('pools.azureAuthDefaultDesc')}
+                              className="inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                              style={{
+                                backgroundColor: 'var(--status-info-bg)',
+                                borderColor: 'var(--status-info-border)',
+                                color: 'var(--status-info-text)',
+                              }}
+                            >
+                              <Cloud className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                              {t('pools.azureAuthDefaultListBadge')}
+                            </span>
+                          ) : azureAuthMode === 'sas' ? (
+                            <CredentialStatusBadge
+                              configured={Boolean(pool.config.hasSasToken)}
+                              label={t('pools.azureSasConfigured')}
+                              unconfiguredLabel={t('cred.unconfigured')}
+                              size="xs"
+                            />
+                          ) : (
+                            <CredentialStatusBadge
+                              configured={Boolean(pool.config.hasAccountKey)}
+                              label={t('pools.azureKeyConfigured')}
+                              unconfiguredLabel={t('cred.unconfigured')}
+                              size="xs"
+                            />
+                          ))}
+                        {!isS3 && !isAzure && pool.config.fsAccelEnabled && (
+                          <span
+                            className="inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium"
+                            style={{
+                              backgroundColor: 'var(--status-info-bg)',
+                              borderColor: 'var(--status-info-border)',
+                              color: 'var(--status-info-text)',
+                            }}
+                          >
+                            <Zap className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                            {t('pools.fsAccelListBadge', {
+                              header: pool.config.fsAccelHeader ?? 'X-Accel-Redirect',
+                            })}
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td className="px-4 py-3 text-xs">
@@ -297,10 +358,27 @@ export function StoragePoolsPage() {
                             )}
                           </div>
                         </div>
+                      ) : isAzure ? (
+                        <div className="space-y-0.5">
+                          <div className="font-mono" style={{ color: 'var(--text-primary)' }}>
+                            {pool.config.accountName || '—'}/{pool.config.container || ''}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                            {pool.config.prefix && <span className="font-mono">prefix: {pool.config.prefix}</span>}
+                            {pool.config.endpoint && <span className="font-mono">{pool.config.endpoint}</span>}
+                          </div>
+                        </div>
                       ) : (
-                        <span className="font-mono" style={{ color: 'var(--text-secondary)' }}>
-                          {pool.config.rootDir || '—'}
-                        </span>
+                        <div className="space-y-0.5">
+                          <div className="font-mono" style={{ color: 'var(--text-secondary)' }}>
+                            {pool.config.rootDir || '—'}
+                          </div>
+                          {pool.config.fsAccelEnabled && pool.config.fsAccelPrefix && (
+                            <div className="font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              {pool.config.fsAccelHeader ?? 'X-Accel-Redirect'} → {pool.config.fsAccelPrefix}
+                            </div>
+                          )}
+                        </div>
                       )}
                     </td>
                     <td className="tabular-nums px-4 py-3 text-xs" style={{ color: 'var(--text-secondary)' }}>
@@ -413,13 +491,25 @@ function StoragePoolDialog({
 }) {
   const { t } = useI18n();
   const authModeLabelId = useId();
+  const azureAuthLabelId = useId();
   const isEdit = Boolean(initial);
   const initialMode = resolvePoolAuthMode(initial?.config);
+  const initialAzureMode = resolveAzureAuthMode(initial?.config);
+
+  const initialDriver: StoragePoolDriverM4 =
+    initial?.driver === 'fs' ? 'fs' : initial?.driver === 'azure_blob' ? 'azure_blob' : 's3';
 
   const [name, setName] = useState(initial?.name ?? '');
-  const [driver, setDriver] = useState<'s3' | 'fs'>(initial?.driver === 'fs' ? 'fs' : 's3');
+  const [driver, setDriver] = useState<StoragePoolDriverM4>(initialDriver);
   const [isDefault, setIsDefault] = useState(Boolean(initial?.isDefault));
+
+  // FS + Reverse-Proxy Zero-Copy Offload
   const [rootDir, setRootDir] = useState(initial?.config.rootDir ?? '');
+  const [fsAccelEnabled, setFsAccelEnabled] = useState(Boolean(initial?.config.fsAccelEnabled));
+  const [fsAccelHeader, setFsAccelHeader] = useState<FsAccelHeader>(resolveFsAccelHeader(initial?.config));
+  const [fsAccelPrefix, setFsAccelPrefix] = useState(initial?.config.fsAccelPrefix ?? '');
+
+  // S3
   const [endpoint, setEndpoint] = useState(initial?.config.endpoint ?? '');
   const [publicEndpoint, setPublicEndpoint] = useState(initial?.config.publicEndpoint ?? '');
   const [region, setRegion] = useState(initial?.config.region ?? 'us-east-1');
@@ -431,17 +521,41 @@ function StoragePoolDialog({
   const [autoCreateBucket, setAutoCreateBucket] = useState(
     initial ? Boolean(initial.config.autoCreateBucket) : true,
   );
+
+  // Azure Blob
+  const [accountName, setAccountName] = useState(initial?.config.accountName ?? '');
+  const [container, setContainer] = useState(initial?.config.container ?? '');
+  const [azureEndpoint, setAzureEndpoint] = useState(
+    initial?.driver === 'azure_blob' ? initial.config.endpoint ?? '' : '',
+  );
+  const [azurePrefix, setAzurePrefix] = useState(initial?.config.prefix ?? '');
+  const [azureAuthMode, setAzureAuthMode] = useState<AzureAuthMode>(initialAzureMode);
+  const [accountKey, setAccountKey] = useState('');
+  const [sasToken, setSasToken] = useState('');
+
   const [formError, setFormError] = useState('');
   const [confirmAwsSwitchOpen, setConfirmAwsSwitchOpen] = useState(false);
 
   const switchingBackToStatic = isEdit && initialMode === 'aws_default' && authMode === 'static';
-  const staticKeysRequired = authMode === 'static' && (!isEdit || initialMode === 'aws_default');
+  const staticKeysRequired = driver === 's3' && authMode === 'static' && (!isEdit || initialMode === 'aws_default');
+  const azureModeSwitching = needsAzureAuthModeSwitchNotice(isEdit, initial, azureAuthMode);
+  const azureAccountKeyRequired =
+    driver === 'azure_blob' &&
+    azureAuthMode === 'shared_key' &&
+    (!isEdit || azureModeSwitching || !initial?.config.hasAccountKey);
+  const azureSasTokenRequired =
+    driver === 'azure_blob' &&
+    azureAuthMode === 'sas' &&
+    (!isEdit || azureModeSwitching || !initial?.config.hasSasToken);
 
-  const currentFormValues = {
+  const currentFormValues: StoragePoolFormValuesM4 = {
     name,
     driver,
     isDefault,
     rootDir,
+    fsAccelEnabled,
+    fsAccelHeader,
+    fsAccelPrefix,
     endpoint,
     publicEndpoint,
     region,
@@ -451,6 +565,13 @@ function StoragePoolDialog({
     secretKey,
     pathStyle,
     autoCreateBucket,
+    accountName,
+    container,
+    azureEndpoint,
+    azurePrefix,
+    azureAuthMode,
+    accountKey,
+    sasToken,
   };
 
   const saveMut = useMutation({
@@ -459,17 +580,21 @@ function StoragePoolDialog({
         return unwrap(
           await updateStoragePool({
             path: { id: initial.id },
-            body: buildUpdateStoragePoolBody(initial, currentFormValues),
+            body: buildUpdateStoragePoolM4Body(initial, currentFormValues),
           }),
         );
       }
       return unwrap(
         await createStoragePool({
-          body: buildCreateStoragePoolBody(currentFormValues),
+          body: buildCreateStoragePoolM4Body(currentFormValues),
         }),
       );
     },
     onSuccess: () => {
+      setAccessKey('');
+      setSecretKey('');
+      setAccountKey('');
+      setSasToken('');
       setConfirmAwsSwitchOpen(false);
       onSaved();
     },
@@ -498,6 +623,49 @@ function StoragePoolDialog({
         setConfirmAwsSwitchOpen(true);
         return;
       }
+    } else if (driver === 'fs') {
+      const fsErr = validateFsAccelConfig({ fsAccelEnabled, fsAccelHeader, fsAccelPrefix });
+      if (fsErr === 'missing_prefix') {
+        setFormError(t('pools.fsAccelErrMissingPrefix'));
+        return;
+      }
+      if (fsErr === 'invalid_prefix') {
+        setFormError(t('pools.fsAccelErrInvalidPrefix'));
+        return;
+      }
+    } else if (driver === 'azure_blob') {
+      const azErr = validateAzureStoragePool({
+        isEdit,
+        initialMode: initialAzureMode,
+        hasAccountKey: Boolean(initial?.config.hasAccountKey),
+        hasSasToken: Boolean(initial?.config.hasSasToken),
+        accountName,
+        container,
+        prefix: azurePrefix,
+        authMode: azureAuthMode,
+        accountKey,
+        sasToken,
+      });
+      if (azErr === 'invalid_account_name') {
+        setFormError(t('pools.azureErrAccountName'));
+        return;
+      }
+      if (azErr === 'invalid_container') {
+        setFormError(t('pools.azureErrContainer'));
+        return;
+      }
+      if (azErr === 'invalid_prefix') {
+        setFormError(t('pools.azureErrPrefix'));
+        return;
+      }
+      if (azErr === 'missing_account_key') {
+        setFormError(t('pools.azureErrMissingKey'));
+        return;
+      }
+      if (azErr === 'missing_sas_token') {
+        setFormError(t('pools.azureErrMissingSas'));
+        return;
+      }
     }
 
     saveMut.mutate();
@@ -520,27 +688,338 @@ function StoragePoolDialog({
               value={driver}
               disabled={isEdit}
               onValueChange={(v) => {
-                if (v === 's3' || v === 'fs') {
+                if (v === 's3' || v === 'fs' || v === 'azure_blob') {
                   setDriver(v);
                   setFormError('');
                 }
               }}
               options={[
                 { value: 's3', label: t('pools.driverS3') },
+                { value: 'azure_blob', label: t('pools.driverAzure') },
                 { value: 'fs', label: t('pools.driverFs') },
               ]}
             />
           </div>
 
           {driver === 'fs' ? (
-            <TextInput
-              label={t('pools.fieldRootDir')}
-              value={rootDir}
-              onChange={setRootDir}
-              required
-              placeholder="/data/blobs-archive"
-              leftIcon={<Folder className="h-3.5 w-3.5" />}
-            />
+            <div className="space-y-3.5">
+              <TextInput
+                label={t('pools.fieldRootDir')}
+                value={rootDir}
+                onChange={setRootDir}
+                required
+                placeholder="/data/blobs-archive"
+                leftIcon={<Folder className="h-3.5 w-3.5" />}
+              />
+
+              {/* Local FS Reverse-Proxy Zero-Copy Offload */}
+              <div
+                className="space-y-3 rounded-lg border p-3.5"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+              >
+                <div className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  <Zap className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                  <span>{t('pools.fsAccelTitle')}</span>
+                </div>
+
+                <AppSwitch
+                  checked={fsAccelEnabled}
+                  onCheckedChange={(checked) => {
+                    setFsAccelEnabled(checked);
+                    setFormError('');
+                  }}
+                  label={t('pools.fsAccelEnable')}
+                  description={t('pools.fsAccelEnableHint')}
+                />
+
+                {fsAccelEnabled && (
+                  <div className="space-y-3 pt-1">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <AppSelect
+                        label={t('pools.fsAccelHeaderLabel')}
+                        value={fsAccelHeader}
+                        onValueChange={(v) => {
+                          if (v === 'X-Accel-Redirect' || v === 'X-Sendfile') {
+                            const next = resolveFsAccelHeaderChange(v, fsAccelPrefix);
+                            setFsAccelHeader(next.fsAccelHeader);
+                            setFsAccelPrefix(next.fsAccelPrefix);
+                            setFormError('');
+                          }
+                        }}
+                        options={[
+                          { value: 'X-Accel-Redirect', label: 'X-Accel-Redirect (Nginx)' },
+                          { value: 'X-Sendfile', label: 'X-Sendfile (Apache / Lighttpd)' },
+                        ]}
+                      />
+                      {fsAccelHeader === 'X-Accel-Redirect' && (
+                        <TextInput
+                          label={t('pools.fsAccelPrefixLabel')}
+                          value={fsAccelPrefix}
+                          onChange={(val) => {
+                            setFsAccelPrefix(val);
+                            setFormError('');
+                          }}
+                          required
+                          placeholder="/internal-blobs"
+                          hint={t('pools.fsAccelPrefixHint')}
+                          leftIcon={<Server className="h-3.5 w-3.5" />}
+                        />
+                      )}
+                    </div>
+
+                    {fsAccelHeader === 'X-Sendfile' && (
+                      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {t('pools.fsAccelSendfileHint')}
+                      </div>
+                    )}
+
+                    <div
+                      className="flex items-start gap-2 rounded-md border px-3 py-2 text-[11px] leading-relaxed"
+                      style={{
+                        backgroundColor: 'var(--status-info-bg)',
+                        borderColor: 'var(--status-info-border)',
+                        color: 'var(--status-info-text)',
+                      }}
+                    >
+                      <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{t('pools.fsAccelSecurityNote')}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : driver === 'azure_blob' ? (
+            <div className="space-y-3.5">
+              {/* Azure Blob 3-State Auth Mode Cards */}
+              <div>
+                <div
+                  id={azureAuthLabelId}
+                  className="mb-1.5 text-xs font-medium"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {t('pools.azureAuthModeLabel')}
+                </div>
+                <div
+                  role="radiogroup"
+                  aria-labelledby={azureAuthLabelId}
+                  className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+                >
+                  {(
+                    [
+                      {
+                        value: 'shared_key' as const,
+                        title: t('pools.azureAuthSharedKeyTitle'),
+                        desc: t('pools.azureAuthSharedKeyDesc'),
+                        icon: Key,
+                      },
+                      {
+                        value: 'sas' as const,
+                        title: t('pools.azureAuthSasTitle'),
+                        desc: t('pools.azureAuthSasDesc'),
+                        icon: KeyRound,
+                      },
+                      {
+                        value: 'default_credential' as const,
+                        title: t('pools.azureAuthDefaultTitle'),
+                        badge: t('pools.azureAuthDefaultBadge'),
+                        desc: t('pools.azureAuthDefaultDesc'),
+                        icon: Cloud,
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const selected = azureAuthMode === opt.value;
+                    const Icon = opt.icon;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => {
+                          setAzureAuthMode(opt.value);
+                          setFormError('');
+                        }}
+                        className="flex cursor-pointer items-start gap-2 rounded-lg border px-2.5 py-2.5 text-left transition-colors"
+                        style={{
+                          borderColor: selected ? 'var(--accent)' : 'var(--border-subtle)',
+                          backgroundColor: selected ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                        }}
+                      >
+                        <span
+                          className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border"
+                          style={{
+                            borderColor: selected ? 'var(--accent)' : 'var(--border-subtle)',
+                            backgroundColor: 'var(--bg-surface)',
+                            color: selected ? 'var(--accent-text)' : 'var(--text-muted)',
+                          }}
+                        >
+                          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                              {opt.title}
+                            </span>
+                            {'badge' in opt && opt.badge && (
+                              <span
+                                className="rounded border px-1 py-0.25 font-mono text-[9px]"
+                                style={{
+                                  backgroundColor: 'var(--status-info-bg)',
+                                  borderColor: 'var(--status-info-border)',
+                                  color: 'var(--status-info-text)',
+                                }}
+                              >
+                                {opt.badge}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-[11px] leading-snug" style={{ color: 'var(--text-muted)' }}>
+                            {opt.desc}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <TextInput
+                  label={t('pools.azureFieldAccountName')}
+                  value={accountName}
+                  onChange={(v) => {
+                    setAccountName(v);
+                    setFormError('');
+                  }}
+                  required
+                  placeholder="arkaprodstore01"
+                />
+                <TextInput
+                  label={t('pools.azureFieldContainer')}
+                  value={container}
+                  onChange={(v) => {
+                    setContainer(v);
+                    setFormError('');
+                  }}
+                  required
+                  placeholder="arka-blobs"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <TextInput
+                  label={t('pools.azureFieldEndpoint')}
+                  value={azureEndpoint}
+                  onChange={setAzureEndpoint}
+                  placeholder="https://arkaprodstore01.blob.core.windows.net"
+                  leftIcon={<Globe className="h-3.5 w-3.5" />}
+                />
+                <TextInput
+                  label={t('pools.azureFieldPrefix')}
+                  value={azurePrefix}
+                  onChange={(v) => {
+                    setAzurePrefix(v);
+                    setFormError('');
+                  }}
+                  placeholder="registry/prod/"
+                />
+              </div>
+
+              {azureModeSwitching && (
+                <div
+                  className="flex items-start gap-2 rounded-md border px-3 py-2 text-xs leading-relaxed"
+                  style={{
+                    backgroundColor: 'var(--status-warning-bg)',
+                    borderColor: 'var(--status-warning-border)',
+                    color: 'var(--status-warning-text)',
+                  }}
+                >
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t('pools.azureModeSwitchHint')}</span>
+                </div>
+              )}
+
+              {azureAuthMode === 'shared_key' ? (
+                <TextInput
+                  label={t('pools.azureFieldAccountKey')}
+                  labelExtra={
+                    isEdit && initialAzureMode === 'shared_key' ? (
+                      <CredentialStatusBadge
+                        configured={Boolean(initial?.config.hasAccountKey)}
+                        label={t('pools.azureKeyConfigured')}
+                        size="xs"
+                      />
+                    ) : undefined
+                  }
+                  type="password"
+                  value={accountKey}
+                  onChange={(val) => {
+                    setAccountKey(val);
+                    setFormError('');
+                  }}
+                  required={azureAccountKeyRequired}
+                  placeholder={
+                    isEdit && initialAzureMode === 'shared_key' && initial?.config.hasAccountKey
+                      ? '••••••••'
+                      : 'base64-shared-key'
+                  }
+                  hint={
+                    isEdit && initialAzureMode === 'shared_key' && initial?.config.hasAccountKey
+                      ? t('pools.secretKeepHint')
+                      : undefined
+                  }
+                  leftIcon={<Key className="h-3.5 w-3.5" />}
+                />
+              ) : azureAuthMode === 'sas' ? (
+                <TextInput
+                  label={t('pools.azureFieldSasToken')}
+                  labelExtra={
+                    isEdit && initialAzureMode === 'sas' ? (
+                      <CredentialStatusBadge
+                        configured={Boolean(initial?.config.hasSasToken)}
+                        label={t('pools.azureSasConfigured')}
+                        size="xs"
+                      />
+                    ) : undefined
+                  }
+                  type="password"
+                  value={sasToken}
+                  onChange={(val) => {
+                    setSasToken(val);
+                    setFormError('');
+                  }}
+                  required={azureSasTokenRequired}
+                  placeholder={
+                    isEdit && initialAzureMode === 'sas' && initial?.config.hasSasToken
+                      ? '••••••••'
+                      : 'sv=2024-01-01&ss=b&srt=co&sp=rwdlac&sig=...'
+                  }
+                  hint={
+                    isEdit && initialAzureMode === 'sas' && initial?.config.hasSasToken
+                      ? t('pools.secretKeepHint')
+                      : undefined
+                  }
+                  leftIcon={<KeyRound className="h-3.5 w-3.5" />}
+                />
+              ) : (
+                <div
+                  className="flex items-start gap-2.5 rounded-lg border px-3.5 py-3 text-xs"
+                  style={{
+                    backgroundColor: 'var(--status-info-bg)',
+                    borderColor: 'var(--status-info-border)',
+                    color: 'var(--status-info-text)',
+                  }}
+                >
+                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <div className="space-y-0.5">
+                    <div className="font-semibold">{t('pools.azureAuthDefaultNoticeTitle')}</div>
+                    <p className="text-[11px] leading-relaxed opacity-90">
+                      {t('pools.azureAuthDefaultNoticeBody')}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
           ) : (
             <div className="space-y-3.5">
               {/* S3 Auth Mode Segmented Cards */}
@@ -800,7 +1279,12 @@ function StoragePoolDialog({
             <Button
               type="submit"
               variant="primary"
-              disabled={saveMut.isPending || (staticKeysRequired && (!accessKey.trim() || !secretKey))}
+              disabled={
+                saveMut.isPending ||
+                (staticKeysRequired && (!accessKey.trim() || !secretKey)) ||
+                (azureAccountKeyRequired && !accountKey.trim()) ||
+                (azureSasTokenRequired && !sasToken.trim())
+              }
             >
               {saveMut.isPending ? t('common.saving') : isEdit ? t('common.save') : t('common.create')}
             </Button>
