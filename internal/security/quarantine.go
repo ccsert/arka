@@ -14,6 +14,11 @@ func (s *Service) AllowPresignedDownload(ctx context.Context, repo domain.Reposi
 	return !policy.QuarantineEnabled, err
 }
 
+func (s *Service) AllowUnbufferedDownload(ctx context.Context, repo domain.Repository) (bool, error) {
+	policy, err := s.Policy(ctx, repo.ID)
+	return !policy.QuarantineEnabled && !policy.BlockUnscanned && !policy.RequireSignature, err
+}
+
 func (s *Service) CheckDownload(ctx context.Context, repo domain.Repository, asset domain.Asset) error {
 	err := s.evaluateDownloadPolicy(ctx, repo, asset)
 	if problem, ok := domain.AsError(err); ok && problem.Code == domain.ErrCodeQuarantined {

@@ -92,3 +92,16 @@ func (g groupDownloadGuard) AllowPresignedDownload(ctx context.Context, repo dom
 	}
 	return p.AllowPresignedDownload(ctx, repo)
 }
+
+func (g groupDownloadGuard) AllowUnbufferedDownload(ctx context.Context, repo domain.Repository) (bool, error) {
+	p, ok := g.DownloadGuard.(spi.UnbufferedDownloadGuard)
+	if !ok {
+		return false, nil
+	}
+	for _, ancestor := range repo.GroupAncestors {
+		if allow, err := p.AllowUnbufferedDownload(ctx, ancestor); !allow || err != nil {
+			return false, err
+		}
+	}
+	return p.AllowUnbufferedDownload(ctx, repo)
+}

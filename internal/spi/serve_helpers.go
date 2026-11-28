@@ -307,6 +307,18 @@ func ResolveProxyAsset(ctx context.Context, rt Runtime, repo domain.Repository, 
 	return asset, err == nil, err
 }
 
+// ServeProxyDownload is reserved for opaque payloads that may stream. Metadata
+// keeps using ResolveProxyAsset with its normal pre-delivery validation.
+func ServeProxyDownload(w http.ResponseWriter, r *http.Request, rt Runtime, repo domain.Repository, relPath string, cacheOpts ProxyCacheOptions, serveOpts ServeAssetOptions) (bool, error) {
+	if streamer, ok := rt.(ProxyDownloadRuntime); ok {
+		return streamer.ServeProxyDownload(w, r, repo, relPath, cacheOpts, serveOpts)
+	}
+	if _, found, err := ResolveProxyAsset(r.Context(), rt, repo, relPath, cacheOpts); !found || err != nil {
+		return false, err
+	}
+	return true, ServeAsset(w, r, rt, repo, relPath, serveOpts)
+}
+
 // FetchProxyUpstream tries the driver's upstream layouts in order.
 func FetchProxyUpstream(relPath string, opts ProxyCacheOptions, fetch func(string) (*UpstreamResponse, error)) (*UpstreamResponse, error) {
 	paths := opts.UpstreamPaths

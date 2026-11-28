@@ -134,6 +134,12 @@ func (m *proxyCacheManager) doFlight(ctx context.Context, key proxyCacheKey, fn 
 // 4. Conditional If-None-Match (304 Not Modified) revalidation when UpstreamETag is cached
 // 5. Stale-if-error fallback when an upstream temporarily errors out
 func (k *Kernel) ResolveProxyAsset(ctx context.Context, repo domain.Repository, relPath string, opts spi.ProxyCacheOptions) (domain.Asset, bool, error) {
+	return k.resolveProxyAsset(ctx, repo, relPath, opts, func(ctx context.Context, response *spi.UpstreamResponse) (domain.Asset, error) {
+		return spi.StoreProxyResponse(ctx, k, repo, relPath, opts, response)
+	})
+}
+
+func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, relPath string, opts spi.ProxyCacheOptions, storeResponse func(context.Context, *spi.UpstreamResponse) (domain.Asset, error)) (domain.Asset, bool, error) {
 	ctx, end := k.tracer.StartSpan(ctx, "proxy.resolve",
 		observability.SpanAttr{Key: "repo.name", Value: repo.Name},
 		observability.SpanAttr{Key: "repo.format", Value: repo.Format},
@@ -258,7 +264,7 @@ func (k *Kernel) ResolveProxyAsset(ctx context.Context, repo domain.Repository, 
 			return domain.Asset{}, false, nil
 		}
 
-		stored, err := spi.StoreProxyResponse(ctx, k, repo, relPath, opts, up)
+		stored, err := storeResponse(ctx, up)
 		if err != nil {
 			return domain.Asset{}, false, err
 		}

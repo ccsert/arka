@@ -36,6 +36,12 @@ type DownloadGuard interface {
 	CheckDownload(context.Context, domain.Repository, domain.Asset) error
 }
 
+// UnbufferedDownloadGuard determines whether policy allows delivery before the
+// complete asset and its digest are available for CheckDownload.
+type UnbufferedDownloadGuard interface {
+	AllowUnbufferedDownload(context.Context, domain.Repository) (bool, error)
+}
+
 type MetadataSigner interface {
 	SignClearsign(context.Context, domain.Repository, []byte) ([]byte, bool, error)
 	SignDetachedASCII(context.Context, domain.Repository, []byte) ([]byte, bool, error)

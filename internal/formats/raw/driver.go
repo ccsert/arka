@@ -191,14 +191,10 @@ func (d *Driver) serveProxy(w http.ResponseWriter, r *http.Request, repo domain.
 }
 
 func (d *Driver) tryProxyServe(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, coord *spi.Coordinate, rt spi.Runtime) (bool, error) {
-	_, found, err := spi.ResolveProxyAsset(r.Context(), rt, repo, cleanPath, spi.ProxyCacheOptions{
+	return spi.ServeProxyDownload(w, r, rt, repo, cleanPath, spi.ProxyCacheOptions{
 		Coordinate:  coord,
 		ContentType: detectContentType(cleanPath),
-	})
-	if err != nil || !found {
-		return false, err
-	}
-	return true, spi.ServeAsset(w, r, rt, repo, cleanPath, spi.ServeAssetOptions{AllowPresignRedirect: true})
+	}, spi.ServeAssetOptions{AllowPresignRedirect: true})
 }
 
 func (d *Driver) ClientSnippets(baseURL string, repo domain.Repository) []spi.ClientSnippet {

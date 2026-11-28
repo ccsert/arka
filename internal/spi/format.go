@@ -99,6 +99,7 @@ type UpstreamResponse struct {
 	ExpectedSHA256 string
 	StatusCode     int
 	ContentType    string
+	ContentLength  int64
 	ETag           string
 	Body           io.ReadCloser
 }
@@ -150,6 +151,12 @@ type ProxyCacheOptions struct {
 // assets with ETag/304, Range/206, optional RustFS/S3 302 presigned redirects, and metrics.
 type AssetServerRuntime interface {
 	ServeAsset(w http.ResponseWriter, r *http.Request, repo domain.Repository, relPath string, opts ServeAssetOptions) error
+}
+
+// ProxyDownloadRuntime may deliver a verified-cache miss progressively for
+// an HTTP download explicitly opted in by a format driver.
+type ProxyDownloadRuntime interface {
+	ServeProxyDownload(http.ResponseWriter, *http.Request, domain.Repository, string, ProxyCacheOptions, ServeAssetOptions) (bool, error)
 }
 
 // SmartProxyRuntime is an optional spi.Runtime capability implemented by core.Kernel providing
