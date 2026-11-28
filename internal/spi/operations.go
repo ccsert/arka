@@ -95,7 +95,8 @@ type WebhookJobPayload struct {
 }
 
 type MigrationJobPayload struct {
-	MigrationJobID domain.MigrationJobID `json:"migrationJobId"`
+	MigrationJobID  domain.MigrationJobID `json:"migrationJobId"`
+	CutoverRevision int64                 `json:"cutoverRevision,omitempty"`
 }
 
 // RepositoryAssetWalker allows maintenance operations to enumerate all matching asset pages.
