@@ -43,8 +43,8 @@ importers:
         version: 3.25.76
     devDependencies:
       '@hey-api/client-fetch':
-        specifier: ^0.12.0
-        version: 0.12.0(@hey-api/openapi-ts@0.78.3(typescript@5.9.3))
+        specifier: ^0.13.1
+        version: 0.13.1(@hey-api/openapi-ts@0.78.3(typescript@5.9.3))
       '@hey-api/openapi-ts':
         specifier: ^0.78.0
         version: 0.78.3(typescript@5.9.3)
@@ -329,8 +329,8 @@ packages:
   '@floating-ui/utils@0.2.12':
     resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
 
-  '@hey-api/client-fetch@0.12.0':
-    resolution: {integrity: sha512-/iZ6dhs39N0kjzCa9tlNeLNufVUd8zzv/wI1ewQt5AEHaVuDnAxvuQT+fRIPYkfIWKR3gVZKRp5mcCo29voYzQ==}
+  '@hey-api/client-fetch@0.13.1':
+    resolution: {integrity: sha512-29jBRYNdxVGlx5oewFgOrkulZckpIpBIRHth3uHFn1PrL2ucMy52FvWOY3U3dVx2go1Z3kUmMi6lr07iOpUqqA==}
     deprecated: Starting with v0.73.0, this package is bundled directly inside @hey-api/openapi-ts.
     peerDependencies:
       '@hey-api/openapi-ts': < 2
@@ -1886,7 +1886,7 @@ snapshots:
 
   '@floating-ui/utils@0.2.12': {}
 
-  '@hey-api/client-fetch@0.12.0(@hey-api/openapi-ts@0.78.3(typescript@5.9.3))':
+  '@hey-api/client-fetch@0.13.1(@hey-api/openapi-ts@0.78.3(typescript@5.9.3))':
     dependencies:
       '@hey-api/openapi-ts': 0.78.3(typescript@5.9.3)
 
