@@ -13,6 +13,8 @@ type MigrationAssetPlan struct {
 	// DerivedPaths are companion files produced from this asset. Verification asks
 	// for these using the matched asset's canonical path and checksums.
 	DerivedPaths []string
+	// DigestAliases must resolve to the same bytes as the primary asset.
+	DigestAliases []string
 }
 
 type MigrationImportPlanner interface {

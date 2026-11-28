@@ -375,6 +375,13 @@ func (k *Kernel) ResumeMigrationJob(ctx context.Context, actor domain.Principal,
 	if err := auth.RequireAdmin(actor); err != nil {
 		return domain.MigrationJob{}, err
 	}
+	if store, ok := k.store.(spi.MigrationCutoverStore); ok {
+		if _, err := store.MigrationCutover(ctx, jobID); err == nil {
+			return domain.MigrationJob{}, domain.InvalidState("cutover jobs resume through sync or retry-failed")
+		} else if !domain.IsCode(err, domain.ErrCodeNotFound) {
+			return domain.MigrationJob{}, err
+		}
+	}
 
 	job, err := k.store.GetMigrationJob(ctx, jobID)
 	if err != nil {

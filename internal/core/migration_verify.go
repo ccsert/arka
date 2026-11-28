@@ -20,11 +20,12 @@ const (
 )
 
 type VerifyMigrationInput struct {
-	SourceRepoName   string
-	TargetRepoID     domain.RepoID
-	ShadowReadSample int
-	MaxDiffItems     int
-	AllowExtraInArka *bool
+	requireAssetInventory bool
+	SourceRepoName        string
+	TargetRepoID          domain.RepoID
+	ShadowReadSample      int
+	MaxDiffItems          int
+	AllowExtraInArka      *bool
 }
 
 type MigrationChecksumMismatch struct {
@@ -167,7 +168,7 @@ func (k *Kernel) VerifyMigrationParity(ctx context.Context, actor domain.Princip
 	var checksums migrationChecksumIndex
 	planner, hasPlanner := format.(spi.MigrationImportPlanner)
 	var candidates []shadowReadCandidate
-	err = walkVerificationAssets(ctx, driver, source, input.SourceRepoName, func(remote spi.RemoteAsset) error {
+	err = walkVerificationAssets(ctx, driver, source, input.SourceRepoName, input.requireAssetInventory, func(remote spi.RemoteAsset) error {
 		plan, err := planMigrationAsset(format, remote)
 		if err != nil && hasPlanner {
 			return domain.UpstreamError("invalid source migration path: "+remote.Path, err)
@@ -245,6 +246,23 @@ func (k *Kernel) VerifyMigrationParity(ctx context.Context, actor domain.Princip
 				for _, derived := range localPlan.DerivedPaths {
 					derivedPaths[derived] = struct{}{}
 				}
+				for _, alias := range localPlan.DigestAliases {
+					candidate, found := local[alias]
+					if !found {
+						result.MissingCount++
+						if len(result.MissingSample) < input.MaxDiffItems {
+							result.MissingSample = append(result.MissingSample, alias)
+						}
+						return nil
+					}
+					if candidate.SHA256 != asset.SHA256 || candidate.SizeBytes != asset.SizeBytes {
+						result.ChecksumMismatchCount++
+						if len(result.ChecksumMismatches) < input.MaxDiffItems {
+							result.ChecksumMismatches = append(result.ChecksumMismatches, MigrationChecksumMismatch{alias, "sha256", asset.SHA256, candidate.SHA256})
+						}
+						return nil
+					}
+				}
 			}
 		}
 		result.Matched++
@@ -310,7 +328,7 @@ func (k *Kernel) VerifyMigrationParity(ctx context.Context, actor domain.Princip
 	return result, nil
 }
 
-func walkVerificationAssets(ctx context.Context, driver spi.MigrationSourceDriver, source domain.MigrationSource, name string, visit func(spi.RemoteAsset) error) error {
+func walkVerificationAssets(ctx context.Context, driver spi.MigrationSourceDriver, source domain.MigrationSource, name string, requireInventory bool, visit func(spi.RemoteAsset) error) error {
 	tokens := make(map[string]struct{})
 	token := ""
 	for range maxVerificationPages {
@@ -320,6 +338,9 @@ func walkVerificationAssets(ctx context.Context, driver spi.MigrationSourceDrive
 		page, err := driver.ListAssets(ctx, source, name, token)
 		if err != nil {
 			return err
+		}
+		if requireInventory && page.InventoryMissing {
+			return domain.UpstreamError("source asset page is missing its item list", nil)
 		}
 		for _, asset := range page.Items {
 			if err := visit(asset); err != nil {

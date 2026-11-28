@@ -23,8 +23,23 @@ var _ spi.MigrationSourceDriver = (*Driver)(nil)
 
 func New() *Driver {
 	return &Driver{
-		client: &http.Client{Timeout: 2 * time.Minute},
+		client: &http.Client{Timeout: 2 * time.Minute, CheckRedirect: checkNexusRedirect},
 	}
+}
+
+func checkNexusRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return fmt.Errorf("Nexus exceeded the redirect limit")
+	}
+	if !sameOrigin(req.URL, via[0].URL) {
+		req.Header.Del("Authorization")
+		req.Header.Del("Referer")
+	}
+	return nil
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	return a.Scheme == b.Scheme && strings.EqualFold(a.Host, b.Host)
 }
 
 func (d *Driver) Driver() string      { return "nexus3" }
@@ -51,11 +66,13 @@ func (d *Driver) TestConnection(ctx context.Context, src domain.MigrationSource)
 
 type nexusAssetsResponse struct {
 	Items []struct {
-		DownloadURL string `json:"downloadUrl"`
-		Path        string `json:"path"`
-		ContentType string `json:"contentType"`
-		FileSize    int64  `json:"fileSize"`
-		Checksum    struct {
+		DownloadURL  string     `json:"downloadUrl"`
+		Path         string     `json:"path"`
+		ContentType  string     `json:"contentType"`
+		FileSize     int64      `json:"fileSize"`
+		LastModified *time.Time `json:"lastModified"`
+		Repository   string     `json:"repository"`
+		Checksum     struct {
 			SHA256 string `json:"sha256"`
 			SHA1   string `json:"sha1"`
 			MD5    string `json:"md5"`
@@ -83,19 +100,21 @@ func (d *Driver) ListAssets(ctx context.Context, src domain.MigrationSource, rem
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return spi.RemoteAssetPage{}, domain.UpstreamError(fmt.Sprintf("nexus3 assets returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body))), nil)
+		return spi.RemoteAssetPage{}, domain.UpstreamError(fmt.Sprintf("nexus3 assets returned HTTP %d", resp.StatusCode), nil)
 	}
 
 	var payload nexusAssetsResponse
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 		return spi.RemoteAssetPage{}, domain.UpstreamError("decode nexus3 assets page", err)
 	}
-
 	items := make([]spi.RemoteAsset, 0, len(payload.Items))
 	for _, it := range payload.Items {
+		if it.Repository != "" && it.Repository != remoteRepo {
+			return spi.RemoteAssetPage{}, domain.UpstreamError("nexus3 asset page includes an asset from a different repository", nil)
+		}
 		items = append(items, spi.RemoteAsset{
 			Path:        strings.TrimLeft(it.Path, "/"),
+			ModifiedAt:  it.LastModified,
 			DownloadURL: it.DownloadURL,
 			ContentType: it.ContentType,
 			SizeBytes:   it.FileSize,
@@ -107,6 +126,7 @@ func (d *Driver) ListAssets(ctx context.Context, src domain.MigrationSource, rem
 	return spi.RemoteAssetPage{
 		Items:             items,
 		ContinuationToken: payload.ContinuationToken,
+		InventoryMissing:  payload.Items == nil,
 	}, nil
 }
 
@@ -116,10 +136,19 @@ func (d *Driver) DownloadAsset(ctx context.Context, src domain.MigrationSource, 
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.DownloadURL, nil)
 	if err != nil {
-		return nil, "", domain.UpstreamError("build nexus3 download request", err)
+		return nil, "", domain.UpstreamError("invalid nexus3 asset download URL", nil)
 	}
-	d.applyAuth(req, src)
-	req.Header.Del("Accept")
+	if req.URL.User != nil {
+		return nil, "", domain.UpstreamError("nexus3 download URL contains embedded credentials", nil)
+	}
+	base, err := url.Parse(src.BaseURL)
+	if err != nil {
+		return nil, "", domain.UpstreamError("invalid nexus3 source base URL", nil)
+	}
+	if sameOrigin(req.URL, base) {
+		d.applyAuth(req, src)
+		req.Header.Del("Accept")
+	}
 
 	resp, err := d.client.Do(req)
 	if err != nil {

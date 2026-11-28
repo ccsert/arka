@@ -289,7 +289,7 @@ func (w *Worker) execute(ctx context.Context, job domain.AsyncJob) (json.RawMess
 			return nil, domain.InvalidInput("migration job ID required")
 		}
 		ok, err := w.opts.Store.TryWithAdvisoryLock(ctx, "migration_sync:"+input.MigrationJobID.String(), func(ctx context.Context) error {
-			return w.opts.Repositories.ExecuteMigrationJobByID(ctx, input.MigrationJobID, job.CreatedBy)
+			return w.opts.Repositories.ExecuteMigrationJobByID(spi.WithCutoverRevision(ctx, input.CutoverRevision), input.MigrationJobID, job.CreatedBy)
 		})
 		if !ok && err == nil {
 			err = domain.Conflict("migration is already running")

@@ -29,6 +29,7 @@ type RemoteRepository struct {
 // RemoteAsset describes a single downloadable asset discovered from an external source repository.
 type RemoteAsset struct {
 	Path        string
+	ModifiedAt  *time.Time
 	DownloadURL string
 	ContentType string
 	SizeBytes   int64
@@ -41,6 +42,7 @@ type RemoteAsset struct {
 type RemoteAssetPage struct {
 	Items             []RemoteAsset
 	ContinuationToken string
+	InventoryMissing  bool
 }
 
 // MigrationSourceDriver abstracts an external artifact registry (Nexus 3, Artifactory, Harbor, ...).

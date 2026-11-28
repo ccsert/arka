@@ -35,7 +35,31 @@ func (k *Kernel) launchLocalMigration(actor domain.Principal, src domain.Migrati
 	if k.bgCtx.Err() != nil {
 		return
 	}
-	k.bgWG.Go(func() { k.runMigrationJob(k.bgCtx, actor, src, target, job) })
+	k.bgWG.Go(func() {
+		handled, err := k.dispatchMigrationCutover(k.bgCtx, actor, src, target, job)
+		if !handled && err == nil {
+			k.runMigrationJob(k.bgCtx, actor, src, target, job)
+		}
+	})
+}
+
+func (k *Kernel) dispatchMigrationCutover(ctx context.Context, actor domain.Principal, src domain.MigrationSource, target domain.Repository, job domain.MigrationJob) (bool, error) {
+	store, ok := k.store.(spi.MigrationCutoverStore)
+	if !ok {
+		return false, nil
+	}
+	state, err := store.MigrationCutover(ctx, job.ID)
+	if domain.IsCode(err, domain.ErrCodeNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if k.jobEnqueuer != nil && spi.CutoverRevision(ctx) != state.Revision {
+		// A previously completed or superseded queue entry may be redelivered.
+		return true, nil
+	}
+	return true, k.runCutover(ctx, actor, src, target, job, store, state)
 }
 
 func (k *Kernel) ExecuteMigrationJobByID(ctx context.Context, id domain.MigrationJobID, actorUsername string) error {
@@ -52,6 +76,11 @@ func (k *Kernel) ExecuteMigrationJobByID(ctx context.Context, id domain.Migratio
 	}
 	target, err := k.store.GetRepository(ctx, job.TargetRepoID)
 	if err != nil {
+		return err
+	}
+	// Only a previously authorized migration queue entry can reach the worker.
+	actor := domain.Principal{Username: actorUsername, Authenticated: true, Role: domain.RoleAdmin}
+	if handled, err := k.dispatchMigrationCutover(ctx, actor, src, target, job); handled || err != nil {
 		return err
 	}
 	if target.Type != domain.RepoTypeHosted {

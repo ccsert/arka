@@ -127,6 +127,7 @@ type StartMigrationJobInput struct {
 	SourceRepoName string
 	TargetRepoID   domain.RepoID
 	DryRun         bool
+	Cutover        bool
 }
 
 func (k *Kernel) StartMigrationJob(ctx context.Context, actor domain.Principal, in StartMigrationJobInput) (domain.MigrationJob, error) {
@@ -140,6 +141,16 @@ func (k *Kernel) StartMigrationJob(ctx context.Context, actor domain.Principal, 
 	target, err := k.store.GetRepository(ctx, in.TargetRepoID)
 	if err != nil {
 		return domain.MigrationJob{}, err
+	}
+	if in.Cutover {
+		if _, ok := k.formats.Get(target.Format); !ok {
+			return domain.MigrationJob{}, domain.UnsupportedFormat(target.Format)
+		}
+		job := domain.MigrationJob{
+			ID: domain.NewMigrationJobID(), SourceID: src.ID, TargetRepoID: target.ID,
+			SourceRepoName: strings.TrimSpace(in.SourceRepoName), DryRun: in.DryRun, Status: domain.MigrationStatusPending,
+		}
+		return k.enqueueCutover(ctx, actor, src, target, job, spi.MigrationCutoverOptions{Mode: "initial"})
 	}
 	if target.Type != domain.RepoTypeHosted {
 		return domain.MigrationJob{}, domain.InvalidInput("migration target repository must be of type hosted")

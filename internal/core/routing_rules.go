@@ -2,8 +2,10 @@ package core
 
 import (
 	"context"
+	"net/url"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/domain"
@@ -26,8 +28,9 @@ func (k *Kernel) RoutingRules() (RoutingStore, error) {
 }
 
 type compiledRule struct {
-	rule     domain.RoutingRule
-	matchers []*regexp.Regexp
+	rule         domain.RoutingRule
+	matchers     []*regexp.Regexp
+	decodedQuery bool
 }
 type routingSnapshot struct {
 	generation int64
@@ -114,12 +117,17 @@ func (k *Kernel) EvaluateProxyPath(ctx context.Context, id domain.RepoID, path s
 			if err != nil {
 				return err
 			}
+			decoded, err := k.decodedQueryRules(ctx)
+			if err != nil {
+				return err
+			}
 			snap = &routingSnapshot{gen, make(map[domain.RoutingRuleID]compiledRule, len(rules))}
 			for _, r := range rules {
 				c, err := compileRule(r)
 				if err != nil {
 					return err
 				}
+				_, c.decodedQuery = decoded[r.ID]
 				snap.rules[r.ID] = c
 			}
 			k.routingSnapshot.Store(snap)
@@ -129,6 +137,13 @@ func (k *Kernel) EvaluateProxyPath(ctx context.Context, id domain.RepoID, path s
 			return domain.InvalidState("bound routing rule unavailable")
 		}
 		if q, ok := ctx.Value(routingQueryKey{}).(string); ok && !strings.Contains(path, "?") {
+			if rule.decodedQuery {
+				var err error
+				q, err = url.QueryUnescape(q)
+				if err != nil || !utf8.ValidString(q) {
+					return domain.Forbidden("routing rule requires valid query encoding")
+				}
+			}
 			path += "?" + q
 		}
 		result, err := rule.test(path)
@@ -140,6 +155,24 @@ func (k *Kernel) EvaluateProxyPath(ctx context.Context, id domain.RepoID, path s
 		}
 		return nil
 	})
+}
+
+func (k *Kernel) decodedQueryRules(ctx context.Context) (map[domain.RoutingRuleID]struct{}, error) {
+	store, ok := k.store.(interface {
+		RoutingRulesWithDecodedQuery(context.Context) ([]domain.RoutingRuleID, error)
+	})
+	if !ok {
+		return nil, nil
+	}
+	ids, err := store.RoutingRulesWithDecodedQuery(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rules := make(map[domain.RoutingRuleID]struct{}, len(ids))
+	for _, id := range ids {
+		rules[id] = struct{}{}
+	}
+	return rules, nil
 }
 
 type routingQueryKey struct{}

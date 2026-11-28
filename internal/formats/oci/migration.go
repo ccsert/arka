@@ -51,7 +51,9 @@ func (d *Driver) PlanMigrationAsset(remote spi.RemoteAsset) (spi.MigrationAssetP
 	plan := spi.MigrationAssetPlan{TargetPath: clean}
 	if image, _, ok := migrationManifestReference(clean, "manifests/tags/"); ok {
 		if digest, valid := parseSHA256Digest("sha256:" + remote.SHA256); valid {
-			plan.DerivedPaths = []string{namedManifestDigestPath(image, digest), "manifests/sha256/" + digest}
+			alias := namedManifestDigestPath(image, digest)
+			plan.DerivedPaths = []string{alias, "manifests/sha256/" + digest}
+			plan.DigestAliases = []string{alias}
 		}
 	}
 	return plan, nil
