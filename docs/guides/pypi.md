@@ -1,8 +1,8 @@
-# PyPI 上传、索引与 pip 安装
+# PyPI uploads, indexes, and pip installs
 
-在管理台创建格式 `pypi` 的 Hosted `python-hosted`。Proxy `python-mirror` 的上游填一个可同时提供 `simple/<project>/` 和 `packages/…` 的镜像根地址，例如另一个 Arka 实例上的 `https://mirror.example.org/repository/python-hosted/`。驱动会把上游链接改写为本地 `packages/…`，再相对配置的上游根地址读取文件。接入索引和 wheel 分属不同域名的上游时，要实际安装一个冷缓存 wheel 验证文件路径。创建 Group `python-public` 并将 Hosted 放在 Proxy 前面。
+Create a PyPI Hosted repository named `python-hosted`. Point the `python-mirror` Proxy at a mirror root that serves both `simple/<project>/` and `packages/…`, such as `https://mirror.example.org/repository/python-hosted/` on another Arka instance. Arka rewrites upstream links to local `packages/…` paths and fetches those paths relative to the upstream root. If the upstream uses different hosts for its index and wheels, verify a wheel install from a cold cache. Add Hosted before Proxy in the `python-public` Group.
 
-在构建目录使用 PyPA build 和 Twine。通过 CI 密钥注入服务账号 `ARKA_USER` 和它的 `ARKA_TOKEN`，账号需要 Hosted 的 `write` 权限。
+Use PyPA build and Twine in the build directory. Inject the service account’s `ARKA_USER` and `ARKA_TOKEN` from the CI secret store. The account needs `write` on Hosted.
 
 ```bash
 python -m build
@@ -11,14 +11,14 @@ TWINE_USERNAME="$ARKA_USER" TWINE_PASSWORD="$ARKA_TOKEN" \
   --repository-url https://packages.example.org/repository/python-hosted/ dist/*
 ```
 
-pip 从 Group 的 PEP 503 Simple Index 读取元数据。在 pip 用户配置 `pip.conf` 中设置：
+pip reads metadata from the Group’s PEP 503 Simple Index. Configure the following in the user’s `pip.conf`.
 
 ```ini
 [global]
 index-url = https://packages.example.org/repository/python-public/simple/
 ```
 
-私有索引可由 CI 创建一个临时用户目录，供 pip 的 `.netrc` 认证。先给消费账号在 Group 和相关成员授予 `read` 权限。
+For a private index, provision a temporary CI home directory with a `.netrc` file for pip authentication. Grant the reading account `read` on Group and relevant members first.
 
 ```bash
 (
@@ -31,4 +31,4 @@ index-url = https://packages.example.org/repository/python-public/simple/
 )
 ```
 
-上传地址是 Hosted 根路径；消费地址带 `/simple/`。404 时核对项目名（Simple Index 会规范化大小写、下划线等）、版本、wheel 的 Python/平台标签，以及 Group 中 Hosted 的顺序和权限。HTTPS 证书错误时在客户端安装组织 CA。只对本机 HTTP Quickstart，可在 pip 命令中显式添加 `--trusted-host 127.0.0.1`。
+Upload to the Hosted root and install from the `/simple/` path. For 404s, check the version, Python and platform wheel tags, Group order and permissions, and the normalized project name. For TLS errors, install your organization’s CA. For the local HTTP Quickstart only, add `--trusted-host 127.0.0.1` to the pip command.

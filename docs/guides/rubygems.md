@@ -1,12 +1,12 @@
-# RubyGems 发布、获取与 Bundler 源配置
+# RubyGems publishing, downloads, and Bundler sources
 
-发布客户端把 .gem 作为请求体写入 Hosted，消费者通过 RubyGems 索引查找 gem 和平台，再下载对应的归档。
+Publishers send the .gem archive as the Hosted request body. Consumers use the RubyGems index to discover gems and platforms, then download the archive.
 
-## 创建仓库
+## Create repositories
 
-管理员在已登录的 `arkactl` 配置下运行以下 Bash 命令，需要 jq。将示例地址替换为实际 HTTPS 服务地址。Hosted 用于发布，Group 优先查询 Hosted，再查询 Proxy。发布账号需要 Hosted 的写权限，消费账号需要 Group 和目标成员的读权限。
+Run these Bash commands with an authenticated administrator `arkactl` profile and jq. Replace the example address with your HTTPS endpoint. Publish to Hosted. Group looks in Hosted first, then in Proxy. Grant the publishing account write access to Hosted and the consuming account read access to Group and the relevant members.
 
-初次发放客户端凭据时，用对应账号的已登录 profile 执行 `arkactl --json tokens create --name rubygems-ci --expires-in-days 30 | jq -er .plaintext`，将输出直接存入 CI 密钥库。下文的读写 Token 分别属于消费和发布账号。
+For each consuming or publishing identity, sign in with its profile and run `arkactl --json tokens create --name rubygems-ci --expires-in-days 30 | jq -er .plaintext`. Send the output directly to the CI secret store. Use a separate read and write token for the examples below.
 
 ```bash
 export ARKA_URL=https://packages.example.org
@@ -18,7 +18,7 @@ WRITE="$ARKA_URL/repository/rubygems-hosted"
 READ="$ARKA_URL/repository/rubygems-group"
 ```
 
-## 发布和读取
+## Publish and fetch
 
 ```bash
 gem build widget.gemspec
@@ -28,11 +28,11 @@ mkdir pulled
 cmp widget-1.2.3.gem pulled/widget-1.2.3.gem
 ```
 
-`--host` 保持无尾斜杠。RubyGems 会追加 `/api/v1/gems` 并将 API key 直接放入 Authorization。旧版 RubyGems 可在当前用户 `~/.gem/credentials` 中写 `:arka: arkat_…`，设为 `0600`，再传 `--key arka`。上面的读取命令适用于对该客户端可匿名读取的 Group。
+Omit the trailing slash from `--host`. RubyGems appends `/api/v1/gems` and sends the API key directly in Authorization. With older RubyGems, add `:arka: arkat_…` to `~/.gem/credentials`, set mode `0600`, and pass `--key arka`. The read command above assumes the Group permits anonymous access for that client.
 
-## 私有依赖
+## Configure private dependencies
 
-`~/.gemrc` 可集中配置下载源。下例中的域名使用 TLS；私有仓库按实际消费身份通过 Basic 传用户名和只读 Token。需要把凭据放入 URL 时应对用户名和 Token 分别做 URL 编码，并让 CI 生成权限为 `0600` 的临时配置。
+Configure download sources in `~/.gemrc`. Use TLS and supply the consumer’s username and read-only token with Basic authentication. If the credentials must be in the URL, encode both values separately and have CI create a temporary mode-0600 configuration file.
 
 ```yaml
 ---
@@ -41,12 +41,12 @@ cmp widget-1.2.3.gem pulled/widget-1.2.3.gem
 :update_sources: true
 ```
 
-Bundler 项目的 `Gemfile` 使用 `source "https://packages.example.org/repository/rubygems-group/"`。对私有源可在 CI 设置 `BUNDLE_PACKAGES__EXAMPLE__ORG="$ARKA_USER:$ARKA_READ_TOKEN"`，然后执行 `bundle install`。同域不同路径的读权限需要由服务端仓库授权控制。将 `Gemfile.lock` 连同平台要求一起提交。
+In the Bundler project’s `Gemfile`, use `source "https://packages.example.org/repository/rubygems-group/"`. For a private source, inject `BUNDLE_PACKAGES__EXAMPLE__ORG="$ARKA_USER:$ARKA_READ_TOKEN"` in CI and run `bundle install`. Use server-side repository permissions to control reads for different paths on the same domain. Commit `Gemfile.lock` with the platform requirements.
 
-| 现象 | 定位与处理 |
+| Symptom | What to check |
 |---|---|
-| push 返回 permanent redirect | 检查 `--host`，双斜杠会触发重定向；重新发送写请求前先核对发布结果。 |
-| 能 fetch 但无法安装 | 用 `gem specification widget-1.2.3.gem platform` 核对平台，检查必需的 Ruby 版本、本机扩展编译工具和 Group 中的传递依赖。 |
-| 读取时 401 | `GEM_HOST_API_KEY` 用于写 API。检查读取源的 Basic 凭据、源 URL 和成员权限。 |
+| push returns permanent redirect | Check `--host`. A double slash triggers a redirect. Check whether the write succeeded before retrying. |
+| fetch works but install fails | Check the platform with `gem specification widget-1.2.3.gem platform`, plus the Ruby version, native build tools, and transitive dependencies in Group. |
+| Reads return 401 | `GEM_HOST_API_KEY` is for writes. Check Basic credentials, source URL, and Group member permissions for reads. |
 
-[RubyGems 命令参考](https://guides.rubygems.org/command-reference/)
+[RubyGems command reference](https://guides.rubygems.org/command-reference/)

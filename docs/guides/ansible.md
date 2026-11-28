@@ -1,10 +1,10 @@
-# Ansible Galaxy 集合仓库
+# Ansible Galaxy collection repositories
 
-使用 Ansible Galaxy v3 交付 collections。服务提供集合版本、导入任务和归档。
+Distribute collections with Ansible Galaxy v3. Arka serves collection versions, import tasks, and archives.
 
-## 创建仓库
+## Create repositories
 
-使用已登录的管理员 `arkactl` profile，在 Bash 中运行以下命令（依赖 jq）。替换服务地址和上游。为发布账号授予 Hosted 写权限，为消费账号授予 Group 和目标成员读权限。发布和读取凭据分别由对应账号执行 `arkactl --json tokens create --name ansible-ci --expires-in-days 30 | jq -er .plaintext` 取得，输出直接写入密钥库。
+Run these Bash commands with an authenticated administrator `arkactl` profile and jq. Replace the endpoint and upstream address. Grant the publisher Hosted write access and the consumer read access to Group and the relevant members. For each identity, sign in and run `arkactl --json tokens create --name ansible-ci --expires-in-days 30 | jq -er .plaintext`. Store each token directly in your secret manager.
 
 ```bash
 export ARKA_URL=https://packages.example.org
@@ -16,7 +16,7 @@ export WRITE="$ARKA_URL/repository/ansible-hosted"
 export READ="$ARKA_URL/repository/ansible-group"
 ```
 
-## 发布集合
+## Publish a collection
 
 ```bash
 ansible-galaxy collection build ./my_collection
@@ -27,14 +27,14 @@ export ANSIBLE_GALAXY_SERVER_ARKA_PASSWORD="$ARKA_WRITE_TOKEN"
 ansible-galaxy collection publish acme-tools-1.2.3.tar.gz --server arka
 ```
 
-上面的 `username/password` 配置让 Ansible Core 2.19.9 使用 Basic，Arka Token 可作密码。Galaxy 发布接口接受客户端发出的 base64 multipart 文件。已有归档的流水线也可以直接上传。
+The `username/password` settings let Ansible Core 2.19.9 authenticate with Basic. Use an Arka token as the password. The Galaxy publish endpoint accepts the client’s base64 multipart archive. CI pipelines that already have an archive can upload it directly.
 
 ```bash
 curl --fail-with-body -sS -H "Authorization: Bearer $ARKA_WRITE_TOKEN" \
   -T acme-tools-1.2.3.tar.gz "$WRITE/artifacts/acme-tools-1.2.3.tar.gz"
 ```
 
-## 安装
+## Install
 
 ```bash
 export ANSIBLE_GALAXY_SERVER_LIST=arka
@@ -44,12 +44,12 @@ export ANSIBLE_GALAXY_SERVER_ARKA_PASSWORD="$ARKA_READ_TOKEN"
 ansible-galaxy collection install 'acme.tools:==1.2.3' --server arka -p "$(mktemp -d)"
 ```
 
-Group 统一查找内部集合和上游。私有 Group 使用消费账号的 Basic 凭据。开放匿名读取时可省略这两项。Proxy 上游填写提供 Galaxy v3 的站点根，客户端 URL 则以 `/api/` 结尾。
+Group resolves internal collections and upstream content. Use the consuming account’s Basic credentials for a private Group. For anonymous reads, omit both credential settings. Set the Proxy upstream to the Galaxy v3 site root and end the client URL with `/api/`.
 
-| 现象 | 定位与处理 |
+| Symptom | What to check |
 |---|---|
-| 发现返回 401 | 核对客户端是否配置 Basic，以及 `GET /api/` 在有效凭据下是否返回 200。 |
-| 版本查不到 | 核对 `galaxy.yml` 的 namespace、name 与 version，以及 `/api/v3/collections/<namespace>/<name>/versions/`。 |
-| 发布卡在任务等待 | 回读 publish 的 `Location` 与任务 JSON，确认公开域名能被客户端解析。 |
+| Discovery returns 401 | Check the client’s Basic credentials and verify that `GET /api/` returns 200 with valid credentials. |
+| Version missing | Check namespace, name, and version in `galaxy.yml`, then inspect `/api/v3/collections/<namespace>/<name>/versions/`. |
+| Publishing waits indefinitely | Inspect the publish response’s `Location` and task JSON. Verify that the client can resolve the public hostname. |
 
-[Ansible 集合发布](https://docs.ansible.com/projects/ansible-core/devel/dev_guide/developing_collections_distributing.html)
+[Publish Ansible collections](https://docs.ansible.com/projects/ansible-core/devel/dev_guide/developing_collections_distributing.html)

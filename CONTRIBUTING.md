@@ -7,13 +7,14 @@ Read the [engineering constitution](AGENTS.md) and the [architecture guide](docs
 - Go 1.26, using the patch level in [go.mod](go.mod).
 - Node.js 24 and pnpm 10 for the Console.
 - Docker with Compose v2 for PostgreSQL 16, RustFS, and isolated black-box suites.
-- Python 3 with PyYAML, Helm, and `kubectl` or Kustomize for the full deployment verification. Use MkDocs 1.6.1 or `uvx` for the docs site.
+- Python 3 with PyYAML, Helm, and `kubectl` or Kustomize for the full deployment verification. Use Node.js 24 and pnpm 10 for the docs site.
 
 ```bash
 pnpm --dir console install --frozen-lockfile
 make verify
 pnpm --dir console test
-./deploy/demo/build-docs.sh "$(mktemp -d)"
+pnpm --dir docs-site install --frozen-lockfile
+ARKA_DOCS_BASE=/ ./deploy/demo/build-docs.sh "$(mktemp -d)"
 ```
 
 When changing persistence, storage, authentication, protocol handlers, or migration, run `make db-up`, `make test-e2e`, and `make test-s3` against a disposable local environment. See the [Quickstart](docs/quickstart.md) for setup and teardown.

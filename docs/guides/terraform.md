@@ -1,10 +1,10 @@
-# Terraform 模块和 Provider Registry
+# Terraform module and provider registries
 
-Arka 按模块版本和 provider 平台保存归档，并提供版本、下载和校验元数据。Terraform CLI 使用 HTTPS 按主机名完成服务发现。
+Arka stores archives by module version or provider platform and serves version, download, and checksum metadata. Terraform discovers registry services by HTTPS hostname.
 
-## 创建仓库
+## Create repositories
 
-使用已登录的管理员 `arkactl` profile，在 Bash 中运行以下命令（依赖 jq）。替换服务地址和上游。为发布账号授予 Hosted 写权限，为消费账号授予 Group 和目标成员读权限。发布和读取凭据分别由对应账号执行 `arkactl --json tokens create --name terraform-ci --expires-in-days 30 | jq -er .plaintext` 取得，输出直接写入密钥库。
+Run these Bash commands with an authenticated administrator `arkactl` profile and jq. Replace the endpoint and upstream address. Grant the publisher Hosted write access and the consumer read access to Group and the relevant members. For each identity, sign in and run `arkactl --json tokens create --name terraform-ci --expires-in-days 30 | jq -er .plaintext`. Store each token directly in your secret manager.
 
 ```bash
 export ARKA_URL=https://packages.example.org
@@ -16,7 +16,7 @@ export WRITE="$ARKA_URL/repository/terraform-hosted"
 export READ="$ARKA_URL/repository/terraform-group"
 ```
 
-## 发布 Hosted 模块或 Provider
+## Publish a Hosted module or provider
 
 ```bash
 tar -czf network.tar.gz -C modules/network .
@@ -31,11 +31,11 @@ for item in "$file" SHA256SUMS; do
 done
 ```
 
-多个平台应发布同一份完整校验清单。上线前验证所用 provider 的签名、受信任签名者、checksum 文件及锁文件。Wave 3 使用官方 Terraform 验证模块流程。
+Publish the same complete checksum manifest for all platforms. Before rollout, verify provider signatures, trusted signers, checksum files, and the lockfile. The Wave 3 test uses the official Terraform CLI to verify module resolution.
 
-## 设置发现与认证
+## Configure discovery and authentication
 
-让 HTTPS 反向代理把 `GET /.well-known/terraform.json` 转发到选定的 Arka Group 的同名发现端点。该端点返回 `modules.v1` 和 `providers.v1`，服务 URL 应和 Terraform 所访问的公网主机一致。Terraform namespace 及模块 provider segment 不包含仓库名。私有服务通过 Terraform CLI 凭据块或 `TF_TOKEN_packages_example_org` 交付读 Token。
+Route `GET /.well-known/terraform.json` through the HTTPS reverse proxy to the same discovery endpoint on the chosen Arka Group. It returns `modules.v1` and `providers.v1`. Set the advertised service URLs to the public hostname Terraform uses. Terraform namespace, module, and provider path segments omit the Arka repository name. Supply a read token through the CLI credentials block or `TF_TOKEN_packages_example_org`.
 
 ```hcl
 module "network" {
@@ -44,12 +44,12 @@ module "network" {
 }
 ```
 
-用新的工作目录运行 `terraform init -input=false` 和 `terraform validate`。私有模块需要单独验证归档下载器能使用部署提供的认证方式，服务发现和归档下载属于不同的 HTTP 步骤。Proxy 上游选择能够提供相同版本接口的 registry，Group 按独立的 Hosted、Proxy 顺序配置。
+From a clean working directory run `terraform init -input=false` and `terraform validate`. For private modules, verify that the archive downloader can use the deployment’s authentication separately. Discovery and archive download are separate HTTP requests. Choose a Proxy upstream that implements the same version endpoints and add Hosted and Proxy as separate Group members in that order.
 
-| 现象 | 定位与处理 |
+| Symptom | What to check |
 |---|---|
-| host 不提供模块服务 | 检查根发现路由、HTTPS CA、服务标识和返回 URL。 |
-| 拉不到模块归档 | 检查版本 API、download 响应和 `X-Terraform-Get` URL，确认指向预期 Group。 |
-| Provider 安装或校验失败 | 核对 OS/架构、ZIP 文件名、SHA256SUMS、签名和 `.terraform.lock.hcl`。 |
+| The host does not offer a module service | Check root discovery, HTTPS CA, service IDs, and returned URLs. |
+| Module archive cannot be fetched | Inspect the version and download responses and the `X-Terraform-Get` URL. Verify the intended Group. |
+| Provider install or checksum validation fails | Check OS and architecture, ZIP name, SHA256SUMS, signatures, and `.terraform.lock.hcl`. |
 
-[Terraform Module Registry 协议](https://developer.hashicorp.com/terraform/internals/module-registry-protocol) · [Terraform Provider Registry 协议](https://developer.hashicorp.com/terraform/internals/provider-registry-protocol)
+[Terraform module registry protocol](https://developer.hashicorp.com/terraform/internals/module-registry-protocol) · [Terraform provider registry protocol](https://developer.hashicorp.com/terraform/internals/provider-registry-protocol)

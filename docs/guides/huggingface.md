@@ -1,10 +1,10 @@
-# Hugging Face 模型文件仓库
+# Hugging Face model files
 
-Hosted 提供模型 resolve 路径与元数据，Proxy 适用于拉取上游模型。消费使用官方 hf 或 huggingface_hub。
+Hosted serves model resolution paths and metadata. Proxy pulls from an upstream model hub. Consume models with the official hf CLI or huggingface_hub.
 
-## 创建仓库
+## Create repositories
 
-使用已登录的管理员 `arkactl` profile，在 Bash 中运行以下命令（依赖 jq）。替换服务地址和上游。为发布账号授予 Hosted 写权限，为消费账号授予 Group 和目标成员读权限。发布和读取凭据分别由对应账号执行 `arkactl --json tokens create --name huggingface-ci --expires-in-days 30 | jq -er .plaintext` 取得，输出直接写入密钥库。
+Run these Bash commands with an authenticated administrator `arkactl` profile and jq. Replace the endpoint and upstream address. Grant the publisher Hosted write access and the consumer read access to Group and the relevant members. For each identity, sign in and run `arkactl --json tokens create --name huggingface-ci --expires-in-days 30 | jq -er .plaintext`. Store each token directly in your secret manager.
 
 ```bash
 export ARKA_URL=https://packages.example.org
@@ -16,9 +16,9 @@ export WRITE="$ARKA_URL/repository/huggingface-hosted"
 export READ="$ARKA_URL/repository/huggingface-group"
 ```
 
-## 发布文件
+## Publish files
 
-为已审核文件使用固定的 40 位十六进制修订号。CI 发布时记录文件清单与 SHA-256。
+Use a fixed 40-character hexadecimal revision for reviewed files. Record the file manifest and SHA-256 digests when publishing from CI.
 
 ```bash
 revision=0123456789abcdef0123456789abcdef01234567
@@ -28,7 +28,7 @@ for file in config.json model.safetensors; do
 done
 ```
 
-## 下载及认证
+## Download and authenticate
 
 ```bash
 export HF_ENDPOINT="$READ"
@@ -37,12 +37,12 @@ export HF_HOME="$(mktemp -d)"
 hf download acme/model config.json model.safetensors --revision "$revision" --local-dir ./model
 ```
 
-Group 按成员查找模型及其文件。需要跨成员下载多文件时，签入并核对完整文件清单。访问受限上游时，由管理员为 Proxy 配置上游服务账号 Token，确保部署允许其合法访问对应 gated 模型；客户端使用 Arka 发放的读 Token。
+Group searches members for the model and its files. When downloading files across members, commit and verify the full manifest. For a gated upstream model, an administrator configures an upstream service account token on Proxy with the required upstream permissions. Clients use a read token issued by Arka.
 
-| 现象 | 定位与处理 |
+| Symptom | What to check |
 |---|---|
-| hf 不识别端点 | 确认 HF_ENDPOINT 在导入 huggingface_hub 前设置，并保留 `/repository/<name>`。 |
-| HEAD 成功但文件提取失败 | 对照 `X-Repo-Commit`、ETag、内容长度和重定向目标。可先关闭客户端 Xet 扩展排除额外协议。 |
-| 读到意外文件版本 | 使用完整 revision 和新的 HF_HOME 重跑，核对文件清单及内容哈希。 |
+| hf ignores the endpoint | Set HF_ENDPOINT before importing huggingface_hub and keep the `/repository/<name>` path. |
+| HEAD succeeds but the download fails | Compare `X-Repo-Commit`, ETag, content length, and redirect target. Try disabling the client’s Xet extension to isolate the HTTP flow. |
+| Unexpected file version | Retry with the full revision and a fresh HF_HOME. Verify the manifest and content hashes. |
 
-[Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/en/guides/cli) · [客户端环境变量](https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables)
+[Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/en/guides/cli) · [Client environment variables](https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables)

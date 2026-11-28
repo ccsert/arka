@@ -1,5 +1,7 @@
 # Arka Technical Stack & Architecture (v1)
 
+<ThemeDiagram name="architecture" alt="Artifact clients enter through ingress and authorization. Stateless Arka replicas connect to PostgreSQL, blob storage, and an external scanner." />
+
 ## 1. Current Technology Stack
 
 | Layer | Technology | Rationale |

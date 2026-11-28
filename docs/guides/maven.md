@@ -1,8 +1,8 @@
-# Maven 发布与依赖解析
+# Maven publishing and dependency resolution
 
-在管理台的「仓库」中选择格式 `maven`。分别创建 Hosted 仓库 `maven-releases` 与 `maven-snapshots`，将发布目的地分开。Proxy 仓库 `maven-central` 的上游基址可填 `https://repo.maven.apache.org/maven2/`。创建 Group 仓库 `maven-public`，按业务优先级依次添加两个 Hosted 和 Proxy。同坐标的制品读取受成员顺序和权限影响。
+In the Console under Repositories, choose `maven`. Create separate Hosted repositories `maven-releases` and `maven-snapshots`. Point the `maven-central` Proxy at `https://repo.maven.apache.org/maven2/`. Add both Hosted repositories and the Proxy to `maven-public` in priority order. Member order and permissions determine which artifact is returned when coordinates overlap.
 
-以下示例统一使用 `https://packages.example.org`，请替换为实例的外部地址。在 `~/.m2/settings.xml` 配置构建账号和 Group，将 API Token 注入环境变量 `ARKA_TOKEN`、用户名注入 `ARKA_USER`。发布账号需要对应 Hosted 的 `write`，消费账号需要 Group 和相关成员的 `read`。
+Replace `https://packages.example.org` throughout with the external address of your instance. Configure credentials and the Group in `~/.m2/settings.xml`. Inject the API token as `ARKA_TOKEN` and username as `ARKA_USER`. Publishers need `write` on their Hosted target. Consumers need `read` on Group and relevant members.
 
 ```xml
 <settings>
@@ -25,7 +25,7 @@
 </settings>
 ```
 
-将以下片段放入项目 `pom.xml` 的 `<project>` 内。
+Add the following inside `<project>` in your project’s `pom.xml`.
 
 ```xml
 <distributionManagement>
@@ -34,11 +34,11 @@
 </distributionManagement>
 ```
 
-在 release 版本（如 `1.0.0`）以及 `1.0.1-SNAPSHOT` 的项目中分别执行 `mvn -B deploy`。Maven 按 POM 的版本选择目标，在快照仓库写入时间戳文件和 `maven-metadata.xml`。从消费工程验证：
+Run `mvn -B deploy` from a release project such as `1.0.0` and a snapshot project such as `1.0.1-SNAPSHOT`. Maven picks the target from the POM version and writes timestamped files and `maven-metadata.xml` to the snapshot repository. Verify from a consumer project.
 
 ```bash
 mvn -U dependency:get -Dartifact=org.example:demo:1.0.0
 mvn -U dependency:get -Dartifact=org.example:demo:1.0.1-SNAPSHOT
 ```
 
-遇到 401 时核对 server id 是否匹配发布仓库或 mirror id。快照解析不到时，先确认 Group 成员中有快照 Hosted、当前账号有读取权限及客户端允许 snapshots。使用临时 `-Dmaven.repo.local=/临时路径` 可区分本地缓存命中和 Arka 下载。上传校验和报错时比较主文件与 `.sha1`、`.md5` 或 `.sha256` sidecar。
+On a 401, check that the server ID matches the publishing repository or mirror ID. If a snapshot cannot be resolved, check that Group includes the snapshots Hosted, the reader has access, and the client allows snapshots. To force downloads from Arka, use `-Dmaven.repo.local=/path/to/temp-directory`. On upload checksum errors, compare the artifact with its `.sha1`, `.md5`, or `.sha256` sidecar.

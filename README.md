@@ -29,7 +29,7 @@ All metrics below come from isolated local benchmarks and black-box verification
 | :--- | :--- | :--- |
 | **Memory Footprint** | **35 MiB** idle RSS · **50.95 MiB** peak during live 3,356-asset migration | Linux Arka binary + 5 async workers (`scripts/verify-nexus3-live-migration.sh`) |
 | **Image & Console Size** | **~36–45 MB** Alpine image · **69.35 kB gzip** Console entry (**221.90 kB gzip** initial shell+vendors, 0 Vite warnings) | Multi-stage `Dockerfile`; route-level code-split React 19 Console (`make console-build`) |
-| **Exact SHA-256 Lookup** | **p95 1.58 ms** (773.6 ops/s) | 1,000,000 assets / 1,000 repositories on PostgreSQL 16.14 (`scripts/perf/run_ab_bench.sh`) |
+| **Exact SHA-256 Lookup** | **p50 1.25 ms · p95 1.58 ms** (773.6 ops/s) | 1,000,000 assets / 1,000 repositories on PostgreSQL 16.14 (`scripts/perf/run_ab_bench.sh`) |
 | **Rare-Term Global Search** | **p95 3.96 ms** (**261×** speedup vs pre-index baseline) | Trigram + RBAC-filtered `/api/v1/search` across 1M assets (`scripts/perf/run_ab_bench.sh`) |
 | **1,000-Repo Listing & Hot Stats** | **p95 12.08 ms** (**184×**) · 250K-asset repo stats **p95 0.18 ms** (**225×**) | Materialized delta stats + indexed listing (`scripts/perf/run_ab_bench.sh`) |
 | **Warm `304` Index Revalidation** | **3.41–4.17 µs** across APT, RPM, Helm, PyPI, npm (**0** object-store opens) | Revision-keyed singleflight metadata cache (`internal/spi/metadata_cache.go`) |
@@ -158,12 +158,13 @@ test -e "$ARKA_DEMO_ENV_FILE" || printf 'ARKA_BOOTSTRAP_ADMIN_PASSWORD=%s\n' \
 ./scripts/seed-demo.sh --build
 ```
 
-Build the static MkDocs documentation site (including all 26 format guides, deployment handbook, and generated OpenAPI 3.1 operation reference):
+Build the static VitePress documentation site (including all 26 format guides, deployment handbook, and generated OpenAPI 3.1 operation reference):
 
 ```bash
 site="$(mktemp -d)"
-./deploy/demo/build-docs.sh "$site"
-python3 -m http.server 18881 --bind 127.0.0.1 --directory "$site"
+pnpm --dir docs-site install --frozen-lockfile
+ARKA_DOCS_BASE=/ ./deploy/demo/build-docs.sh "$site"
+ARKA_DOCS_BASE=/ ARKA_DOCS_OUT_DIR="$site" pnpm --dir docs-site run preview --port 18881
 ```
 
 See [docs/DEMO_AND_DOCS.md](docs/DEMO_AND_DOCS.md) for reverse-proxy and cleanup details.
@@ -269,7 +270,7 @@ Use `--wave core`, `--wave wave2`, or `--wave wave3` to run a single wave. Set `
 ## Documentation
 
 - [Engineering Constitution (`AGENTS.md`)](./AGENTS.md) — non-negotiable architectural invariants, extension playbooks, and Definition of Done.
-- [Documentation Index (`docs/index.md`)](docs/index.md) and [Self-Hosted Read-Only Demo & Docs](docs/DEMO_AND_DOCS.md) — static MkDocs guide and isolated showcase instance.
+- [Documentation Index (`docs/index.md`)](docs/index.md) and [Self-Hosted Read-Only Demo & Docs](docs/DEMO_AND_DOCS.md) — static VitePress guide and isolated showcase instance.
 - [Quickstart Guide (`docs/quickstart.md`)](docs/quickstart.md) — release images, credential keys, upgrades, and four-client acceptance matrix.
 - [Deployment Handbook (`deploy/README.md`)](deploy/README.md) — Docker Compose, Helm, Kustomize, Grafana dashboards, and `arka-scanner` Sidecar deployment.
 - [System Architecture (`docs/ARCHITECTURE.md`)](./docs/ARCHITECTURE.md) — tech stack, layered diagrams, SPI contracts, and format plugin model.
@@ -311,7 +312,7 @@ api/
   openapi.json          # Generated OpenAPI 3.1 contract (never hand-edited)
 console/                # Code-split React 19 + Tailwind v4 + Radix + generated SDK + Zod UI
 deploy/                 # Helm chart, Kustomize overlays, Grafana dashboard, Demo & Scanner manifests
-docs/                   # MkDocs site, 26 format guides, architecture, operations & Retina screenshots
+docs/                   # VitePress content, 26 format guides, architecture, operations & Retina screenshots
 scripts/                # Quickstart, 26-format CLI matrix, real-project stress, Nexus 3 cutover & perf scripts
 ```
 

@@ -111,15 +111,16 @@ docker compose --env-file "$ARKA_DEMO_ENV_FILE" -f docker-compose.demo.yml down 
 
 ## 构建静态文档站
 
-需要 Python 3 和 MkDocs 1.6，或能使用 `uvx`。脚本复制指南及部署手册，从 OpenAPI 3.1 JSON 生成操作索引，并提供原始契约下载。保持输出目录为空。生成的静态文件可部署到任意静态服务器。[演示站与静态构建参考](../DEMO_AND_DOCS.md)
+需要 Node.js 24 和 pnpm 10。脚本使用仓库内的双语内容，并从 OpenAPI 3.1 JSON 生成双语操作索引。示例用站点根路径构建。GitHub Pages 默认使用 `/arka/`，Demo 网关使用 `/docs/`。[构建与部署说明](DEMO_AND_DOCS.md)
 
 ```bash
+pnpm --dir docs-site install --frozen-lockfile
 site="$(mktemp -d)"
-./deploy/demo/build-docs.sh "$site"
-python3 -m http.server 18881 --bind 127.0.0.1 --directory "$site"
+ARKA_DOCS_BASE=/ ./deploy/demo/build-docs.sh "$site"
+ARKA_DOCS_BASE=/ ARKA_DOCS_OUT_DIR="$site" pnpm --dir docs-site run preview --port 18881
 ```
 
-打开[本机静态文档站](http://127.0.0.1:18881/)。
+打开[本机文档预览](http://127.0.0.1:18881/)。
 
 ## 排障
 

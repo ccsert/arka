@@ -66,7 +66,7 @@ arkactl gc run --dry-run --json
 
 核对任务返回的删除或保留分组统计以及 OCI 的受保护共享层，使用清理后的客户端重新拉取应该保留的版本。删除目录或保留策略先移除目录引用。Blob GC 在无引用后回收物理对象，可用 `arkactl jobs enqueue blob_gc --dry-run` 排队预演，随后用 `jobs get` 确认实际执行结果。调度参数 `ARKA_RETENTION_SCHEDULE_INTERVAL`、`ARKA_GC_SCHEDULE_INTERVAL` 的默认值为 `1h` 和 `6h`。[Maven 实现](../../internal/formats/maven/retention.go) · [OCI 实现](../../internal/formats/oci/retention.go)
 
-### Hosted 目录级删除
+### Hosted 目录删除
 
 26 个驱动中 24 个支持 `hostedDirectoryDelete`。OCI 和 Git LFS 需走各自支持的操作。使用非根目录前缀，在预览里确认 `allowed`、`matchedCount`、`totalBytes`、`deniedCount` 和样本路径。提交时按原样重复前缀，以便服务器再次检查权限和候选。
 

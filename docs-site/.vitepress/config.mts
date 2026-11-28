@@ -1,0 +1,229 @@
+import { existsSync, statSync } from 'node:fs'
+import { dirname, isAbsolute, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { defineConfig, type DefaultTheme } from 'vitepress'
+import { formatGroups, groupLabels } from './formats.mjs'
+
+const repo = fileURLToPath(new URL('../../', import.meta.url))
+const source = process.env.ARKA_DOCS_SOURCE
+const base = process.env.ARKA_DOCS_BASE || '/arka/'
+const github = 'https://github.com/ccsert/arka'
+
+if (!/^\/(?:[\w-]+\/)*$/.test(base)) {
+  throw new Error('ARKA_DOCS_BASE must be / or a slash-delimited mount path, e.g. /docs/.')
+}
+
+function formatSidebar(locale: 'en' | 'zh-CN', prefix: string): DefaultTheme.SidebarItem[] {
+  return formatGroups.map((group, index) => ({
+    text: groupLabels[locale][index],
+    collapsed: true,
+    items: group.map(([text, slug]) => ({ text, link: prefix + '/guides/' + slug })),
+  }))
+}
+
+const searchFooter = {
+  selectText: 'to select',
+  selectKeyAriaLabel: 'Enter',
+  navigateText: 'to navigate',
+  navigateUpKeyAriaLabel: 'Up arrow',
+  navigateDownKeyAriaLabel: 'Down arrow',
+  closeText: 'to close',
+  closeKeyAriaLabel: 'Escape',
+}
+
+export default defineConfig({
+  title: 'Arka',
+  description: 'The PostgreSQL-native artifact registry for 26 package formats.',
+  srcDir: source,
+  outDir: process.env.ARKA_DOCS_OUT_DIR,
+  srcExclude: ['public/**', 'node_modules/**'],
+  base,
+  cleanUrls: true,
+  assetsDir: '_assets',
+  ignoreDeadLinks: false,
+  head: [
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: base + 'assets/brand/arka-icon.svg' }],
+  ],
+  markdown: {
+    config(md) {
+      const renderLink = md.renderer.rules.link_open!
+      md.renderer.rules.link_open = (tokens, index, options, env, self) => {
+        const href = tokens[index].attrGet('href')
+        if (href && !href.startsWith('/') && !href.startsWith('#') && !href.startsWith('?') && !/^\w[\w+.-]*:/.test(href)) {
+          const [, path, suffix] = href.match(/^([^?#]+)(.*)$/s)!
+          const stagedPath = resolve(dirname(env.path), decodeURI(path))
+          if (!existsSync(stagedPath) && source) {
+            const original = env.relativePath === 'deployment.md'
+              ? resolve(repo, 'deploy/README.md')
+              : resolve(repo, 'docs', env.relativePath)
+            const target = resolve(dirname(original), decodeURI(path))
+            const name = relative(repo, target)
+            if (name === 'api/openapi.json') {
+              tokens[index].attrSet('href', '/openapi.json' + suffix)
+            } else if (name === 'deploy/README.md') {
+              tokens[index].attrSet('href', '/deployment.md' + suffix)
+            } else if (!name.startsWith('..') && !isAbsolute(name) && existsSync(target)) {
+              const view = statSync(target).isDirectory() ? 'tree' : 'blob'
+              tokens[index].attrSet('href', github + '/' + view + '/main/' + name + suffix)
+            }
+          }
+        }
+        return renderLink(tokens, index, options, env, self)
+      }
+    },
+  },
+  themeConfig: {
+    logo: { src: '/assets/brand/arka-mark.svg', alt: '' },
+    socialLinks: [{ icon: 'github', link: github }],
+    outline: { level: [2, 3], label: 'On this page' },
+    search: {
+      provider: 'local',
+      options: {
+        miniSearch: {
+          options: {
+            // Keep Latin words and index overlapping Han pairs so Chinese
+            // subsequences match even when the source text has no spaces.
+            tokenize: (text: string) => (text.match(/\p{Script=Han}+|[\p{L}\p{N}]+/gu) ?? [])
+              .flatMap((word) => {
+                const chars = Array.from(word)
+                return /^\p{Script=Han}/u.test(word) && chars.length > 1
+                  ? chars.slice(1).map((char, index) => chars[index] + char)
+                  : [word]
+              }),
+          },
+          searchOptions: { combineWith: 'AND' },
+        },
+        translations: {
+          button: { buttonText: 'Search', buttonAriaLabel: 'Search the documentation' },
+          modal: {
+            displayDetails: 'Display detailed results',
+            resetButtonTitle: 'Clear search',
+            backButtonTitle: 'Close search',
+            noResultsText: 'No results for',
+            footer: searchFooter,
+          },
+        },
+        locales: {
+          'zh-CN': {
+            translations: {
+              button: { buttonText: '搜索', buttonAriaLabel: '搜索文档' },
+              modal: {
+                displayDetails: '显示详细结果',
+                resetButtonTitle: '清空搜索',
+                backButtonTitle: '关闭搜索',
+                noResultsText: '没有找到结果',
+                footer: {
+                  selectText: '选择',
+                  selectKeyAriaLabel: '回车键',
+                  navigateText: '浏览',
+                  navigateUpKeyAriaLabel: '上方向键',
+                  navigateDownKeyAriaLabel: '下方向键',
+                  closeText: '关闭',
+                  closeKeyAriaLabel: '退出键',
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+  locales: {
+    root: {
+      lang: 'en-US',
+      label: 'English',
+      themeConfig: {
+        langMenuLabel: 'English',
+        nav: [
+          { text: 'Quickstart', link: '/quickstart' },
+          { text: 'Guides', link: '/guides/', activeMatch: '/guides/' },
+          { text: 'Architecture', link: '/ARCHITECTURE' },
+          { text: 'Nexus 3 Cutover', link: '/migration-nexus3' },
+          { text: 'API Reference', link: '/api-reference' },
+        ],
+        sidebar: [
+          { text: 'Overview', items: [{ text: 'Documentation home', link: '/' }] },
+          {
+            text: 'Quickstart & Demo',
+            items: [
+              { text: 'Quickstart', link: '/quickstart' },
+              { text: 'Production deployment', link: '/deployment' },
+              { text: 'Self-hosted demo & docs', link: '/DEMO_AND_DOCS' },
+              { text: 'Nexus 3 cutover', link: '/migration-nexus3' },
+              { text: 'Security & proxy governance', link: '/security-and-governance' },
+              { text: 'Operations & CLI', link: '/operations-and-cli' },
+            ],
+          },
+          {
+            text: 'Architecture & ADR',
+            collapsed: true,
+            items: [
+              { text: 'System architecture', link: '/ARCHITECTURE' },
+              { text: 'Nexus 3 compatibility ADR', link: '/adr/0001-nexus3-compat-adapter' },
+              { text: 'Production operations handbook', link: '/OPERATIONS' },
+              { text: 'Performance & tuning', link: '/PERFORMANCE' },
+              { text: 'Roadmap', link: '/ROADMAP' },
+              { text: 'Azure Blob storage pools', link: '/guides/azure-blob' },
+              { text: 'Filesystem download offload', link: '/guides/filesystem-offload' },
+            ],
+          },
+          { text: '26 Format Guides', link: '/guides/' },
+          ...formatSidebar('en', ''),
+          { text: 'External Scanner', link: '/guides/scanner' },
+          {
+            text: 'OpenAPI Reference',
+            items: [
+              { text: 'Management API', link: '/api-reference' },
+              { text: 'API stability', link: '/API_STABILITY' },
+            ],
+          },
+        ],
+        footer: { message: 'Released under the Apache 2.0 License.' },
+      },
+    },
+    'zh-CN': {
+      lang: 'zh-CN',
+      label: '简体中文',
+      link: '/zh-CN/',
+      description: '基于 PostgreSQL 的通用制品库，支持 26 种制品格式。',
+      themeConfig: {
+        langMenuLabel: '简体中文',
+        returnToTopLabel: '回到顶部',
+        sidebarMenuLabel: '文档导航',
+        darkModeSwitchLabel: '外观',
+        lightModeSwitchTitle: '切换为浅色',
+        darkModeSwitchTitle: '切换为深色',
+        outline: { level: [2, 3], label: '本页目录' },
+        docFooter: { prev: '上一篇', next: '下一篇' },
+        skipToContentLabel: '跳到正文',
+        nav: [
+          { text: '快速开始', link: '/zh-CN/quickstart' },
+          { text: '生产部署', link: '/zh-CN/deployment' },
+          { text: 'Nexus 3 切换', link: '/zh-CN/migration-nexus3' },
+          { text: '26 种格式', link: '/zh-CN/guides/', activeMatch: '/zh-CN/guides/' },
+          { text: '安全与治理', link: '/zh-CN/security-and-governance' },
+          { text: 'API 参考', link: '/zh-CN/api-reference' },
+        ],
+        sidebar: [
+          {
+            text: '核心手册',
+            items: [
+              { text: '总览', link: '/zh-CN/' },
+              { text: '1 分钟快速开始', link: '/zh-CN/quickstart' },
+              { text: '生产部署与存储', link: '/zh-CN/deployment' },
+              { text: 'Nexus 3 零停机切换', link: '/zh-CN/migration-nexus3' },
+              { text: '安全与代理治理', link: '/zh-CN/security-and-governance' },
+              { text: '运维、清理与 CLI', link: '/zh-CN/operations-and-cli' },
+              { text: '自托管演示与文档站', link: '/zh-CN/DEMO_AND_DOCS' },
+            ],
+          },
+          { text: '26 种格式接入指南', link: '/zh-CN/guides/' },
+          ...formatSidebar('zh-CN', '/zh-CN'),
+          { text: '独立扫描器', link: '/zh-CN/guides/scanner' },
+          { text: 'OpenAPI 参考', link: '/zh-CN/api-reference' },
+        ],
+        footer: { message: '采用 Apache 2.0 许可证发布。' },
+      },
+    },
+  },
+})

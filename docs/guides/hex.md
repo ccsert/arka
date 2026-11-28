@@ -1,16 +1,16 @@
-# Hex / Elixir 私有包仓库
+# Private Hex repositories for Elixir
 
-Hosted 接收 Hex 归档。Arka 为 Hosted、Proxy 和 Group 提供签名的 Hex Registry v2 索引，并保留 `/api/packages/<name>` JSON 查询。
+Hosted accepts Hex archives. Arka serves a signed Hex Registry v2 index for Hosted, Proxy, and Group and exposes the `/api/packages/<name>` JSON endpoint.
 
-## 配置签名
+## Configure signing
 
-为 Arka 挂载至少 2048 位的 RSA PEM 私钥。默认路径为 `/run/secrets/arka_hex_signing_key`，也可用 `ARKA_HEX_SIGNING_KEY_FILE` 指定路径。多副本部署使用同一把私钥，并将导出的 PEM 公钥通过受信渠道分发给客户端。`/repository/<仓库名>/public_key` 提供当前公钥，可用于核对。
+Mount an RSA PEM private key of at least 2048 bits. The default is `/run/secrets/arka_hex_signing_key`; override it with `ARKA_HEX_SIGNING_KEY_FILE`. Use the same key on all replicas and distribute its public PEM over a trusted channel. Check the active public key at `/repository/<repo>/public_key`.
 
-Proxy 通过上游 HTTPS 的 `public_key` 取得验证密钥。Arka 可识别 Hex.pm 及 `/repos/<名称>`、`/repository/<名称>` 路径的上游名称。自定义地址可用 `ARKA_HEX_UPSTREAMS_JSON` 指定上游仓库名，例如 `{"hex-proxy":{"upstreamRepository":"vendor"}}`。在同一条目中设置 `upstreamPublicKey` 可固定上游 PEM 公钥。非 HTTPS 上游必须固定公钥。
+Proxy obtains the verification key over HTTPS from the upstream `public_key` endpoint. Arka recognizes Hex.pm and upstream names in `/repos/<name>` and `/repository/<name>`. For custom URLs set `ARKA_HEX_UPSTREAMS_JSON`, for example `{"hex-proxy":{"upstreamRepository":"vendor"}}`. Pin a PEM with `upstreamPublicKey` in the same entry. HTTP upstreams require a pinned key.
 
-## 创建仓库
+## Create repositories
 
-使用已登录的管理员 `arkactl` profile，在 Bash 中运行以下命令（依赖 jq）。替换服务地址和上游。为发布账号授予 Hosted 写权限，为消费账号授予 Group 和目标成员读权限。发布和读取凭据分别由对应账号执行 `arkactl --json tokens create --name hex-ci --expires-in-days 30 | jq -er .plaintext` 取得，输出直接写入密钥库。
+Run these Bash commands with an authenticated administrator `arkactl` profile and jq. Replace the endpoint and upstream address. Grant the publisher Hosted write access and the consumer read access to Group and the relevant members. For each identity, sign in and run `arkactl --json tokens create --name hex-ci --expires-in-days 30 | jq -er .plaintext`. Store each token directly in your secret manager.
 
 ```bash
 export ARKA_URL=https://packages.example.org
@@ -22,13 +22,13 @@ export WRITE="$ARKA_URL/repository/hex-hosted"
 export READ="$ARKA_URL/repository/hex-group"
 ```
 
-## 构建及发布
+## Build and publish
 
 ```bash
 HEX_API_URL="$WRITE/api" HEX_API_KEY="$ARKA_WRITE_TOKEN" mix hex.publish package --yes
 ```
 
-## 配置消费
+## Configure consumers
 
 ```bash
 mix hex.repo add hex-group "$READ" --public-key ./trusted-hex-public.pem
@@ -38,7 +38,7 @@ mix hex.repo add hex-group "$READ" --public-key ./trusted-hex-public.pem
 {:acme_widget, "== 1.2.3", repo: "hex-group"}
 ```
 
-客户端配置名需与 Arka 仓库名一致。私有消费仓可在 `mix hex.repo add` 时用 `--auth-key "$ARKA_READ_TOKEN"` 提供读 Token。直接下载归档也可以使用 Bearer Token。
+Use the Arka repository name as the client configuration name. For a private read repository, pass `--auth-key "$ARKA_READ_TOKEN"` to `mix hex.repo add`. Direct archive downloads also accept a Bearer token.
 
 ```bash
 curl --fail-with-body -sS -H "Authorization: Bearer $ARKA_READ_TOKEN" \
@@ -46,12 +46,12 @@ curl --fail-with-body -sS -H "Authorization: Bearer $ARKA_READ_TOKEN" \
 sha256sum -c acme_widget-1.2.3.tar.sha256
 ```
 
-Group 按成员顺序合并发布版本，并用自己的仓库名重新签名。
+Group merges versions in member order and signs the result with its own repository name.
 
-| 现象 | 定位与处理 |
+| Symptom | What to check |
 |---|---|
-| mix deps.get 说包不存在，但归档可下载 | 检查 `GET /packages/<name>` 和 `GET /names` 的格式；原生 Hex 使用二进制 registry 记录。 |
-| 签名验证失败 | 核对客户端固定的公钥，以及配置名是否与 Arka 仓库名一致。 |
-| Token 不生效 | 核对 Token 的仓库权限，以及发布用 `HEX_API_KEY` 或消费用 `--auth-key` 是否生效。 |
+| mix deps.get reports a missing package but the archive downloads | Inspect the formats of `GET /packages/<name>` and `GET /names`. The Hex client uses binary registry records. |
+| Signature verification fails | Check the pinned client public key and whether the configured name matches the Arka repository name. |
+| Token rejected | Verify repository access and check `HEX_API_KEY` for publishing or `--auth-key` for reading. |
 
-[Hex 仓库配置](https://hex.hexdocs.pm/Mix.Tasks.Hex.Repo.html) · [Hex Registry 构建](https://hex.hexdocs.pm/Mix.Tasks.Hex.Registry.html)
+[Configure Hex repositories](https://hex.hexdocs.pm/Mix.Tasks.Hex.Repo.html) · [Build a Hex registry](https://hex.hexdocs.pm/Mix.Tasks.Hex.Registry.html)

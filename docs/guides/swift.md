@@ -1,10 +1,10 @@
 # Swift Package Registry
 
-SwiftPM 使用 scope.name 标识包，通过 SE-0292 Registry 请求版本、manifest 和 ZIP。发布与登录以生产 HTTPS 为前提。
+SwiftPM uses scope.name to identify packages and requests versions, manifests, and ZIP archives through the SE-0292 registry API. Publishing and login require production HTTPS.
 
-## 创建仓库
+## Create repositories
 
-使用已登录的管理员 `arkactl` profile，在 Bash 中运行以下命令（依赖 jq）。替换服务地址和上游。为发布账号授予 Hosted 写权限，为消费账号授予 Group 和目标成员读权限。发布和读取凭据分别由对应账号执行 `arkactl --json tokens create --name swift-ci --expires-in-days 30 | jq -er .plaintext` 取得，输出直接写入密钥库。
+Run these Bash commands with an authenticated administrator `arkactl` profile and jq. Replace the endpoint and upstream address. Grant the publisher Hosted write access and the consumer read access to Group and the relevant members. For each identity, sign in and run `arkactl --json tokens create --name swift-ci --expires-in-days 30 | jq -er .plaintext`. Store each token directly in your secret manager.
 
 ```bash
 export ARKA_URL=https://packages.example.org
@@ -16,14 +16,14 @@ export WRITE="$ARKA_URL/repository/swift-hosted"
 export READ="$ARKA_URL/repository/swift-group"
 ```
 
-## 登录并发布
+## Sign in and publish
 
 ```bash
 swift package-registry login "$WRITE/login" --username "$ARKA_PUBLISH_USER"
 swift package-registry publish acme.widget 1.2.3 --url "$WRITE"
 ```
 
-将 Arka 写 Token 作为 Basic 密码。CI 若必须非交互登录，按 SwiftPM 的选项向进程安全注入凭据并隔离 `.netrc` 或系统 keychain，避免记录命令参数。发布工程应包含有效的根 `Package.swift`。Arka 支持 SwiftPM 6.2.4 的 multipart 发布，也接受以下命令提交的 ZIP。
+Use the Arka write token as the Basic password. For noninteractive CI login, inject the credentials using SwiftPM’s options and isolate the `.netrc` or system keychain. Keep arguments out of logs. The project must have a valid root `Package.swift`. Arka supports SwiftPM 6.2.4 multipart publishing and also accepts ZIP uploads using these commands.
 
 ```bash
 swift package archive-source --output acme-widget-1.2.3.zip
@@ -31,7 +31,7 @@ curl --fail-with-body -sS -H "Authorization: Bearer $ARKA_WRITE_TOKEN" \
   -T acme-widget-1.2.3.zip "$WRITE/acme/widget/1.2.3"
 ```
 
-## 解析依赖
+## Resolve dependencies
 
 ```bash
 swift package-registry set --scope acme "$READ"
@@ -42,12 +42,12 @@ swift package resolve
 .package(id: "acme.widget", exact: "1.2.3")
 ```
 
-私有读取应单独对 `"$READ/login"` 登录并使用读 Token。SwiftPM 按 registry 主机存储认证，在同一主机上切换读、写身份时应使用不同 CI home 或账号管理策略。Group 查找 Hosted 和 Proxy 版本。Proxy 填上游实际的 Swift Package Registry 根 URL。
+For private reads, log in separately to `"$READ/login"` with a read token. SwiftPM stores authentication by registry host. Use separate CI homes or account profiles when switching read and write identities on the same host. Group resolves Hosted and Proxy versions. Set the Proxy upstream to the Swift Package Registry root URL.
 
-| 现象 | 定位与处理 |
+| Symptom | What to check |
 |---|---|
-| 注册表登录失败 | 检查 HTTPS 信任链、完整的 `/login` 路径和 Basic 凭据。 |
-| 上传收到 400 | 检查 ZIP 内的根目录、manifest 和 SwiftPM 发布的 multipart 字段。 |
-| resolve 失败 | 使用干净项目及缓存，核对版本 JSON、API 版本头、`.zip` 和 Digest。 |
+| Registry login fails | Check the HTTPS trust chain, full `/login` path, and Basic credentials. |
+| Upload returns 400 | Check the ZIP root, manifest, and SwiftPM multipart fields. |
+| resolve fails | Retry from a clean project and cache. Inspect version JSON, API version header, `.zip`, and Digest. |
 
-[SwiftPM Registry 登录](https://docs.swift.org/latest/documentation/packagemanagerdocs/packageregistrylogin/) · [Swift Registry 发布协议](https://github.com/swiftlang/swift-package-manager/blob/main/Documentation/PackageRegistry/Registry.md#46-publish-a-package-release)
+[SwiftPM registry login](https://docs.swift.org/latest/documentation/packagemanagerdocs/packageregistrylogin/) · [Swift registry publishing](https://github.com/swiftlang/swift-package-manager/blob/main/Documentation/PackageRegistry/Registry.md#46-publish-a-package-release)

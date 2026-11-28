@@ -50,7 +50,7 @@ arkactl routing-rules test --data \
   '{"draft":{"mode":"block","matchers":["/blocked/.*"]},"path":"blocked/demo.txt"}' --json
 ```
 
-## 出站代理、单仓断网与发布冷却
+## 出站代理、单仓断网与发布冷却期
 
 在平台的出站代理配置全局 HTTP、HTTPS 或 SOCKS5 代理及可绕过的主机。通过仓库的 `proxyPolicy.outboundProxyMode` 控制具体 Proxy 的路径。
 

@@ -1,12 +1,12 @@
-# HarmonyOS OHPM 仓库、HAR 分发与客户端兼容性
+# HarmonyOS OHPM repositories and HAR distribution
 
-Arka 可存储 HAR、提供包版本元数据和归档下载。官方 OHPM 5.0.2 可通过 RSA 签名登录或 Arka API Token 发布，并安装指定版本。
+Arka stores HAR archives and serves package-version metadata and downloads. The official OHPM 5.0.2 client can publish using an RSA-signed login or an Arka API token and can install a pinned version.
 
-## 创建仓库
+## Create repositories
 
-管理员在已登录的 `arkactl` 配置下运行以下 Bash 命令，需要 jq。将示例地址替换为实际 HTTPS 服务地址。Hosted 用于发布，Group 优先查询 Hosted，再查询 Proxy。发布账号需要 Hosted 的写权限，消费账号需要 Group 和目标成员的读权限。
+Run these Bash commands with an authenticated administrator `arkactl` profile and jq. Replace the example address with your HTTPS endpoint. Publish to Hosted. Group looks in Hosted first, then in Proxy. Grant the publishing account write access to Hosted and the consuming account read access to Group and the relevant members.
 
-初次发放客户端凭据时，用对应账号的已登录 profile 执行 `arkactl --json tokens create --name ohpm-ci --expires-in-days 30 | jq -er .plaintext`，将输出直接存入 CI 密钥库。下文的读写 Token 分别属于消费和发布账号。
+For each consuming or publishing identity, sign in with its profile and run `arkactl --json tokens create --name ohpm-ci --expires-in-days 30 | jq -er .plaintext`. Send the output directly to the CI secret store. Use a separate read and write token for the examples below.
 
 ```bash
 export ARKA_URL=https://packages.example.org
@@ -18,9 +18,9 @@ WRITE="$ARKA_URL/repository/ohpm-hosted"
 READ="$ARKA_URL/repository/ohpm-group"
 ```
 
-## 配置 OHPM 客户端
+## Configure the OHPM client
 
-安装华为 Command Line Tools 中的官方 ohpm，先运行 `ohpm --version`。可将下列内容写入用户的 `~/.ohpm/.ohpmrc`，或向 `ohpm install` 明确传入目标。发布和消费分别使用 Hosted 与 Group。
+Install the official ohpm from Huawei Command Line Tools and run `ohpm --version`. Add the settings to `~/.ohpm/.ohpmrc` or give `ohpm install` an explicit target. Publish to Hosted and install from Group.
 
 ```ini
 registry=https://packages.example.org/repository/ohpm-group/
@@ -33,9 +33,9 @@ ohpm info widget --registry "$READ/"
 ohpm install widget@1.2.3 --registry "$READ/"
 ```
 
-## 签名登录与发布
+## Signed login and publishing
 
-为发布者创建独立 Arka 成员账号，授予 Hosted 仓库及目标包路径的写权限。由平台管理员登记发布 ID、成员 UUID 和 RSA 公钥。每个发布身份使用独立 ID。私钥留在发布端，使用非空口令加密。
+Create a dedicated Arka member for each publisher. Grant write access to Hosted and the intended package path. A platform administrator registers the publishing ID, member UUID, and RSA public key. Use a distinct ID per identity and keep the private key on the publishing client, encrypted with a non-empty passphrase.
 
 ```bash
 ssh-keygen -t rsa -b 3072 -m PEM -f ohpm-publisher
@@ -47,11 +47,11 @@ ohpm publish widget.har --publish_registry "$WRITE/" --publish_id project-a-publ
   --key_path "$PWD/ohpm-publisher"
 ```
 
-更新 `formatConfig.ohpmPublishKeys` 会替换绑定列表，空数组可清除绑定。签名登录使用客户端原生的 RSA-SHA256 v1 请求，校验时间戳并在 PostgreSQL 中保证 nonce 单次使用。交换出的 5 分钟令牌仅能发起对应仓的发布类请求，每次请求仍执行 RBAC 和内容选择器。禁用成员或撤销仓写权限会阻止继续发布。
+Updating `formatConfig.ohpmPublishKeys` replaces the bindings list. An empty array clears it. Signed login uses the native RSA-SHA256 v1 request. Arka verifies the timestamp and enforces single-use nonces in PostgreSQL. The five-minute token can only publish to the bound repository. RBAC and content selectors still apply on every request. Disabling the member or revoking write access stops further publishing.
 
-自动化发布也可通过私有配置文件，将 `//packages.example.org/repository/ohpm-hosted/:_auth` 设为有写权限的 Arka API Token。私有安装将 Group 路径限定的 `:_read_auth` 设为消费账号的 Token。
+For automated publishing, set `//packages.example.org/repository/ohpm-hosted/:_auth` in a private configuration file to a write-capable Arka API token. For private installations, scope `:_read_auth` to the Group path and set it to the consumer token.
 
-## 通过数据面交付并检查 HAR
+## Upload and verify a HAR directly
 
 ```bash
 curl -fsS -H "Authorization: Bearer $ARKA_WRITE_TOKEN" \
@@ -63,12 +63,12 @@ curl -fsS -H "Authorization: Bearer $ARKA_READ_TOKEN" \
 cmp widget-1.2.3.har received.har
 ```
 
-驱动还接受在包根 PUT 带 `versions`、`dist-tags` 和 `_attachments` 的发布文档。直接上传 HAR 时，Arka 从归档内与包名、版本匹配的 `oh-package.json5` 读取版本元数据，并在包元数据响应上提供 `package-type: ohpm`。只通过归档提供版本时，Arka 为可见版本生成 `latest`，优先选择最新的稳定版本。
+The driver also accepts a package-root PUT containing `versions`, `dist-tags`, and `_attachments`. On direct HAR uploads, Arka reads metadata from the archive’s `oh-package.json5` that matches the package name and version. Package metadata responses include `package-type: ohpm`. When versions come only from archives, Arka generates `latest` from visible versions, preferring the most recent stable release.
 
-| 现象 | 定位与处理 |
+| Symptom | What to check |
 |---|---|
-| 已获取元数据，随后报 tool does not support this registry | 检查包元数据响应和反向代理是否提供 `package-type: ohpm`。 |
-| 可以下载 HAR，按包名找不到版本 | 核对 `包名/-/包名-版本.har` 中的版本，检查 `versions` 和 `dist-tags`，再查 Group 成员可见性。 |
-| 私有源认证失败 | 先用同一账号的 Arka Token 检查 HTTPS 数据面，分别记录 OHPM 版本、访问路径和认证方式。 |
+| Metadata loads, then the client reports tool does not support this registry | Verify the package response and reverse proxy preserve `package-type: ohpm`. |
+| HAR is downloadable but no version appears by name | Verify the version in `<name>/-/<name>-<version>.har`, then inspect `versions`, `dist-tags`, and Group member visibility. |
+| Private registry authentication fails | Check the HTTPS data endpoint with an Arka token from the same account. Record the OHPM version, request path, and authentication method. |
 
-[华为官方 CLI 安装](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/ide-command-line-building-app/) · [OHPM 客户端配置](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/ide-ohpmrc/)
+[Huawei CLI installation](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/ide-command-line-building-app/) · [OHPM client configuration](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/ide-ohpmrc/)

@@ -162,11 +162,12 @@ test -e "$ARKA_DEMO_ENV_FILE" || printf 'ARKA_BOOTSTRAP_ADMIN_PASSWORD=%s\n' \
 
 ```bash
 site="$(mktemp -d)"
-./deploy/demo/build-docs.sh "$site"
-python3 -m http.server 18881 --bind 127.0.0.1 --directory "$site"
+pnpm --dir docs-site install --frozen-lockfile
+ARKA_DOCS_BASE=/ ./deploy/demo/build-docs.sh "$site"
+ARKA_DOCS_BASE=/ ARKA_DOCS_OUT_DIR="$site" pnpm --dir docs-site run preview --port 18881
 ```
 
-反向代理与清理步骤见[快速开始手册](docs/zh-CN/quickstart.md#read-only-demo)。
+反向代理与清理步骤见[快速开始手册](docs/zh-CN/quickstart.md#启动只读演示站)。
 
 ### 开发环境
 
@@ -270,7 +271,7 @@ make verify
 ## 文档
 
 - 架构约束、扩展步骤和提交标准。[工程守则](AGENTS.md)
-- 中文文档和自托管演示及文档站。[中文文档首页](docs/zh-CN/index.md) · [Demo 与文档站](docs/DEMO_AND_DOCS.md)
+- 中文文档和自托管演示及文档站。[中文文档首页](docs/zh-CN/index.md) · [Demo 与文档站](docs/zh-CN/DEMO_AND_DOCS.md)
 - 发布镜像、凭据密钥、升级和四客户端验收。[快速开始](docs/zh-CN/quickstart.md)
 - Docker Compose、Helm、Kustomize、Grafana 和 `arka-scanner` 部署。[生产部署](docs/zh-CN/deployment.md)
 - 技术栈、分层图、SPI 契约和格式插件模型。[系统架构](docs/ARCHITECTURE.md)
@@ -312,7 +313,7 @@ api/
   openapi.json          # 由代码生成的 OpenAPI 3.1 契约
 console/                # React 19 按路由拆包，Tailwind v4、Radix、生成的 SDK 和 Zod
 deploy/                 # Helm、Kustomize、Grafana、Demo 和 Scanner 部署文件
-docs/                   # MkDocs、26 种格式指南、架构与运维文档及高清实拍图
+docs/                   # VitePress 内容、26 种格式指南、架构与运维文档及高清实拍图
 scripts/                # Quickstart、客户端矩阵、真实项目压测、Nexus 3 切换与性能脚本
 ```
 

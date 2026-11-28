@@ -1,12 +1,12 @@
-# Debian / Ubuntu 的 APT 仓库与 Release 验签
+# APT repositories and Release signatures
 
-Hosted 从 .deb 的 control 信息生成 pool 路径、Packages 和 Release。客户端按发行版、组件和架构选择索引。示例使用 stable/main。
+Hosted generates pool paths, Packages, and Release from the .deb control metadata. Clients choose an index by distribution, component, and architecture. The example uses stable/main.
 
-## 创建仓库
+## Create repositories
 
-管理员在已登录的 `arkactl` 配置下运行以下 Bash 命令，需要 jq。将示例地址替换为实际 HTTPS 服务地址。Hosted 用于发布，Group 优先查询 Hosted，再查询 Proxy。发布账号需要 Hosted 的写权限，消费账号需要 Group 和目标成员的读权限。
+Run these Bash commands with an authenticated administrator `arkactl` profile and jq. Replace the example address with your HTTPS endpoint. Publish to Hosted. Group looks in Hosted first, then in Proxy. Grant the publishing account write access to Hosted and the consuming account read access to Group and the relevant members.
 
-初次发放客户端凭据时，用对应账号的已登录 profile 执行 `arkactl --json tokens create --name apt-ci --expires-in-days 30 | jq -er .plaintext`，将输出直接存入 CI 密钥库。下文的读写 Token 分别属于消费和发布账号。
+For each consuming or publishing identity, sign in with its profile and run `arkactl --json tokens create --name apt-ci --expires-in-days 30 | jq -er .plaintext`. Send the output directly to the CI secret store. Use a separate read and write token for the examples below.
 
 ```bash
 export ARKA_URL=https://packages.example.org
@@ -18,7 +18,7 @@ WRITE="$ARKA_URL/repository/apt-hosted"
 READ="$ARKA_URL/repository/apt-group"
 ```
 
-## 发布 Debian 包
+## Publish a Debian package
 
 ```bash
 dpkg-deb --root-owner-group -Zgzip --build ./widget widget_1.2.3_arm64.deb
@@ -27,18 +27,18 @@ curl -fsS -H "Authorization: Bearer $ARKA_WRITE_TOKEN" \
   -T widget_1.2.3_arm64.deb "$WRITE/widget_1.2.3_arm64.deb"
 ```
 
-在 `./widget/DEBIAN/control` 声明包名、版本、维护者、描述及真实架构。Arka 解析 gzip 压缩或未压缩的 control.tar，将裸文件名映射为 `pool/main/…`。索引里的 `Filename` 是实际下载路径。
+Declare the package name, version, maintainer, description, and actual architecture in `./widget/DEBIAN/control`. Arka reads gzip-compressed or uncompressed control.tar and maps bare filenames to `pool/main/…`. The index’s `Filename` gives the actual download path.
 
-## 配置消费端
+## Configure clients
 
-在 Arka 安全管理中为对外提供索引的 Hosted 或 Group 配置 RSA 签名密钥。组生成自己的 Release；从对应 Group 的 `key.gpg` 取公钥，核对运维发布的指纹，安装到 `/etc/apt/keyrings/arka.asc`（允许 `_apt` 读取）。直连 Proxy 时使用上游发行版密钥和 suite。
+Configure an RSA signing key in Arka security settings for the Hosted or Group whose index clients use. A Group generates its own Release. Retrieve the corresponding Group’s public key from `key.gpg`, check it against the published fingerprint, and install it at `/etc/apt/keyrings/arka.asc` with read access for `_apt`. For direct Proxy access, use the upstream distribution’s key and suite.
 
 ```text
 # /etc/apt/sources.list.d/arka.list
 deb [signed-by=/etc/apt/keyrings/arka.asc] https://packages.example.org/repository/apt-group stable main
 ```
 
-由部署工具生成 `/etc/apt/auth.conf.d/arka.conf`，仅 root 可读，替换下列占位符。将凭据限定到 Arka 仓库路径。
+Use deployment tooling to create `/etc/apt/auth.conf.d/arka.conf` with root-only read access. Replace the placeholders and scope the credential to the Arka repository path.
 
 ```text
 machine packages.example.org/repository/apt-group
@@ -53,9 +53,9 @@ apt-get download widget=1.2.3
 dpkg-deb -I widget_1.2.3_arm64.deb
 ```
 
-## 自动刷新签名与轮换密钥
+## Refresh signatures and rotate keys
 
-为已绑定 RSA 签名密钥的 Hosted 或 Group 开启刷新。下例每 6 小时生成新的 Release，声明 24 小时有效期。
+Enable refresh on a Hosted or Group with an RSA signing key. The example generates a new Release every six hours and sets a 24-hour validity period.
 
 ```bash
 arkactl repo update "$REPO_ID" --apt-signature-refresh-seconds 21600 \
@@ -63,25 +63,25 @@ arkactl repo update "$REPO_ID" --apt-signature-refresh-seconds 21600 \
 arkactl jobs enqueue metadata_reindex --repo-id "$HOSTED_REPO_ID"
 ```
 
-API 对应 `formatConfig.aptSignatureRefreshSeconds` 和 `formatConfig.aptSignatureValiditySeconds`。刷新间隔为 60–604800 秒，填 0 关闭。有效期须长于刷新间隔，最长 30 天，省略时取 24 小时与三倍刷新间隔中的较大值。Hosted 和 Group 在读取索引时按时间窗口、包内容及活动密钥生成签名。直连 Proxy 继续使用上游签名。Hosted 的元数据重建任务也会生成三个文件。
+The API fields are `formatConfig.aptSignatureRefreshSeconds` and `formatConfig.aptSignatureValiditySeconds`. Set a refresh interval of 60–604800 seconds, or use 0 to disable it. Validity must exceed the refresh interval and can be up to 30 days. By default it is 24 hours or three refresh intervals, whichever is longer. On index reads, Hosted and Group sign against the current time window, package contents, and active key. Direct Proxy requests keep upstream signatures. Rebuilding Hosted metadata also generates the three files.
 
-检查 `Release`、`InRelease` 或 `Release.gpg` 响应的 `X-Arka-APT-Signed-At`、`X-Arka-APT-Refresh-At` 和 `X-Arka-APT-Valid-Until`。临近到期的响应带有 `Warning`。客户端以 Release 正文的 `Valid-Until` 为准。
+Check the `X-Arka-APT-Signed-At`, `X-Arka-APT-Refresh-At`, and `X-Arka-APT-Valid-Until` headers on `Release`, `InRelease`, or `Release.gpg`. Responses near expiration include a `Warning`. APT uses the `Valid-Until` value in the Release body.
 
-轮换时先创建预置密钥，再把旧公钥和新公钥一起分发到客户端 keyring。确认客户端已部署更新后，原子激活新密钥。新的索引请求自动使用新密钥签名。待旧 Release 的有效期结束后，可从客户端移除旧公钥。
+To rotate, stage the new key and distribute both public keys in the client keyrings. After clients have the updated keyring, activate the new key atomically. New index requests use the new key. Remove the old public key after the old Release expires.
 
 ```bash
 jq -n --arg id "$REPO_ID" \
   '{name:"apt-next",algorithm:"rsa-2048",repoId:$id,staged:true}' > apt-next.json
 new_key=$(arkactl --json security signing-keys generate apt-next.json | jq -er .id)
 arkactl --json security signing-keys public-key "$new_key" | jq -er .publicKeyArmored > apt-next.asc
-# 分发并核对客户端 keyring，再启用。
+# Distribute and verify client keyrings before activating the key.
 arkactl security signing-keys activate "$new_key"
 ```
 
-| 现象 | 定位与处理 |
+| Symptom | What to check |
 |---|---|
-| 上传返回 unsupported Debian control archive compression | 将构建切换为 `dpkg-deb -Zgzip`，再检查 control 压缩格式。 |
-| NO_PUBKEY 或仓库没有签名 | 核验签名密钥是否绑定到客户端访问的仓库、`dists/stable/InRelease` 和 keyring 指纹。矩阵的 `trusted=yes` 只用于未配置签名的临时实例。 |
-| Unable to locate package | 检查 `dpkg --print-architecture` 和 `dists/stable/main/binary-架构/Packages`，核对 Group 成员和包的 Architecture。 |
+| Upload returns unsupported Debian control archive compression | Rebuild with `dpkg-deb -Zgzip` and check the control archive compression. |
+| NO_PUBKEY or unsigned repository | Check the signing key binding, `dists/stable/InRelease`, and the client keyring fingerprint. The test matrix uses `trusted=yes` only on temporary instances without a signing key. |
+| Unable to locate package | Check `dpkg --print-architecture` and `dists/stable/main/binary-<arch>/Packages`. Verify Group membership and the package’s Architecture. |
 
-[Arka 签名密钥运维](../OPERATIONS.md) · [APT 源配置](https://manpages.debian.org/stable/apt/sources.list.5.en.html)
+[Arka signing key operations](../OPERATIONS.md) · [APT sources configuration](https://manpages.debian.org/stable/apt/sources.list.5.en.html)

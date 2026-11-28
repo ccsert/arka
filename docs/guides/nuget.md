@@ -1,12 +1,12 @@
-# NuGet V3 源配置、发布与还原
+# Configure, publish to, and restore from NuGet v3
 
-NuGet 通过 V3 service index 发现发布、注册和 flat container 地址。Arka 接受 .NET 8 原生 push 使用的 `/api/v2/package/`，也接受无尾斜杠的发布路径。
+NuGet discovers the publishing, registration, and flat container endpoints in its v3 service index. Arka accepts the .NET 8 native push path `/api/v2/package/` and its form without a trailing slash.
 
-## 创建仓库
+## Create repositories
 
-管理员在已登录的 `arkactl` 配置下运行以下 Bash 命令，需要 jq。将示例地址替换为实际 HTTPS 服务地址。Hosted 用于发布，Group 优先查询 Hosted，再查询 Proxy。发布账号需要 Hosted 的写权限，消费账号需要 Group 和目标成员的读权限。
+Run these Bash commands with an authenticated administrator `arkactl` profile and jq. Replace the example address with your HTTPS endpoint. Publish to Hosted. Group looks in Hosted first, then in Proxy. Grant the publishing account write access to Hosted and the consuming account read access to Group and the relevant members.
 
-初次发放客户端凭据时，用对应账号的已登录 profile 执行 `arkactl --json tokens create --name nuget-ci --expires-in-days 30 | jq -er .plaintext`，将输出直接存入 CI 密钥库。下文的读写 Token 分别属于消费和发布账号。
+For each consuming or publishing identity, sign in with its profile and run `arkactl --json tokens create --name nuget-ci --expires-in-days 30 | jq -er .plaintext`. Send the output directly to the CI secret store. Use a separate read and write token for the examples below.
 
 ```bash
 export ARKA_URL=https://packages.example.org
@@ -18,7 +18,7 @@ WRITE="$ARKA_URL/repository/nuget-hosted"
 READ="$ARKA_URL/repository/nuget-group"
 ```
 
-## 配置 NuGet.Config
+## Configure NuGet.Config
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
@@ -31,7 +31,7 @@ READ="$ARKA_URL/repository/nuget-group"
 </configuration>
 ```
 
-私有源使用 Basic 读取。CI 通过环境变量提供源凭据；`dotnet nuget push` 另通过 `X-NuGet-ApiKey` 发送 API Token。
+Use Basic for private reads. CI supplies source credentials through environment variables. `dotnet nuget push` sends the publishing token in `X-NuGet-ApiKey`.
 
 ```bash
 export NuGetPackageSourceCredentials_arkaRead="Username=$ARKA_USER;Password=$ARKA_READ_TOKEN;ValidAuthenticationTypes=Basic"
@@ -40,20 +40,20 @@ dotnet pack -c Release -o dist
 dotnet nuget push dist/Widget.1.2.3.nupkg --source arkaWrite --api-key "$ARKA_WRITE_TOKEN"
 ```
 
-也可直接通过 NuGet 数据面将原始 nupkg 上传至 Hosted，再用空缓存还原。
+You can also upload the raw nupkg directly to the Hosted repository’s NuGet endpoint and restore with an empty cache.
 
 ```bash
 curl -fsS -H "X-NuGet-ApiKey: $ARKA_WRITE_TOKEN" \
   -T dist/Widget.1.2.3.nupkg "$WRITE/api/v2/package"
-# 消费项目须声明 Widget 的 PackageReference
+# The consuming project must declare a PackageReference for Widget.
 NUGET_PACKAGES="$(mktemp -d)" dotnet restore App.csproj --configfile NuGet.Config \
   --source "$READ/v3/index.json" --no-cache
 ```
 
-| 现象 | 定位与处理 |
+| Symptom | What to check |
 |---|---|
-| 原生 push 返回 400 | 检查 V3 索引中的发布地址及上传的 nupkg 是否有效。 |
-| NU1301 或返回登录页 | 验证 `v3/index.json` 是带 `resources` 的 JSON。核对凭据环境变量后缀与源名大小写。 |
-| 能看见 ID 但还原指定版本失败 | 用读账号检查 `v3-flatcontainer/widget/index.json` 和版本目录下的 nupkg，确认相同版本没有重复发布不同字节。 |
+| Native push returns 400 | Inspect the publish URL in the v3 index and verify that the uploaded nupkg is valid. |
+| NU1301 or a sign-in page | Check that `v3/index.json` returns JSON with `resources`. Match the credential variable suffix to the source name and casing. |
+| Package ID is visible but restore fails for this version | Inspect `v3-flatcontainer/widget/index.json` and the nupkg in its version directory as the consuming account. Check whether different bytes were published under the same version. |
 
-[NuGet.Config 字段和凭据](https://learn.microsoft.com/en-us/nuget/reference/nuget-config-file)
+[NuGet.Config and credentials](https://learn.microsoft.com/en-us/nuget/reference/nuget-config-file)

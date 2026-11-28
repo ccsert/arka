@@ -1,12 +1,12 @@
-# Composer V2 源、dist 发布与锁文件安装
+# Composer v2 repositories, distribution archives, and lockfiles
 
-Composer 使用 packages.json 发现 p2 元数据，再从 dist.url 获取 ZIP。Hosted 提供归档上传接口，Composer 客户端负责依赖解析、生成锁文件和安装。
+Composer discovers p2 metadata from packages.json and downloads the ZIP at dist.url. Hosted exposes the upload endpoint. Composer resolves dependencies, writes the lockfile, and installs packages.
 
-## 创建仓库
+## Create repositories
 
-管理员在已登录的 `arkactl` 配置下运行以下 Bash 命令，需要 jq。将示例地址替换为实际 HTTPS 服务地址。Hosted 用于发布，Group 优先查询 Hosted，再查询 Proxy。发布账号需要 Hosted 的写权限，消费账号需要 Group 和目标成员的读权限。
+Run these Bash commands with an authenticated administrator `arkactl` profile and jq. Replace the example address with your HTTPS endpoint. Publish to Hosted. Group looks in Hosted first, then in Proxy. Grant the publishing account write access to Hosted and the consuming account read access to Group and the relevant members.
 
-初次发放客户端凭据时，用对应账号的已登录 profile 执行 `arkactl --json tokens create --name composer-ci --expires-in-days 30 | jq -er .plaintext`，将输出直接存入 CI 密钥库。下文的读写 Token 分别属于消费和发布账号。
+For each consuming or publishing identity, sign in with its profile and run `arkactl --json tokens create --name composer-ci --expires-in-days 30 | jq -er .plaintext`. Send the output directly to the CI secret store. Use a separate read and write token for the examples below.
 
 ```bash
 export ARKA_URL=https://packages.example.org
@@ -18,9 +18,9 @@ WRITE="$ARKA_URL/repository/composer-hosted"
 READ="$ARKA_URL/repository/composer-group"
 ```
 
-## 发布 ZIP
+## Publish a ZIP
 
-包内的 `composer.json` 应位于 ZIP 根目录或唯一的顶层子目录；`name` 是 `vendor/package`，显式声明的 `version` 应和上传 URL 一致。下例从已有的 `acme/widget` 1.2.3 项目目录打包。
+Place `composer.json` in the ZIP root or its sole top-level directory. Use a `vendor/package` name and match any explicit version to the upload URL. The example packages an existing `acme/widget` 1.2.3 project.
 
 ```bash
 composer validate
@@ -29,7 +29,7 @@ curl -fsS -H "Authorization: Bearer $ARKA_WRITE_TOKEN" \
   -T ../widget-1.2.3.zip "$WRITE/dists/acme/widget/1.2.3.zip"
 ```
 
-## 消费项目 composer.json
+## Configure the consuming project
 
 ```json
 {
@@ -41,19 +41,19 @@ curl -fsS -H "Authorization: Bearer $ARKA_WRITE_TOKEN" \
 }
 ```
 
-在 CI 通过密钥注入 `COMPOSER_AUTH`，其 JSON 结构为 `{"http-basic":{"packages.example.org":{"username":"READER","password":"READ_TOKEN"}}}`。凭据按主机匹配。开发机可通过个人 auth.json 管理相同设置。首次解析后提交 composer.lock；部署从锁文件安装。
+Inject `COMPOSER_AUTH` through the CI secret store, using `{"http-basic":{"packages.example.org":{"username":"READER","password":"READ_TOKEN"}}}`. Credentials match by hostname. On workstations use a personal auth.json file. Commit composer.lock after the first resolution and install from it during deployment.
 
 ```bash
-composer update acme/widget --prefer-dist   # 已有锁文件时定向更新
-# 新项目首次运行 composer install 也会生成锁文件
+composer update acme/widget --prefer-dist   # Update this package in an existing lockfile.
+# composer install creates a lockfile on the first run in a new project.
 COMPOSER_CACHE_DIR="$(mktemp -d)" composer install --prefer-dist --no-interaction
 composer show acme/widget
 ```
 
-| 现象 | 定位与处理 |
+| Symptom | What to check |
 |---|---|
-| 上传被拒绝 | 检查 ZIP 内 composer.json 的位置、包名和版本，确认目标以 `dists/acme/widget/1.2.3.zip` 结尾。 |
-| 总是从其他源下载 | 检查 `composer.lock` 的 `dist.url` 及项目的 Packagist 默认源。Proxy 可以将上游的外部 HTTPS dist 地址返回给客户端，需要该域名可达。 |
-| 根索引 200 但包不可见 | 使用同一读身份查 `packages.json` 和 `p2/acme/widget.json`，核对版本约束及 Group 成员权限。 |
+| Upload rejected | Check the location of composer.json in the ZIP, package name, and version. The target should end in `dists/acme/widget/1.2.3.zip`. |
+| Download always comes from another source | Inspect `dist.url` in `composer.lock` and the project’s default Packagist source. Proxy may return an upstream HTTPS distribution URL that the client must be able to reach. |
+| Root index returns 200 but the package is missing | Check `packages.json` and `p2/acme/widget.json` as the same reader, then verify version constraints and Group member access. |
 
-[Composer 仓库与 p2 元数据](https://getcomposer.org/doc/05-repositories.md)
+[Composer repositories and p2 metadata](https://getcomposer.org/doc/05-repositories.md)

@@ -1,12 +1,12 @@
-# Helm Chart 仓库发布与锁版拉取
+# Publish and pin Helm charts
 
-Arka 的 Helm 格式提供传统 Chart 仓库，客户端从 index.yaml 发现版本，再下载 .tgz。示例上游应提供相同布局的 Chart 仓库。
+The Helm format serves a classic chart repository. Clients discover versions in index.yaml and download the .tgz. Choose an upstream that serves the same chart repository layout.
 
-## 创建仓库
+## Create repositories
 
-管理员在已登录的 `arkactl` 配置下运行以下 Bash 命令，需要 jq。将示例地址替换为实际 HTTPS 服务地址。Hosted 用于发布，Group 优先查询 Hosted，再查询 Proxy。发布账号需要 Hosted 的写权限，消费账号需要 Group 和目标成员的读权限。
+Run these Bash commands with an authenticated administrator `arkactl` profile and jq. Replace the example address with your HTTPS endpoint. Publish to Hosted. Group looks in Hosted first, then in Proxy. Grant the publishing account write access to Hosted and the consuming account read access to Group and the relevant members.
 
-初次发放客户端凭据时，用对应账号的已登录 profile 执行 `arkactl --json tokens create --name helm-ci --expires-in-days 30 | jq -er .plaintext`，将输出直接存入 CI 密钥库。下文的读写 Token 分别属于消费和发布账号。
+For each consuming or publishing identity, sign in with its profile and run `arkactl --json tokens create --name helm-ci --expires-in-days 30 | jq -er .plaintext`. Send the output directly to the CI secret store. Use a separate read and write token for the examples below.
 
 ```bash
 export ARKA_URL=https://packages.example.org
@@ -18,9 +18,9 @@ WRITE="$ARKA_URL/repository/helm-hosted"
 READ="$ARKA_URL/repository/helm-group"
 ```
 
-## 打包和发布
+## Package and publish a chart
 
-`Chart.yaml` 至少给出 `apiVersion: v2`、`name: widget` 和 `version: 1.2.3`。在 chart 的上级目录执行，保留发布归档用于稍后比对。
+Set at least `apiVersion: v2`, `name: widget`, and `version: 1.2.3` in `Chart.yaml`. Run these commands from the chart’s parent directory and keep the release archive for comparison.
 
 ```bash
 helm lint ./widget
@@ -29,7 +29,7 @@ curl -fsS -H "Authorization: Bearer $ARKA_WRITE_TOKEN" \
   -F chart=@widget-1.2.3.tgz "$WRITE/api/charts"
 ```
 
-## 消费项目
+## Configure consumers
 
 ```bash
 printf '%s\n' "$ARKA_READ_TOKEN" | helm repo add arka "$READ" \
@@ -42,12 +42,12 @@ cmp widget-1.2.3.tgz pulled/widget-1.2.3.tgz
 helm template review pulled/widget-1.2.3.tgz >/dev/null
 ```
 
-Helm 将仓库配置保存在 `helm env HELM_REPOSITORY_CONFIG` 指示的位置。CI 设置独立的 `HELM_CONFIG_HOME`、`HELM_CACHE_HOME` 和 `HELM_DATA_HOME`，限制凭据文件权限。将 Helm 依赖版本及 `Chart.lock` 随应用提交。
+Find the repository configuration with `helm env HELM_REPOSITORY_CONFIG`. In CI, use isolated `HELM_CONFIG_HOME`, `HELM_CACHE_HOME`, and `HELM_DATA_HOME` directories and restrict credential file permissions. Commit dependency versions and `Chart.lock` with the application.
 
-| 现象 | 定位与处理 |
+| Symptom | What to check |
 |---|---|
-| 使用 helm push 收到错误 | `helm push` 使用 OCI。上面的 Hosted 是 Helm 格式，用 multipart `POST api/charts` 上传。 |
-| 发布后搜索不到新版本 | 核对 Chart.yaml 的 `version`，刷新对应仓库并检查 `index.yaml` 中的 `entries.widget`。 |
-| 索引可见但拉取失败 | 对照 `entries.widget[].urls`、外部可访问域名与成员读权限。检查 TLS 信任链，再用 `helm pull --debug` 重跑。 |
+| helm push returns an error | `helm push` uses OCI. Upload to the classic Helm Hosted repository with multipart `POST api/charts`. |
+| New chart version is missing | Verify `version` in Chart.yaml, refresh the repository, and check `entries.widget` in `index.yaml`. |
+| Chart is listed but the pull fails | Check `entries.widget[].urls`, external hostname, member read access, and the TLS trust chain. Retry with `helm pull --debug`. |
 
-[Helm Chart 仓库](https://helm.sh/docs/topics/chart_repository/)
+[Helm chart repositories](https://helm.sh/docs/topics/chart_repository/)

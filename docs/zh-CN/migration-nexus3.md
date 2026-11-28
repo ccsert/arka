@@ -2,7 +2,7 @@
 
 让 Nexus 3 在全量导入、重复校验和增量追平期间持续对外服务。保留仓库名称和路径，验证身份与权限后再切换 Ingress、DNS 或负载均衡。客户端依赖 `/repository/<repo>/…`、标准 OCI `/v2/…` 或 `/service/rest/v1/…` 时，应分别演练这些路径。尽量缩短最终写入冻结窗口，并记录冻结、切换和恢复写入的时间。
 
-![Nexus 3 切换顺序。源站在线，依次执行预检、全量导入、逐项重试和增量同步，最终由 CI 就绪门禁放行。](../assets/diagrams/arka-nexus3-cutover-light.svg)
+<ThemeDiagram name="nexus3-cutover" alt="Nexus 3 五阶段切换流程。源站保持在线，依次完成预检、导入、对账与增量同步，通过 CI 门禁后切流。" />
 
 ## 1. 注册迁移源与 Preflight
 
@@ -103,7 +103,7 @@ arkactl migration cutover-check "$JOB_ID" --source-wide --json
 | `GET /search/assets` | 查询可见资产及校验和。 |
 | `GET /search/assets/download` | 筛选唯一资产并处理下载重定向。同时演练空结果、歧义和被拒请求。 |
 
-在预发布环境使用来自生产并已脱敏的请求样本，验证字段、分页游标、重定向、状态码和 Basic/Bearer 权限。切换时让客户端重新查询 Arka，取得当前 ID 和 continuation token。写、删调用用隔离样本核对回读、共享引用与审计。需要额外 Nexus REST 路由的调用方应先迁移到 Arka 对应原生接口，再切换。[兼容适配器设计](../adr/0001-nexus3-compat-adapter.md) · [实际路由实现](../../internal/compat/nexus3/router.go)
+在预发布环境使用来自生产并已脱敏的请求样本，验证字段、分页游标、重定向、状态码和 Basic/Bearer 权限。切换时让客户端重新查询 Arka，取得当前 ID 和 continuation token。写、删调用用隔离样本核对回读、共享引用与审计。需要额外 Nexus REST 路由的调用方应先迁移到 Arka 对应原生接口，再切换。[兼容适配器设计](adr/0001-nexus3-compat-adapter.md) · [实际路由实现](../../internal/compat/nexus3/router.go)
 
 ## 6. 切流与回滚
 
