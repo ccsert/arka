@@ -3,7 +3,7 @@
 # Stage 1: Build React + Vite Console SPA
 FROM node:24-alpine AS console-builder
 WORKDIR /src/console
-RUN corepack enable pnpm
+RUN corepack enable pnpm && corepack install --global pnpm@10.32.1
 COPY console/package.json console/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY console/ ./
