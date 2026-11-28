@@ -4,11 +4,29 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      go-azure-sdk:
+        patterns: ['github.com/Azure/azure-sdk-for-go/sdk/*']
+        update-types: [minor, patch]
+      go-minor-patch:
+        patterns: ['*']
+        update-types: [minor, patch]
   - package-ecosystem: npm
     directory: /console
     schedule:
       interval: weekly
+    groups:
+      console-hey-api:
+        patterns: ['@hey-api/*']
+      console-minor-patch:
+        patterns: ['*']
+        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    groups:
+      github-actions:
+        patterns: ['actions/*']
+      docker-actions:
+        patterns: ['docker/*']
