@@ -1,4 +1,5 @@
 import { useI18n } from '../../lib/i18n';
+import { ArkaMark } from './ArkaMark';
 
 export interface RouteFallbackProps {
   /** Render centered full-viewport loading shell (used outside Layout, e.g. auth init / login). */
@@ -39,11 +40,8 @@ export function RouteFallback({ fullScreen = false, label }: RouteFallbackProps)
             boxShadow: 'var(--shadow-canvas)',
           }}
         >
-          <span
-            className="h-2 w-2 animate-pulse rounded-full"
-            style={{ backgroundColor: 'var(--accent)' }}
-          />
-          <span className="tracking-tight" style={{ color: 'var(--text-primary)' }}>
+          <ArkaMark size={18} className="shrink-0 animate-pulse" />
+          <span className="font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
             Arka
           </span>
           <span style={{ color: 'var(--text-muted)' }}>{statusLabel}</span>

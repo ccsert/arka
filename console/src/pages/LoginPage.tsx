@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ArrowRight, Compass, KeyRound, Lock, ShieldCheck, User } from 'lucide-react';
 import { getHealth, listOidcProviders, login, startOidcLogin } from '../client/sdk.gen';
+import { ArkaMark } from '../components/ui/ArkaMark';
 import { Button, ThemeLangControls } from '../components/ui/Button';
 import { FormatIcon } from '../components/ui/FormatIcon';
 import { TextInput } from '../components/ui/Input';
@@ -92,7 +93,7 @@ export function LoginPage() {
       {/* Top utility controls */}
       <div className="flex shrink-0 items-center justify-between px-6 py-4">
         <div className="flex items-center gap-2 lg:invisible">
-          <ArkaLogoMark />
+          <ArkaMark size={26} className="shrink-0" />
           <span className="text-[14px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
             Arka
           </span>
@@ -122,7 +123,7 @@ export function LoginPage() {
               {/* Brand header + live status */}
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
-                  <ArkaLogoMark size="md" />
+                  <ArkaMark size={36} className="shrink-0" />
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="text-[16px] font-semibold tracking-[-0.02em]" style={{ color: 'var(--text-primary)' }}>
@@ -228,7 +229,7 @@ export function LoginPage() {
             <div className="mb-5">
               <div className="mb-3 flex items-center justify-between lg:hidden">
                 <div className="flex items-center gap-2">
-                  <ArkaLogoMark />
+                  <ArkaMark size={26} className="shrink-0" />
                   <span className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
                     Arka
                   </span>
@@ -351,21 +352,5 @@ export function LoginPage() {
         </div>
       </div>
     </div>
-  );
-}
-
-function ArkaLogoMark({ size = 'sm' }: { size?: 'sm' | 'md' }) {
-  const dim = size === 'md' ? 'h-8 w-8' : 'h-7 w-7';
-  const svgDim = size === 'md' ? 'h-4.5 w-4.5' : 'h-4 w-4';
-  return (
-    <span
-      className={`flex shrink-0 items-center justify-center rounded-md text-white ${dim}`}
-      style={{ backgroundColor: 'var(--accent-btn)' }}
-    >
-      <svg viewBox="0 0 24 24" className={svgDim} fill="none" stroke="currentColor" strokeWidth="2.2">
-        <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z" strokeLinejoin="round" />
-        <path d="M12 22V12M3 7l9 5 9-5" strokeLinejoin="round" />
-      </svg>
-    </span>
   );
 }
