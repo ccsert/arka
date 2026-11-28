@@ -1,0 +1,22 @@
+name: Feature request
+description: Propose an improvement to an Arka workflow or capability.
+body:
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Use case
+      description: Describe who needs this, their current workflow, and where they get stuck.
+    validations:
+      required: true
+  - type: textarea
+    id: desired_behavior
+    attributes:
+      label: Desired behavior
+      description: Explain the behavior that would solve the problem and how it could be verified.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and constraints
+      description: Note workarounds, compatibility requirements, or links to existing discussion.

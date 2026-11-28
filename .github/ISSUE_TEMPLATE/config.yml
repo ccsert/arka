@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a vulnerability privately
+    url: https://github.com/ccsert/arka/security/advisories/new
+    about: Report suspected vulnerabilities through GitHub Security Advisories.
+  - name: Read the Arka guides
+    url: https://github.com/ccsert/arka/blob/main/docs/index.md
+    about: Start with Quickstart, deployment, or the client setup guide for your format.

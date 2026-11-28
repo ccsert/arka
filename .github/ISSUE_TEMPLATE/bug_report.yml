@@ -1,0 +1,35 @@
+name: Bug report
+description: Report a reproducible problem in Arka, the Console, or a supported client.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use [private vulnerability reporting](https://github.com/ccsert/arka/security/advisories/new) for security issues. Remove credentials and private data from the report.
+  - type: input
+    id: version
+    attributes:
+      label: Arka version or commit
+      placeholder: v1.0.0-rc.1 or a commit SHA
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the deployment method, OS and architecture, repository mode, and relevant storage or client versions.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Provide a small set of commands or fixture details that reproduce the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and observed behavior
+      description: Include sanitized logs, HTTP status, or a request ID if available.
+    validations:
+      required: true

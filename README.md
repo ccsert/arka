@@ -1,6 +1,7 @@
-# Arka
-
-**Arka** is a clean-room, cloud-native universal artifact registry — shipped as a single Go binary backed by PostgreSQL 16, S3/Azure/Filesystem object storage, and a React 19 Console — engineered from day one as a **drop-in replacement for Sonatype Nexus Repository 3**.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/arka-readme-banner-dark.svg">
+  <img src="docs/assets/brand/arka-readme-banner-light.svg" alt="Arka · Universal Artifact Registry. One Go binary, 26 artifact formats, and PostgreSQL-native speed." width="1280">
+</picture>
 
 [![Go 1.26](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)](./go.mod)
 [![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)](./internal/store/postgres/)
@@ -8,6 +9,10 @@
 [![Container Image](https://img.shields.io/badge/Alpine%20Image-~36--45%20MB-2563EB)](./Dockerfile)
 [![Idle Memory](https://img.shields.io/badge/Idle%20RSS-35%20MiB-2563EB)](#why-arka--measured-benchmarks)
 [![OpenAPI 3.1](https://img.shields.io/badge/OpenAPI-3.1%20Code--First-6BA539)](./api/openapi.json)
+
+[Quickstart](#quick-start-1-minute) · [Console](#console-showcase-precision-vault-cobalt) · [Architecture](#system-architecture) · [Nexus 3 cutover](#nexus-3-cutover) · [Format guides](#26-format-matrix-and-native-cli-verification) · [Community](#community-security--release)
+
+**Arka** is a clean-room, cloud-native universal artifact registry built as a **drop-in replacement for Sonatype Nexus Repository 3**. It ships as a single Go binary with PostgreSQL 16, S3/Azure/filesystem storage, and an embedded React 19 Console.
 
 ---
 
@@ -63,6 +68,14 @@ Arka ships an embedded React 19 + Tailwind v4 + Radix UI Console with first-clas
 
 ## System Architecture
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/diagrams/arka-architecture-dark.svg">
+  <img src="docs/assets/diagrams/arka-architecture-light.svg" alt="Arka's four layers, from native clients and CI through ingress and authorization to stateless replicas backed by PostgreSQL, blob storage, and a scanner sidecar." width="1280">
+</picture>
+
+<details>
+<summary>Mermaid architecture source</summary>
+
 ```mermaid
 flowchart LR
     CLI["26 Native Clients\n(Maven / npm / pip / Docker / Go / Cargo / APT / RPM / ...)"]
@@ -103,6 +116,17 @@ flowchart LR
     Kernel <--> FS
     Kernel <--> Scanner
 ```
+
+</details>
+
+### Nexus 3 Cutover
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/diagrams/arka-nexus3-cutover-dark.svg">
+  <img src="docs/assets/diagrams/arka-nexus3-cutover-light.svg" alt="Five-stage Nexus 3 cutover from live source through preflight, full import, per-item retry and incremental sync, and the CI readiness gate. The live run verified 3,376 of 3,376 assets by SHA-256 at 51 MiB peak RSS." width="1280">
+</picture>
+
+Follow the [cutover and rollback playbook](docs/OPERATIONS.md) or run the [live Nexus verification script](scripts/verify-nexus3-live-migration.sh).
 
 ---
 
@@ -229,7 +253,7 @@ Use `--wave core`, `--wave wave2`, or `--wave wave3` to run a single wave. Set `
 
 | Verification Suite | Command | What It Proves |
 | :--- | :--- | :--- |
-| **Full Engineering Gate** | `make verify` | Go `-race` across 55 packages, `archtest` boundary guards, OpenAPI 3.1 + Go/TS SDK zero drift, Console Vitest + code-split Vite build, 11 deployment renders, and all 3 binaries. |
+| **Full Engineering Gate** | `make verify && pnpm --dir console test` | Go `-race` tests, `archtest` boundary guards, OpenAPI 3.1 and Go/TS SDK generation, Console Vitest and code-split Vite build, 11 deployment renders, and all 3 binaries. |
 | **Live PG & RustFS E2E** | `make db-up && make test-e2e && make test-s3` | Real PostgreSQL 16 + RustFS integration tests covering auth, protocol formats, S3 multipart/presign, migrations, and scanner workflows. |
 | **26-Format Native CLI Matrix** | `./scripts/cli-matrix-all.sh --wave all --report-dir "$(mktemp -d)"` | End-to-end native package manager publish + cold Proxy/Group install across all 26 formats. |
 | **Heavy Multi-Ecosystem Projects** | `./scripts/verify-real-projects.sh --ecosystems npm,go,pypi,maven --output "$(mktemp -d)"` | Cold, concurrent warm, and air-gapped offline installs on real pnpm/npm/Yarn (754 nodes), Go + sumdb, PyPI, and Maven Spring Boot projects. |
@@ -287,3 +311,9 @@ deploy/                 # Helm chart, Kustomize overlays, Grafana dashboard, Dem
 docs/                   # MkDocs site, 26 format guides, architecture, operations & Retina screenshots
 scripts/                # Quickstart, 26-format CLI matrix, real-project stress, Nexus 3 cutover & perf scripts
 ```
+
+## Community, Security & Release
+
+- [Contributing](CONTRIBUTING.md) and the [Contributor Covenant](CODE_OF_CONDUCT.md) describe how to work with the project.
+- Use the [security policy](SECURITY.md) for supported versions and private vulnerability reporting.
+- Read the [changelog](CHANGELOG.md) and download the [GitHub social preview](docs/assets/brand/arka-social-preview.png).

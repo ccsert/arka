@@ -1,0 +1,32 @@
+name: Package format support
+description: Request a new ecosystem or a native-client operation for an existing format.
+body:
+  - type: input
+    id: ecosystem
+    attributes:
+      label: Ecosystem and official client version
+      placeholder: Maven 3.9, SwiftPM 6.2, or another ecosystem
+    validations:
+      required: true
+  - type: checkboxes
+    id: repository_modes
+    attributes:
+      label: Repository modes needed
+      options:
+        - label: Hosted
+        - label: Proxy
+        - label: Group
+  - type: textarea
+    id: client_flow
+    attributes:
+      label: Native-client flow
+      description: List the publish, resolve, download, or verify commands the driver should support.
+    validations:
+      required: true
+  - type: textarea
+    id: protocol
+    attributes:
+      label: Protocol and sample package
+      description: Link official specifications or client docs and a public test package if available. Include Nexus compatibility requirements when relevant.
+    validations:
+      required: true
