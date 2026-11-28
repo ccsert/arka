@@ -97,6 +97,7 @@ func (s *Server) registerSystemRoutes() {
 }
 
 func (s *Server) registerMigrationRoutes() {
+	s.registerMigrationCutoverRoutes()
 	huma.Register(s.humaAPI, huma.Operation{
 		OperationID: "listMigrationDrivers",
 		Method:      http.MethodGet,
@@ -359,6 +360,7 @@ func (s *Server) registerMigrationRoutes() {
 			SourceRepoName: input.Body.SourceRepoName,
 			TargetRepoID:   targetID,
 			DryRun:         input.Body.DryRun,
+			Cutover:        input.Body.Cutover,
 		})
 		if err != nil {
 			return nil, toAPIError(ctx, err)

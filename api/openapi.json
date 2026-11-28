@@ -2304,6 +2304,114 @@
         ],
         "type": "object"
       },
+      "MigrationCutoverBlocker": {
+        "additionalProperties": false,
+        "properties": {
+          "expression": {
+            "type": "string"
+          },
+          "itemId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "failed",
+              "manual_required",
+              "blocked"
+            ],
+            "type": "string"
+          },
+          "suggestedAction": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "itemId",
+          "status",
+          "reason",
+          "expression",
+          "suggestedAction"
+        ],
+        "type": "object"
+      },
+      "MigrationCutoverReadinessResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/MigrationCutoverReadinessResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "blocked": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "counts": {
+            "items": {
+              "$ref": "#/components/schemas/MigrationEntityCount"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "failedTotal": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MigrationRepositoryReadiness"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "manualRequired": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "verified": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "watermark": {
+            "description": "Oldest complete scan among the returned repositories. Null when any scan is missing",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "verified",
+          "manualRequired",
+          "blocked",
+          "failedTotal",
+          "watermark",
+          "counts"
+        ],
+        "type": "object"
+      },
       "MigrationDriver": {
         "additionalProperties": false,
         "properties": {
@@ -2348,6 +2456,27 @@
         },
         "required": [
           "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "MigrationEntityCount": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "status",
           "total"
         ],
         "type": "object"
@@ -2557,6 +2686,221 @@
         ],
         "type": "object"
       },
+      "MigrationReconciliationItem": {
+        "additionalProperties": false,
+        "properties": {
+          "expression": {
+            "description": "Original expression excerpt when equivalence could not be established",
+            "type": "string"
+          },
+          "itemId": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "asset",
+              "user",
+              "role",
+              "privilege",
+              "content_selector",
+              "routing_rule",
+              "repository_config"
+            ],
+            "type": "string"
+          },
+          "lastAttemptAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "retryCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sourceModifiedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "succeeded",
+              "failed",
+              "manual_required",
+              "blocked",
+              "skipped"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "itemId",
+          "status",
+          "reason",
+          "expression",
+          "retryCount",
+          "lastAttemptAt",
+          "sourceModifiedAt"
+        ],
+        "type": "object"
+      },
+      "MigrationReconciliationResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/MigrationReconciliationResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "counts": {
+            "items": {
+              "$ref": "#/components/schemas/MigrationEntityCount"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "failedTotal": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MigrationReconciliationItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "jobId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "jobStatus": {
+            "type": "string"
+          },
+          "sourceRepository": {
+            "type": "string"
+          },
+          "targetRepository": {
+            "type": "string"
+          },
+          "targetRepositoryId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "total": {
+            "description": "Number of items matching the filters before pagination",
+            "format": "int64",
+            "type": "integer"
+          },
+          "verifiedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "watermark": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "jobId",
+          "jobStatus",
+          "sourceRepository",
+          "targetRepositoryId",
+          "targetRepository",
+          "watermark",
+          "verifiedAt",
+          "failedTotal",
+          "counts",
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "MigrationRepositoryReadiness": {
+        "additionalProperties": false,
+        "properties": {
+          "blockerTotal": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "blockers": {
+            "items": {
+              "$ref": "#/components/schemas/MigrationCutoverBlocker"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "jobId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sourceRepository": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "verified",
+              "manual_required",
+              "blocked"
+            ],
+            "type": "string"
+          },
+          "targetRepository": {
+            "type": "string"
+          },
+          "targetRepositoryId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "verifiedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "watermark": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "jobId",
+          "sourceRepository",
+          "targetRepositoryId",
+          "targetRepository",
+          "status",
+          "watermark",
+          "verifiedAt",
+          "blockers",
+          "blockerTotal"
+        ],
+        "type": "object"
+      },
       "MigrationSource": {
         "additionalProperties": false,
         "properties": {
@@ -2645,6 +2989,26 @@
           "items",
           "total"
         ],
+        "type": "object"
+      },
+      "MigrationSyncRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/MigrationSyncRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "since": {
+            "description": "Optional saved watermark. A different value is rejected",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "MigrationTestResponse": {
@@ -3909,6 +4273,48 @@
         ],
         "type": "object"
       },
+      "RetryFailedMigrationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RetryFailedMigrationRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "itemIds": {
+            "description": "Source reconciliation item IDs, such as asset paths",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "asset",
+              "user",
+              "role",
+              "privilege",
+              "content_selector",
+              "routing_rule",
+              "repository_config"
+            ],
+            "type": "string"
+          },
+          "repository": {
+            "description": "Source repository name",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "RoutingRule": {
         "additionalProperties": false,
         "properties": {
@@ -4583,6 +4989,10 @@
             "format": "uri",
             "readOnly": true,
             "type": "string"
+          },
+          "cutover": {
+            "description": "Reconcile Nexus governance and persist an incremental cutover checkpoint",
+            "type": "boolean"
           },
           "dryRun": {
             "type": "boolean"
@@ -7646,6 +8056,188 @@
         ]
       }
     },
+    "/api/v1/migrations/jobs/{id}/cutover-readiness": {
+      "get": {
+        "operationId": "getMigrationCutoverReadiness",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Aggregate enrolled cutover repositories for the same Nexus source",
+            "explode": false,
+            "in": "query",
+            "name": "sourceWide",
+            "schema": {
+              "description": "Aggregate enrolled cutover repositories for the same Nexus source",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Maximum stored blocker rows per repository",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "description": "Maximum stored blocker rows per repository",
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Stored blocker offset per repository",
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "description": "Stored blocker offset per repository",
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationCutoverReadinessResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Check whether enrolled Nexus repositories are ready for cutover",
+        "tags": [
+          "Migrations"
+        ]
+      }
+    },
+    "/api/v1/migrations/jobs/{id}/reconciliation": {
+      "get": {
+        "operationId": "getMigrationReconciliation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "enum": [
+                "asset",
+                "user",
+                "role",
+                "privilege",
+                "content_selector",
+                "routing_rule",
+                "repository_config"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "enum": [
+                "succeeded",
+                "failed",
+                "manual_required",
+                "blocked",
+                "skipped"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "repository",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationReconciliationResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List persisted migration reconciliation items",
+        "tags": [
+          "Migrations"
+        ]
+      }
+    },
     "/api/v1/migrations/jobs/{id}/resume": {
       "post": {
         "operationId": "resumeMigrationJob",
@@ -7683,6 +8275,110 @@
           }
         },
         "summary": "Resume a failed or canceled migration job from its saved continuation token",
+        "tags": [
+          "Migrations"
+        ]
+      }
+    },
+    "/api/v1/migrations/jobs/{id}/retry-failed": {
+      "post": {
+        "operationId": "retryFailedMigrationItems",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetryFailedMigrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationJob"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Queue a retry of selected failed migration items",
+        "tags": [
+          "Migrations"
+        ]
+      }
+    },
+    "/api/v1/migrations/jobs/{id}/sync": {
+      "post": {
+        "operationId": "syncMigrationCutover",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MigrationSyncRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationJob"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Queue an incremental Nexus migration pass from the saved watermark",
         "tags": [
           "Migrations"
         ]

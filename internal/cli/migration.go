@@ -31,6 +31,7 @@ func (o *options) migration() *cobra.Command {
 	startCmd.Flags().StringVar(&start.SourceRepoName, "source-repo", "", "Source repository name")
 	startCmd.Flags().StringVar(&start.TargetRepoID, "target-repo-id", "", "Target repository ID")
 	startCmd.Flags().BoolVar(&start.DryRun, "dry-run", false, "Discover and count assets without writing bytes")
+	startCmd.Flags().BoolVar(&start.Cutover, "cutover", false, "Reconcile Nexus governance and maintain an incremental checkpoint")
 
 	sources := group("sources", "Manage migration sources", o.operation("list", "listMigrationSources"),
 		o.migrationSourceAdd("add"), o.operation("test", "testMigrationSource"), o.operation("delete", "deleteMigrationSource"))
@@ -40,6 +41,8 @@ func (o *options) migration() *cobra.Command {
 		o.operation("drivers", "listMigrationDrivers"), o.operation("discover", "discoverMigrationSourceRepositories"), preflight, provisionCmd, startCmd, jobs,
 		o.operation("resume", "resumeMigrationJob"), o.migrationVerify())
 	cmd.Aliases = []string{"migrate"}
+	cmd.AddCommand(o.migrationCutoverCheck(), o.operation("reconciliation", "getMigrationReconciliation"),
+		o.migrationCutoverSync(), o.migrationRetryFailed())
 	return cmd
 }
 

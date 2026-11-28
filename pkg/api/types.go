@@ -461,6 +461,7 @@ type StartMigrationJobRequest struct {
 	SourceRepoName string `json:"sourceRepoName" required:"true" minLength:"1"`
 	TargetRepoID   string `json:"targetRepoId" required:"true"`
 	DryRun         bool   `json:"dryRun,omitempty"`
+	Cutover        bool   `json:"cutover,omitempty" doc:"Reconcile Nexus governance and persist an incremental cutover checkpoint"`
 }
 
 type AuditEvent struct {
