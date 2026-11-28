@@ -71,7 +71,14 @@ func (s *Server) getRepositoryAssetDetail(ctx context.Context, in *api.AssetDeta
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		view := api.AssetSecuritySummary(summary)
+		view := api.AssetSecuritySummary{LatestScanStatus: summary.LatestScanStatus, CriticalCount: summary.CriticalCount,
+			HighCount: summary.HighCount, MediumCount: summary.MediumCount, LowCount: summary.LowCount,
+			SBOMCount: summary.SBOMCount, VerifiedSignatures: summary.VerifiedSignatures,
+			Quarantined: summary.Quarantined, QuarantineReason: summary.QuarantineReason}
+		if summary.License != nil {
+			license := mapLicenseAssessment(*summary.License)
+			view.License = &license
+		}
 		out.Security = &view
 	}
 	return &assetDetailOutput{Body: out}, nil

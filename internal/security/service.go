@@ -24,11 +24,12 @@ type Source interface {
 }
 
 type Service struct {
-	store   spi.SecurityStore
-	source  Source
-	resolve func(context.Context, domain.PoolID) (spi.BlobStore, error)
-	events  spi.EventBus
-	sidecar *scannerclient.Client
+	store          spi.SecurityStore
+	source         Source
+	resolve        func(context.Context, domain.PoolID) (spi.BlobStore, error)
+	events         spi.EventBus
+	sidecar        *scannerclient.Client
+	observeLicense func(mode, outcome string)
 }
 
 var _ spi.DownloadGuard = (*Service)(nil)
@@ -39,8 +40,11 @@ func NewService(store spi.SecurityStore, source Source, resolve func(context.Con
 
 func (s *Service) SetSidecar(client *scannerclient.Client) { s.sidecar = client }
 
+func (s *Service) SetLicenseObserver(observe func(mode, outcome string)) { s.observeLicense = observe }
+
 func DefaultPolicy(repo domain.RepoID) domain.SecurityPolicy {
-	return domain.SecurityPolicy{RepoID: repo, BlockSeverity: domain.SeverityCritical, ScannerDriver: "builtin"}
+	return domain.SecurityPolicy{RepoID: repo, BlockSeverity: domain.SeverityCritical, ScannerDriver: "builtin",
+		LicensePolicy: domain.LicensePolicy{Mode: domain.LicenseOff}}
 }
 
 func (s *Service) Policy(ctx context.Context, repo domain.RepoID) (domain.SecurityPolicy, error) {

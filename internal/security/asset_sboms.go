@@ -22,5 +22,5 @@ func (s *Service) ReadGeneratedSBOM(ctx context.Context, asset domain.Asset, gro
 	if err != nil {
 		return evidence, err
 	}
-	return store.GetScannerEvidence(ctx, asset.SHA256, profile, scan.ScannerEngineVersion, scan.ScannerDBVersion, true)
+	return store.GetScannerEvidence(ctx, asset.SHA256, scan.ScannerInputProfile, scan.ScannerEngineVersion, scan.ScannerDBVersion, true)
 }

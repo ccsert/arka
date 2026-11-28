@@ -13,6 +13,10 @@ type ScannerEvidenceStore interface {
 	CompleteScannerScan(context.Context, domain.VulnerabilityScan, domain.ScannerEvidence) (domain.VulnerabilityScan, error)
 }
 
+type LicenseEvidenceStore interface {
+	ReadLicenseEvidence(context.Context, []domain.Asset, bool) ([]*domain.LicenseEvidence, error)
+}
+
 type SecurityStore interface {
 	ReadAssetSecuritySummary(context.Context, domain.Asset) (domain.AssetSecuritySummary, error)
 	GetSecurityPolicyByRepo(context.Context, domain.RepoID) (domain.SecurityPolicy, error)
@@ -41,6 +45,17 @@ type SecurityStore interface {
 
 type DownloadGuard interface {
 	CheckDownload(context.Context, domain.Repository, domain.Asset) error
+}
+
+// DownloadDeliveryGuard checks a concrete asset and determines which delivery
+// options preserve the decision made by the download policy snapshot.
+type DownloadDeliveryGuard interface {
+	CheckDownloadDelivery(context.Context, domain.Repository, domain.Asset) (DownloadDelivery, error)
+}
+
+type DownloadDelivery struct {
+	AllowPresign bool
+	NoStore      bool
 }
 
 // UnbufferedDownloadGuard determines whether policy allows delivery before the

@@ -12,30 +12,52 @@ import (
 	"github.com/ccsert/arka/internal/spi"
 )
 
-func (s *Service) AllowPresignedDownload(ctx context.Context, repo domain.Repository) (bool, error) {
-	policy, err := s.Policy(ctx, repo.ID)
-	return !policy.QuarantineEnabled, err
-}
-
 func (s *Service) AllowUnbufferedDownload(ctx context.Context, repo domain.Repository) (bool, error) {
 	policy, err := s.Policy(ctx, repo.ID)
-	return !policy.QuarantineEnabled && !policy.BlockUnscanned && !policy.RequireSignature, err
+	mode := policy.LicensePolicy.Mode
+	return !policy.QuarantineEnabled && !policy.BlockUnscanned && !policy.RequireSignature && (mode == "" || mode == domain.LicenseOff), err
 }
 
 func (s *Service) CheckDownload(ctx context.Context, repo domain.Repository, asset domain.Asset) error {
-	err := s.evaluateDownloadPolicy(ctx, repo, asset)
-	if problem, ok := domain.AsError(err); ok && problem.Code == domain.ErrCodeQuarantined {
-		s.auditBlockedDownload(ctx, asset, problem.Message)
-	}
+	_, err := s.CheckDownloadDelivery(ctx, repo, asset)
 	return err
 }
 
-func (s *Service) AssetSummary(ctx context.Context, repo domain.Repository, asset domain.Asset) (domain.AssetSecuritySummary, error) {
-	summary, err := s.store.ReadAssetSecuritySummary(ctx, asset)
-	if err != nil {
-		return summary, err
+func (s *Service) CheckDownloadDelivery(ctx context.Context, repo domain.Repository, asset domain.Asset) (spi.DownloadDelivery, error) {
+	var result licenseDownloadResult
+	err := s.withDownloadSnapshot(ctx, func(ctx context.Context) error {
+		return s.evaluatePolicyAtSnapshot(ctx, repo, asset, &result)
+	})
+	if result.err != nil && result.assessment.Mode == domain.LicenseAudit {
+		// A failed query can abort the read transaction. The vulnerability
+		// gate already completed under the same policy snapshot.
+		err = result.quarantineErr
 	}
-	err = s.evaluateDownloadPolicy(ctx, repo, asset)
+	s.recordLicenseDownload(ctx, result, asset)
+	if problem, ok := domain.AsError(err); ok && problem.Code == domain.ErrCodeQuarantined {
+		s.auditBlockedDownload(ctx, asset, problem.Message)
+	}
+	return result.delivery, err
+}
+
+func (s *Service) AssetSummary(ctx context.Context, repo domain.Repository, asset domain.Asset) (domain.AssetSecuritySummary, error) {
+	var summary domain.AssetSecuritySummary
+	_, hasEvidenceStore := s.store.(spi.LicenseEvidenceStore)
+	result := licenseDownloadResult{includeOff: hasEvidenceStore}
+	err := s.withDownloadSnapshot(ctx, func(ctx context.Context) error {
+		var err error
+		summary, err = s.store.ReadAssetSecuritySummary(ctx, asset)
+		if err != nil {
+			return err
+		}
+		return s.evaluatePolicyAtSnapshot(ctx, repo, asset, &result)
+	})
+	if result.err != nil {
+		return summary, result.err
+	}
+	if result.assessment.Mode != "" {
+		summary.License = &result.assessment
+	}
 	if problem, ok := domain.AsError(err); ok && problem.Code == domain.ErrCodeQuarantined {
 		summary.Quarantined = true
 		summary.QuarantineReason = problem.Message
@@ -44,21 +66,47 @@ func (s *Service) AssetSummary(ctx context.Context, repo domain.Repository, asse
 	return summary, err
 }
 
-func (s *Service) evaluateDownloadPolicy(ctx context.Context, repo domain.Repository, asset domain.Asset) error {
+func (s *Service) withDownloadSnapshot(ctx context.Context, read func(context.Context) error) error {
 	if snapshots, ok := s.store.(interface {
 		WithReadSnapshot(context.Context, func(context.Context) error) error
 	}); ok {
-		return snapshots.WithReadSnapshot(ctx, func(snapshot context.Context) error {
-			return s.evaluatePolicyAtSnapshot(snapshot, repo, asset)
-		})
+		return snapshots.WithReadSnapshot(ctx, read)
 	}
-	return s.evaluatePolicyAtSnapshot(ctx, repo, asset)
+	return read(ctx)
 }
 
-func (s *Service) evaluatePolicyAtSnapshot(ctx context.Context, repo domain.Repository, asset domain.Asset) error {
+func (s *Service) evaluatePolicyAtSnapshot(ctx context.Context, repo domain.Repository, asset domain.Asset, result *licenseDownloadResult) error {
 	policy, err := s.Policy(ctx, repo.ID)
-	if err != nil || !policy.QuarantineEnabled {
+	if err != nil {
 		return err
+	}
+	mode := policy.LicensePolicy.Mode
+	result.delivery = spi.DownloadDelivery{AllowPresign: !policy.QuarantineEnabled, NoStore: mode == domain.LicenseEnforce}
+	result.quarantineErr = s.evaluateQuarantine(ctx, policy, repo, asset)
+	if result.quarantineErr != nil && !domain.IsCode(result.quarantineErr, domain.ErrCodeQuarantined) {
+		return result.quarantineErr
+	}
+	if (mode != "" && mode != domain.LicenseOff) || result.includeOff {
+		result.repoID, result.revision = repo.ID, policy.PolicyRevision
+		result.assessment, result.err = s.checkLicense(ctx, policy, repo, asset)
+		if result.err != nil {
+			result.assessment.Mode = mode
+			return result.err
+		}
+		if result.assessment.Outcome == domain.LicenseBlocked {
+			return domain.LicenseDownloadBlocked(result.assessment, repo.ID)
+		}
+		if mode == domain.LicenseEnforce && result.assessment.Outcome == domain.LicenseExempted {
+			// A presigned URL cannot be re-evaluated when the exemption expires.
+			result.delivery.AllowPresign = false
+		}
+	}
+	return result.quarantineErr
+}
+
+func (s *Service) evaluateQuarantine(ctx context.Context, policy domain.SecurityPolicy, repo domain.Repository, asset domain.Asset) error {
+	if !policy.QuarantineEnabled {
+		return nil
 	}
 	rules, err := s.store.ListQuarantineAllowlists(ctx, repo.ID)
 	if err != nil {

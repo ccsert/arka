@@ -69,7 +69,7 @@ func readAssetSBOM(row pgx.Row) (v domain.AssetSBOM, err error) {
 }
 
 func (s *Store) ListAssetSBOMs(ctx context.Context, id domain.RepoID, path string) ([]domain.AssetSBOM, error) {
-	rows, err := s.pool.Query(ctx, "SELECT "+sbomColumns+" FROM asset_sboms WHERE repo_id=$1 AND ($2='' OR asset_path=$2) ORDER BY created_at DESC,id DESC", id, path)
+	rows, err := s.readQueries(ctx).Query(ctx, "SELECT "+sbomColumns+" FROM asset_sboms WHERE repo_id=$1 AND ($2='' OR asset_path=$2) ORDER BY created_at DESC,id DESC", id, path)
 	return securityRows(rows, err, readAssetSBOM)
 }
 

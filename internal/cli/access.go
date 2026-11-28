@@ -46,6 +46,7 @@ func (o *options) security() *cobra.Command {
 	publicKey := o.operation("public-key", "getSigningPublicKey")
 	publicKey.Aliases = []string{"public"}
 	return group("security", "Manage supply-chain security",
+		o.licenseCommands(),
 		group("scanner", "Inspect the external scanner", o.operation("status", "getScannerStatus")),
 		group("policy", "Manage repository security policy", o.operation("get", "getRepositorySecurityPolicy"),
 			o.operation("set", "upsertRepositorySecurityPolicy")),

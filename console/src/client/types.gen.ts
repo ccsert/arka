@@ -85,6 +85,27 @@ export type AssetDetailResponse = {
     usageSnippets: Array<ClientSnippet> | null;
 };
 
+export type AssetLicenseAssessment = {
+    componentCount: number;
+    components: Array<ComponentLicense> | null;
+    /**
+     * A current digest-bound scanner SBOM exists
+     */
+    hasEvidence: boolean;
+    /**
+     * Distinct normalized component expressions
+     */
+    licenseExpressions: Array<string> | null;
+    mode: 'off' | 'audit' | 'enforce';
+    outcome: 'pass' | 'audit_violation' | 'blocked' | 'exempted' | 'unknown';
+    unknownComponentCount: number;
+    /**
+     * Fraction of unique components with unknown licenses, from 0 to 1. Zero when no components were identified
+     */
+    unknownRate: number;
+    violations: Array<LicenseViolation> | null;
+};
+
 export type AssetList = {
     /**
      * A URL to the JSON Schema for this object.
@@ -145,6 +166,7 @@ export type AssetSbomResponse = {
     readonly $schema?: string;
     assetId: string;
     items: Array<AssetSbomDocument> | null;
+    license: AssetLicenseAssessment;
     /**
      * Current revision of the repository used for the request
      */
@@ -158,6 +180,7 @@ export type AssetSecuritySummary = {
     criticalCount: number;
     highCount: number;
     latestScanStatus: string;
+    license?: AssetLicenseAssessment;
     lowCount: number;
     mediumCount: number;
     quarantineReason: string;
@@ -349,6 +372,15 @@ export type ClientSnippetList = {
     readonly $schema?: string;
     items: Array<ClientSnippet> | null;
     total: number;
+};
+
+export type ComponentLicense = {
+    componentName: string;
+    componentVersion: string;
+    isUnknown: boolean;
+    normalizedExpression: string;
+    purl: string;
+    rawExpression: string;
 };
 
 export type ContentSelector = {
@@ -774,6 +806,99 @@ export type LdapTestResponse = {
     success: boolean;
 };
 
+export type LicenseDistribution = {
+    assetCount: number;
+    licenseExpression: string;
+};
+
+export type LicenseExemption = {
+    /**
+     * Exact repository-relative asset path
+     */
+    assetPath?: string;
+    /**
+     * Actor that created this exemption
+     */
+    createdBy: string;
+    expiresAt: string;
+    /**
+     * Optional exact normalized SPDX expression. At least one asset or component selector is required
+     */
+    licenseExpression?: string;
+    /**
+     * Exact component name
+     */
+    packageName?: string;
+    /**
+     * Exact package URL
+     */
+    purl?: string;
+    reason: string;
+};
+
+export type LicenseExemptionInput = {
+    /**
+     * Exact repository-relative asset path
+     */
+    assetPath?: string;
+    expiresAt: string;
+    /**
+     * Optional exact normalized SPDX expression. At least one asset or component selector is required
+     */
+    licenseExpression?: string;
+    /**
+     * Exact component name
+     */
+    packageName?: string;
+    /**
+     * Exact package URL
+     */
+    purl?: string;
+    reason: string;
+};
+
+export type LicensePolicyInput = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * SPDX identifiers or WITH terms. An empty array disables the allowlist
+     */
+    allowedLicenses?: Array<string>;
+    /**
+     * Treat missing or invalid trusted SBOM license evidence as a violation
+     */
+    blockUnknownLicense?: boolean;
+    /**
+     * SPDX identifiers or WITH terms. An empty array clears the denylist
+     */
+    deniedLicenses?: Array<string>;
+    /**
+     * Replace exemptions. An empty array clears them. Omit to retain existing exemptions
+     */
+    licenseExemptions?: Array<LicenseExemptionInput>;
+    /**
+     * Omit to retain the current mode
+     */
+    licensePolicyMode?: 'off' | 'audit' | 'enforce';
+};
+
+export type LicensePolicyProblem = {
+    mode: 'enforce';
+    repoId: string;
+    violations: Array<LicenseViolation> | null;
+};
+
+export type LicenseViolation = {
+    componentName: string;
+    componentVersion: string;
+    exempted: boolean;
+    licenseExpression: string;
+    purl: string;
+    reason: 'denied_license' | 'license_not_allowed' | 'unknown_license';
+};
+
 export type LoginRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -1135,6 +1260,7 @@ export type ProblemDetail = {
     readonly $schema?: string;
     code: string;
     detail: string;
+    licensePolicy?: LicensePolicyProblem;
     readiness?: ReadinessResponse;
     references?: Array<string> | null;
     requestId: string;
@@ -1349,6 +1475,47 @@ export type RepositoryFormatConfig = {
      * YUM directory depth above repodata (default 0)
      */
     repodataDepth?: number;
+};
+
+export type RepositoryLicenseCompliance = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    assetCount: number;
+    auditViolationCount: number;
+    blockedCount: number;
+    exemptedCount: number;
+    items: Array<RepositoryLicenseViolation> | null;
+    licenseDistribution: Array<LicenseDistribution> | null;
+    mode: 'off' | 'audit' | 'enforce';
+    policyRevision: number;
+    repoId: string;
+    /**
+     * Assets with current digest-bound scanner SBOM evidence
+     */
+    scannedAssetCount: number;
+    /**
+     * Total assets with unexempted violations under the current policy
+     */
+    total: number;
+    /**
+     * Assets with missing evidence, empty inventories, or at least one unknown component license
+     */
+    unknownAssetCount: number;
+    /**
+     * Fraction of assets with unknown license evidence, from 0 to 1
+     */
+    unknownRate: number;
+};
+
+export type RepositoryLicenseViolation = {
+    assetId: string;
+    assetPath: string;
+    outcome: 'audit_violation' | 'blocked';
+    sha256: string;
+    sourceRepoId: string;
+    violations: Array<LicenseViolation> | null;
 };
 
 export type RepositoryList = {
@@ -1566,15 +1733,20 @@ export type SecurityPolicy = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    allowedLicenses: Array<string> | null;
     blockSeverity: 'critical' | 'high' | 'medium' | 'low';
+    blockUnknownLicense: boolean;
     blockUnscanned: boolean;
     createdAt?: string;
+    deniedLicenses: Array<string> | null;
     /**
      * Allow content evidence reuse across member repositories in a Group
      */
     groupScanReuse: boolean;
     id?: string;
     ignoredVulnerabilityIds: Array<string> | null;
+    licenseExemptions: Array<LicenseExemption> | null;
+    licensePolicyMode: 'off' | 'audit' | 'enforce';
     /**
      * Current repository policy revision, zero when no policy has been persisted
      */
@@ -2002,8 +2174,20 @@ export type UpsertSecurityPolicyRequest = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    /**
+     * SPDX identifiers or WITH terms. An empty array disables the allowlist
+     */
+    allowedLicenses?: Array<string>;
     blockSeverity?: 'critical' | 'high' | 'medium' | 'low';
+    /**
+     * Treat missing or invalid trusted SBOM license evidence as a violation
+     */
+    blockUnknownLicense?: boolean;
     blockUnscanned?: boolean;
+    /**
+     * SPDX identifiers or WITH terms. An empty array clears the denylist
+     */
+    deniedLicenses?: Array<string>;
     /**
      * Omit to retain the current value
      */
@@ -2012,6 +2196,14 @@ export type UpsertSecurityPolicyRequest = {
      * Omit to retain the current list or pass an empty array to clear it
      */
     ignoredVulnerabilityIds?: Array<string>;
+    /**
+     * Replace exemptions. An empty array clears them. Omit to retain existing exemptions
+     */
+    licenseExemptions?: Array<LicenseExemptionInput>;
+    /**
+     * Omit to retain the current mode
+     */
+    licensePolicyMode?: 'off' | 'audit' | 'enforce';
     quarantineEnabled?: boolean;
     requireSignature?: boolean;
     scanOnPublish?: boolean;
@@ -2301,6 +2493,7 @@ export type AssetSbomListWritable = {
 export type AssetSbomResponseWritable = {
     assetId: string;
     items: Array<AssetSbomDocument> | null;
+    license: AssetLicenseAssessment;
     /**
      * Current revision of the repository used for the request
      */
@@ -2730,6 +2923,29 @@ export type LdapTestResponseWritable = {
     success: boolean;
 };
 
+export type LicensePolicyInputWritable = {
+    /**
+     * SPDX identifiers or WITH terms. An empty array disables the allowlist
+     */
+    allowedLicenses?: Array<string>;
+    /**
+     * Treat missing or invalid trusted SBOM license evidence as a violation
+     */
+    blockUnknownLicense?: boolean;
+    /**
+     * SPDX identifiers or WITH terms. An empty array clears the denylist
+     */
+    deniedLicenses?: Array<string>;
+    /**
+     * Replace exemptions. An empty array clears them. Omit to retain existing exemptions
+     */
+    licenseExemptions?: Array<LicenseExemptionInput>;
+    /**
+     * Omit to retain the current mode
+     */
+    licensePolicyMode?: 'off' | 'audit' | 'enforce';
+};
+
 export type LoginRequestWritable = {
     password: string;
     username: string;
@@ -2927,6 +3143,7 @@ export type PreviewDirectoryDeleteRequestWritable = {
 export type ProblemDetailWritable = {
     code: string;
     detail: string;
+    licensePolicy?: LicensePolicyProblem;
     readiness?: ReadinessResponseWritable;
     references?: Array<string> | null;
     requestId: string;
@@ -3032,6 +3249,34 @@ export type RepositoryWritable = {
      * Hosted repository write policy (default allow)
      */
     writePolicy: 'allow' | 'allow_once' | 'deny';
+};
+
+export type RepositoryLicenseComplianceWritable = {
+    assetCount: number;
+    auditViolationCount: number;
+    blockedCount: number;
+    exemptedCount: number;
+    items: Array<RepositoryLicenseViolation> | null;
+    licenseDistribution: Array<LicenseDistribution> | null;
+    mode: 'off' | 'audit' | 'enforce';
+    policyRevision: number;
+    repoId: string;
+    /**
+     * Assets with current digest-bound scanner SBOM evidence
+     */
+    scannedAssetCount: number;
+    /**
+     * Total assets with unexempted violations under the current policy
+     */
+    total: number;
+    /**
+     * Assets with missing evidence, empty inventories, or at least one unknown component license
+     */
+    unknownAssetCount: number;
+    /**
+     * Fraction of assets with unknown license evidence, from 0 to 1
+     */
+    unknownRate: number;
 };
 
 export type RepositoryListWritable = {
@@ -3153,15 +3398,20 @@ export type SearchAssetListWritable = {
 };
 
 export type SecurityPolicyWritable = {
+    allowedLicenses: Array<string> | null;
     blockSeverity: 'critical' | 'high' | 'medium' | 'low';
+    blockUnknownLicense: boolean;
     blockUnscanned: boolean;
     createdAt?: string;
+    deniedLicenses: Array<string> | null;
     /**
      * Allow content evidence reuse across member repositories in a Group
      */
     groupScanReuse: boolean;
     id?: string;
     ignoredVulnerabilityIds: Array<string> | null;
+    licenseExemptions: Array<LicenseExemption> | null;
+    licensePolicyMode: 'off' | 'audit' | 'enforce';
     /**
      * Current repository policy revision, zero when no policy has been persisted
      */
@@ -3451,8 +3701,20 @@ export type UpsertSbomRequestWritable = {
 };
 
 export type UpsertSecurityPolicyRequestWritable = {
+    /**
+     * SPDX identifiers or WITH terms. An empty array disables the allowlist
+     */
+    allowedLicenses?: Array<string>;
     blockSeverity?: 'critical' | 'high' | 'medium' | 'low';
+    /**
+     * Treat missing or invalid trusted SBOM license evidence as a violation
+     */
+    blockUnknownLicense?: boolean;
     blockUnscanned?: boolean;
+    /**
+     * SPDX identifiers or WITH terms. An empty array clears the denylist
+     */
+    deniedLicenses?: Array<string>;
     /**
      * Omit to retain the current value
      */
@@ -3461,6 +3723,14 @@ export type UpsertSecurityPolicyRequestWritable = {
      * Omit to retain the current list or pass an empty array to clear it
      */
     ignoredVulnerabilityIds?: Array<string>;
+    /**
+     * Replace exemptions. An empty array clears them. Omit to retain existing exemptions
+     */
+    licenseExemptions?: Array<LicenseExemptionInput>;
+    /**
+     * Omit to retain the current mode
+     */
+    licensePolicyMode?: 'off' | 'audit' | 'enforce';
     quarantineEnabled?: boolean;
     requireSignature?: boolean;
     scanOnPublish?: boolean;
@@ -5529,6 +5799,67 @@ export type DeleteQuarantineAllowlistResponses = {
 };
 
 export type DeleteQuarantineAllowlistResponse = DeleteQuarantineAllowlistResponses[keyof DeleteQuarantineAllowlistResponses];
+
+export type GetRepositoryLicenseComplianceData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        limit?: number;
+        offset?: number;
+        /**
+         * Maximum number of normalized expressions to return in the distribution
+         */
+        top?: number;
+    };
+    url: '/api/v1/repositories/{id}/security/license-compliance';
+};
+
+export type GetRepositoryLicenseComplianceErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetRepositoryLicenseComplianceError = GetRepositoryLicenseComplianceErrors[keyof GetRepositoryLicenseComplianceErrors];
+
+export type GetRepositoryLicenseComplianceResponses = {
+    /**
+     * OK
+     */
+    200: RepositoryLicenseCompliance;
+};
+
+export type GetRepositoryLicenseComplianceResponse = GetRepositoryLicenseComplianceResponses[keyof GetRepositoryLicenseComplianceResponses];
+
+export type UpdateRepositoryLicensePolicyData = {
+    body: LicensePolicyInputWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/security/license-policy';
+};
+
+export type UpdateRepositoryLicensePolicyErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type UpdateRepositoryLicensePolicyError = UpdateRepositoryLicensePolicyErrors[keyof UpdateRepositoryLicensePolicyErrors];
+
+export type UpdateRepositoryLicensePolicyResponses = {
+    /**
+     * OK
+     */
+    200: SecurityPolicy;
+};
+
+export type UpdateRepositoryLicensePolicyResponse = UpdateRepositoryLicensePolicyResponses[keyof UpdateRepositoryLicensePolicyResponses];
 
 export type GetRepositorySecurityPolicyData = {
     body?: never;

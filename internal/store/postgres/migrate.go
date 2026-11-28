@@ -81,6 +81,12 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 			_ = tx.Rollback(ctx)
 			return fmt.Errorf("execute migration %s: %w", name, err)
 		}
+		if name == "0021_license_policy_gate.sql" {
+			if err := backfillLicenseEvidence(ctx, tx); err != nil {
+				_ = tx.Rollback(ctx)
+				return fmt.Errorf("backfill scanner licenses: %w", err)
+			}
+		}
 		if _, err := tx.Exec(ctx, "INSERT INTO schema_migrations (version, checksum) VALUES ($1, $2)", name, checksum); err != nil {
 			_ = tx.Rollback(ctx)
 			return fmt.Errorf("record migration %s: %w", name, err)

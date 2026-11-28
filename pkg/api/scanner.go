@@ -50,10 +50,11 @@ type AssetSBOMDocument struct {
 }
 
 type AssetSBOMResponse struct {
-	Items          []AssetSBOMDocument `json:"items"`
-	Total          int                 `json:"total"`
-	AssetID        string              `json:"assetId" format:"uuid"`
-	RepoID         string              `json:"repoId" format:"uuid"`
-	SHA256         string              `json:"sha256"`
-	PolicyRevision int64               `json:"policyRevision" doc:"Current revision of the repository used for the request"`
+	Items          []AssetSBOMDocument    `json:"items"`
+	Total          int                    `json:"total"`
+	AssetID        string                 `json:"assetId" format:"uuid"`
+	RepoID         string                 `json:"repoId" format:"uuid"`
+	SHA256         string                 `json:"sha256"`
+	PolicyRevision int64                  `json:"policyRevision" doc:"Current revision of the repository used for the request"`
+	License        AssetLicenseAssessment `json:"license"`
 }

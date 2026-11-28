@@ -33,6 +33,7 @@ const repositorySecurityPath = "/repositories/{id}/security"
 
 func (s *Server) registerSecurityRoutes() {
 	s.registerScannerExtensionRoutes()
+	s.registerLicenseRoutes()
 	s.registerSecurityScanRoutes()
 	s.registerSecurityEvidenceRoutes()
 	s.registerSigningKeyRoutes()
@@ -145,7 +146,7 @@ func (s *Server) registerSecurityScanRoutes() {
 				return nil, toAPIError(ctx, err)
 			}
 			value, err := s.security.UpdateSecurityPolicy(ctx, repo.ID, func(current domain.SecurityPolicy) (domain.SecurityPolicy, error) {
-				return repositorySecurityPolicyUpdate(repo, current, in.Body)
+				return repositorySecurityPolicyUpdate(repo, current, in.Body, auth.PrincipalFrom(ctx).Username)
 			})
 			return securityResponse(ctx, value, err, mapSecurityPolicy)
 		})

@@ -6,20 +6,25 @@ import (
 )
 
 type SecurityPolicy struct {
-	ID                      string     `json:"id,omitempty" format:"uuid"`
-	RepoID                  string     `json:"repoId" format:"uuid"`
-	ScanOnPublish           bool       `json:"scanOnPublish" `
-	QuarantineEnabled       bool       `json:"quarantineEnabled" `
-	BlockSeverity           string     `json:"blockSeverity" enum:"critical,high,medium,low"`
-	BlockUnscanned          bool       `json:"blockUnscanned" `
-	RequireSignature        bool       `json:"requireSignature" `
-	ScannerDriver           string     `json:"scannerDriver" enum:"builtin,trivy,grype"`
-	ScannerExecution        string     `json:"scannerExecution" enum:"local,sidecar"`
-	PolicyRevision          int64      `json:"policyRevision" doc:"Current repository policy revision, zero when no policy has been persisted"`
-	GroupScanReuse          bool       `json:"groupScanReuse" doc:"Allow content evidence reuse across member repositories in a Group"`
-	IgnoredVulnerabilityIDs []string   `json:"ignoredVulnerabilityIds"`
-	CreatedAt               *time.Time `json:"createdAt,omitempty" `
-	UpdatedAt               *time.Time `json:"updatedAt,omitempty" `
+	ID                      string             `json:"id,omitempty" format:"uuid"`
+	RepoID                  string             `json:"repoId" format:"uuid"`
+	ScanOnPublish           bool               `json:"scanOnPublish" `
+	QuarantineEnabled       bool               `json:"quarantineEnabled" `
+	BlockSeverity           string             `json:"blockSeverity" enum:"critical,high,medium,low"`
+	BlockUnscanned          bool               `json:"blockUnscanned" `
+	RequireSignature        bool               `json:"requireSignature" `
+	ScannerDriver           string             `json:"scannerDriver" enum:"builtin,trivy,grype"`
+	ScannerExecution        string             `json:"scannerExecution" enum:"local,sidecar"`
+	PolicyRevision          int64              `json:"policyRevision" doc:"Current repository policy revision, zero when no policy has been persisted"`
+	GroupScanReuse          bool               `json:"groupScanReuse" doc:"Allow content evidence reuse across member repositories in a Group"`
+	IgnoredVulnerabilityIDs []string           `json:"ignoredVulnerabilityIds"`
+	LicensePolicyMode       string             `json:"licensePolicyMode" enum:"off,audit,enforce"`
+	AllowedLicenses         []string           `json:"allowedLicenses"`
+	DeniedLicenses          []string           `json:"deniedLicenses"`
+	BlockUnknownLicense     bool               `json:"blockUnknownLicense"`
+	LicenseExemptions       []LicenseExemption `json:"licenseExemptions"`
+	CreatedAt               *time.Time         `json:"createdAt,omitempty" `
+	UpdatedAt               *time.Time         `json:"updatedAt,omitempty" `
 }
 type VulnerabilityFinding struct {
 	ID               string `json:"id" `
@@ -119,6 +124,7 @@ type SigningPublicKey struct {
 	PublicKeyArmored string `json:"publicKeyArmored" `
 }
 type UpsertSecurityPolicyRequest struct {
+	LicensePolicyInput
 	ScanOnPublish           bool      `json:"scanOnPublish,omitempty" `
 	QuarantineEnabled       bool      `json:"quarantineEnabled,omitempty" `
 	BlockSeverity           string    `json:"blockSeverity,omitempty" enum:"critical,high,medium,low" default:"critical"`

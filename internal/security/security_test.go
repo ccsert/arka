@@ -177,3 +177,34 @@ func TestQuarantineMatrix(t *testing.T) {
 		t.Fatalf("scan storage failure was swallowed: %v", err)
 	}
 }
+
+type unavailableLicenseStore struct {
+	guardStore
+}
+
+func (unavailableLicenseStore) ReadLicenseEvidence(context.Context, []domain.Asset, bool) ([]*domain.LicenseEvidence, error) {
+	return nil, domain.StorageError("scanner license evidence unavailable", nil)
+}
+
+func TestLicenseEvidenceFailurePreservesOtherDownloadGates(t *testing.T) {
+	repo := domain.Repository{ID: domain.NewRepoID()}
+	asset := domain.Asset{ID: domain.NewAssetID(), RepoID: repo.ID, Path: "file.tgz"}
+	store := &unavailableLicenseStore{guardStore{policy: DefaultPolicy(repo.ID)}}
+	svc := NewService(store, nil, nil, nil)
+	var mode, outcome string
+	svc.SetLicenseObserver(func(m, o string) { mode, outcome = m, o })
+	store.policy.LicensePolicy.Mode = domain.LicenseAudit
+	if err := svc.CheckDownload(t.Context(), repo, asset); err != nil || mode != "audit" || outcome != "error" {
+		t.Fatalf("audit license evidence failure = %v, %s/%s", err, mode, outcome)
+	}
+	store.policy.QuarantineEnabled, store.policy.BlockUnscanned = true, true
+	store.scanError = domain.NotFound("scan missing")
+	if err := svc.CheckDownload(t.Context(), repo, asset); !domain.IsCode(err, domain.ErrCodeQuarantined) {
+		t.Fatalf("audit failure bypassed vulnerability quarantine: %v", err)
+	}
+	store.policy.QuarantineEnabled = false
+	store.policy.LicensePolicy.Mode = domain.LicenseEnforce
+	if err := svc.CheckDownload(t.Context(), repo, asset); !domain.IsCode(err, domain.ErrCodeStorageError) || mode != "enforce" || outcome != "error" {
+		t.Fatalf("enforce license evidence failure = %v, %s/%s", err, mode, outcome)
+	}
+}

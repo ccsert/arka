@@ -313,6 +313,86 @@
         ],
         "type": "object"
       },
+      "AssetLicenseAssessment": {
+        "additionalProperties": false,
+        "properties": {
+          "componentCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/ComponentLicense"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "hasEvidence": {
+            "description": "A current digest-bound scanner SBOM exists",
+            "type": "boolean"
+          },
+          "licenseExpressions": {
+            "description": "Distinct normalized component expressions",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "mode": {
+            "enum": [
+              "off",
+              "audit",
+              "enforce"
+            ],
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "pass",
+              "audit_violation",
+              "blocked",
+              "exempted",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "unknownComponentCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "unknownRate": {
+            "description": "Fraction of unique components with unknown licenses, from 0 to 1. Zero when no components were identified",
+            "format": "double",
+            "type": "number"
+          },
+          "violations": {
+            "items": {
+              "$ref": "#/components/schemas/LicenseViolation"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "mode",
+          "outcome",
+          "hasEvidence",
+          "licenseExpressions",
+          "components",
+          "componentCount",
+          "unknownComponentCount",
+          "unknownRate",
+          "violations"
+        ],
+        "type": "object"
+      },
       "AssetList": {
         "additionalProperties": false,
         "properties": {
@@ -528,6 +608,9 @@
               "null"
             ]
           },
+          "license": {
+            "$ref": "#/components/schemas/AssetLicenseAssessment"
+          },
           "policyRevision": {
             "description": "Current revision of the repository used for the request",
             "format": "int64",
@@ -551,7 +634,8 @@
           "assetId",
           "repoId",
           "sha256",
-          "policyRevision"
+          "policyRevision",
+          "license"
         ],
         "type": "object"
       },
@@ -568,6 +652,9 @@
           },
           "latestScanStatus": {
             "type": "string"
+          },
+          "license": {
+            "$ref": "#/components/schemas/AssetLicenseAssessment"
           },
           "lowCount": {
             "format": "int64",
@@ -1246,6 +1333,38 @@
         "required": [
           "items",
           "total"
+        ],
+        "type": "object"
+      },
+      "ComponentLicense": {
+        "additionalProperties": false,
+        "properties": {
+          "componentName": {
+            "type": "string"
+          },
+          "componentVersion": {
+            "type": "string"
+          },
+          "isUnknown": {
+            "type": "boolean"
+          },
+          "normalizedExpression": {
+            "type": "string"
+          },
+          "purl": {
+            "type": "string"
+          },
+          "rawExpression": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "componentName",
+          "componentVersion",
+          "purl",
+          "rawExpression",
+          "normalizedExpression",
+          "isUnknown"
         ],
         "type": "object"
       },
@@ -2488,6 +2607,225 @@
         "required": [
           "success",
           "latencyMs"
+        ],
+        "type": "object"
+      },
+      "LicenseDistribution": {
+        "additionalProperties": false,
+        "properties": {
+          "assetCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "licenseExpression": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "licenseExpression",
+          "assetCount"
+        ],
+        "type": "object"
+      },
+      "LicenseExemption": {
+        "additionalProperties": false,
+        "properties": {
+          "assetPath": {
+            "description": "Exact repository-relative asset path",
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "createdBy": {
+            "description": "Actor that created this exemption",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "licenseExpression": {
+            "description": "Optional exact normalized SPDX expression. At least one asset or component selector is required",
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "packageName": {
+            "description": "Exact component name",
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "purl": {
+            "description": "Exact package URL",
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "createdBy",
+          "reason",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "LicenseExemptionInput": {
+        "additionalProperties": false,
+        "properties": {
+          "assetPath": {
+            "description": "Exact repository-relative asset path",
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "licenseExpression": {
+            "description": "Optional exact normalized SPDX expression. At least one asset or component selector is required",
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "packageName": {
+            "description": "Exact component name",
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "purl": {
+            "description": "Exact package URL",
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "LicensePolicyInput": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/LicensePolicyInput.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "allowedLicenses": {
+            "description": "SPDX identifiers or WITH terms. An empty array disables the allowlist",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "blockUnknownLicense": {
+            "description": "Treat missing or invalid trusted SBOM license evidence as a violation",
+            "type": "boolean"
+          },
+          "deniedLicenses": {
+            "description": "SPDX identifiers or WITH terms. An empty array clears the denylist",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "licenseExemptions": {
+            "description": "Replace exemptions. An empty array clears them. Omit to retain existing exemptions",
+            "items": {
+              "$ref": "#/components/schemas/LicenseExemptionInput"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "licensePolicyMode": {
+            "description": "Omit to retain the current mode",
+            "enum": [
+              "off",
+              "audit",
+              "enforce"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "LicensePolicyProblem": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "enum": [
+              "enforce"
+            ],
+            "type": "string"
+          },
+          "repoId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "violations": {
+            "items": {
+              "$ref": "#/components/schemas/LicenseViolation"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "repoId",
+          "mode",
+          "violations"
+        ],
+        "type": "object"
+      },
+      "LicenseViolation": {
+        "additionalProperties": false,
+        "properties": {
+          "componentName": {
+            "type": "string"
+          },
+          "componentVersion": {
+            "type": "string"
+          },
+          "exempted": {
+            "type": "boolean"
+          },
+          "licenseExpression": {
+            "type": "string"
+          },
+          "purl": {
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "denied_license",
+              "license_not_allowed",
+              "unknown_license"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "componentName",
+          "componentVersion",
+          "purl",
+          "licenseExpression",
+          "reason",
+          "exempted"
         ],
         "type": "object"
       },
@@ -3801,6 +4139,9 @@
           "detail": {
             "type": "string"
           },
+          "licensePolicy": {
+            "$ref": "#/components/schemas/LicensePolicyProblem"
+          },
           "readiness": {
             "$ref": "#/components/schemas/ReadinessResponse"
           },
@@ -4510,6 +4851,150 @@
             "type": "integer"
           }
         },
+        "type": "object"
+      },
+      "RepositoryLicenseCompliance": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RepositoryLicenseCompliance.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "assetCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "auditViolationCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "blockedCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "exemptedCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RepositoryLicenseViolation"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "licenseDistribution": {
+            "items": {
+              "$ref": "#/components/schemas/LicenseDistribution"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "mode": {
+            "enum": [
+              "off",
+              "audit",
+              "enforce"
+            ],
+            "type": "string"
+          },
+          "policyRevision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "repoId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "scannedAssetCount": {
+            "description": "Assets with current digest-bound scanner SBOM evidence",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Total assets with unexempted violations under the current policy",
+            "format": "int64",
+            "type": "integer"
+          },
+          "unknownAssetCount": {
+            "description": "Assets with missing evidence, empty inventories, or at least one unknown component license",
+            "format": "int64",
+            "type": "integer"
+          },
+          "unknownRate": {
+            "description": "Fraction of assets with unknown license evidence, from 0 to 1",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "repoId",
+          "policyRevision",
+          "mode",
+          "assetCount",
+          "scannedAssetCount",
+          "unknownAssetCount",
+          "unknownRate",
+          "auditViolationCount",
+          "blockedCount",
+          "exemptedCount",
+          "licenseDistribution",
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "RepositoryLicenseViolation": {
+        "additionalProperties": false,
+        "properties": {
+          "assetId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "assetPath": {
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "audit_violation",
+              "blocked"
+            ],
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "sourceRepoId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "violations": {
+            "items": {
+              "$ref": "#/components/schemas/LicenseViolation"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "assetId",
+          "sourceRepoId",
+          "assetPath",
+          "sha256",
+          "outcome",
+          "violations"
+        ],
         "type": "object"
       },
       "RepositoryList": {
@@ -5263,6 +5748,15 @@
             "readOnly": true,
             "type": "string"
           },
+          "allowedLicenses": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "blockSeverity": {
             "enum": [
               "critical",
@@ -5272,12 +5766,24 @@
             ],
             "type": "string"
           },
+          "blockUnknownLicense": {
+            "type": "boolean"
+          },
           "blockUnscanned": {
             "type": "boolean"
           },
           "createdAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "deniedLicenses": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "groupScanReuse": {
             "description": "Allow content evidence reuse across member repositories in a Group",
@@ -5295,6 +5801,23 @@
               "array",
               "null"
             ]
+          },
+          "licenseExemptions": {
+            "items": {
+              "$ref": "#/components/schemas/LicenseExemption"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "licensePolicyMode": {
+            "enum": [
+              "off",
+              "audit",
+              "enforce"
+            ],
+            "type": "string"
           },
           "policyRevision": {
             "description": "Current repository policy revision, zero when no policy has been persisted",
@@ -5345,7 +5868,12 @@
           "scannerExecution",
           "policyRevision",
           "groupScanReuse",
-          "ignoredVulnerabilityIds"
+          "ignoredVulnerabilityIds",
+          "licensePolicyMode",
+          "allowedLicenses",
+          "deniedLicenses",
+          "blockUnknownLicense",
+          "licenseExemptions"
         ],
         "type": "object"
       },
@@ -6774,6 +7302,14 @@
             "readOnly": true,
             "type": "string"
           },
+          "allowedLicenses": {
+            "description": "SPDX identifiers or WITH terms. An empty array disables the allowlist",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
           "blockSeverity": {
             "default": "critical",
             "enum": [
@@ -6784,8 +7320,20 @@
             ],
             "type": "string"
           },
+          "blockUnknownLicense": {
+            "description": "Treat missing or invalid trusted SBOM license evidence as a violation",
+            "type": "boolean"
+          },
           "blockUnscanned": {
             "type": "boolean"
+          },
+          "deniedLicenses": {
+            "description": "SPDX identifiers or WITH terms. An empty array clears the denylist",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "type": "array"
           },
           "groupScanReuse": {
             "description": "Omit to retain the current value",
@@ -6798,6 +7346,23 @@
             },
             "maxItems": 200,
             "type": "array"
+          },
+          "licenseExemptions": {
+            "description": "Replace exemptions. An empty array clears them. Omit to retain existing exemptions",
+            "items": {
+              "$ref": "#/components/schemas/LicenseExemptionInput"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "licensePolicyMode": {
+            "description": "Omit to retain the current mode",
+            "enum": [
+              "off",
+              "audit",
+              "enforce"
+            ],
+            "type": "string"
           },
           "quarantineEnabled": {
             "type": "boolean"
@@ -10838,6 +11403,137 @@
           }
         },
         "summary": "Delete a quarantine exception",
+        "tags": [
+          "Security"
+        ]
+      }
+    },
+    "/api/v1/repositories/{id}/security/license-compliance": {
+      "get": {
+        "operationId": "getRepositoryLicenseCompliance",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Maximum number of normalized expressions to return in the distribution",
+            "explode": false,
+            "in": "query",
+            "name": "top",
+            "schema": {
+              "default": 10,
+              "description": "Maximum number of normalized expressions to return in the distribution",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryLicenseCompliance"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get repository license compliance and current violations",
+        "tags": [
+          "Security"
+        ]
+      }
+    },
+    "/api/v1/repositories/{id}/security/license-policy": {
+      "put": {
+        "operationId": "updateRepositoryLicensePolicy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LicensePolicyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecurityPolicy"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Update repository license policy fields",
         "tags": [
           "Security"
         ]

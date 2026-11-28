@@ -42,6 +42,7 @@ type SecurityPolicy struct {
 	PolicyRevision                                                     int64
 	GroupScanReuse                                                     bool
 	IgnoredVulnerabilityIDs                                            []string
+	LicensePolicy                                                      LicensePolicy
 	CreatedAt, UpdatedAt                                               time.Time
 }
 
@@ -57,6 +58,7 @@ type AssetSecuritySummary struct {
 	SBOMCount, VerifiedSignatures                   int
 	Quarantined                                     bool
 	QuarantineReason                                string
+	License                                         *LicenseAssessment
 }
 
 type VulnerabilityScan struct {

@@ -106,6 +106,9 @@ func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 		w.Header().Set("Content-Type", mediaType)
 		status, message := http.StatusInternalServerError, "repository operation failed"
 		if de, ok := domain.AsError(err); ok {
+			if de.LicensePolicy != nil && spi.WritePolicyProblem(w, err) {
+				return
+			}
 			status, message = de.Status, de.Message
 			if de.Code == domain.ErrCodeQuarantined {
 				w.Header().Set("X-Arka-Error-Code", string(de.Code))

@@ -79,15 +79,16 @@ func (h *histogram) observe(v float64) {
 type Metrics struct {
 	mu sync.Mutex
 
-	httpRequests  map[string]uint64
-	httpDurations map[string]*histogram
-	proxyCache    map[string]uint64
-	proxyUpstream map[string]*histogram
-	blobOps       map[string]uint64
-	blobDurations map[string]*histogram
-	presignRedir  map[string]uint64
-	jobDurations  map[string]*histogram
-	jobQueueFn    func(context.Context) (int64, int64, error)
+	httpRequests       map[string]uint64
+	httpDurations      map[string]*histogram
+	proxyCache         map[string]uint64
+	proxyUpstream      map[string]*histogram
+	blobOps            map[string]uint64
+	blobDurations      map[string]*histogram
+	presignRedir       map[string]uint64
+	licenseEvaluations map[string]uint64
+	jobDurations       map[string]*histogram
+	jobQueueFn         func(context.Context) (int64, int64, error)
 
 	totalHTTPRequests atomic.Uint64
 	proxyHits         atomic.Uint64
@@ -106,14 +107,15 @@ type Metrics struct {
 
 func NewMetrics() *Metrics {
 	return &Metrics{
-		httpRequests:  make(map[string]uint64),
-		httpDurations: make(map[string]*histogram),
-		proxyCache:    make(map[string]uint64),
-		proxyUpstream: make(map[string]*histogram),
-		blobOps:       make(map[string]uint64),
-		blobDurations: make(map[string]*histogram),
-		presignRedir:  make(map[string]uint64),
-		jobDurations:  make(map[string]*histogram),
+		httpRequests:       make(map[string]uint64),
+		httpDurations:      make(map[string]*histogram),
+		proxyCache:         make(map[string]uint64),
+		proxyUpstream:      make(map[string]*histogram),
+		blobOps:            make(map[string]uint64),
+		blobDurations:      make(map[string]*histogram),
+		presignRedir:       make(map[string]uint64),
+		licenseEvaluations: make(map[string]uint64),
+		jobDurations:       make(map[string]*histogram),
 	}
 }
 
@@ -121,6 +123,16 @@ func NewMetrics() *Metrics {
 func (m *Metrics) SetStorageScraper(fn func(ctx context.Context) (StorageSnapshot, error)) {
 	m.mu.Lock()
 	m.storageFn = fn
+	m.mu.Unlock()
+}
+
+func (m *Metrics) RecordLicenseEvaluation(mode, outcome string) {
+	if m == nil {
+		return
+	}
+	key := fmt.Sprintf(`mode="%s",outcome="%s"`, escapeLabel(mode), escapeLabel(outcome))
+	m.mu.Lock()
+	m.licenseEvaluations[key]++
 	m.mu.Unlock()
 }
 
@@ -278,6 +290,7 @@ func (m *Metrics) writePrometheus(b *strings.Builder, ctx context.Context) {
 	blobOps := copyCounterMap(m.blobOps)
 	blobDurs := copyHistMap(m.blobDurations)
 	presigns := copyCounterMap(m.presignRedir)
+	licenseEvaluations := copyCounterMap(m.licenseEvaluations)
 	storageFn := m.storageFn
 	jobQueueFn := m.jobQueueFn
 	jobDurs := copyHistMap(m.jobDurations)
@@ -290,6 +303,7 @@ func (m *Metrics) writePrometheus(b *strings.Builder, ctx context.Context) {
 	writeCounterSection(b, "arka_blobstore_operations_total", "BlobStore operation counts by driver, operation, and outcome.", blobOps)
 	writeHistSection(b, "arka_blobstore_operation_duration_seconds", "BlobStore operation latency in seconds.", blobDurs)
 	writeCounterSection(b, "arka_presign_redirects_total", "Total 302 presigned storage offload redirects issued.", presigns)
+	writeCounterSection(b, "arka_license_policy_evaluations_total", "Download license policy evaluations by mode and outcome.", licenseEvaluations)
 
 	fmt.Fprintf(b, "# HELP arka_http_range_requests_total Total HTTP 206 Partial Content responses.\n")
 	fmt.Fprintf(b, "# TYPE arka_http_range_requests_total counter\n")

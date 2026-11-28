@@ -78,19 +78,25 @@ func (g groupDownloadGuard) CheckDownload(ctx context.Context, repo domain.Repos
 	}
 	return g.DownloadGuard.CheckDownload(ctx, repo, asset)
 }
-func (g groupDownloadGuard) AllowPresignedDownload(ctx context.Context, repo domain.Repository) (bool, error) {
-	p, ok := g.DownloadGuard.(interface {
-		AllowPresignedDownload(context.Context, domain.Repository) (bool, error)
-	})
+func (g groupDownloadGuard) CheckDownloadDelivery(ctx context.Context, repo domain.Repository, asset domain.Asset) (spi.DownloadDelivery, error) {
+	p, ok := g.DownloadGuard.(spi.DownloadDeliveryGuard)
 	if !ok {
-		return false, nil
+		return spi.DownloadDelivery{}, g.CheckDownload(ctx, repo, asset)
+	}
+	delivery := spi.DownloadDelivery{AllowPresign: true}
+	check := func(repo domain.Repository) error {
+		v, err := p.CheckDownloadDelivery(ctx, repo, asset)
+		delivery.AllowPresign = delivery.AllowPresign && v.AllowPresign
+		delivery.NoStore = delivery.NoStore || v.NoStore
+		return err
 	}
 	for _, ancestor := range repo.GroupAncestors {
-		if allow, err := p.AllowPresignedDownload(ctx, ancestor); !allow || err != nil {
-			return false, err
+		if err := check(ancestor); err != nil {
+			return delivery, err
 		}
 	}
-	return p.AllowPresignedDownload(ctx, repo)
+	err := check(repo)
+	return delivery, err
 }
 
 func (g groupDownloadGuard) AllowUnbufferedDownload(ctx context.Context, repo domain.Repository) (bool, error) {

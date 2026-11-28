@@ -40,17 +40,29 @@ func (s *Store) CompleteScannerScan(ctx context.Context, scan domain.Vulnerabili
 		return scan, securityRowError("begin scanner evidence completion", err)
 	}
 	defer tx.Rollback(ctx)
+	needsLicense := true
 	if !scan.Reused {
 		if v.Findings == nil {
 			v.Findings = []domain.VulnerabilityFinding{}
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO scanner_artifact_evidence
+		insert, err := tx.Exec(ctx, `INSERT INTO scanner_artifact_evidence
  (sha256,input_profile,scanner_engine,engine_version,database_version,database_built_at,findings,cyclonedx,spdx)
  VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9::jsonb)
  ON CONFLICT (sha256,input_profile,engine_version,database_version) DO NOTHING`,
 			v.SHA256, v.InputProfile, v.Engine, v.EngineVersion, v.DBVersion, v.DBBuiltAt, v.Findings, v.CycloneDX, v.SPDX)
 		if err != nil {
 			return scan, securityRowError("save scanner evidence", err)
+		}
+		if insert.RowsAffected() != 0 {
+			if err := saveLicenseEvidence(ctx, tx, v); err != nil {
+				return scan, securityRowError("save scanner license evidence", err)
+			}
+			needsLicense = false
+		}
+	}
+	if needsLicense {
+		if err := completeMissingLicenseEvidence(ctx, tx, v); err != nil {
+			return scan, securityRowError("complete missing scanner license evidence", err)
 		}
 	}
 	saved, err := saveVulnerabilityScan(ctx, tx, scan)
@@ -63,7 +75,7 @@ func (s *Store) CompleteScannerScan(ctx context.Context, scan domain.Vulnerabili
 func (s *Store) GetLatestScannerEvidence(ctx context.Context, sha, profile string) (domain.ScannerEvidence, error) {
 	row := s.readQueries(ctx).QueryRow(ctx, "SELECT "+scannerEvidenceColumns+`,cyclonedx,spdx,created_at,cyclonedx_sha256,spdx_sha256
  FROM scanner_artifact_evidence WHERE sha256=$1 AND input_profile=$2
- ORDER BY database_built_at DESC, created_at DESC LIMIT 1`, sha, profile)
+ ORDER BY database_built_at DESC, created_at DESC, engine_version DESC, database_version DESC LIMIT 1`, sha, profile)
 	return readScannerEvidence(row)
 }
 

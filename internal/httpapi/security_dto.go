@@ -13,6 +13,10 @@ func mapSecurityPolicy(v domain.SecurityPolicy) api.SecurityPolicy {
 	if driver == wire.SidecarDriver {
 		driver, execution = "grype", "sidecar"
 	}
+	mode := v.LicensePolicy.Mode
+	if mode == "" {
+		mode = domain.LicenseOff
+	}
 	return api.SecurityPolicy{
 		ID:                      securityID(v.ID),
 		RepoID:                  v.RepoID.String(),
@@ -26,8 +30,17 @@ func mapSecurityPolicy(v domain.SecurityPolicy) api.SecurityPolicy {
 		PolicyRevision:          v.PolicyRevision,
 		GroupScanReuse:          v.GroupScanReuse,
 		IgnoredVulnerabilityIDs: append([]string{}, v.IgnoredVulnerabilityIDs...),
-		CreatedAt:               optionalSecurityTime(v.CreatedAt),
-		UpdatedAt:               optionalSecurityTime(v.UpdatedAt),
+		LicensePolicyMode:       string(mode),
+		AllowedLicenses:         append([]string{}, v.LicensePolicy.Allowed...),
+		DeniedLicenses:          append([]string{}, v.LicensePolicy.Denied...),
+		BlockUnknownLicense:     v.LicensePolicy.BlockUnknown,
+		LicenseExemptions: mapSecurityItems(v.LicensePolicy.Exemptions, func(rule domain.LicenseExemption) api.LicenseExemption {
+			return api.LicenseExemption{CreatedBy: rule.CreatedBy, LicenseExemptionInput: api.LicenseExemptionInput{
+				PURL: rule.PURL, PackageName: rule.PackageName, AssetPath: rule.AssetPath,
+				LicenseExpression: rule.LicenseExpression, Reason: rule.Reason, ExpiresAt: rule.ExpiresAt}}
+		}),
+		CreatedAt: optionalSecurityTime(v.CreatedAt),
+		UpdatedAt: optionalSecurityTime(v.UpdatedAt),
 	}
 }
 func mapVulnerabilityFinding(v domain.VulnerabilityFinding) api.VulnerabilityFinding {

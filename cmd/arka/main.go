@@ -256,6 +256,7 @@ func runServer() error {
 		return kernel.ResolveBlobStore(ctx, id)
 	}, bus)
 	securitySvc.SetSidecar(sidecar)
+	securitySvc.SetLicenseObserver(metrics.RecordLicenseEvaluation)
 	signingSvc := signing.NewService(pgStore)
 	kernel = core.NewKernel(core.KernelOptions{
 		DownloadGuard:    securitySvc,

@@ -10,14 +10,15 @@ import (
 // and arkactl imports this package directly.
 
 type ProblemError struct {
-	References []string           `json:"references,omitempty"`
-	Type       string             `json:"type"`
-	Title      string             `json:"title"`
-	Status     int                `json:"status"`
-	Code       string             `json:"code"`
-	Detail     string             `json:"detail"`
-	RequestID  string             `json:"requestId"`
-	Readiness  *ReadinessResponse `json:"readiness,omitempty"`
+	References    []string              `json:"references,omitempty"`
+	Type          string                `json:"type"`
+	Title         string                `json:"title"`
+	Status        int                   `json:"status"`
+	Code          string                `json:"code"`
+	Detail        string                `json:"detail"`
+	RequestID     string                `json:"requestId"`
+	Readiness     *ReadinessResponse    `json:"readiness,omitempty"`
+	LicensePolicy *LicensePolicyProblem `json:"licensePolicy,omitempty"`
 }
 
 type HealthResponse struct {
@@ -246,15 +247,16 @@ type AssetDetailInput struct {
 }
 
 type AssetSecuritySummary struct {
-	LatestScanStatus   string `json:"latestScanStatus"`
-	CriticalCount      int    `json:"criticalCount"`
-	HighCount          int    `json:"highCount"`
-	MediumCount        int    `json:"mediumCount"`
-	LowCount           int    `json:"lowCount"`
-	SBOMCount          int    `json:"sbomCount"`
-	VerifiedSignatures int    `json:"verifiedSignatures"`
-	Quarantined        bool   `json:"quarantined"`
-	QuarantineReason   string `json:"quarantineReason"`
+	LatestScanStatus   string                  `json:"latestScanStatus"`
+	CriticalCount      int                     `json:"criticalCount"`
+	HighCount          int                     `json:"highCount"`
+	MediumCount        int                     `json:"mediumCount"`
+	LowCount           int                     `json:"lowCount"`
+	SBOMCount          int                     `json:"sbomCount"`
+	VerifiedSignatures int                     `json:"verifiedSignatures"`
+	Quarantined        bool                    `json:"quarantined"`
+	QuarantineReason   string                  `json:"quarantineReason"`
+	License            *AssetLicenseAssessment `json:"license,omitempty"`
 }
 
 type AssetDetailResponse struct {

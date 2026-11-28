@@ -31,10 +31,15 @@ func securityRowError(action string, err error) error {
 	return nil
 }
 
-const policyColumns = "id, repo_id, scan_on_publish, quarantine_enabled, block_severity, block_unscanned, require_signature, scanner_driver, policy_revision, group_scan_reuse, ignored_vulnerability_ids, created_at, updated_at"
+const policyColumns = `id, repo_id, scan_on_publish, quarantine_enabled, block_severity, block_unscanned,
+ require_signature, scanner_driver, policy_revision, group_scan_reuse, ignored_vulnerability_ids,
+ license_policy_mode, allowed_licenses, denied_licenses, block_unknown_license, license_exemptions, created_at, updated_at`
 
 func readSecurityPolicy(row pgx.Row) (v domain.SecurityPolicy, err error) {
-	err = row.Scan(&v.ID, &v.RepoID, &v.ScanOnPublish, &v.QuarantineEnabled, &v.BlockSeverity, &v.BlockUnscanned, &v.RequireSignature, &v.ScannerDriver, &v.PolicyRevision, &v.GroupScanReuse, &v.IgnoredVulnerabilityIDs, &v.CreatedAt, &v.UpdatedAt)
+	err = row.Scan(&v.ID, &v.RepoID, &v.ScanOnPublish, &v.QuarantineEnabled, &v.BlockSeverity, &v.BlockUnscanned,
+		&v.RequireSignature, &v.ScannerDriver, &v.PolicyRevision, &v.GroupScanReuse, &v.IgnoredVulnerabilityIDs,
+		&v.LicensePolicy.Mode, &v.LicensePolicy.Allowed, &v.LicensePolicy.Denied, &v.LicensePolicy.BlockUnknown,
+		&v.LicensePolicy.Exemptions, &v.CreatedAt, &v.UpdatedAt)
 	return v, securityRowError("read security policy", err)
 }
 
@@ -69,23 +74,35 @@ func upsertSecurityPolicy(ctx context.Context, db rowQuerier, v domain.SecurityP
 	if v.IgnoredVulnerabilityIDs == nil {
 		v.IgnoredVulnerabilityIDs = []string{}
 	}
+	lic := v.LicensePolicy
+	if lic.Mode == "" {
+		lic.Mode = domain.LicenseOff
+	}
 	return readSecurityPolicy(db.QueryRow(ctx, `
- INSERT INTO security_policies (id, repo_id, scan_on_publish, quarantine_enabled, block_severity, block_unscanned, require_signature, scanner_driver, group_scan_reuse, ignored_vulnerability_ids)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+ INSERT INTO security_policies (id, repo_id, scan_on_publish, quarantine_enabled, block_severity, block_unscanned,
+ require_signature, scanner_driver, group_scan_reuse, ignored_vulnerability_ids,
+ license_policy_mode, allowed_licenses, denied_licenses, block_unknown_license, license_exemptions)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
  ON CONFLICT (repo_id) DO UPDATE SET scan_on_publish=EXCLUDED.scan_on_publish,
  quarantine_enabled=EXCLUDED.quarantine_enabled, block_severity=EXCLUDED.block_severity,
  block_unscanned=EXCLUDED.block_unscanned, require_signature=EXCLUDED.require_signature,
   scanner_driver=EXCLUDED.scanner_driver, group_scan_reuse=EXCLUDED.group_scan_reuse,
  ignored_vulnerability_ids=EXCLUDED.ignored_vulnerability_ids,
+ license_policy_mode=EXCLUDED.license_policy_mode, allowed_licenses=EXCLUDED.allowed_licenses,
+ denied_licenses=EXCLUDED.denied_licenses, block_unknown_license=EXCLUDED.block_unknown_license,
+ license_exemptions=EXCLUDED.license_exemptions,
  policy_revision=security_policies.policy_revision + CASE WHEN
  (security_policies.scan_on_publish,security_policies.quarantine_enabled,security_policies.block_severity,
   security_policies.block_unscanned,security_policies.require_signature,security_policies.scanner_driver,
-  security_policies.group_scan_reuse,security_policies.ignored_vulnerability_ids) IS DISTINCT FROM
+  security_policies.group_scan_reuse,security_policies.ignored_vulnerability_ids,security_policies.license_policy_mode,
+  security_policies.allowed_licenses,security_policies.denied_licenses,security_policies.block_unknown_license,security_policies.license_exemptions) IS DISTINCT FROM
  (EXCLUDED.scan_on_publish,EXCLUDED.quarantine_enabled,EXCLUDED.block_severity,
   EXCLUDED.block_unscanned,EXCLUDED.require_signature,EXCLUDED.scanner_driver,
-  EXCLUDED.group_scan_reuse,EXCLUDED.ignored_vulnerability_ids) THEN 1 ELSE 0 END,
+  EXCLUDED.group_scan_reuse,EXCLUDED.ignored_vulnerability_ids,EXCLUDED.license_policy_mode,
+  EXCLUDED.allowed_licenses,EXCLUDED.denied_licenses,EXCLUDED.block_unknown_license,EXCLUDED.license_exemptions) THEN 1 ELSE 0 END,
  updated_at=NOW() RETURNING `+policyColumns,
-		v.ID, v.RepoID, v.ScanOnPublish, v.QuarantineEnabled, v.BlockSeverity, v.BlockUnscanned, v.RequireSignature, v.ScannerDriver, v.GroupScanReuse, v.IgnoredVulnerabilityIDs))
+		v.ID, v.RepoID, v.ScanOnPublish, v.QuarantineEnabled, v.BlockSeverity, v.BlockUnscanned, v.RequireSignature, v.ScannerDriver, v.GroupScanReuse, v.IgnoredVulnerabilityIDs,
+		lic.Mode, append([]string{}, lic.Allowed...), append([]string{}, lic.Denied...), lic.BlockUnknown, append([]domain.LicenseExemption{}, lic.Exemptions...)))
 }
 
 const scanColumns = "id, repo_id, asset_id, asset_path, sha256, scanner, status, critical_count, high_count, medium_count, low_count, unknown_count, findings, error_message, scanned_at, created_at, updated_at, policy_revision, scanner_engine, scanner_engine_version, scanner_db_version, scanner_input_profile, reused"

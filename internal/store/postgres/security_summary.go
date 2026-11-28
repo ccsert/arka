@@ -8,7 +8,7 @@ import (
 
 func (s *Store) ReadAssetSecuritySummary(ctx context.Context, asset domain.Asset) (domain.AssetSecuritySummary, error) {
 	var summary domain.AssetSecuritySummary
-	err := s.pool.QueryRow(ctx, `
+	err := s.readQueries(ctx).QueryRow(ctx, `
 		WITH latest AS (
 			SELECT status, critical_count, high_count, medium_count, low_count
 			FROM vulnerability_scans

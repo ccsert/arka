@@ -44,7 +44,20 @@ func (s *Server) registerScannerExtensionRoutes() {
 }
 
 func (s *Server) getAssetSBOM(ctx context.Context, in *api.AssetSBOMInput) (*securityBody[api.AssetSBOMResponse], error) {
-	out, err := s.assetSBOMResponse(ctx, in)
+	var out api.AssetSBOMResponse
+	read := func(ctx context.Context) error {
+		var err error
+		out, err = s.assetSBOMResponse(ctx, in)
+		return err
+	}
+	var err error
+	if snapshots, ok := s.security.(interface {
+		WithReadSnapshot(context.Context, func(context.Context) error) error
+	}); ok {
+		err = snapshots.WithReadSnapshot(ctx, read)
+	} else {
+		err = read(ctx)
+	}
 	if err != nil {
 		return nil, toAPIError(ctx, err)
 	}
@@ -80,6 +93,11 @@ func (s *Server) assetSBOMResponse(ctx context.Context, in *api.AssetSBOMInput) 
 	}
 	out = api.AssetSBOMResponse{Items: []api.AssetSBOMDocument{}, AssetID: asset.ID.String(),
 		RepoID: repo.ID.String(), SHA256: asset.SHA256, PolicyRevision: policy.PolicyRevision}
+	assessment, err := s.securityService.AssetLicense(ctx, repo, asset)
+	if err != nil {
+		return out, err
+	}
+	out.License = mapLicenseAssessment(assessment)
 	evidence, err := s.securityService.ReadGeneratedSBOM(ctx, asset, repo.Type == domain.RepoTypeGroup && policy.GroupScanReuse)
 	if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
 		return out, err
@@ -146,7 +164,7 @@ func (s *Server) assetSBOMRepository(ctx context.Context, requested string, asse
 	return repo, domain.NotFound("asset not found in group")
 }
 
-func repositorySecurityPolicyUpdate(repo domain.Repository, current domain.SecurityPolicy, body api.UpsertSecurityPolicyRequest) (domain.SecurityPolicy, error) {
+func repositorySecurityPolicyUpdate(repo domain.Repository, current domain.SecurityPolicy, body api.UpsertSecurityPolicyRequest, actor string) (domain.SecurityPolicy, error) {
 	if repo.Type == domain.RepoTypeGroup && body.ScanOnPublish {
 		return current, domain.InvalidInput("enable publish scanning on the group member repositories")
 	}
@@ -175,12 +193,13 @@ func repositorySecurityPolicyUpdate(repo domain.Repository, current domain.Secur
 		(driver == "grype" && body.ScannerExecution == "" && current.ScannerDriver == wire.SidecarDriver):
 		driver = wire.SidecarDriver
 	}
-	return domain.SecurityPolicy{
+	next := domain.SecurityPolicy{
 		ID: domain.NewSecurityPolicyID(), RepoID: repo.ID, ScanOnPublish: body.ScanOnPublish,
 		QuarantineEnabled: body.QuarantineEnabled, BlockSeverity: domain.Severity(body.BlockSeverity),
 		BlockUnscanned: body.BlockUnscanned, RequireSignature: body.RequireSignature, ScannerDriver: driver,
-		GroupScanReuse: groupReuse, IgnoredVulnerabilityIDs: ignored,
-	}, nil
+		GroupScanReuse: groupReuse, IgnoredVulnerabilityIDs: ignored, LicensePolicy: current.LicensePolicy,
+	}
+	return updateLicensePolicy(next, body.LicensePolicyInput, actor)
 }
 
 var ignoredVulnerabilityID = regexp.MustCompile(`^[A-Z0-9][A-Z0-9._:-]{0,127}$`)
