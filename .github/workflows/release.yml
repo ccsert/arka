@@ -26,7 +26,7 @@ jobs:
       image: ${{ steps.meta.outputs.image }}
       created: ${{ steps.meta.outputs.created }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: meta
         env:
           DRY_RUN: ${{ inputs.dry_run || false }}
@@ -80,7 +80,7 @@ jobs:
       CREATED: ${{ needs.verify.outputs.created }}
       CGO_ENABLED: '0'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -125,7 +125,7 @@ jobs:
       TAG: ${{ needs.verify.outputs.tag }}
       IMAGE: ${{ needs.verify.outputs.image }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
           name: distributions
