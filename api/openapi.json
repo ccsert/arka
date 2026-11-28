@@ -4355,6 +4355,7 @@
             "type": "string"
           },
           "keepLastVersions": {
+            "description": "Number of versions to retain using versionGrouping",
             "format": "int64",
             "type": "integer"
           },
@@ -4379,6 +4380,15 @@
           "updatedAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "versionGrouping": {
+            "description": "Format-derived unit of retention",
+            "enum": [
+              "asset",
+              "maven_snapshot_build",
+              "oci_manifest_digest"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -4387,6 +4397,7 @@
           "enabled",
           "maxAgeDays",
           "keepLastVersions",
+          "versionGrouping",
           "pathPrefix",
           "createdAt",
           "updatedAt"
@@ -4452,6 +4463,9 @@
           },
           "repoId": {
             "type": "string"
+          },
+          "semantic": {
+            "$ref": "#/components/schemas/RetentionSemanticSummary"
           }
         },
         "required": [
@@ -4461,6 +4475,38 @@
           "deletedAssets",
           "reclaimedBytes",
           "deletedPaths"
+        ],
+        "type": "object"
+      },
+      "RetentionSemanticSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "deletedGroups": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "grouping": {
+            "enum": [
+              "maven_snapshot_build",
+              "oci_manifest_digest"
+            ],
+            "type": "string"
+          },
+          "protectedSharedLayers": {
+            "description": "OCI layers referenced by both removed and retained versions",
+            "format": "int64",
+            "type": "integer"
+          },
+          "retainedGroups": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "grouping",
+          "retainedGroups",
+          "deletedGroups",
+          "protectedSharedLayers"
         ],
         "type": "object"
       },
@@ -6199,6 +6245,7 @@
             "type": "string"
           },
           "keepLastVersions": {
+            "description": "Keep the newest N assets, timestamped builds per Maven snapshot version, or unique tagged manifest digests per OCI image",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
@@ -6354,6 +6401,10 @@
             "description": "Persist proxied upstream assets locally for zero-downtime migration",
             "type": "boolean"
           },
+          "streamingDownloadEnabled": {
+            "description": "Enable progressive Raw and OCI blob proxy cache misses. Omit on update to keep the current setting. Scan gates and release age require buffering.",
+            "type": "boolean"
+          },
           "url": {
             "description": "Upstream base URL. Required when setting origin options. Omit when patching only outbound proxy settings.",
             "format": "uri",
@@ -6398,6 +6449,10 @@
           "pullThroughPersist": {
             "type": "boolean"
           },
+          "streamingDownloadEnabled": {
+            "description": "Whether progressive proxy downloads are enabled for this repository",
+            "type": "boolean"
+          },
           "url": {
             "type": "string"
           },
@@ -6406,6 +6461,7 @@
           }
         },
         "required": [
+          "streamingDownloadEnabled",
           "hasProxyPassword",
           "url",
           "hasPassword",

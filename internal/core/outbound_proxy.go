@@ -74,6 +74,7 @@ func patchUpstream(previous *domain.UpstreamConfig, in UpdateRepositoryInput) (*
 	if upstream.URL == "" {
 		originOptions := upstream
 		originOptions.ProxyURL, originOptions.ProxyUsername, originOptions.ProxyPassword = "", "", ""
+		originOptions.StreamingDownloadEnabled = false
 		if !reflect.DeepEqual(originOptions, domain.UpstreamConfig{}) {
 			return nil, domain.InvalidInput("upstream.url is required when setting origin options")
 		}
@@ -85,6 +86,7 @@ func patchUpstream(previous *domain.UpstreamConfig, in UpdateRepositoryInput) (*
 	}
 
 	if previous != nil {
+		upstream.StreamingDownloadEnabled = previous.StreamingDownloadEnabled
 		if upstream.Password == "" {
 			upstream.Password = previous.Password
 		}
@@ -100,6 +102,9 @@ func patchUpstream(previous *domain.UpstreamConfig, in UpdateRepositoryInput) (*
 		if upstream.ProxyPassword == "" {
 			upstream.ProxyPassword = previous.ProxyPassword
 		}
+	}
+	if in.StreamingDownloadEnabled != nil {
+		upstream.StreamingDownloadEnabled = *in.StreamingDownloadEnabled
 	}
 	if err := prepareOutboundProxy(&upstream, in.ClearProxyAuth); err != nil {
 		return nil, err

@@ -170,18 +170,19 @@ func (s *Server) registerRepositoryRoutes() {
 		}
 		repo, err := s.kernel.UpdateRepository(ctx, auth.PrincipalFrom(ctx), core.UpdateRepositoryInput{
 			RoutingRuleID: rule, ProxyPolicy: (*domain.ProxyPolicyPatch)(input.Body.ProxyPolicy),
-			ID:                    id,
-			PreserveProxyURL:      input.Body.Upstream != nil && input.Body.Upstream.ProxyURL == nil,
-			PreserveProxyUsername: input.Body.Upstream != nil && input.Body.Upstream.ProxyUsername == nil,
-			Description:           input.Body.Description,
-			AnonymousRead:         input.Body.AnonymousRead,
-			Online:                input.Body.Online,
-			Upstream:              mapUpstreamInput(input.Body.Upstream),
-			ClearProxyAuth:        input.Body.Upstream != nil && input.Body.Upstream.ClearProxyAuth,
-			MemberIDs:             members,
-			QuotaBytes:            input.Body.QuotaBytes,
-			WritePolicy:           input.Body.WritePolicy,
-			QuotaWarnPercent:      input.Body.QuotaWarnPercent,
+			ID:                       id,
+			PreserveProxyURL:         input.Body.Upstream != nil && input.Body.Upstream.ProxyURL == nil,
+			PreserveProxyUsername:    input.Body.Upstream != nil && input.Body.Upstream.ProxyUsername == nil,
+			Description:              input.Body.Description,
+			AnonymousRead:            input.Body.AnonymousRead,
+			Online:                   input.Body.Online,
+			Upstream:                 mapUpstreamInput(input.Body.Upstream),
+			StreamingDownloadEnabled: streamingDownloadInput(input.Body.Upstream),
+			ClearProxyAuth:           input.Body.Upstream != nil && input.Body.Upstream.ClearProxyAuth,
+			MemberIDs:                members,
+			QuotaBytes:               input.Body.QuotaBytes,
+			WritePolicy:              input.Body.WritePolicy,
+			QuotaWarnPercent:         input.Body.QuotaWarnPercent,
 		})
 		if err != nil {
 			return nil, toAPIError(ctx, err)
@@ -401,17 +402,18 @@ func mapRepository(baseURL string, r domain.Repository, assetCount, totalBytes i
 	var upstream *api.UpstreamConfigView
 	if r.Upstream != nil {
 		upstream = &api.UpstreamConfigView{
-			URL:                 publicConfigURL(r.Upstream.URL),
-			ProxyURL:            publicConfigURL(r.Upstream.ProxyURL),
-			ProxyUsername:       r.Upstream.ProxyUsername,
-			HasProxyPassword:    r.Upstream.ProxyPassword != "",
-			Username:            r.Upstream.Username,
-			HasPassword:         r.Upstream.Password != "",
-			HasBearerToken:      r.Upstream.BearerToken != "",
-			CacheTTLSeconds:     r.Upstream.CacheTTLSeconds,
-			MetadataCacheTTLSec: r.Upstream.MetadataCacheTTLSec,
-			NegativeCacheTTLSec: r.Upstream.NegativeCacheTTLSec,
-			PullThroughPersist:  r.Upstream.PullThroughPersist,
+			StreamingDownloadEnabled: r.Upstream.StreamingDownloadEnabled,
+			URL:                      publicConfigURL(r.Upstream.URL),
+			ProxyURL:                 publicConfigURL(r.Upstream.ProxyURL),
+			ProxyUsername:            r.Upstream.ProxyUsername,
+			HasProxyPassword:         r.Upstream.ProxyPassword != "",
+			Username:                 r.Upstream.Username,
+			HasPassword:              r.Upstream.Password != "",
+			HasBearerToken:           r.Upstream.BearerToken != "",
+			CacheTTLSeconds:          r.Upstream.CacheTTLSeconds,
+			MetadataCacheTTLSec:      r.Upstream.MetadataCacheTTLSec,
+			NegativeCacheTTLSec:      r.Upstream.NegativeCacheTTLSec,
+			PullThroughPersist:       r.Upstream.PullThroughPersist,
 		}
 	}
 	warn := r.QuotaWarnPercent
@@ -469,15 +471,16 @@ func mapUpstreamInput(in *api.UpstreamConfigInput) *domain.UpstreamConfig {
 		return nil
 	}
 	out := &domain.UpstreamConfig{
-		ProxyPassword:       in.ProxyPassword,
-		URL:                 in.URL,
-		Username:            in.Username,
-		Password:            in.Password,
-		BearerToken:         in.BearerToken,
-		CacheTTLSeconds:     in.CacheTTLSeconds,
-		MetadataCacheTTLSec: in.MetadataCacheTTLSec,
-		NegativeCacheTTLSec: in.NegativeCacheTTLSec,
-		PullThroughPersist:  in.PullThroughPersist,
+		StreamingDownloadEnabled: in.StreamingDownloadEnabled != nil && *in.StreamingDownloadEnabled,
+		ProxyPassword:            in.ProxyPassword,
+		URL:                      in.URL,
+		Username:                 in.Username,
+		Password:                 in.Password,
+		BearerToken:              in.BearerToken,
+		CacheTTLSeconds:          in.CacheTTLSeconds,
+		MetadataCacheTTLSec:      in.MetadataCacheTTLSec,
+		NegativeCacheTTLSec:      in.NegativeCacheTTLSec,
+		PullThroughPersist:       in.PullThroughPersist,
 	}
 	if in.ProxyURL != nil {
 		out.ProxyURL = *in.ProxyURL
@@ -486,6 +489,13 @@ func mapUpstreamInput(in *api.UpstreamConfigInput) *domain.UpstreamConfig {
 		out.ProxyUsername = *in.ProxyUsername
 	}
 	return out
+}
+
+func streamingDownloadInput(in *api.UpstreamConfigInput) *bool {
+	if in == nil {
+		return nil
+	}
+	return in.StreamingDownloadEnabled
 }
 
 func parseRepoIDs(raw []string) ([]domain.RepoID, error) {

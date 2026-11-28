@@ -289,6 +289,7 @@ func newSupplyChainFixture(t *testing.T, additionalFormats ...spi.FormatDriver) 
 	signer := signing.NewService(pg)
 	kernel = core.NewKernel(core.KernelOptions{Store: pg, Formats: formats, Auth: auth.NewService(pg, "v04-supply-chain-e2e", time.Hour), Events: bus,
 		BlobStores: blobs, DefaultPoolID: pool.ID, DefaultBlobStore: blob, DownloadGuard: svc, MetadataSigner: signer, Presign: core.PresignConfig{Enabled: true}})
+	kernel.ConfigureStoredEgress(pg)
 	t.Cleanup(func() { mustOperations(t, kernel.Shutdown(context.Background())) })
 	svc.Attach(bus)
 	mustOperations(t, kernel.BootstrapAdmin(ctx, "admin", "supply-chain-e2e-password"))

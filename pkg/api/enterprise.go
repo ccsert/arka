@@ -94,7 +94,8 @@ type RetentionPolicy struct {
 	RepoID           string     `json:"repoId"`
 	Enabled          bool       `json:"enabled"`
 	MaxAgeDays       int        `json:"maxAgeDays"`
-	KeepLastVersions int        `json:"keepLastVersions"`
+	KeepLastVersions int        `json:"keepLastVersions" doc:"Number of versions to retain using versionGrouping"`
+	VersionGrouping  string     `json:"versionGrouping" enum:"asset,maven_snapshot_build,oci_manifest_digest" doc:"Format-derived unit of retention"`
 	PathPrefix       string     `json:"pathPrefix"`
 	LastRunAt        *time.Time `json:"lastRunAt,omitempty"`
 	CreatedAt        time.Time  `json:"createdAt"`
@@ -107,7 +108,7 @@ type UpsertRetentionPolicyRequest struct {
 	MinSizeBytes     int64  `json:"minSizeBytes,omitempty" minimum:"0" doc:"Only consider assets at or above this size in bytes"`
 	Enabled          bool   `json:"enabled"`
 	MaxAgeDays       int    `json:"maxAgeDays" minimum:"0"`
-	KeepLastVersions int    `json:"keepLastVersions" minimum:"0"`
+	KeepLastVersions int    `json:"keepLastVersions" minimum:"0" doc:"Keep the newest N assets, timestamped builds per Maven snapshot version, or unique tagged manifest digests per OCI image"`
 	PathPrefix       string `json:"pathPrefix,omitempty"`
 }
 
@@ -116,12 +117,20 @@ type RetentionRunRequest struct {
 }
 
 type RetentionRunResult struct {
-	RepoID         string   `json:"repoId"`
-	DryRun         bool     `json:"dryRun"`
-	EvaluatedCount int64    `json:"evaluatedCount"`
-	DeletedAssets  int64    `json:"deletedAssets"`
-	ReclaimedBytes int64    `json:"reclaimedBytes"`
-	DeletedPaths   []string `json:"deletedPaths"`
+	Semantic       *RetentionSemanticSummary `json:"semantic,omitempty"`
+	RepoID         string                    `json:"repoId"`
+	DryRun         bool                      `json:"dryRun"`
+	EvaluatedCount int64                     `json:"evaluatedCount"`
+	DeletedAssets  int64                     `json:"deletedAssets"`
+	ReclaimedBytes int64                     `json:"reclaimedBytes"`
+	DeletedPaths   []string                  `json:"deletedPaths"`
+}
+
+type RetentionSemanticSummary struct {
+	Grouping              string `json:"grouping" enum:"maven_snapshot_build,oci_manifest_digest"`
+	RetainedGroups        int64  `json:"retainedGroups"`
+	DeletedGroups         int64  `json:"deletedGroups"`
+	ProtectedSharedLayers int64  `json:"protectedSharedLayers" doc:"OCI layers referenced by both removed and retained versions"`
 }
 
 type BlobGCRequest struct {

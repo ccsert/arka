@@ -77,19 +77,20 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 		graph[digest] = refs
 	}
 
-	protected := make(map[string]bool)
+	protectedRoots := make([]string, 0, len(retainedRoots))
 	for digest := range retainedRoots {
-		markManifestReachable(graph, protected, digest)
+		protectedRoots = append(protectedRoots, digest)
 	}
 	for digest, asset := range manifestRows {
 		// Independent digest publications, and excluded manifests, are roots as well.
 		if !input.Eligible(asset) || !children[digest] && !removedRoots[digest] && !retainedRoots[digest] {
-			markManifestReachable(graph, protected, digest)
+			protectedRoots = append(protectedRoots, digest)
 		}
 	}
-	removed := make(map[string]bool)
+	protected := manifestReachable(graph, protectedRoots)
+	removedTags := make([]string, 0, len(removedRoots))
 	for digest := range removedRoots {
-		markManifestReachable(graph, removed, digest)
+		removedTags = append(removedTags, digest)
 		if protected[digest] || !complete {
 			retainedRoots[digest] = true
 		} else {
@@ -101,6 +102,7 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 		// An opaque or missing manifest may refer to any stored dependency.
 		return plan, nil
 	}
+	removed := manifestReachable(graph, removedTags)
 	for digest, asset := range manifestRows {
 		if removed[digest] && !protected[digest] && input.Eligible(asset) {
 			plan.Delete = append(plan.Delete, asset)
@@ -224,8 +226,8 @@ func readManifestReferences(ctx context.Context, input spi.RetentionInput, asset
 	return refs, valid, nil
 }
 
-func markManifestReachable(graph map[string]manifestReferences, marked map[string]bool, root string) {
-	stack := []string{root}
+func manifestReachable(graph map[string]manifestReferences, stack []string) map[string]bool {
+	marked := make(map[string]bool)
 	visited := make(map[string]bool)
 	for len(stack) > 0 {
 		digest := stack[len(stack)-1]
@@ -243,4 +245,5 @@ func markManifestReachable(graph map[string]manifestReferences, marked map[strin
 			marked[layer] = true
 		}
 	}
+	return marked
 }
