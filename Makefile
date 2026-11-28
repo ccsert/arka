@@ -1,10 +1,10 @@
-.PHONY: help build test test-arch test-e2e test-s3 test-cli-matrix verify-deploy openapi client-gen console-gen console-build console-test run run-rustfs db-up db-down verify
+.PHONY: help build test test-arch test-e2e test-console-e2e test-s3 test-cli-matrix verify-deploy openapi client-gen console-gen console-build console-test run run-rustfs db-up db-down verify
 
 BIN_DIR := bin
 VERSION ?= 0.5.0
 
 help:
-	@echo "Targets: build, test, test-arch, test-e2e, test-s3, test-cli-matrix, verify-deploy, openapi, client-gen, console-gen, console-build, console-test, run, run-rustfs, db-up, db-down, verify"
+	@echo "Targets: build, test, test-arch, test-e2e, test-console-e2e, test-s3, test-cli-matrix, verify-deploy, openapi, client-gen, console-gen, console-build, console-test, run, run-rustfs, db-up, db-down, verify"
 
 build:
 	@mkdir -p $(BIN_DIR)
@@ -20,6 +20,9 @@ test-arch:
 
 test-e2e:
 	@ARKA_E2E_DATABASE_URL=$${ARKA_E2E_DATABASE_URL:-postgres://arka:arka-dev-password@localhost:5439/arka?sslmode=disable} go test -race -v ./internal/e2e/...
+
+test-console-e2e:
+	@./scripts/verify-console-e2e.sh
 
 test-s3:
 	@ARKA_TEST_S3_ENDPOINT=$${ARKA_TEST_S3_ENDPOINT:-http://127.0.0.1:9000} \

@@ -172,6 +172,8 @@ export function MigrationsPage() {
     void qc.invalidateQueries({ queryKey: ['migrations', 'jobs'] });
     void qc.invalidateQueries({ queryKey: ['migrations', 'reconciliation'] });
     void qc.invalidateQueries({ queryKey: ['migrations', 'cutover-readiness'] });
+    void qc.invalidateQueries({ queryKey: ['repository', polled.targetRepoId] });
+    void qc.invalidateQueries({ queryKey: ['repositories'] });
 
     if (polled.status === 'failed' && polled.lastError) {
       toast.error(t('mig.jobCompletedToast', { status: polled.status }), {

@@ -1,0 +1,4 @@
+[
+  { "path": "nexus-smoke/alpha.txt", "content": "Arka console migration alpha\n" },
+  { "path": "nexus-smoke/beta.txt", "content": "Arka console migration beta\n" }
+]

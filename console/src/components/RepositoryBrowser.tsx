@@ -1,5 +1,5 @@
 import { repositoryAssetPage } from '../lib/repositoryQueries';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -49,7 +49,7 @@ import { FormatIcon } from './ui/FormatIcon';
 import { TextInput } from './ui/Input';
 import { AppSelect } from './ui/Select';
 import { copyToClipboard } from '../lib/clipboard';
-import { formatBytes, formatDate, unwrap } from '../lib/api';
+import { formatBytes, formatDate, getStoredToken, unwrap } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { isPathWithinDirectoryPrefix } from '../lib/m3Payloads';
 import { useToast } from './ui/Toast';
@@ -936,7 +936,7 @@ function AssetInspectorPane({
   onDelete,
   onSelectSibling,
 }: {
-  repo: Pick<Repository, 'id' | 'type'>;
+  repo: Pick<Repository, 'id' | 'type' | 'anonymousRead'>;
   detail: AssetDetailResponse;
   canDelete: boolean;
   deleting: boolean;
@@ -946,6 +946,7 @@ function AssetInspectorPane({
   const { t } = useI18n();
   const toast = useToast();
   const [copiedUsage, setCopiedUsage] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const snippets = detail.usageSnippets ?? [];
   const [selectedSnippetIdx, setSelectedSnippetIdx] = useState(0);
 
@@ -969,6 +970,36 @@ function AssetInspectorPane({
       window.setTimeout(() => setCopiedUsage(false), 1500);
     } else {
       toast.error(t('toast.copyFailed'));
+    }
+  };
+
+  const filename = detail.filename || detail.asset.path.split('/').at(-1) || detail.asset.path;
+
+  const downloadPrivateAsset = async (event: ReactMouseEvent<HTMLAnchorElement>) => {
+    if (repo.anonymousRead) return;
+    event.preventDefault();
+    if (downloading) return;
+
+    setDownloading(true);
+    try {
+      const token = getStoredToken();
+      const url = new URL(detail.downloadPath, window.location.origin);
+      if (!token || url.origin !== window.location.origin) throw new Error('Invalid asset download session or URL');
+      // Navigation links cannot send the Console's Bearer session on protocol routes.
+      const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      if (!response.ok) throw new Error(`Asset download returned HTTP ${response.status}`);
+      const objectUrl = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = filename;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objectUrl);
+    } catch {
+      toast.error(t('inspector.downloadFailed'));
+    } finally {
+      setDownloading(false);
     }
   };
 
@@ -1039,6 +1070,9 @@ function AssetInspectorPane({
             />
             <a
               href={detail.downloadPath}
+              download={filename}
+              aria-disabled={downloading || undefined}
+              onClick={(event) => void downloadPrivateAsset(event)}
               className="inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
               style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)', color: 'var(--text-primary)' }}
             >

@@ -67,6 +67,64 @@ jobs:
       - name: Build console
         run: pnpm --dir console run build
 
+  console-e2e:
+    name: Console smoke (Chromium + PostgreSQL 16)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: arka_console_e2e
+          POSTGRES_USER: arka_console_e2e
+          POSTGRES_PASSWORD: console-e2e-postgres
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U arka_console_e2e -d arka_console_e2e"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: true
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: console/pnpm-lock.yaml
+
+      - name: Install Console dependencies and Playwright Chromium
+        run: |
+          pnpm --dir console install --frozen-lockfile
+          pnpm --dir console exec playwright install --with-deps --only-shell chromium
+
+      - name: Run real-backend browser smoke tests
+        env:
+          ARKA_CONSOLE_E2E_PG_PORT: ${{ job.services.postgres.ports['5432'] }}
+          ARKA_CONSOLE_E2E_ARTIFACTS: ${{ runner.temp }}/arka-console-e2e-artifacts
+        run: scripts/verify-console-e2e.sh
+
+      - name: Upload traces, screenshots and service logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: console-e2e-failure
+          path: ${{ runner.temp }}/arka-console-e2e-artifacts
+
   e2e:
     name: E2E (PostgreSQL 16)
     runs-on: ubuntu-latest
