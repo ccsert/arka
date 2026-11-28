@@ -272,6 +272,21 @@ test_gitlfs() {
 
 test_hex() {
   mkdir -p producer/lib consumer
+  phase '为隔离实例配置 Hex RSA 签名并比对公布的公钥'
+  local server
+  server=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter 'label=com.docker.compose.service=arka')
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$work/hex-signing-key.pem" 2>/dev/null
+  openssl pkey -in "$work/hex-signing-key.pem" -pubout >registry-public.pem
+  docker exec --user 0 -i "$server" sh -eu -c '
+    umask 077
+    mkdir -p -m 755 /run/secrets
+    cat >/run/secrets/arka_hex_signing_key
+    chown arka:arka /run/secrets/arka_hex_signing_key
+  ' <"$work/hex-signing-key.pem"
+  rm "$work/hex-signing-key.pem"
+  curl --fail-with-body -sS --max-time 15 "$host/repository/hex-group/public_key" -o published-public.pem ||
+    { cat published-public.pem >&2; return 1; }
+  cmp registry-public.pem published-public.pem
   cat >producer/mix.exs <<'ELIXIR'
 defmodule ArkaMatrix.MixProject do
   use Mix.Project
@@ -280,33 +295,30 @@ defmodule ArkaMatrix.MixProject do
 end
 ELIXIR
   printf 'defmodule ArkaMatrix do\n  def value, do: "%s"\nend\n' "$project" >producer/lib/arka_matrix.ex
-  phase 'mix hex.build'
+  phase 'mix hex.build 和 mix hex.publish package'
   client 'elixir --version
-    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt mix local.hex --force
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt mix local.hex 2.7.0 --force
     mix hex.info
-    cd producer; mix hex.build'
+    cd producer
+    mix hex.build
+    export HEX_API_URL="$write/api" HEX_API_KEY="$token" HEX_CACERTS_PATH=/matrix-ca.crt HEX_HTTP_TIMEOUT=20
+    mix hex.publish package --yes --no-progress'
   asset=tarballs/arka_matrix-1.0.0.tar
-  put producer/arka_matrix-1.0.0.tar "$asset"
   assert_private "$asset"
   cat >consumer/mix.exs <<'ELIXIR'
 defmodule Consumer.MixProject do
   use Mix.Project
-  def project, do: [app: :consumer, version: "1.0.0", deps: [{:arka_matrix, "== 1.0.0", repo: "arka"}]]
+  def project, do: [app: :consumer, version: "1.0.0", deps: [{:arka_matrix, "== 1.0.0", repo: "hex-group"}]]
 end
 ELIXIR
   phase 'mix deps.get → 干净 Hex 缓存下解析、检查归档与安装内容'
-  if ! client 'export HEX_HOME=/work/consumer/hex HEX_CACERTS_PATH=/matrix-ca.crt HEX_HTTP_TIMEOUT=20
-    export HEX_UNSAFE_REGISTRY=1 HEX_NO_VERIFY_REPO_ORIGIN=1
-    mix hex.repo add arka "$read_url"
+  client 'export HEX_HOME=/work/consumer/hex HEX_CACERTS_PATH=/matrix-ca.crt HEX_HTTP_TIMEOUT=20
+    mix hex.repo add hex-group "$read_url" --public-key /work/registry-public.pem
     cd consumer; mix deps.get
     cmp ../producer/lib/arka_matrix.ex deps/arka_matrix/lib/arka_matrix.ex
     package=$(find hex -name arka_matrix-1.0.0.tar -type f -print -quit)
     test -n "$package"
-    cmp ../producer/arka_matrix-1.0.0.tar "$package"'; then
-    curl -sS --max-time 15 -i "$host/repository/hex-group/packages/arka_matrix"
-    curl -sS --max-time 15 -i "$host/repository/hex-group/api/packages/arka_matrix"
-    return 1
-  fi
+    cmp ../producer/arka_matrix-1.0.0.tar "$package"'
 }
 
 test_huggingface() {

@@ -7,8 +7,10 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"strings"
 	"testing"
 
@@ -107,6 +109,47 @@ const (
 	publicPath       = "org/demo/1.0.0.zip"
 	indexPathFixture = "org/demo"
 )
+
+func TestSwiftMultipartPublish(t *testing.T) {
+	archive := zipFixture(t, "demo/Package.swift", "// swift-tools-version:6.0")
+	for _, disposition := range []string{`form-data; name="source-archive"`, `form-data; name="source-archive"; filename="source.zip"`} {
+		t.Run(disposition, func(t *testing.T) {
+			repo := domain.Repository{ID: domain.NewRepoID(), Name: "local", Type: domain.RepoTypeHosted}
+			rt := &testRuntime{assets: map[domain.RepoID]map[string]testAsset{}}
+			var body bytes.Buffer
+			form := multipart.NewWriter(&body)
+			part, err := form.CreatePart(textproto.MIMEHeader{"Content-Disposition": {disposition}, "Content-Type": {"application/zip"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := part.Write(archive); err != nil {
+				t.Fatal(err)
+			}
+			const metadata = `{"description":"multipart metadata"}`
+			if err := form.WriteField("metadata", metadata); err != nil {
+				t.Fatal(err)
+			}
+			if err := form.Close(); err != nil {
+				t.Fatal(err)
+			}
+			const rel = "scope/demo/1.0.0"
+			req := httptest.NewRequest(http.MethodPut, "/"+rel, &body)
+			req.Header.Set("Content-Type", form.FormDataContentType())
+			w := httptest.NewRecorder()
+			New().Serve(w, req, spi.ProtocolRequest{Repository: repo, RelPath: rel}, rt)
+			if w.Code != http.StatusCreated {
+				t.Fatalf("publish: %d %s", w.Code, w.Body)
+			}
+			c := &spi.Coordinate{Namespace: "scope", Name: "demo", Version: "1.0.0"}
+			if got := rt.assets[repo.ID][archivePath(c)].body; !bytes.Equal(got, archive) {
+				t.Fatal("published archive differs")
+			}
+			if got := rt.assets[repo.ID][releaseDir(c)+"metadata.json"].body; string(got) != metadata {
+				t.Fatalf("published metadata: %s", got)
+			}
+		})
+	}
+}
 
 func TestPackageLifecycle(t *testing.T) {
 	d := New()

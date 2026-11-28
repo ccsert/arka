@@ -2,6 +2,7 @@ package hex
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -23,8 +24,7 @@ const archiveType = "application/x-tar"
 
 var namePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
-func New() *Driver                                   { return &Driver{} }
-func (*Driver) ValidateConfig(json.RawMessage) error { return nil }
+func New() *Driver { return &Driver{} }
 func (*Driver) Descriptor() spi.FormatDescriptor {
 	return spi.FormatDescriptor{Name: "hex", DisplayName: "Elixir / Erlang Hex", Capabilities: spi.FormatCapabilities{Hosted: true, Proxy: true, Group: true, NexusPathCompat: true}}
 }
@@ -39,8 +39,11 @@ func (*Driver) ParsePath(rel string) (string, *spi.Coordinate, error) {
 		return "", nil, err
 	}
 	switch rel {
-	case publishPath, "names", "versions":
+	case publishPath, "names", "versions", "public_key":
 		return rel, nil, nil
+	}
+	if len(p) == 2 && p[0] == "packages" && namePattern.MatchString(p[1]) {
+		return rel, &spi.Coordinate{Name: p[1]}, nil
 	}
 	if len(p) == 2 && p[0] == "tarballs" {
 		file := strings.TrimSuffix(p[1], ".json")
@@ -56,6 +59,8 @@ func (*Driver) ParsePath(rel string) (string, *spi.Coordinate, error) {
 		switch {
 		case len(p) == 3:
 			return rel, c, nil
+		case len(p) == 4 && p[3] == "releases":
+			return rel, c, nil
 		case len(p) == 5 && p[3] == "releases" && spi.ValidPackageSemver(p[4]):
 			c.Version = p[4]
 			return rel, c, nil
@@ -69,7 +74,7 @@ func (d *Driver) PlanMigrationAsset(remote spi.RemoteAsset) (spi.MigrationAssetP
 	if _, err := spi.PackagePathParts(rel); err != nil {
 		return spi.MigrationAssetPlan{}, err
 	}
-	if strings.HasPrefix(rel, "api/") || rel == "names" || rel == "versions" {
+	if strings.HasPrefix(rel, "api/") || strings.HasPrefix(rel, "packages/") || rel == "names" || rel == "versions" || rel == "public_key" {
 		return spi.MigrationAssetPlan{SkipGenerated: true}, nil
 	}
 	p, c, err := d.ParsePath(rel)
@@ -105,7 +110,7 @@ func (d *Driver) serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 	ctx := r.Context()
 	root := spi.RepositoryURL(req.BaseURL, req.Repository)
 	put := r.Method == http.MethodPut && c != nil && rel == archivePath(c)
-	post := r.Method == http.MethodPost && rel == publishPath
+	post := r.Method == http.MethodPost && (rel == publishPath || (c != nil && rel == packagePath(c)+"/releases"))
 	if (put || post) && req.Repository.Type == domain.RepoTypeHosted {
 		if err := rt.Authorize(ctx, req.Principal, req.Repository, domain.PermWrite); err != nil {
 			return err
@@ -120,9 +125,7 @@ func (d *Driver) serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 		}
 		w.Header().Set("Location", root+"/"+releasePath(c))
 		if post {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(makeRelease(root, c, asset))
+			writePublishResponse(w, r, makeRelease(root, c, asset))
 		} else {
 			w.WriteHeader(http.StatusCreated)
 		}
@@ -132,7 +135,7 @@ func (d *Driver) serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return nil
 	}
-	if c == nil {
+	if c == nil || strings.HasPrefix(rel, "packages/") {
 		ctx = spi.ProtocolDiscoveryContext(ctx, rt)
 		r = r.WithContext(ctx)
 	}
@@ -140,8 +143,8 @@ func (d *Driver) serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 		return err
 	}
 	switch {
-	case rel == "names" || rel == "versions":
-		return d.serveTextIndex(w, r, req, rt, rel)
+	case rel == "names" || rel == "versions" || rel == "public_key" || strings.HasPrefix(rel, "packages/"):
+		return d.serveRegistry(w, r, req, rt, rel, c)
 	case c == nil:
 		return domain.NotFound("Hex resource not found")
 	case rel == archivePath(c):
@@ -155,6 +158,28 @@ func (d *Driver) serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 	}
 }
 
+func writePublishResponse(w http.ResponseWriter, r *http.Request, release release) {
+	const erlang = "application/vnd.hex+erlang"
+	if r.Header.Get("Accept") != erlang {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(release)
+		return
+	}
+	fields := [][2]string{{"version", release.Version}, {"url", release.URL}, {"checksum", release.Checksum}, {"inserted_at", release.InsertedAt}}
+	// The Hex API client reads a map of Erlang binary strings in external term format.
+	body := binary.BigEndian.AppendUint32([]byte{131, 116}, uint32(len(fields)))
+	for _, field := range fields {
+		for _, value := range field {
+			body = binary.BigEndian.AppendUint32(append(body, 109), uint32(len(value)))
+			body = append(body, value...)
+		}
+	}
+	w.Header().Set("Content-Type", erlang)
+	w.WriteHeader(http.StatusCreated)
+	_, _ = w.Write(body)
+}
+
 func (d *Driver) ReindexRepository(ctx context.Context, rt spi.Runtime, repo domain.Repository) (spi.ReindexResult, error) {
 	return spi.ReindexPackageCompanions(ctx, rt, repo, "tarballs/", func(p string) string {
 		if _, c, err := d.ParsePath(p); err == nil && c != nil && p == archivePath(c) {
@@ -166,8 +191,12 @@ func (d *Driver) ReindexRepository(ctx context.Context, rt spi.Runtime, repo dom
 func (*Driver) ClientSnippets(base string, repo domain.Repository) []spi.ClientSnippet {
 	root := spi.RepositoryURL(base, repo)
 	return []spi.ClientSnippet{
-		{Title: "Configure Hex repository", Language: "bash", Content: "mix hex.repo add arka '" + root + "'"},
-		{Title: "Declare a dependency in mix.exs", Language: "elixir", Content: `{:demo, "~> 1.0", repo: "arka"}`},
+		{Title: "Configure Hex repository", Language: "bash", Content: configureHexRepository(base, repo)},
+		{Title: "Declare a dependency in mix.exs", Language: "elixir", Content: `{:demo, "~> 1.0", repo: "` + repo.Name + `"}`},
 		{Title: "Upload a tarball", Language: "bash", Content: "curl --upload-file demo-1.0.0.tar '" + root + "/tarballs/demo-1.0.0.tar'"},
 	}
+}
+
+func configureHexRepository(base string, repo domain.Repository) string {
+	return "mix hex.repo add " + spi.ShellQuote(repo.Name) + " " + spi.ShellQuote(spi.RepositoryURL(base, repo)) + " --public-key /path/to/trusted-public-key.pem"
 }

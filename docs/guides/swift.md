@@ -23,7 +23,7 @@ swift package-registry login "$WRITE/login" --username "$ARKA_PUBLISH_USER"
 swift package-registry publish acme.widget 1.2.3 --url "$WRITE"
 ```
 
-将 Arka 写 Token 作为 Basic 密码。CI 若必须非交互登录，按 SwiftPM 的选项向进程安全注入凭据并隔离 `.netrc` 或系统 keychain，避免记录命令参数。发布工程应包含有效的根 `Package.swift`。SwiftPM 6.2.4 的原生发布请求会收到 HTTP 400 `exactly one source-archive is required`。该客户端在 multipart 段中省略 `filename`，当前 Arka 只从文件段读取归档。可用以下命令提交 SwiftPM 生成的 ZIP。
+将 Arka 写 Token 作为 Basic 密码。CI 若必须非交互登录，按 SwiftPM 的选项向进程安全注入凭据并隔离 `.netrc` 或系统 keychain，避免记录命令参数。发布工程应包含有效的根 `Package.swift`。Arka 支持 SwiftPM 6.2.4 的 multipart 发布，也接受以下命令提交的 ZIP。
 
 ```bash
 swift package archive-source --output acme-widget-1.2.3.zip

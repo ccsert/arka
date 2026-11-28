@@ -1,6 +1,12 @@
 # Hex / Elixir 私有包仓库
 
-Hosted 接收 Hex 归档，Arka 维护包和 release 的 HTTP 查询。原生 Hex 依赖解析涉及额外的 registry 数据和签名格式，上线前应运行对应矩阵。
+Hosted 接收 Hex 归档。Arka 为 Hosted、Proxy 和 Group 提供签名的 Hex Registry v2 索引，并保留 `/api/packages/<name>` JSON 查询。
+
+## 配置签名
+
+为 Arka 挂载至少 2048 位的 RSA PEM 私钥。默认路径为 `/run/secrets/arka_hex_signing_key`，也可用 `ARKA_HEX_SIGNING_KEY_FILE` 指定路径。多副本部署使用同一把私钥，并将导出的 PEM 公钥通过受信渠道分发给客户端。`/repository/<仓库名>/public_key` 提供当前公钥，可用于核对。
+
+Proxy 通过上游 HTTPS 的 `public_key` 取得验证密钥。Arka 可识别 Hex.pm 及 `/repos/<名称>`、`/repository/<名称>` 路径的上游名称。自定义地址可用 `ARKA_HEX_UPSTREAMS_JSON` 指定上游仓库名，例如 `{"hex-proxy":{"upstreamRepository":"vendor"}}`。在同一条目中设置 `upstreamPublicKey` 可固定上游 PEM 公钥。非 HTTPS 上游必须固定公钥。
 
 ## 创建仓库
 
@@ -19,22 +25,20 @@ export READ="$ARKA_URL/repository/hex-group"
 ## 构建及发布
 
 ```bash
-mix hex.build
-curl --fail-with-body -sS -H "Authorization: Bearer $ARKA_WRITE_TOKEN" \
-  -T acme_widget-1.2.3.tar "$WRITE/tarballs/acme_widget-1.2.3.tar"
+HEX_API_URL="$WRITE/api" HEX_API_KEY="$ARKA_WRITE_TOKEN" mix hex.publish package --yes
 ```
 
 ## 配置消费
 
 ```bash
-mix hex.repo add arka "$READ"
+mix hex.repo add hex-group "$READ" --public-key ./trusted-hex-public.pem
 ```
 
 ```elixir
-{:acme_widget, "== 1.2.3", repo: "arka"}
+{:acme_widget, "== 1.2.3", repo: "hex-group"}
 ```
 
-Hex 2.7.0 执行 `mix deps.get` 时访问 `/packages/<name>`，当前返回 HTTP 400 `invalid Hex repository path`。Arka 的 `/api/packages/<name>` 返回 JSON，Hex 原生解析器还需要二进制 registry 记录。部署要求原生依赖解析时，应等待该路径及格式修复并保持签名和来源校验。对于已审核的固定版本，CI 可显式下载归档，对照独立制品摘要并以受控源码依赖安装。
+客户端配置名需与 Arka 仓库名一致。私有消费仓可在 `mix hex.repo add` 时用 `--auth-key "$ARKA_READ_TOKEN"` 提供读 Token。直接下载归档也可以使用 Bearer Token。
 
 ```bash
 curl --fail-with-body -sS -H "Authorization: Bearer $ARKA_READ_TOKEN" \
@@ -42,12 +46,12 @@ curl --fail-with-body -sS -H "Authorization: Bearer $ARKA_READ_TOKEN" \
 sha256sum -c acme_widget-1.2.3.tar.sha256
 ```
 
-Group 按成员读取 Arka 提供的元数据与归档。Hex 上游的 registry API 和 CDN 可能分属不同域名，需要逐项验证代理接口与出站路由。
+Group 按成员顺序合并发布版本，并用自己的仓库名重新签名。
 
 | 现象 | 定位与处理 |
 |---|---|
 | mix deps.get 说包不存在，但归档可下载 | 检查 `GET /packages/<name>` 和 `GET /names` 的格式；原生 Hex 使用二进制 registry 记录。 |
-| 签名验证失败 | 检查公钥、签名和 registry 名称。禁止在生产禁用验证。 |
-| Token 不生效 | 核对客户端是否发送 Bearer，并用受控 HTTPS 请求独立验证权限。 |
+| 签名验证失败 | 核对客户端固定的公钥，以及配置名是否与 Arka 仓库名一致。 |
+| Token 不生效 | 核对 Token 的仓库权限，以及发布用 `HEX_API_KEY` 或消费用 `--auth-key` 是否生效。 |
 
 [Hex 仓库配置](https://hex.hexdocs.pm/Mix.Tasks.Hex.Repo.html) · [Hex Registry 构建](https://hex.hexdocs.pm/Mix.Tasks.Hex.Registry.html)

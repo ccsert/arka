@@ -27,7 +27,7 @@ export ANSIBLE_GALAXY_SERVER_ARKA_PASSWORD="$ARKA_WRITE_TOKEN"
 ansible-galaxy collection publish acme-tools-1.2.3.tar.gz --server arka
 ```
 
-Ansible Core 2.19.9 的内置 `token` 配置会发送 `Authorization: Token …`，Arka 对该认证方案返回 HTTP 401。上面的 `username/password` 配置让官方 CLI 使用 Basic，Arka Token 可作密码。当前认证后的 `POST /api/v3/artifacts/collections/` 仍会返回 HTTP 400 `invalid gzip package`。CLI 以 base64 传送 multipart 文件，Arka 将段内容直接交给 gzip 读取。修复前，CI 可用下列接口上传同一个归档。Wave 3 已验证直接上传后的冷缓存 `ansible-galaxy collection install`。
+上面的 `username/password` 配置让 Ansible Core 2.19.9 使用 Basic，Arka Token 可作密码。Galaxy 发布接口接受客户端发出的 base64 multipart 文件。已有归档的流水线也可以直接上传。
 
 ```bash
 curl --fail-with-body -sS -H "Authorization: Bearer $ARKA_WRITE_TOKEN" \
