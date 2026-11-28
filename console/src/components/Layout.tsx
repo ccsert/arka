@@ -32,6 +32,7 @@ import {
 import { BreadcrumbProvider, useBreadcrumbContext } from '../lib/breadcrumb';
 import { getCommandShortcutLabel } from '../lib/hooks';
 import { useI18n } from '../lib/i18n';
+import { ArkaMark } from './ui/ArkaMark';
 import { Button, ThemeLangControls } from './ui/Button';
 import { RouteFallback } from './ui/RouteFallback';
 
@@ -254,15 +255,7 @@ function LayoutShell() {
       {/* Brand header */}
       <div className={`mb-3 flex items-center ${compact ? 'justify-center px-0' : 'justify-between px-2'}`}>
         <Link to={isAuthenticated ? '/' : '/public'} className="flex items-center gap-2">
-          <span
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-white"
-            style={{ backgroundColor: 'var(--accent)' }}
-          >
-            <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.3">
-              <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z" strokeLinejoin="round" />
-              <path d="M12 22V12M3 7l9 5 9-5" strokeLinejoin="round" />
-            </svg>
-          </span>
+          <ArkaMark size={24} className="shrink-0" />
           {!compact && (
             <span className="text-[14px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
               Arka

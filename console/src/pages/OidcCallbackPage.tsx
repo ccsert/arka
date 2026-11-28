@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, Loader2 } from 'lucide-react';
 import { completeOidcCallback } from '../client/sdk.gen';
+import { ArkaMark } from '../components/ui/ArkaMark';
 import { ThemeLangControls } from '../components/ui/Button';
 import { unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -74,15 +75,7 @@ export function OidcCallbackPage() {
         }}
       >
         <div className="mb-4 flex items-center gap-2.5">
-          <span
-            className="flex h-7 w-7 items-center justify-center rounded-md text-white"
-            style={{ backgroundColor: 'var(--accent)' }}
-          >
-            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.3">
-              <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z" strokeLinejoin="round" />
-              <path d="M12 22V12M3 7l9 5 9-5" strokeLinejoin="round" />
-            </svg>
-          </span>
+          <ArkaMark size={28} className="shrink-0" />
           <div>
             <h1 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
               {t('oidc.title')}
