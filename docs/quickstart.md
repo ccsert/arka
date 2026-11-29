@@ -1,17 +1,45 @@
 # Installation & Quickstart
 
-Pick the installation path that matches what you are doing right now. Do not mix Docker Compose quickstart, bare-metal binary setup, Kubernetes Helm, and client-only installation—each path below is self-contained.
+Arka ships as a **single static Go binary (with embedded React 19 Console)**, **dual-architecture container images**, and an **OCI Helm Chart**. Download the release package for your platform directly below, or pick one self-contained installation path to go from zero to running.
+
+<a id="downloads"></a>
+
+## Downloads & Official Distribution (`v1.0.0-rc.2`)
+
+| Artifact | Official Location / Direct Link | Notes |
+| :--- | :--- | :--- |
+| **GitHub Releases (All Downloads)** | [All Releases](https://github.com/ccsert/arka/releases) · [**`v1.0.0-rc.2` Release**](https://github.com/ccsert/arka/releases/tag/v1.0.0-rc.2) | Server bundles, standalone `arkactl`, Helm `.tgz`, checksums & Cosign bundles |
+| **Server Container Image (GHCR)** | [`ghcr.io/ccsert/arka`](https://github.com/ccsert/arka/pkgs/container/arka) (tag `1.0.0-rc.2`) | `linux/amd64` + `linux/arm64` with `arka`, `arkactl`, and embedded Console |
+| **Scanner Sidecar Image (GHCR)** | [`ghcr.io/ccsert/arka-scanner`](https://github.com/ccsert/arka/pkgs/container/arka-scanner) (tag `1.0.0-rc.2`) | Optional isolated Syft + Grype offline vulnerability scanner |
+| **Kubernetes Helm Chart** | [`oci://ghcr.io/ccsert/charts/arka`](https://github.com/ccsert/arka/pkgs/container/charts%2Farka) · [Download `arka-1.0.0-rc.2.tgz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arka-1.0.0-rc.2.tgz) | Multi-replica HA deployment (OCI registry or air-gapped `.tgz`) |
+| **Source Repo & Quickstart Files** | [GitHub `ccsert/arka`](https://github.com/ccsert/arka) · [`docker-compose.quickstart.yml`](https://github.com/ccsert/arka/blob/v1.0.0-rc.2/docker-compose.quickstart.yml) · [`scripts/quickstart.sh`](https://github.com/ccsert/arka/blob/v1.0.0-rc.2/scripts/quickstart.sh) | Local Docker Compose tryout stack and source-build entrypoint |
+
+### Direct Binary Downloads (`v1.0.0-rc.2`)
+
+| Platform & Architecture | Server Bundle (`arka` + `arkactl` + Console) | Client Only (Standalone `arkactl`) |
+| :--- | :--- | :--- |
+| **Linux x86_64 (`amd64`)** | [`arka-v1.0.0-rc.2-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arka-v1.0.0-rc.2-linux-amd64.tar.gz) | [`arkactl-v1.0.0-rc.2-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arkactl-v1.0.0-rc.2-linux-amd64.tar.gz) |
+| **Linux ARM64 (`arm64`)** | [`arka-v1.0.0-rc.2-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arka-v1.0.0-rc.2-linux-arm64.tar.gz) | [`arkactl-v1.0.0-rc.2-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arkactl-v1.0.0-rc.2-linux-arm64.tar.gz) |
+| **macOS Apple Silicon (`arm64`)** | [`arka-v1.0.0-rc.2-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arka-v1.0.0-rc.2-darwin-arm64.tar.gz) | [`arkactl-v1.0.0-rc.2-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arkactl-v1.0.0-rc.2-darwin-arm64.tar.gz) |
+| **macOS Intel (`amd64`)** | [`arka-v1.0.0-rc.2-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arka-v1.0.0-rc.2-darwin-amd64.tar.gz) | [`arkactl-v1.0.0-rc.2-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arkactl-v1.0.0-rc.2-darwin-amd64.tar.gz) |
+| **Windows x86_64 (`amd64`)** | *(Use Docker, Linux, or WSL2 for the server)* | [`arkactl-v1.0.0-rc.2-windows-amd64.zip`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arkactl-v1.0.0-rc.2-windows-amd64.zip) |
+
+Verification & air-gap metadata: [`SHA256SUMS.txt`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/SHA256SUMS.txt) · [`SHA256SUMS.txt.bundle`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/SHA256SUMS.txt.bundle) · [`release-manifest.json`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/release-manifest.json) · [Release Verification Guide](release-verification.md).
+
+> **Pre-release vs. `:latest` tags**: Pre-release tags such as `v1.0.0-rc.2` **never** move the `:latest` container tag. Always pin an explicit version (such as `1.0.0-rc.2`) or an immutable `@sha256:...` digest.
+
+---
 
 ## Choose Your Installation Path
+
+Do not mix Docker Compose quickstart, bare-metal binary setup, Kubernetes Helm, and client-only installation—each path below is completely self-contained:
 
 | Path | Best For | Prerequisites | Time | Jump To |
 | :--- | :--- | :--- | :--- | :--- |
 | **Path A · Local Tryout (Docker Compose)** | Evaluating Arka locally, testing the Console and pushing/pulling your first package | Docker Engine + Compose v2.17+, `curl` | ~3 min | [Path A](#path-a) |
-| **Path B · Single Host / VM (Binary + PG 16)** | Dedicated Linux/macOS host or VM without Kubernetes | PostgreSQL 16, release tarball, `openssl` | ~10 min | [Path B](#path-b) |
-| **Path C · Production Kubernetes (OCI Helm)** | Multi-replica HA cluster with external PostgreSQL 16, S3/Azure, Ingress TLS, optional Scanner | Kubernetes 1.23+, Helm 3.8+, external PG 16 & S3 | ~15 min | [Production Deployment Guide](deployment.md) |
-| **Path D · Client Only (`arkactl`)** | Operators and CI runners managing an existing Arka server (Linux / macOS / Windows) | Released `arkactl` archive | ~2 min | [Path D](#path-d) |
-
-> **Pre-release vs. stable image tags**: Arka publishes dual-architecture (`linux/amd64`, `linux/arm64`) images to `ghcr.io/ccsert/arka:<version>` and `ghcr.io/ccsert/arka-scanner:<version>`, plus an OCI Helm Chart at `oci://ghcr.io/ccsert/charts/arka`. Pre-release tags such as `v1.0.0-rc.1` **never** move the `:latest` tag—always pin an explicit version (for example `1.0.0-rc.1`) or an immutable `@sha256:...` digest. See [Release Verification & Offline Deployment](release-verification.md).
+| **Path B · Single Host / VM (Binary + PG 16)** | Dedicated Linux/macOS host or VM without Kubernetes | PostgreSQL 16, server tarball above, `openssl` | ~10 min | [Path B](#path-b) |
+| **Path C · Production Kubernetes (OCI Helm)** | Multi-replica HA cluster with external PostgreSQL 16, S3/Azure, Ingress TLS, optional Scanner | Kubernetes 1.23+, Helm 3.8+, external PG 16 & S3 | ~15 min | [Path C](#path-c) / [Production Guide](deployment.md) |
+| **Path D · Client Only (`arkactl`)** | Operators and CI runners managing an existing Arka server (Linux / macOS / Windows) | Standalone `arkactl` archive above | ~2 min | [Path D](#path-d) |
 
 ---
 
@@ -19,23 +47,68 @@ Pick the installation path that matches what you are doing right now. Do not mix
 
 ## Path A · Local Tryout (Docker Compose)
 
-Starts PostgreSQL 16, RustFS (S3-compatible object storage), a bucket-init job, and Arka with the embedded React 19 Console bound strictly to loopback (`127.0.0.1:18080`).
+Starts PostgreSQL 16, RustFS (S3-compatible object storage), a bucket-init job, and Arka with the embedded React 19 Console bound strictly to loopback (`127.0.0.1:18080`) using [`docker-compose.quickstart.yml`](https://github.com/ccsert/arka/blob/v1.0.0-rc.2/docker-compose.quickstart.yml).
 
-### 1. Start Arka
+### 1. Fetch the Stack and Start Arka
 
-From a repository checkout:
+Pick whichever workflow fits best:
+
+#### Option 1: Download Only the Compose File (Fastest — No Git Clone Required)
+
+Download [`docker-compose.quickstart.yml`](https://raw.githubusercontent.com/ccsert/arka/v1.0.0-rc.2/docker-compose.quickstart.yml) directly and start the published dual-architecture image:
 
 ```bash
-# Option 1: Use a published release image (pin the version; -rc.* tags do not move :latest)
-ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0-rc.1 ./scripts/quickstart.sh --verify
+mkdir -p arka-quickstart && cd arka-quickstart
 
-# Option 2: Build locally from the checked-out source (requires no GHCR pull)
+# 1. Download the standalone quickstart Compose file
+curl -fsSLO https://raw.githubusercontent.com/ccsert/arka/v1.0.0-rc.2/docker-compose.quickstart.yml
+
+# 2. Start PostgreSQL 16 + RustFS + Arka (pin an explicit release version)
+ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0-rc.2 \
+  docker compose -f docker-compose.quickstart.yml up -d
+
+# 3. Wait until Arka reports healthy
+curl -fsS --retry 30 --retry-all-errors --retry-delay 1 \
+  http://127.0.0.1:18080/api/v1/health
+```
+
+Stop or clean up using standard Docker Compose commands:
+
+```bash
+# Stop containers while preserving data volumes
+docker compose -f docker-compose.quickstart.yml down
+
+# Permanently delete containers, network, and all volumes
+docker compose -f docker-compose.quickstart.yml down -v
+```
+
+#### Option 2: Clone the Repo to Use `scripts/quickstart.sh` (Auto-Verify or Local Source Build)
+
+If you want the helper script [`scripts/quickstart.sh`](https://github.com/ccsert/arka/blob/v1.0.0-rc.2/scripts/quickstart.sh) (which supports `--verify` smoke checks, `--build` local builds, and `--stop`/`--clean` shortcuts), clone [ccsert/arka](https://github.com/ccsert/arka) first:
+
+```bash
+# 1. Clone the repository
+git clone --depth 1 --branch v1.0.0-rc.2 https://github.com/ccsert/arka.git
+cd arka
+
+# 2a. Start with the published GHCR image and run the smoke check
+ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0-rc.2 ./scripts/quickstart.sh --verify
+
+# 2b. Or build locally from the checked-out source (no GHCR pull required)
 ./scripts/quickstart.sh --build --verify
 ```
 
-`--verify` waits for `GET /api/v1/health`, creates the `quickstart-raw` Hosted repository, uploads `hello.txt`, downloads it back, and verifies byte-for-byte equality.
+`--verify` waits for `GET /api/v1/health`, creates the `quickstart-raw` Hosted repository, uploads `hello.txt`, downloads it back, and verifies byte-for-byte equality. Stop, restart, or clean up later:
+
+```bash
+./scripts/quickstart.sh --stop                                 # Keep PostgreSQL, RustFS, and local keys
+ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0-rc.2 ./scripts/quickstart.sh  # Resume with persisted data
+./scripts/quickstart.sh --clean                                # Permanently delete containers & volumes
+```
 
 ### 2. Sign In to the Console
+
+Once healthy, open:
 
 - **Console**: `http://127.0.0.1:18080/login`
 - **Anonymous Public Portal**: `http://127.0.0.1:18080/public` (empty until a repository enables `anonymousRead`)
@@ -65,20 +138,7 @@ cmp hello.txt fetched.txt && echo "Upload & download verified!"
 
 > **Next step for CI/CD**: Never embed your admin password in CI pipelines. Create a least-privilege service account and scoped API token under **Console → Access (`/access`)**, grant `write` on Hosted repositories for publishers and `read` for consumers, and use the `arkat_*` token as the HTTP Basic password.
 
-### 4. Stop, Restart, or Clean Up
-
-```bash
-# Stop containers while keeping PostgreSQL, RustFS, and local encryption keys
-./scripts/quickstart.sh --stop
-
-# Start again later (persisted data and credentials are preserved)
-ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0-rc.1 ./scripts/quickstart.sh
-
-# Permanently delete all quickstart containers, network, and volumes
-./scripts/quickstart.sh --clean
-```
-
-Quickstart customization variables:
+Quickstart customization variables (both options):
 - `ARKA_PORT`: loopback port (default `18080`).
 - `ARKA_QUICKSTART_PROJECT`: Docker Compose project name (default `arka-quickstart`). Use distinct names and ports for parallel instances.
 - `ARKA_IMAGE`: target server image tag or `@sha256:...` digest.
@@ -95,10 +155,17 @@ Use this path to run Arka directly as a systemd service or standalone binary on 
 
 ### 1. Download and Verify the Release Archive
 
-Server archives (`arka-<tag>-<os>-<arch>.tar.gz`) are published for `linux/amd64`, `linux/arm64`, `darwin/amd64`, and `darwin/arm64`. Each archive contains `bin/arka`, `bin/arkactl`, `console/dist/`, and `BUILDINFO`.
+Download directly from the [Downloads Table above](#downloads) or the [GitHub Releases (`v1.0.0-rc.2`)](https://github.com/ccsert/arka/releases/tag/v1.0.0-rc.2) page, or fetch and verify via CLI:
+
+- **Linux x86_64**: [`arka-v1.0.0-rc.2-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arka-v1.0.0-rc.2-linux-amd64.tar.gz)
+- **Linux ARM64**: [`arka-v1.0.0-rc.2-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arka-v1.0.0-rc.2-linux-arm64.tar.gz)
+- **macOS Apple Silicon**: [`arka-v1.0.0-rc.2-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arka-v1.0.0-rc.2-darwin-arm64.tar.gz)
+- **macOS Intel**: [`arka-v1.0.0-rc.2-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arka-v1.0.0-rc.2-darwin-amd64.tar.gz)
+
+Each server archive contains `bin/arka`, `bin/arkactl`, `console/dist/`, and `BUILDINFO`.
 
 ```bash
-VERSION="v1.0.0-rc.1"
+VERSION="v1.0.0-rc.2"
 OS="linux"      # linux or darwin
 ARCH="amd64"    # amd64 or arm64
 REPO="https://github.com/ccsert/arka/releases/download/${VERSION}"
@@ -118,7 +185,7 @@ For full Cosign keyless signature verification (online or completely air-gapped)
 
 ### 2. Prepare PostgreSQL 16
 
-Arka requires **PostgreSQL 16** (single shared database; schema migrations `0001`–`0021` are embedded in the `arka` binary and serialized with `pg_advisory_lock`).
+Arka requires **PostgreSQL 16** (single shared database; sequential SQL migrations are embedded in the `arka` binary and serialized with `pg_advisory_lock`).
 
 ```sql
 CREATE ROLE arka WITH LOGIN PASSWORD 'REPLACE_WITH_STRONG_DB_PASSWORD';
@@ -185,11 +252,26 @@ curl -fsS http://127.0.0.1:8080/api/v1/ready
 
 ---
 
+<a id="path-c"></a>
+
 ## Path C · Production Kubernetes (OCI Helm Chart)
 
-For multi-replica HA clusters, install directly from the signed OCI Helm Chart (`oci://ghcr.io/ccsert/charts/arka`) backed by external PostgreSQL 16 and S3/RustFS/Azure Blob storage, with optional `arka-scanner` + automated two-stage vulnerability database rotation.
+For multi-replica HA clusters, install directly from the signed OCI Helm Chart or air-gapped `.tgz` package:
 
-Follow the complete step-by-step [Production Kubernetes & Storage Deployment Guide](deployment.md) (includes a minimal copy-paste `values-prod.yaml`, required Secret & `ARKA_CREDENTIAL_KEY` wiring, Ingress large-upload tuning, and `scanner.dbUpdater` setup).
+- **OCI Registry**: [`oci://ghcr.io/ccsert/charts/arka`](https://github.com/ccsert/arka/pkgs/container/charts%2Farka) (version `1.0.0-rc.2`)
+- **Offline Chart Tarball**: [`arka-1.0.0-rc.2.tgz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arka-1.0.0-rc.2.tgz)
+- **Chart Source**: [`deploy/helm/arka`](https://github.com/ccsert/arka/tree/v1.0.0-rc.2/deploy/helm/arka)
+
+Minimal install preview (prepare `values-prod.yaml` and the Secret containing `ARKA_CREDENTIAL_KEY` first):
+
+```bash
+helm upgrade --install arka oci://ghcr.io/ccsert/charts/arka \
+  --version 1.0.0-rc.2 \
+  --namespace arka --create-namespace \
+  -f values-prod.yaml
+```
+
+Follow the complete step-by-step [Production Kubernetes & Storage Deployment Guide](deployment.md) for a minimal copy-paste `values-prod.yaml`, required Secret & `ARKA_CREDENTIAL_KEY` wiring, Ingress large-upload tuning, and `scanner.dbUpdater` setup.
 
 ---
 
@@ -197,12 +279,19 @@ Follow the complete step-by-step [Production Kubernetes & Storage Deployment Gui
 
 ## Path D · Client-Only Install (`arkactl`)
 
-Install the lightweight standalone `arkactl` binary on developer laptops or CI runners—no server files or Console bundle needed.
+Install the lightweight standalone `arkactl` binary (~3 MB) on developer laptops or CI runners—no server files or Console bundle needed.
+
+Direct downloads (`v1.0.0-rc.2`):
+- **Linux x86_64**: [`arkactl-v1.0.0-rc.2-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arkactl-v1.0.0-rc.2-linux-amd64.tar.gz)
+- **Linux ARM64**: [`arkactl-v1.0.0-rc.2-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arkactl-v1.0.0-rc.2-linux-arm64.tar.gz)
+- **macOS Apple Silicon**: [`arkactl-v1.0.0-rc.2-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arkactl-v1.0.0-rc.2-darwin-arm64.tar.gz)
+- **macOS Intel**: [`arkactl-v1.0.0-rc.2-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arkactl-v1.0.0-rc.2-darwin-amd64.tar.gz)
+- **Windows x86_64**: [`arkactl-v1.0.0-rc.2-windows-amd64.zip`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arkactl-v1.0.0-rc.2-windows-amd64.zip)
 
 ### Linux / macOS
 
 ```bash
-VERSION="v1.0.0-rc.1"
+VERSION="v1.0.0-rc.2"
 OS="darwin"     # linux or darwin
 ARCH="arm64"    # amd64 or arm64
 REPO="https://github.com/ccsert/arka/releases/download/${VERSION}"
@@ -219,7 +308,7 @@ arkactl version --json
 ### Windows (PowerShell, `amd64`)
 
 ```powershell
-$Version = "v1.0.0-rc.1"
+$Version = "v1.0.0-rc.2"
 $Repo = "https://github.com/ccsert/arka/releases/download/$Version"
 
 Invoke-WebRequest "$Repo/arkactl-$Version-windows-amd64.zip" -OutFile "arkactl-$Version-windows-amd64.zip"
@@ -261,7 +350,7 @@ For CI pipelines, pass `ARKA_URL` and `ARKA_TOKEN` (using an `arkat_*` service t
 
 ## Verify Core Package Managers
 
-Once Arka is running, run the four-client smoke matrix (Maven, npm, PyPI, OCI) against a test instance:
+If you cloned the repository via [Path A · Option 2](#path-a), run [`scripts/cli-matrix-core.sh`](https://github.com/ccsert/arka/blob/v1.0.0-rc.2/scripts/cli-matrix-core.sh) from the repository root to verify Maven, npm, PyPI, and OCI end-to-end against a test instance:
 
 ```bash
 ./scripts/cli-matrix-core.sh --base-url http://127.0.0.1:18080

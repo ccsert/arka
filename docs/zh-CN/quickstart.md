@@ -1,17 +1,45 @@
 # 安装与快速开始
 
-先根据你的实际场景选对安装路径，再按对应步骤执行。不要把 Docker Compose 体验、单机二进制部署、Kubernetes Helm 生产部署和仅装客户端混在一起——下面四条路径彼此独立、均可照步骤直接跑通。
+Arka 以**单个 Go 静态二进制（内嵌 React 19 管理台）**、**双架构容器镜像**与 **OCI Helm Chart** 三种形态发布。你可以先在下方直接下载对应平台的安装包，或根据使用场景选择一条独立路径从零跑通。
 
-## 安装方式决策矩阵
+<a id="downloads"></a>
+
+## 获取与下载入口（当前版本 `v1.0.0-rc.2`）
+
+| 交付形态 | 官方地址 / 直达链接 | 说明 |
+| :--- | :--- | :--- |
+| **GitHub Releases（安装包总览）** | [全部版本列表](https://github.com/ccsert/arka/releases) · [**`v1.0.0-rc.2` 发布页**](https://github.com/ccsert/arka/releases/tag/v1.0.0-rc.2) | 含多平台服务端归档、独立 `arkactl`、Helm `.tgz` 与校验/签名文件 |
+| **服务端容器镜像（GHCR）** | [`ghcr.io/ccsert/arka`](https://github.com/ccsert/arka/pkgs/container/arka)（标签 `1.0.0-rc.2`） | `linux/amd64` + `linux/arm64`，内置 `arka`、`arkactl` 与前端管理台 |
+| **扫描器边车镜像（GHCR）** | [`ghcr.io/ccsert/arka-scanner`](https://github.com/ccsert/arka/pkgs/container/arka-scanner)（标签 `1.0.0-rc.2`） | 可选独立 Syft + Grype 离线扫描边车 |
+| **Kubernetes Helm Chart** | [`oci://ghcr.io/ccsert/charts/arka`](https://github.com/ccsert/arka/pkgs/container/charts%2Farka) · [下载 `arka-1.0.0-rc.2.tgz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arka-1.0.0-rc.2.tgz) | 生产多副本高可用部署（支持在线 OCI 或离线 `.tgz`） |
+| **源码仓库与体验脚本** | [GitHub `ccsert/arka`](https://github.com/ccsert/arka) · [`docker-compose.quickstart.yml`](https://github.com/ccsert/arka/blob/v1.0.0-rc.2/docker-compose.quickstart.yml) · [`scripts/quickstart.sh`](https://github.com/ccsert/arka/blob/v1.0.0-rc.2/scripts/quickstart.sh) | Docker Compose 快速体验编排与源码构建入口 |
+
+### 直接下载预编译包（`v1.0.0-rc.2`）
+
+| 平台与架构 | 服务端完整包（`arka` + `arkactl` + 管理台） | 仅客户端（独立 `arkactl`） |
+| :--- | :--- | :--- |
+| **Linux x86_64 (`amd64`)** | [`arka-v1.0.0-rc.2-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arka-v1.0.0-rc.2-linux-amd64.tar.gz) | [`arkactl-v1.0.0-rc.2-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arkactl-v1.0.0-rc.2-linux-amd64.tar.gz) |
+| **Linux ARM64 (`arm64`)** | [`arka-v1.0.0-rc.2-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arka-v1.0.0-rc.2-linux-arm64.tar.gz) | [`arkactl-v1.0.0-rc.2-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arkactl-v1.0.0-rc.2-linux-arm64.tar.gz) |
+| **macOS Apple Silicon (`arm64`)** | [`arka-v1.0.0-rc.2-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arka-v1.0.0-rc.2-darwin-arm64.tar.gz) | [`arkactl-v1.0.0-rc.2-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arkactl-v1.0.0-rc.2-darwin-arm64.tar.gz) |
+| **macOS Intel (`amd64`)** | [`arka-v1.0.0-rc.2-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arka-v1.0.0-rc.2-darwin-amd64.tar.gz) | [`arkactl-v1.0.0-rc.2-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arkactl-v1.0.0-rc.2-darwin-amd64.tar.gz) |
+| **Windows x86_64 (`amd64`)** | *（服务端建议使用 Docker / Linux / WSL2）* | [`arkactl-v1.0.0-rc.2-windows-amd64.zip`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arkactl-v1.0.0-rc.2-windows-amd64.zip) |
+
+校验与离线验签文件：[`SHA256SUMS.txt`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/SHA256SUMS.txt) · [`SHA256SUMS.txt.bundle`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/SHA256SUMS.txt.bundle) · [`release-manifest.json`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/release-manifest.json) · [验签与离线部署指南](release-verification.md)。
+
+> **关于 Pre-release 与 `:latest` 标签**：`-rc.*` 预发布版本（例如 `v1.0.0-rc.2`）**绝不会移动 `:latest` 镜像标签**。拉取容器镜像或 Helm Chart 时，请显式指定版本号（如 `1.0.0-rc.2`）或不可变 `@sha256:...` 摘要。
+
+---
+
+## 选择你的安装路径
+
+不要把 Docker Compose 体验、单机二进制部署、Kubernetes Helm 生产部署和仅装客户端混在一起——下面四条路径彼此独立，按你的目标直接跳转即可：
 
 | 路径 | 适用场景 | 前置依赖 | 预计耗时 | 直达章节 |
 | :--- | :--- | :--- | :--- | :--- |
 | **路径 A · 本机 3 分钟快速体验（Docker Compose）** | 本机试用管理台、建第一个仓库并验证推拉包 | Docker Engine + Compose v2.17+、`curl` | ~3 分钟 | [路径 A](#path-a) |
-| **路径 B · 单机 / 虚拟机部署（二进制 + PG 16）** | 无 Kubernetes 的 Linux / macOS 独立主机或 VM | PostgreSQL 16、Release 压缩包、`openssl` | ~10 分钟 | [路径 B](#path-b) |
-| **路径 C · 生产 Kubernetes 部署（OCI Helm Chart）** | 多副本高可用、外置 PostgreSQL 16 + S3/Azure + Ingress TLS + 可选扫描器 | Kubernetes 1.23+、Helm 3.8+、外置 PG 16 与 S3 | ~15 分钟 | [生产 Kubernetes 部署指南](deployment.md) |
-| **路径 D · 仅安装客户端 `arkactl`** | 研发本机或 CI 节点连接已有 Arka 服务（Linux / macOS / Windows） | `arkactl` 独立归档 | ~2 分钟 | [路径 D](#path-d) |
-
-> **关于 Pre-release 与 `latest` 标签**：Arka 发布双架构（`linux/amd64` + `linux/arm64`）容器镜像 `ghcr.io/ccsert/arka:<version>` 和 `ghcr.io/ccsert/arka-scanner:<version>`，以及 OCI Helm Chart `oci://ghcr.io/ccsert/charts/arka`。**`-rc.*` 预发布版本（例如 `v1.0.0-rc.1`）绝不会移动 `:latest` 标签**，请务必显式固定版本号（如 `1.0.0-rc.1`）或不可变 `@sha256:...` 摘要。详见[发行版验签与离线部署指南](release-verification.md)。
+| **路径 B · 单机 / 虚拟机部署（二进制 + PG 16）** | 无 Kubernetes 的 Linux / macOS 独立主机或 VM | PostgreSQL 16、上方服务端归档、`openssl` | ~10 分钟 | [路径 B](#path-b) |
+| **路径 C · 生产 Kubernetes 部署（OCI Helm Chart）** | 多副本高可用、外置 PostgreSQL 16 + S3/Azure + Ingress TLS + 可选扫描器 | Kubernetes 1.23+、Helm 3.8+、外置 PG 16 与 S3 | ~15 分钟 | [路径 C](#path-c) / [完整部署指南](deployment.md) |
+| **路径 D · 仅安装客户端 `arkactl`** | 研发本机或 CI 节点连接已有 Arka 服务（Linux / macOS / Windows） | 上方独立 `arkactl` 归档 | ~2 分钟 | [路径 D](#path-d) |
 
 ---
 
@@ -19,31 +47,76 @@
 
 ## 路径 A · 本机 3 分钟快速体验（Docker Compose）
 
-本路径通过 `docker-compose.quickstart.yml` 一键拉起 PostgreSQL 16、RustFS（兼容 S3 的对象存储）、自动建桶任务以及内嵌 React 19 管理台的 Arka，仅绑定本机回环地址 `127.0.0.1:18080`。
+本路径通过 [`docker-compose.quickstart.yml`](https://github.com/ccsert/arka/blob/v1.0.0-rc.2/docker-compose.quickstart.yml) 一键拉起 PostgreSQL 16、RustFS（兼容 S3 的对象存储）、自动建桶任务以及内嵌 React 19 管理台的 Arka，仅绑定本机回环地址 `127.0.0.1:18080`。
 
-### 1. 一条命令启动并自动验收
+### 1. 获取编排文件并启动
 
-在仓库根目录执行：
+根据你是否需要克隆源码，二选一即可：
+
+#### 方式 1：只下载 Compose 文件直接启动（最快捷，无需克隆仓库）
+
+只需从 GitHub 下载单个 [`docker-compose.quickstart.yml`](https://raw.githubusercontent.com/ccsert/arka/v1.0.0-rc.2/docker-compose.quickstart.yml) 并拉取已发布的双架构镜像：
 
 ```bash
-# 方式 1：直接使用已发布的双架构镜像（-rc.* 不会更新 :latest，请显式指定版本）
-ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0-rc.1 ./scripts/quickstart.sh --verify
+mkdir -p arka-quickstart && cd arka-quickstart
 
-# 方式 2：直接从本地源码构建并启动（无需拉取 GHCR）
+# 1. 下载快速体验 Compose 编排文件
+curl -fsSLO https://raw.githubusercontent.com/ccsert/arka/v1.0.0-rc.2/docker-compose.quickstart.yml
+
+# 2. 启动 PostgreSQL 16 + RustFS + Arka（显式指定已发布镜像版本）
+ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0-rc.2 \
+  docker compose -f docker-compose.quickstart.yml up -d
+
+# 3. 等待服务健康就绪
+curl -fsS --retry 30 --retry-all-errors --retry-delay 1 \
+  http://127.0.0.1:18080/api/v1/health
+```
+
+停止或彻底清理时直接执行标准 Compose 命令：
+
+```bash
+# 停止容器（保留数据卷）
+docker compose -f docker-compose.quickstart.yml down
+
+# 彻底删除容器、网络与全部数据卷
+docker compose -f docker-compose.quickstart.yml down -v
+```
+
+#### 方式 2：克隆仓库使用辅助脚本 `scripts/quickstart.sh`（支持自动验收与本地源码构建）
+
+如果你想使用仓库自带的 [`scripts/quickstart.sh`](https://github.com/ccsert/arka/blob/v1.0.0-rc.2/scripts/quickstart.sh)（提供 `--verify` 自动收发验收、`--build` 本地构建镜像、`--stop` / `--clean` 快捷命令），先克隆 [ccsert/arka](https://github.com/ccsert/arka) 仓库：
+
+```bash
+# 1. 克隆仓库到本地
+git clone --depth 1 --branch v1.0.0-rc.2 https://github.com/ccsert/arka.git
+cd arka
+
+# 2a. 使用已发布的 GHCR 镜像启动并自动验收
+ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0-rc.2 ./scripts/quickstart.sh --verify
+
+# 2b. 或直接从本地源码构建镜像并启动（无需拉取 GHCR）
 ./scripts/quickstart.sh --build --verify
 ```
 
-`--verify` 会等待 `GET /api/v1/health` 就绪，自动创建 `quickstart-raw` Hosted 仓库、上传 `hello.txt`、再下载并逐字节比对校验。
+`--verify` 会等待 `GET /api/v1/health` 就绪，自动创建 `quickstart-raw` Hosted 仓库、上传 `hello.txt`、再下载并逐字节比对校验。后续启停与清理：
+
+```bash
+./scripts/quickstart.sh --stop                                 # 停止容器但保留数据与本地密钥卷
+ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0-rc.2 ./scripts/quickstart.sh  # 恢复启动
+./scripts/quickstart.sh --clean                                # 彻底删除容器、网络与全部数据卷
+```
 
 ### 2. 登录管理台
 
+服务就绪后，直接在浏览器打开：
+
 - **管理台地址**：`http://127.0.0.1:18080/login`
-- **匿名公开门户**：`http://127.0.0.1:18080/public`（默认新建仓库未开启匿名读，因此门户可能为空）
+- **匿名公开门户**：`http://127.0.0.1:18080/public`（默认新建仓库未开启匿名读，因此初始可能为空）
 - **初始管理员**：`admin` / `arka-admin-dev`（如需自定义，在**首次启动前**设置 `ARKA_BOOTSTRAP_ADMIN_USER` 与 `ARKA_BOOTSTRAP_ADMIN_PASSWORD`）
 
 ### 3. 建第一个仓库并完成推拉验证
 
-你可以在管理台「**仓库 → 新建仓库**」创建，也可以直接用 `curl` 操作：
+你可以在管理台「**仓库 → 新建仓库**」创建，也可以直接用 `curl` 验证数据面推拉：
 
 ```bash
 BASE="http://127.0.0.1:18080"
@@ -65,20 +138,7 @@ cmp hello.txt fetched.txt && echo "推拉验证通过！"
 
 > **CI 接入建议**：不要把管理员密码写进 CI 脚本。请在管理台「**访问管理（`/access`）**」为服务账号签发带过期时间的 `arkat_*` API Token 作为 HTTP Basic 密码，发布端授 Hosted `write` 权限，消费端授 `read` 权限。
 
-### 4. 停止、重启与清理
-
-```bash
-# 停止容器但保留 PostgreSQL、RustFS 与本地密钥卷
-./scripts/quickstart.sh --stop
-
-# 下次直接恢复启动（数据与凭据保留）
-ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0-rc.1 ./scripts/quickstart.sh
-
-# 彻底删除 Quickstart 容器、网络与全部数据卷
-./scripts/quickstart.sh --clean
-```
-
-常用覆盖变量：
+常用覆盖变量（两种方式均支持）：
 - `ARKA_PORT`：本机监听端口（默认 `18080`）。
 - `ARKA_QUICKSTART_PROJECT`：Compose 项目名（默认 `arka-quickstart`），多实例并行时请分别指定不同的项目名和端口。
 - `ARKA_IMAGE`：指定 Arka 服务端镜像标签或 `@sha256:...` 摘要。
@@ -95,10 +155,17 @@ ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0-rc.1 ./scripts/quickstart.sh
 
 ### 1. 下载并校验服务端 Release 归档
 
-服务端归档 `arka-<tag>-<os>-<arch>.tar.gz` 提供 `linux/amd64`、`linux/arm64`、`darwin/amd64`、`darwin/arm64` 四个目标，解压后包含 `bin/arka`、`bin/arkactl`、`console/dist/` 与 `BUILDINFO`。
+你可以直接点击页面顶部的[预编译包下载表](#downloads)或在 [GitHub Releases (`v1.0.0-rc.2`)](https://github.com/ccsert/arka/releases/tag/v1.0.0-rc.2) 网页下载，也可以在目标主机用终端拉取并校验：
+
+- **Linux x86_64**：[`arka-v1.0.0-rc.2-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arka-v1.0.0-rc.2-linux-amd64.tar.gz)
+- **Linux ARM64**：[`arka-v1.0.0-rc.2-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arka-v1.0.0-rc.2-linux-arm64.tar.gz)
+- **macOS Apple Silicon**：[`arka-v1.0.0-rc.2-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arka-v1.0.0-rc.2-darwin-arm64.tar.gz)
+- **macOS Intel**：[`arka-v1.0.0-rc.2-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arka-v1.0.0-rc.2-darwin-amd64.tar.gz)
+
+每个服务端归档解压后均包含 `bin/arka`、`bin/arkactl`、`console/dist/` 与 `BUILDINFO`。
 
 ```bash
-VERSION="v1.0.0-rc.1"
+VERSION="v1.0.0-rc.2"
 OS="linux"      # linux 或 darwin
 ARCH="amd64"    # amd64 或 arm64
 REPO="https://github.com/ccsert/arka/releases/download/${VERSION}"
@@ -118,7 +185,7 @@ tar xzf "arka-${VERSION}-${OS}-${ARCH}.tar.gz"
 
 ### 2. 准备 PostgreSQL 16
 
-Arka 要求 **PostgreSQL 16**（内置 `0001`–`0021` 顺序 SQL 迁移，由 `pg_advisory_lock` 自动串行保护）。
+Arka 要求 **PostgreSQL 16**（内置顺序 SQL 迁移，由 `pg_advisory_lock` 自动串行保护）。
 
 ```sql
 CREATE ROLE arka WITH LOGIN PASSWORD 'REPLACE_WITH_STRONG_DB_PASSWORD';
@@ -185,11 +252,26 @@ curl -fsS http://127.0.0.1:8080/api/v1/ready
 
 ---
 
+<a id="path-c"></a>
+
 ## 路径 C · 生产 Kubernetes 部署（OCI Helm Chart）
 
-生产多副本高可用请直接使用已发布的 OCI Helm Chart（`oci://ghcr.io/ccsert/charts/arka`），接入外置 PostgreSQL 16、S3/RustFS/Azure Blob、HTTPS Ingress，并按需开启 `arka-scanner` 与 `scanner.dbUpdater` 双阶段漏洞库轮换。
+生产多副本高可用请直接使用已发布的 OCI Helm Chart 或离线 `.tgz` 归档：
 
-请直接阅读完整的[生产 Kubernetes 与存储部署指南](deployment.md)（内含可直接复制的最小 `values-prod.yaml`、`ARKA_CREDENTIAL_KEY` 注入模板、大文件上传反代调优与扫描器配置）。
+- **OCI Registry**：[`oci://ghcr.io/ccsert/charts/arka`](https://github.com/ccsert/arka/pkgs/container/charts%2Farka)（版本 `1.0.0-rc.2`）
+- **离线 Chart 包下载**：[`arka-1.0.0-rc.2.tgz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arka-1.0.0-rc.2.tgz)
+- **Chart 源码目录**：[`deploy/helm/arka`](https://github.com/ccsert/arka/tree/v1.0.0-rc.2/deploy/helm/arka)
+
+快速预览安装命令（需先按部署手册准备好 `values-prod.yaml` 与包含 `ARKA_CREDENTIAL_KEY` 的 Secret）：
+
+```bash
+helm upgrade --install arka oci://ghcr.io/ccsert/charts/arka \
+  --version 1.0.0-rc.2 \
+  --namespace arka --create-namespace \
+  -f values-prod.yaml
+```
+
+完整的生产配置模板、`ARKA_CREDENTIAL_KEY` 注入、大文件上传 Ingress 调优以及 `arka-scanner` + 双阶段漏洞库轮换配置，请阅读[生产 Kubernetes 与存储部署指南](deployment.md)。
 
 ---
 
@@ -197,12 +279,19 @@ curl -fsS http://127.0.0.1:8080/api/v1/ready
 
 ## 路径 D · 仅安装客户端 `arkactl`
 
-研发本机或 CI/CD 节点只需下载独立的 `arkactl` 轻量归档（不含服务端二进制和管理台静态资源）。
+研发本机或 CI/CD 节点只需下载独立的 `arkactl` 轻量归档（约 3 MB，不含服务端二进制和管理台静态资源）。
 
-### Linux / macOS
+直接下载链接（`v1.0.0-rc.2`）：
+- **Linux x86_64**：[`arkactl-v1.0.0-rc.2-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arkactl-v1.0.0-rc.2-linux-amd64.tar.gz)
+- **Linux ARM64**：[`arkactl-v1.0.0-rc.2-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arkactl-v1.0.0-rc.2-linux-arm64.tar.gz)
+- **macOS Apple Silicon**：[`arkactl-v1.0.0-rc.2-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arkactl-v1.0.0-rc.2-darwin-arm64.tar.gz)
+- **macOS Intel**：[`arkactl-v1.0.0-rc.2-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arkactl-v1.0.0-rc.2-darwin-amd64.tar.gz)
+- **Windows x86_64**：[`arkactl-v1.0.0-rc.2-windows-amd64.zip`](https://github.com/ccsert/arka/releases/download/v1.0.0-rc.2/arkactl-v1.0.0-rc.2-windows-amd64.zip)
+
+### Linux / macOS 命令行安装
 
 ```bash
-VERSION="v1.0.0-rc.1"
+VERSION="v1.0.0-rc.2"
 OS="darwin"     # linux 或 darwin
 ARCH="arm64"    # amd64 或 arm64
 REPO="https://github.com/ccsert/arka/releases/download/${VERSION}"
@@ -219,7 +308,7 @@ arkactl version --json
 ### Windows（PowerShell，`amd64`）
 
 ```powershell
-$Version = "v1.0.0-rc.1"
+$Version = "v1.0.0-rc.2"
 $Repo = "https://github.com/ccsert/arka/releases/download/$Version"
 
 Invoke-WebRequest "$Repo/arkactl-$Version-windows-amd64.zip" -OutFile "arkactl-$Version-windows-amd64.zip"
@@ -263,7 +352,7 @@ arkactl --profile prod security licenses summary "$REPO_ID" --json
 
 ## 四客户端验收与升级说明
 
-在测试实例上可一键验证 Maven、npm、PyPI、OCI 四大核心生态客户端：
+如果你已按[路径 A · 方式 2](#path-a) 克隆了 Arka 仓库，可以在仓库根目录下运行 [`scripts/cli-matrix-core.sh`](https://github.com/ccsert/arka/blob/v1.0.0-rc.2/scripts/cli-matrix-core.sh)，一键验证 Maven、npm、PyPI、OCI 四大核心生态客户端：
 
 ```bash
 ./scripts/cli-matrix-core.sh --base-url http://127.0.0.1:18080
