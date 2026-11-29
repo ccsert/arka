@@ -9,6 +9,6 @@ start_registry() {
 
 stop_registry() {
   if [[ -n ${registry_id:-} ]]; then
-    docker rm -f "$registry_id" >/dev/null
+    docker rm -fv "$registry_id" >/dev/null
   fi
 }

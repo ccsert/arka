@@ -15,8 +15,9 @@ done
 chart=$(jq -er .chart.reference "$manifest")
 digest=$(jq -er .chart.digest "$manifest")
 archive=$(jq -er .chart.file "$manifest")
-helm push "$root/assets/$archive" "${chart%/arka}"
-test "$(oras manifest fetch --descriptor "${chart#oci://}:$VERSION" | jq -er .digest)" = "$digest"
+tag="${chart#oci://}:$VERSION"
+oras cp --from-oci-layout "$root/chart/chart.tar@$digest" "$tag"
+test "$(oras manifest fetch --descriptor "$tag" | jq -er .digest)" = "$digest"
 mkdir -p "$root/chart-readback"
 helm pull "$chart" --version "$VERSION" --destination "$root/chart-readback"
 cmp "$root/assets/$archive" "$root/chart-readback/$archive"

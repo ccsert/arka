@@ -359,6 +359,10 @@ jobs:
         with:
           name: oci-scanner
           path: ${{ runner.temp }}/release/scanner
+      - uses: actions/download-artifact@v8
+        with:
+          name: helm-chart
+          path: ${{ runner.temp }}/release/chart
       - name: Push images and Chart and verify registry digests and Chart download
         env:
           GH_TOKEN: ${{ github.token }}
@@ -399,7 +403,7 @@ jobs:
         with:
           name: release-assets
           path: ${{ runner.temp }}/release/assets
-      - name: Sign both index digests and the shared checksum file
+      - name: Sign OCI digests and the shared checksum file
         run: bash .github/scripts/release-sign-assets.sh "$RUNNER_TEMP/release/assets"
       - name: Create or resume draft and upload all assets
         env:
@@ -425,6 +429,9 @@ jobs:
             reference=$(jq -er --arg kind "$kind" '.images[$kind] | .repository + "@" + .digest' "$readback/release-manifest.json")
             scripts/verify-release-offline.sh "${verification[@]}" --image "$reference"
           done
+          chart=$(jq -er '.chart | .reference + "@" + .digest' "$readback/release-manifest.json")
+          cosign verify --offline=true --trusted-root "$root" --certificate-identity "$CERTIFICATE_IDENTITY" \
+            --certificate-oidc-issuer "$CERTIFICATE_ISSUER" -- "${chart#oci://}"
           printf '\ntampered\n' >> "$readback/SHA256SUMS.txt"
           if scripts/verify-release-offline.sh "${verification[@]}"; then
             echo 'Cosign accepted a tampered checksum file.' >&2

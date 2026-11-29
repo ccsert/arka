@@ -31,6 +31,8 @@ for kind in server scanner; do
   reference=$(jq -er --arg kind "$kind" '.images[$kind] | .repository + "@" + .digest' release-manifest.json)
   cosign sign --yes --trusted-root "$root" "$reference"
 done
+chart=$(jq -er '.chart | .reference + "@" + .digest' release-manifest.json)
+cosign sign --yes --trusted-root "$root" "${chart#oci://}"
 cosign sign-blob --yes --trusted-root "$root" --bundle "$bundle" SHA256SUMS.txt
 # Export the detached signature and certificate from the same signing event.
 jq -er '.messageSignature.signature | select(type == "string" and length > 0)' "$bundle" > SHA256SUMS.txt.sig

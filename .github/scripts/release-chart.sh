@@ -53,10 +53,17 @@ if images != {server, scanner}:
 PY
 
 start_registry
+repository="$registry_address/charts/arka"
 helm push "$chart_archive" "oci://$registry_address/charts" --plain-http
-helm pull "oci://$registry_address/charts/arka" --plain-http --version "$VERSION" --destination "$stage"
+helm pull "oci://$repository" --plain-http --version "$VERSION" --destination "$stage"
 cmp "$chart_archive" "$stage/arka-$VERSION.tgz"
-digest=$(oras manifest fetch --plain-http --descriptor "$registry_address/charts/arka:$VERSION" | jq -er .digest)
+digest=$(oras manifest fetch --plain-http --descriptor "$repository:$VERSION" | jq -er .digest)
 [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+
+# Preserve the manifest bytes, including the creation timestamp from Helm.
+oras cp --from-plain-http --to-oci-layout "$repository@$digest" "$stage/chart-layout:$VERSION"
+tar -C "$stage/chart-layout" -cf "$output/chart.tar" oci-layout index.json blobs
+test "$(oras manifest fetch --oci-layout --descriptor "$output/chart.tar:$VERSION" | jq -er .digest)" = "$digest"
+
 jq -n --arg reference "oci://$CHART_REPOSITORY" --arg digest "$digest" --arg file "arka-$VERSION.tgz" \
   '{reference: $reference, digest: $digest, file: $file}' > "$output/chart.json"
