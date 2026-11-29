@@ -267,12 +267,12 @@ func testLicenseProxy(t *testing.T, f operationsFixture, cli *client.Client) {
 }
 
 func testLicensePresign(t *testing.T, f operationsFixture, cli *client.Client) {
-	endpoint := os.Getenv("ARKA_TEST_S3_ENDPOINT")
-	if endpoint == "" {
+	cfg := v10S3Config("arka-license-" + uuid.NewString())
+	if cfg.Endpoint == "" {
 		t.Skip("set ARKA_TEST_S3_ENDPOINT for live license-gated presign")
 	}
-	pool, err := cli.CreateStoragePool(f.ctx, api.CreateStoragePoolRequest{Name: "license-s3", Driver: "s3", Endpoint: endpoint,
-		Bucket: "arka-license-" + uuid.NewString(), AccessKey: os.Getenv("ARKA_TEST_S3_ACCESS_KEY"), SecretKey: os.Getenv("ARKA_TEST_S3_SECRET_KEY")})
+	pool, err := cli.CreateStoragePool(f.ctx, api.CreateStoragePoolRequest{Name: "license-s3", Driver: "s3", Endpoint: cfg.Endpoint,
+		Bucket: cfg.Bucket, AccessKey: cfg.AccessKey, SecretKey: cfg.SecretKey})
 	mustOperations(t, err)
 	assertLicensePresign(t, f, cli, pool, "license-presign-s3")
 }
