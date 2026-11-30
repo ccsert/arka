@@ -161,7 +161,7 @@ func TestVersionCheckBothMounts(t *testing.T) {
 	// Via ServeV2 (/v2/{repo}/)
 	req2 := httptest.NewRequest(http.MethodGet, "/v2/docker-hosted/", nil)
 	rec2 := httptest.NewRecorder()
-	d.ServeV2(rec2, req2, repo, "", domain.Principal{}, "https://registry.local", rt)
+	d.ServeV2(rec2, req2, spi.ProtocolRequest{Repository: repo, RelPath: "", BaseURL: "https://registry.local"}, false, rt)
 	if rec2.Code != http.StatusOK || rec2.Header().Get("Docker-Distribution-Api-Version") != "registry/2.0" {
 		t.Fatalf("ServeV2 /v2/ failed: status=%d header=%q", rec2.Code, rec2.Header().Get("Docker-Distribution-Api-Version"))
 	}
@@ -178,14 +178,14 @@ func TestMonolithicBlobUpload(t *testing.T) {
 
 	badMonoReq := httptest.NewRequest(http.MethodPost, "/v2/oci-hosted/org/app/blobs/uploads/?digest=sha256:"+strings.Repeat("0", 64), bytes.NewReader(monoBytes))
 	badMonoRec := httptest.NewRecorder()
-	d.ServeV2(badMonoRec, badMonoReq, repo, "org/app/blobs/uploads/", domain.Principal{}, "https://reg.local", rt)
+	d.ServeV2(badMonoRec, badMonoReq, spi.ProtocolRequest{Repository: repo, RelPath: "org/app/blobs/uploads/", BaseURL: "https://reg.local", Principal: domain.Principal{Authenticated: true}}, false, rt)
 	if badMonoRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 on bad monolithic digest, got %d", badMonoRec.Code)
 	}
 
 	goodMonoReq := httptest.NewRequest(http.MethodPost, "/v2/oci-hosted/org/app/blobs/uploads/?digest=sha256:"+monoHex, bytes.NewReader(monoBytes))
 	goodMonoRec := httptest.NewRecorder()
-	d.ServeV2(goodMonoRec, goodMonoReq, repo, "org/app/blobs/uploads/", domain.Principal{}, "https://reg.local", rt)
+	d.ServeV2(goodMonoRec, goodMonoReq, spi.ProtocolRequest{Repository: repo, RelPath: "org/app/blobs/uploads/", BaseURL: "https://reg.local", Principal: domain.Principal{Authenticated: true}}, false, rt)
 	if goodMonoRec.Code != http.StatusCreated || goodMonoRec.Header().Get("Docker-Content-Digest") != "sha256:"+monoHex {
 		t.Fatalf("monolithic upload failed: %d %s", goodMonoRec.Code, goodMonoRec.Body.String())
 	}
@@ -207,6 +207,7 @@ func TestManifestPutGetHeadAndTagsList(t *testing.T) {
 	d.Serve(putRec, putReq, spi.ProtocolRequest{
 		Repository: repo,
 		RelPath:    "v2/team/service/manifests/v1.0.0",
+		Principal:  domain.Principal{Authenticated: true},
 		BaseURL:    "https://arka.local",
 	}, rt)
 	if putRec.Code != http.StatusCreated {
@@ -232,7 +233,7 @@ func TestManifestPutGetHeadAndTagsList(t *testing.T) {
 	putReq2 := httptest.NewRequest(http.MethodPut, "/v2/oci-hosted/team/service/manifests/latest", bytes.NewReader(manifestBody))
 	putReq2.Header.Set("Content-Type", mediaType)
 	putRec2 := httptest.NewRecorder()
-	d.ServeV2(putRec2, putReq2, repo, "team/service/manifests/latest", domain.Principal{}, "https://arka.local", rt)
+	d.ServeV2(putRec2, putReq2, spi.ProtocolRequest{Repository: repo, RelPath: "team/service/manifests/latest", BaseURL: "https://arka.local", Principal: domain.Principal{Authenticated: true}}, false, rt)
 	if putRec2.Code != http.StatusCreated {
 		t.Fatalf("manifest PUT latest failed: %d", putRec2.Code)
 	}
@@ -240,14 +241,14 @@ func TestManifestPutGetHeadAndTagsList(t *testing.T) {
 	// GET by tag & HEAD by digest preserve Content-Type and Docker-Content-Digest.
 	getTagReq := httptest.NewRequest(http.MethodGet, "/v2/oci-hosted/team/service/manifests/v1.0.0", nil)
 	getTagRec := httptest.NewRecorder()
-	d.ServeV2(getTagRec, getTagReq, repo, "team/service/manifests/v1.0.0", domain.Principal{}, "https://arka.local", rt)
+	d.ServeV2(getTagRec, getTagReq, spi.ProtocolRequest{Repository: repo, RelPath: "team/service/manifests/v1.0.0", BaseURL: "https://arka.local"}, false, rt)
 	if getTagRec.Code != http.StatusOK || getTagRec.Header().Get("Content-Type") != mediaType || getTagRec.Header().Get("Docker-Content-Digest") != "sha256:"+manifestHex || !bytes.Equal(getTagRec.Body.Bytes(), manifestBody) {
 		t.Fatalf("GET manifest by tag mismatch: status=%d ct=%q digest=%q", getTagRec.Code, getTagRec.Header().Get("Content-Type"), getTagRec.Header().Get("Docker-Content-Digest"))
 	}
 
 	headDigReq := httptest.NewRequest(http.MethodHead, "/v2/oci-hosted/team/service/manifests/sha256:"+manifestHex, nil)
 	headDigRec := httptest.NewRecorder()
-	d.ServeV2(headDigRec, headDigReq, repo, "team/service/manifests/sha256:"+manifestHex, domain.Principal{}, "https://arka.local", rt)
+	d.ServeV2(headDigRec, headDigReq, spi.ProtocolRequest{Repository: repo, RelPath: "team/service/manifests/sha256:" + manifestHex, BaseURL: "https://arka.local"}, false, rt)
 	if headDigRec.Code != http.StatusOK || headDigRec.Header().Get("Content-Type") != mediaType || headDigRec.Header().Get("Docker-Content-Digest") != "sha256:"+manifestHex {
 		t.Fatalf("HEAD manifest by digest mismatch: status=%d ct=%q", headDigRec.Code, headDigRec.Header().Get("Content-Type"))
 	}
@@ -255,7 +256,7 @@ func TestManifestPutGetHeadAndTagsList(t *testing.T) {
 	// PUT by mismatched digest rejected with 400.
 	badDigReq := httptest.NewRequest(http.MethodPut, "/v2/oci-hosted/team/service/manifests/sha256:"+strings.Repeat("a", 64), bytes.NewReader(manifestBody))
 	badDigRec := httptest.NewRecorder()
-	d.ServeV2(badDigRec, badDigReq, repo, "team/service/manifests/sha256:"+strings.Repeat("a", 64), domain.Principal{}, "https://arka.local", rt)
+	d.ServeV2(badDigRec, badDigReq, spi.ProtocolRequest{Repository: repo, RelPath: "team/service/manifests/sha256:" + strings.Repeat("a", 64), BaseURL: "https://arka.local", Principal: domain.Principal{Authenticated: true}}, false, rt)
 	if badDigRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 on manifest digest mismatch, got %d", badDigRec.Code)
 	}
@@ -263,7 +264,7 @@ func TestManifestPutGetHeadAndTagsList(t *testing.T) {
 	// GET tags/list returns sorted tags.
 	tagsReq := httptest.NewRequest(http.MethodGet, "/v2/oci-hosted/team/service/tags/list", nil)
 	tagsRec := httptest.NewRecorder()
-	d.ServeV2(tagsRec, tagsReq, repo, "team/service/tags/list", domain.Principal{}, "https://arka.local", rt)
+	d.ServeV2(tagsRec, tagsReq, spi.ProtocolRequest{Repository: repo, RelPath: "team/service/tags/list", BaseURL: "https://arka.local"}, false, rt)
 	if tagsRec.Code != http.StatusOK {
 		t.Fatalf("tags/list failed: %d %s", tagsRec.Code, tagsRec.Body.String())
 	}
@@ -311,7 +312,7 @@ func TestProxyAndGroupResolution(t *testing.T) {
 	// Pull manifest through group -> proxies & caches.
 	mReq := httptest.NewRequest(http.MethodGet, "/v2/oci-group/library/alpine/manifests/3.20", nil)
 	mRec := httptest.NewRecorder()
-	d.ServeV2(mRec, mReq, group, "library/alpine/manifests/3.20", domain.Principal{}, "https://arka.local", rt)
+	d.ServeV2(mRec, mReq, spi.ProtocolRequest{Repository: group, RelPath: "library/alpine/manifests/3.20", BaseURL: "https://arka.local"}, false, rt)
 	if mRec.Code != http.StatusOK || mRec.Header().Get("Docker-Content-Digest") != "sha256:"+upManifestHex {
 		t.Fatalf("group proxy manifest failed: status=%d digest=%q", mRec.Code, mRec.Header().Get("Docker-Content-Digest"))
 	}
@@ -319,7 +320,7 @@ func TestProxyAndGroupResolution(t *testing.T) {
 	// Pull blob through group -> proxies & caches.
 	bReq := httptest.NewRequest(http.MethodGet, "/v2/oci-group/library/alpine/blobs/sha256:"+upBlobHex, nil)
 	bRec := httptest.NewRecorder()
-	d.ServeV2(bRec, bReq, group, "library/alpine/blobs/sha256:"+upBlobHex, domain.Principal{}, "https://arka.local", rt)
+	d.ServeV2(bRec, bReq, spi.ProtocolRequest{Repository: group, RelPath: "library/alpine/blobs/sha256:" + upBlobHex, BaseURL: "https://arka.local"}, false, rt)
 	if bRec.Code != http.StatusOK || !bytes.Equal(bRec.Body.Bytes(), upBlob) {
 		t.Fatalf("group proxy blob failed: status=%d body=%q", bRec.Code, bRec.Body.String())
 	}

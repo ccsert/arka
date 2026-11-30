@@ -123,3 +123,25 @@ If an unexpected client issue occurs during Phase 3:
    - Switch Ingress back to Nexus 3 for reads.
    - Export any newly published artifacts from Arka since the cutover timestamp using `listRepositoryAssets` + audit events (`asset.published`), push them to Nexus 3, and resume writes on Nexus 3.
    - Keep Arka in `pull_through_proxy` mode until the issue is diagnosed and re-verified.
+
+## OCI / Docker registry hosts and anonymous pulls
+
+With the default configuration, a Docker image reference includes the Arka repository name, for example `arka.example.com/containers/team/app:1.0`. Its registry API path is `/v2/containers/team/app/...`. Nexus-compatible endpoints remain available at `/repository/containers/v2/team/app/...`.
+
+Set `ARKA_OCI_HOST_ROUTES` on each Arka replica to give one or more registry hosts their own namespace. The value is a JSON array. For example:
+
+```sh
+export ARKA_OCI_HOST_ROUTES='[
+  {"host":"registry.example.com","readRepository":"containers-group","writeRepository":"containers-hosted"},
+  {"host":"releases.example.com","readRepository":"releases-hosted"}
+]'
+```
+
+- Clients use references such as `registry.example.com/team/app:1.0` and `docker login registry.example.com`. Host matching is case-insensitive and ignores the port. The port received on the public request is retained in challenge and upload URLs.
+- The read target can be a Hosted, Proxy, or Group OCI repository. The write target must be Hosted for pushes and deletes. If `writeRepository` is omitted, both targets use `readRepository`. A Group or Proxy without a separate Hosted target is read-only. Include the write target in the read Group if images published through the host should also be readable there.
+- GET and HEAD upload status requests go to the write target so clients can follow the same session through POST, PATCH, status, and final PUT. Ordinary manifest and blob reads use the read target. Each target applies its own RBAC, selectors, and repository policies.
+- Hosts outside the mapping use the legacy repository-prefixed route and scopes. Use an unmapped host when a client needs the legacy token scope. Changes to the environment variable take effect when Arka restarts.
+
+For TLS termination, configure `ARKA_TRUSTED_PROXIES` with the addresses or CIDRs of the immediate reverse proxies. Have the proxy overwrite `X-Forwarded-Proto` and `X-Forwarded-Host` with single values for the public scheme and authority, including any non-default port. Forward `/v2/` and `/v2/token` without a path rewrite and preserve authorization headers. Arka uses the external origin in Bearer challenges and upload URLs. On mapped hosts without forwarding, it uses the request Host and TLS state. On unmapped hosts without a trusted proxy, it uses `ARKA_BASE_URL`.
+
+A repository with `anonymousRead` enabled supports `docker pull` without login. The public token endpoint issues a five-minute Bearer token for one image's `pull` scope. The scope is `repository:team/app:pull` on a mapped host and `repository:containers/team/app:pull` on a legacy host. Scope-free token requests require credentials. Anonymous users can pull through a public Group only from members whose permissions also allow anonymous reads. For authenticated client operations, use an Arka username with its password or API token.

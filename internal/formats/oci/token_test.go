@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -21,54 +20,23 @@ func (u *unauthorizedRuntime) Authorize(_ context.Context, _ domain.Principal, _
 	return domain.Unauthorized("authentication required")
 }
 
-func TestBuildBearerChallenge(t *testing.T) {
-	gotNoScope := BuildBearerChallenge("https://registry.example.com/", "")
+func TestDistributionBearerChallenge(t *testing.T) {
+	gotNoScope := spi.DistributionBearerChallenge("https://registry.example.com/", "")
 	wantNoScope := `Bearer realm="https://registry.example.com/v2/token",service="arka"`
 	if gotNoScope != wantNoScope {
 		t.Fatalf("challenge without scope mismatch:\n got: %s\nwant: %s", gotNoScope, wantNoScope)
 	}
 
-	gotWithScope := BuildBearerChallenge("https://registry.example.com", "repository:docker-hosted/team/app:pull")
+	gotWithScope := spi.DistributionBearerChallenge("https://registry.example.com", "repository:docker-hosted/team/app:pull")
 	wantWithScope := `Bearer realm="https://registry.example.com/v2/token",service="arka",scope="repository:docker-hosted/team/app:pull"`
 	if gotWithScope != wantWithScope {
 		t.Fatalf("challenge with scope mismatch:\n got: %s\nwant: %s", gotWithScope, wantWithScope)
 	}
 
-	gotEmptyBase := BuildBearerChallenge("", "repository:oci/img:push")
+	gotEmptyBase := spi.DistributionBearerChallenge("", "repository:oci/img:push")
 	wantEmptyBase := `Bearer realm="/v2/token",service="arka",scope="repository:oci/img:push"`
 	if gotEmptyBase != wantEmptyBase {
 		t.Fatalf("challenge with empty baseURL mismatch:\n got: %s\nwant: %s", gotEmptyBase, wantEmptyBase)
-	}
-}
-
-func TestWriteTokenResponse(t *testing.T) {
-	issuedAt := time.Date(2026, 11, 24, 15, 30, 0, 0, time.FixedZone("UTC+8", 8*3600))
-	rec := httptest.NewRecorder()
-
-	WriteTokenResponse(rec, "tok_abc123", 3600, issuedAt)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 OK, got %d", rec.Code)
-	}
-	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
-		t.Fatalf("expected application/json, got %q", ct)
-	}
-	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
-		t.Fatalf("expected Cache-Control: no-store, got %q", cc)
-	}
-
-	var parsed map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &parsed); err != nil {
-		t.Fatalf("invalid JSON response: %v", err)
-	}
-	if parsed["token"] != "tok_abc123" || parsed["access_token"] != "tok_abc123" {
-		t.Fatalf("unexpected token fields: %+v", parsed)
-	}
-	if parsed["expires_in"] != float64(3600) {
-		t.Fatalf("unexpected expires_in: %+v", parsed["expires_in"])
-	}
-	if parsed["issued_at"] != "2026-11-24T07:30:00Z" {
-		t.Fatalf("unexpected issued_at: %+v", parsed["issued_at"])
 	}
 }
 
@@ -150,7 +118,7 @@ func TestServeV2UnauthorizedBearerChallenges(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(tc.method, "/v2/docker-hosted/"+tc.restPath, nil)
 			rec := httptest.NewRecorder()
-			d.ServeV2(rec, req, repo, tc.restPath, domain.AnonymousPrincipal(), baseURL, rt)
+			d.ServeV2(rec, req, spi.ProtocolRequest{Repository: repo, RelPath: tc.restPath, BaseURL: baseURL}, false, rt)
 
 			if rec.Code != http.StatusUnauthorized {
 				t.Fatalf("expected 401, got %d: %s", rec.Code, rec.Body.String())
@@ -158,7 +126,7 @@ func TestServeV2UnauthorizedBearerChallenges(t *testing.T) {
 			if v := rec.Header().Get("Docker-Distribution-Api-Version"); v != "registry/2.0" {
 				t.Fatalf("missing Docker-Distribution-Api-Version header: %q", v)
 			}
-			wantHeader := BuildBearerChallenge(baseURL, tc.wantScope)
+			wantHeader := spi.DistributionBearerChallenge(baseURL, tc.wantScope)
 			if got := rec.Header().Get("WWW-Authenticate"); got != wantHeader {
 				t.Fatalf("WWW-Authenticate mismatch:\n got: %s\nwant: %s", got, wantHeader)
 			}
@@ -183,8 +151,28 @@ func TestServeV2UnauthorizedBearerChallenges(t *testing.T) {
 		Principal:  domain.AnonymousPrincipal(),
 		BaseURL:    baseURL,
 	}, rt)
-	wantNexusHeader := BuildBearerChallenge(baseURL, "repository:docker-hosted/team/app:pull")
+	wantNexusHeader := spi.DistributionBearerChallenge(baseURL, "repository:docker-hosted/team/app:pull")
 	if nexusRec.Code != http.StatusUnauthorized || nexusRec.Header().Get("WWW-Authenticate") != wantNexusHeader {
 		t.Fatalf("Nexus Serve 401 challenge mismatch: status=%d header=%q want=%q", nexusRec.Code, nexusRec.Header().Get("WWW-Authenticate"), wantNexusHeader)
+	}
+}
+
+func TestV2ResourceMatchesImageNamespaceAndUploadStatus(t *testing.T) {
+	d := New()
+	for _, tc := range []struct {
+		path, image string
+		upload      bool
+	}{
+		{"team/blobs/uploads/app/manifests/latest", "team/blobs/uploads/app", false},
+		{"team/manifests/app/blobs/sha256:123", "team/manifests/app", false},
+		{"team/blobs/uploads/tags/list", "team/blobs/uploads", false},
+		{"team/tags/app/blobs/uploads/", "team/tags/app", true},
+		{"team/tags/app/blobs/uploads/session", "team/tags/app", true},
+		{"", "", false},
+	} {
+		resource, err := d.V2Resource(tc.path)
+		if err != nil || resource.Image != tc.image || resource.Upload != tc.upload {
+			t.Errorf("%s: resource=%+v err=%v", tc.path, resource, err)
+		}
 	}
 }

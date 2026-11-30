@@ -76,21 +76,33 @@ func (d *Driver) ParsePath(relPath string) (string, *spi.Coordinate, error) {
 func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, rt spi.Runtime) {
 	w.Header().Set("Docker-Distribution-Api-Version", "registry/2.0")
 
-	trimmed := strings.TrimLeft(strings.TrimSpace(req.RelPath), "/")
+	trimmed := req.RelPath
 	if trimmed != "v2" && !strings.HasPrefix(trimmed, "v2/") {
 		writeOCIError(w, http.StatusNotFound, "UNSUPPORTED", "OCI endpoints must be accessed under /v2/")
 		return
 	}
 	restPath := strings.TrimPrefix(strings.TrimPrefix(trimmed, "v2"), "/")
 	v2Prefix := joinPrefix(req.BaseURL, fmt.Sprintf("/repository/%s/v2", req.Repository.Name))
-	d.serveV2Internal(w, r, req.Repository, restPath, req.Principal, req.BaseURL, v2Prefix, rt)
+	d.serveV2Internal(w, r, req.Repository, restPath, req.Principal, req.BaseURL, v2Prefix, req.Repository.Name, rt)
 }
 
-// ServeV2 handles standard Docker Registry /v2/{repo}/{restPath...} requests mounted by the protocol router.
-func (d *Driver) ServeV2(w http.ResponseWriter, r *http.Request, repo domain.Repository, restPath string, principal domain.Principal, baseURL string, rt spi.Runtime) {
+// ServeV2 handles Distribution requests routed to this driver by the protocol router.
+func (d *Driver) ServeV2(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, unprefixed bool, rt spi.Runtime) {
 	w.Header().Set("Docker-Distribution-Api-Version", "registry/2.0")
-	v2Prefix := joinPrefix(baseURL, fmt.Sprintf("/v2/%s", repo.Name))
-	d.serveV2Internal(w, r, repo, strings.TrimLeft(strings.TrimSpace(restPath), "/"), principal, baseURL, v2Prefix, rt)
+	repoPrefix, v2Path := "", "/v2"
+	if !unprefixed {
+		repoPrefix = req.Repository.Name
+		v2Path += "/" + repoPrefix
+	}
+	d.serveV2Internal(w, r, req.Repository, req.RelPath, req.Principal, req.BaseURL, joinPrefix(req.BaseURL, v2Path), repoPrefix, rt)
+}
+
+func (*Driver) V2Resource(restPath string) (spi.DistributionResource, error) {
+	route, err := parseV2Route(restPath)
+	return spi.DistributionResource{
+		Image:  route.imageName,
+		Upload: route.kind == routeBlobUploadsStart || route.kind == routeBlobUploadsSession,
+	}, err
 }
 
 type ociRouteKind int
@@ -119,72 +131,51 @@ func parseV2Route(restPath string) (ociRoute, error) {
 	if strings.Contains(clean, "\\") {
 		return ociRoute{}, domain.InvalidInput("invalid backslash in oci path")
 	}
-	for _, seg := range strings.Split(clean, "/") {
+	segments := strings.Split(clean, "/")
+	for _, seg := range segments {
 		if seg == "" || seg == "." || seg == ".." {
 			return ociRoute{}, domain.InvalidInput("invalid path segment in oci path")
 		}
 	}
 
-	// .../blobs/uploads (POST start or monolithic)
-	if strings.HasSuffix(clean, "/blobs/uploads") {
-		img := strings.TrimSuffix(clean, "/blobs/uploads")
-		if !isValidImageName(img) {
-			return ociRoute{}, domain.InvalidInput("invalid oci image name")
-		}
-		return ociRoute{kind: routeBlobUploadsStart, imageName: img}, nil
+	// Recognize the operation from the tail. Image namespaces may contain
+	// reserved-looking segments such as blobs, uploads, or manifests.
+	n := len(segments)
+	if n < 3 {
+		return ociRoute{kind: routeUnknown}, nil
 	}
-
-	// .../blobs/uploads/{uuid}
-	if idx := strings.LastIndex(clean, "/blobs/uploads/"); idx > 0 {
-		img := clean[:idx]
-		uid := clean[idx+len("/blobs/uploads/"):]
-		if !isValidImageName(img) || uid == "" || strings.Contains(uid, "/") {
-			return ociRoute{}, domain.InvalidInput("invalid blob upload session path")
-		}
-		return ociRoute{kind: routeBlobUploadsSession, imageName: img, ref: uid}, nil
+	imageEnd, ref := n-2, segments[n-1]
+	kind := routeUnknown
+	switch {
+	case segments[n-2] == "blobs" && ref == "uploads":
+		kind = routeBlobUploadsStart
+	case n >= 4 && segments[n-3] == "blobs" && segments[n-2] == "uploads":
+		kind, imageEnd = routeBlobUploadsSession, n-3
+	case segments[n-2] == "blobs":
+		kind = routeBlobs
+	case segments[n-2] == "manifests":
+		kind = routeManifests
+	case segments[n-2] == "tags" && ref == "list":
+		kind = routeTagsList
+	default:
+		return ociRoute{kind: routeUnknown}, nil
 	}
-
-	// .../blobs/{digest}
-	if idx := strings.LastIndex(clean, "/blobs/"); idx > 0 {
-		img := clean[:idx]
-		digest := clean[idx+len("/blobs/"):]
-		if !isValidImageName(img) || digest == "" || strings.Contains(digest, "/") {
-			return ociRoute{}, domain.InvalidInput("invalid blob path")
-		}
-		return ociRoute{kind: routeBlobs, imageName: img, ref: digest}, nil
+	image := strings.Join(segments[:imageEnd], "/")
+	if !isValidImageName(image) {
+		return ociRoute{}, domain.InvalidInput("invalid oci image name")
 	}
-
-	// .../manifests/{reference}
-	if idx := strings.LastIndex(clean, "/manifests/"); idx > 0 {
-		img := clean[:idx]
-		ref := clean[idx+len("/manifests/"):]
-		if !isValidImageName(img) || ref == "" || strings.Contains(ref, "/") {
-			return ociRoute{}, domain.InvalidInput("invalid manifest path")
-		}
-		return ociRoute{kind: routeManifests, imageName: img, ref: ref}, nil
-	}
-
-	// .../tags/list
-	if strings.HasSuffix(clean, "/tags/list") {
-		img := strings.TrimSuffix(clean, "/tags/list")
-		if !isValidImageName(img) {
-			return ociRoute{}, domain.InvalidInput("invalid image name for tags list")
-		}
-		return ociRoute{kind: routeTagsList, imageName: img}, nil
-	}
-
-	return ociRoute{kind: routeUnknown}, nil
+	return ociRoute{kind: kind, imageName: image, ref: ref}, nil
 }
 
-func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo domain.Repository, restPath string, principal domain.Principal, baseURL, v2Prefix string, rt spi.Runtime) {
+func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo domain.Repository, restPath string, principal domain.Principal, baseURL, v2Prefix, repoPrefix string, rt spi.Runtime) {
 	route, err := parseV2Route(restPath)
 	if err != nil {
 		writeOCIError(w, http.StatusBadRequest, "NAME_INVALID", err.Error())
 		return
 	}
 
-	pullScope := buildRepositoryScope(repo.Name, route.imageName, "pull")
-	pushScope := buildRepositoryScope(repo.Name, route.imageName, "push")
+	pullScope := spi.DistributionRepositoryScope(repoPrefix, route.imageName, "pull")
+	pushScope := spi.DistributionRepositoryScope(repoPrefix, route.imageName, "push")
 
 	switch route.kind {
 	case routeVersionCheck:
@@ -211,23 +202,13 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 			writeOCIError(w, http.StatusMethodNotAllowed, "UNSUPPORTED", "method not allowed")
 			return
 		}
-		if repo.Type != domain.RepoTypeHosted {
-			writeOCIError(w, http.StatusMethodNotAllowed, "UNSUPPORTED", "blob upload requires a hosted repository")
-			return
-		}
-		if err := rt.Authorize(r.Context(), principal, repo, domain.PermWrite); err != nil {
-			writeDomainOCIErrorWithChallenge(w, err, baseURL, pushScope)
+		if !authorizeHostedWrite(w, r, rt, principal, repo, baseURL, pushScope, "blob upload requires a hosted repository") {
 			return
 		}
 		d.handleBlobUploadStart(w, r, repo, route.imageName, v2Prefix, rt)
 
 	case routeBlobUploadsSession:
-		if repo.Type != domain.RepoTypeHosted {
-			writeOCIError(w, http.StatusMethodNotAllowed, "UNSUPPORTED", "blob upload requires a hosted repository")
-			return
-		}
-		if err := rt.Authorize(r.Context(), principal, repo, domain.PermWrite); err != nil {
-			writeDomainOCIErrorWithChallenge(w, err, baseURL, pushScope)
+		if !authorizeHostedWrite(w, r, rt, principal, repo, baseURL, pushScope, "blob upload requires a hosted repository") {
 			return
 		}
 		d.handleUploadSession(w, r, repo, route, v2Prefix, rt)
@@ -241,12 +222,7 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 			}
 			d.handleBlobRead(w, r, repo, principal, route.imageName, route.ref, rt)
 		case http.MethodDelete:
-			if repo.Type != domain.RepoTypeHosted {
-				writeOCIError(w, http.StatusMethodNotAllowed, "UNSUPPORTED", "blob delete requires a hosted repository")
-				return
-			}
-			if err := rt.Authorize(r.Context(), principal, repo, domain.PermWrite); err != nil {
-				writeDomainOCIErrorWithChallenge(w, err, baseURL, pushScope)
+			if !authorizeHostedWrite(w, r, rt, principal, repo, baseURL, pushScope, "blob delete requires a hosted repository") {
 				return
 			}
 			hexDigest, ok := parseSHA256Digest(route.ref)
@@ -273,22 +249,12 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 			}
 			d.handleManifestRead(w, r, repo, principal, route.imageName, route.ref, rt)
 		case http.MethodPut:
-			if repo.Type != domain.RepoTypeHosted {
-				writeOCIError(w, http.StatusMethodNotAllowed, "UNSUPPORTED", "manifest push requires a hosted repository")
-				return
-			}
-			if err := rt.Authorize(r.Context(), principal, repo, domain.PermWrite); err != nil {
-				writeDomainOCIErrorWithChallenge(w, err, baseURL, pushScope)
+			if !authorizeHostedWrite(w, r, rt, principal, repo, baseURL, pushScope, "manifest push requires a hosted repository") {
 				return
 			}
 			d.handleManifestPut(w, r, repo, route.imageName, route.ref, v2Prefix, rt)
 		case http.MethodDelete:
-			if repo.Type != domain.RepoTypeHosted {
-				writeOCIError(w, http.StatusMethodNotAllowed, "UNSUPPORTED", "manifest delete requires a hosted repository")
-				return
-			}
-			if err := rt.Authorize(r.Context(), principal, repo, domain.PermWrite); err != nil {
-				writeDomainOCIErrorWithChallenge(w, err, baseURL, pushScope)
+			if !authorizeHostedWrite(w, r, rt, principal, repo, baseURL, pushScope, "manifest delete requires a hosted repository") {
 				return
 			}
 			assetPath, ok := manifestAssetPath(route.imageName, route.ref)
@@ -321,6 +287,22 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 	default:
 		writeOCIError(w, http.StatusNotFound, "UNSUPPORTED", "unknown OCI v2 endpoint")
 	}
+}
+
+func authorizeHostedWrite(w http.ResponseWriter, r *http.Request, rt spi.Runtime, principal domain.Principal, repo domain.Repository, origin, scope, unsupported string) bool {
+	if !principal.Authenticated {
+		writeDomainOCIErrorWithChallenge(w, domain.Unauthorized("authentication required"), origin, scope)
+		return false
+	}
+	if repo.Type != domain.RepoTypeHosted {
+		writeOCIError(w, http.StatusMethodNotAllowed, "UNSUPPORTED", unsupported)
+		return false
+	}
+	if err := rt.Authorize(r.Context(), principal, repo, domain.PermWrite); err != nil {
+		writeDomainOCIErrorWithChallenge(w, err, origin, scope)
+		return false
+	}
+	return true
 }
 
 func (d *Driver) ClientSnippets(baseURL string, repo domain.Repository) []spi.ClientSnippet {
@@ -443,7 +425,7 @@ func writeDomainOCIErrorWithChallenge(w http.ResponseWriter, err error, baseURL,
 		switch de.Code {
 		case domain.ErrCodeUnauthorized:
 			code = "UNAUTHORIZED"
-			w.Header().Set("WWW-Authenticate", BuildBearerChallenge(baseURL, scope))
+			w.Header().Set("WWW-Authenticate", spi.DistributionBearerChallenge(baseURL, scope))
 		case domain.ErrCodeForbidden, domain.ErrCodeQuarantined:
 			code = "DENIED"
 		case domain.ErrCodeNotFound:

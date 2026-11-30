@@ -15,6 +15,7 @@ import (
 type Config struct {
 	Nexus3CompatEnabled       bool
 	Hardening                 HTTPHardening
+	DistributionHosts         DistributionHostRoutes
 	ListenAddr                string
 	BaseURL                   string
 	DatabaseURL               string
@@ -102,6 +103,10 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	distributionHosts, err := loadDistributionHostRoutes(os.Getenv("ARKA_OCI_HOST_ROUTES"))
+	if err != nil {
+		return Config{}, err
+	}
 	var compat bool
 	if v := strings.TrimSpace(os.Getenv("ARKA_NEXUS3_COMPAT_ENABLED")); v != "" {
 		switch v {
@@ -115,6 +120,7 @@ func Load() (Config, error) {
 	cfg := Config{
 		Nexus3CompatEnabled:       compat,
 		Hardening:                 hardening,
+		DistributionHosts:         distributionHosts,
 		ListenAddr:                envOr("ARKA_LISTEN_ADDR", ":8080"),
 		BaseURL:                   strings.TrimRight(envOr("ARKA_BASE_URL", "http://localhost:8080"), "/"),
 		DatabaseURL:               envOr("ARKA_DATABASE_URL", "postgres://arka:arka-dev-password@localhost:5439/arka?sslmode=disable"),

@@ -141,6 +141,7 @@ type ServerOptions struct {
 	CompatibilityHandler http.Handler
 	Nexus3CompatStatus   api.Nexus3CompatStatusResponse
 	Hardening            config.HTTPHardening
+	DistributionHosts    config.DistributionHostRoutes
 	Kernel               *core.Kernel
 	Enterprise           spi.EnterpriseStore
 	Operations           spi.OperationsStore
@@ -212,7 +213,7 @@ func NewServer(opts ServerOptions) *Server {
 
 	// Mount unified Nexus-compatible data plane (/repository/{repo}/{path...}) and OCI Distribution v2 (/v2/).
 	if opts.Kernel != nil {
-		protoRouter := protocol.NewRouter(opts.Kernel)
+		protoRouter := protocol.NewRouter(opts.Kernel, opts.DistributionHosts)
 		mux.Handle("/repository/", protoRouter)
 		mux.HandleFunc("/v2", protoRouter.ServeV2)
 		mux.HandleFunc("/v2/", protoRouter.ServeV2)
@@ -326,7 +327,8 @@ func (s *Server) withMiddleware(next http.Handler, protocolAuth bool) http.Handl
 		// and on session-issuing login/OIDC endpoints so an expired Bearer header never locks out re-login.
 		isMetricsStaticAuth := r.URL.Path == "/metrics" && s.metricsAuthToken != "" &&
 			subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer ")), []byte(s.metricsAuthToken)) == 1
-		if s.kernel != nil && !isMetricsStaticAuth && !loginExchange(r) {
+		distributionPull := !protocolAuth && protocol.HasDistributionPullBearer(r)
+		if s.kernel != nil && !isMetricsStaticAuth && !loginExchange(r) && !distributionPull {
 			authenticate := s.kernel.Auth().AuthenticateRequest
 			if protocolAuth {
 				authenticate = s.kernel.Auth().AuthenticateArtifactRequest

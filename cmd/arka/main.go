@@ -295,10 +295,11 @@ func runServer() error {
 	}
 
 	apiOptions := httpapi.ServerOptions{
-		Hardening:  cfg.Hardening,
-		Kernel:     kernel,
-		Enterprise: pgStore,
-		Security:   pgStore, SecurityService: securitySvc, SigningService: signingSvc,
+		Hardening:         cfg.Hardening,
+		DistributionHosts: cfg.DistributionHosts,
+		Kernel:            kernel,
+		Enterprise:        pgStore,
+		Security:          pgStore, SecurityService: securitySvc, SigningService: signingSvc,
 		Operations:       pgStore,
 		ReplicaID:        cfg.ReplicaID,
 		Webhooks:         webhookDispatcher,

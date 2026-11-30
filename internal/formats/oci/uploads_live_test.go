@@ -76,7 +76,7 @@ func TestLiveUploadAcrossReplicas(t *testing.T) {
 			call := func(k *core.Kernel, d *oci.Driver, method, path, body string) *httptest.ResponseRecorder {
 				req := httptest.NewRequest(method, path, strings.NewReader(body))
 				rr := httptest.NewRecorder()
-				d.ServeV2(rr, req, repo, strings.TrimPrefix(req.URL.Path, prefix), domain.Principal{Authenticated: true, Role: domain.RoleAdmin}, "", k)
+				d.ServeV2(rr, req, spi.ProtocolRequest{Repository: repo, RelPath: strings.TrimPrefix(req.URL.Path, prefix), Principal: domain.Principal{Authenticated: true, Role: domain.RoleAdmin}}, false, k)
 				return rr
 			}
 			check := func(r *httptest.ResponseRecorder, want int) {
