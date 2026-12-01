@@ -1,11 +1,6 @@
 package auth
 
-import (
-	"net/http"
-	"strings"
-
-	"github.com/ccsert/arka/internal/domain"
-)
+import "github.com/ccsert/arka/internal/domain"
 
 // ParseAPITokenScopes returns the highest permission in the list. Empty
 // scopes retain the owner's existing permissions without a token ceiling.
@@ -29,15 +24,13 @@ func APITokenAllows(p domain.Principal, required domain.Permission) bool {
 	return p.APITokenPermission == "" || permissionSatisfies(p.APITokenPermission, required)
 }
 
-// These exchanges mint a user session without a credential permission ceiling.
-func unscopedProtocolSessionRequest(r *http.Request) bool {
-	if r.URL.Path == "/v2/token" {
-		return true
+// APITokenAllowsCapability applies the token ceiling to a platform capability
+// already held by the account. Audit and scan reads are the read-only capabilities.
+func APITokenAllowsCapability(p domain.Principal, capability string) bool {
+	switch capability {
+	case domain.CapAuditRead, domain.CapScanRead:
+		return APITokenAllows(p, domain.PermRead)
+	default:
+		return APITokenAllows(p, domain.PermAdmin)
 	}
-	repositoryPath, inRepository := strings.CutPrefix(r.URL.Path, "/repository/")
-	_, relativePath, hasPath := strings.Cut(repositoryPath, "/")
-	_, _, basic := r.BasicAuth()
-	return inRepository && hasPath && basic &&
-		(r.Method == http.MethodGet || r.Method == http.MethodHead) &&
-		strings.Trim(strings.TrimSpace(relativePath), "/") == "v2/users/authenticate"
 }

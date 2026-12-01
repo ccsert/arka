@@ -133,22 +133,14 @@ func TestStoredAPITokenScopesAndRepositoryPublication(t *testing.T) {
 	}
 }
 
-func TestScopedAPITokenCannotExchangeForUnscopedProtocolSession(t *testing.T) {
-	store := &tokenScopeStore{
-		token: domain.APIToken{Scopes: []string{"read"}},
-		user:  domain.User{ID: domain.NewUserID(), Role: domain.RoleAdmin},
-	}
-	svc := NewService(store, "test-key", 0)
-	for _, path := range []string{"/v2/token", "/repository/packages/v2/users/authenticate/"} {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
-		req.SetBasicAuth("ci", "arkat_test")
-		if _, err := svc.AuthenticateRequest(req.Context(), req); !domain.IsCode(err, domain.ErrCodeUnauthorized) {
-			t.Fatalf("%s: scoped API token exchange should fail, got %v", path, err)
+func TestAPITokenCapabilityCeiling(t *testing.T) {
+	for _, scope := range []domain.Permission{"", domain.PermRead, domain.PermWrite, domain.PermAdmin} {
+		principal := domain.Principal{APITokenPermission: scope}
+		for _, capability := range domain.PlatformCapabilities() {
+			want := scope == "" || scope == domain.PermAdmin || capability == domain.CapAuditRead || capability == domain.CapScanRead
+			if got := APITokenAllowsCapability(principal, capability); got != want {
+				t.Errorf("scope %q, capability %q: got %t, want %t", scope, capability, got, want)
+			}
 		}
-		store.token.Scopes = nil
-		if _, err := svc.AuthenticateRequest(req.Context(), req); err != nil {
-			t.Fatalf("%s: legacy API token exchange should work, got %v", path, err)
-		}
-		store.token.Scopes = []string{"read"}
 	}
 }

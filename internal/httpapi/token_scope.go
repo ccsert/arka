@@ -47,28 +47,35 @@ func writeAPITokenScopeError(ctx huma.Context, detail string) {
 	_ = json.NewEncoder(ctx.BodyWriter()).Encode(problem)
 }
 
-// The repository directory can also advertise actions from platform
-// capabilities. Apply the same token ceiling to those response hints.
+// The directory also admits repositories through platform capabilities.
+// Keep entries that retain read or admin access after the token ceiling.
 func filterAPITokenRepositoryActions(ctx huma.Context, _ string, body any) (any, error) {
 	p := auth.PrincipalFrom(ctx.Context())
 	if auth.APITokenAllows(p, domain.PermAdmin) {
 		return body, nil
 	}
-	filter := func(actions []string) []string {
-		return slices.DeleteFunc(slices.Clone(actions), func(action string) bool {
-			return !auth.APITokenAllows(p, domain.Permission(action))
-		})
-	}
-	switch value := body.(type) {
-	case api.Repository:
-		value.AllowedActions = filter(value.AllowedActions)
-		return value, nil
-	case api.RepositoryList:
+	if value, ok := body.(api.RepositoryList); ok {
 		for i := range value.Items {
-			value.Items[i].AllowedActions = filter(value.Items[i].AllowedActions)
+			value.Items[i].AllowedActions = scopedRepositoryActions(p, value.Items[i].AllowedActions)
 		}
+		value.Items = slices.DeleteFunc(value.Items, func(repo api.Repository) bool {
+			return !repositoryActionsPermitDetails(repo.AllowedActions)
+		})
+		value.Total = len(value.Items)
 		return value, nil
-	default:
-		return body, nil
 	}
+	return body, nil
+}
+
+func repositoryActionsPermitDetails(actions []string) bool {
+	return slices.Contains(actions, string(domain.PermRead)) || slices.Contains(actions, string(domain.PermAdmin))
+}
+
+func scopedRepositoryActions(p domain.Principal, actions []string) []string {
+	if auth.APITokenAllows(p, domain.PermAdmin) {
+		return actions
+	}
+	return slices.DeleteFunc(slices.Clone(actions), func(action string) bool {
+		return !auth.APITokenAllows(p, domain.Permission(action))
+	})
 }

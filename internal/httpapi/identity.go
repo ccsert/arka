@@ -47,7 +47,7 @@ func (s *Server) registerIdentityRoutes() {
 		}
 		if !auth.APITokenAllows(p, domain.PermAdmin) {
 			caps = slices.DeleteFunc(slices.Clone(caps), func(capability string) bool {
-				return capability != domain.CapAuditRead && capability != domain.CapScanRead
+				return !auth.APITokenAllowsCapability(p, capability)
 			})
 		}
 		uid := ""
@@ -95,8 +95,12 @@ func (s *Server) registerIdentityRoutes() {
 		DefaultStatus: http.StatusCreated,
 		Tags:          []string{"Identity"},
 	}, func(ctx context.Context, input *struct{ Body api.CreateUserRequest }) (*struct{ Body api.User }, error) {
-		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
+		p := auth.PrincipalFrom(ctx)
+		if err := auth.RequireAdmin(p); err != nil {
 			return nil, toAPIError(ctx, err)
+		}
+		if p.APITokenPermission != "" {
+			return nil, toAPIError(ctx, domain.Forbidden("scoped API tokens cannot create local users"))
 		}
 		hash, err := auth.HashPassword(input.Body.Password)
 		if err != nil {
@@ -129,6 +133,9 @@ func (s *Server) registerIdentityRoutes() {
 		p := auth.PrincipalFrom(ctx)
 		if err := auth.RequireAdmin(p); err != nil {
 			return nil, toAPIError(ctx, err)
+		}
+		if input.Body.Password != nil && p.APITokenPermission != "" {
+			return nil, toAPIError(ctx, domain.Forbidden("scoped API tokens cannot set user passwords"))
 		}
 		id, err := domain.ParseUserID(input.ID)
 		if err != nil || id.IsZero() {

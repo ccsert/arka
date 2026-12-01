@@ -383,9 +383,6 @@ func (s *Service) authenticateAPIToken(ctx context.Context, r *http.Request, raw
 		if err != nil {
 			return domain.Principal{}, domain.Unauthorized("invalid stored API token scopes")
 		}
-		if p.APITokenPermission != "" && unscopedProtocolSessionRequest(r) {
-			return domain.Principal{}, domain.Unauthorized("scoped API tokens cannot exchange for protocol sessions")
-		}
 	}
 	_ = s.store.TouchAPIToken(ctx, tok.ID)
 	return p, nil

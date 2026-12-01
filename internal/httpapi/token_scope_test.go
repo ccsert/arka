@@ -17,8 +17,20 @@ import (
 
 type apiTokenTestStore struct {
 	wave1TestStore
-	tokens  []domain.APIToken
-	deletes int
+	tokens     []domain.APIToken
+	deletes    int
+	userWrites int
+}
+
+func (s *apiTokenTestStore) CreateUser(_ context.Context, user domain.User) (domain.User, error) {
+	s.userWrites++
+	s.users[user.ID] = user
+	return user, nil
+}
+
+func (s *apiTokenTestStore) UpdateUser(ctx context.Context, user domain.User) (domain.User, error) {
+	s.userWrites++
+	return s.wave1TestStore.UpdateUser(ctx, user)
 }
 
 func (s *apiTokenTestStore) CreateAPIToken(_ context.Context, token domain.APIToken) (domain.APIToken, error) {
@@ -65,7 +77,7 @@ func (s *apiTokenTestStore) DeleteAssetByPath(context.Context, domain.RepoID, st
 
 func TestAPITokenScopesHTTP(t *testing.T) {
 	admin := domain.User{ID: domain.NewUserID(), Username: "admin", Role: domain.RoleAdmin}
-	member := domain.User{ID: domain.NewUserID(), Username: "member", Role: domain.RoleMember}
+	member := domain.User{ID: domain.NewUserID(), Username: "member", Role: domain.RoleMember, PasswordHash: "existing-hash"}
 	store := &apiTokenTestStore{wave1TestStore: wave1TestStore{
 		users:       map[domain.UserID]domain.User{admin.ID: admin, member.ID: member},
 		repo:        domain.Repository{ID: domain.NewRepoID(), Name: "private", Format: "raw", Type: domain.RepoTypeHosted, Online: true},
@@ -140,6 +152,7 @@ func TestAPITokenScopesHTTP(t *testing.T) {
 	write := create(adminSession, `{"name":"writer","scopes":["read","write"]}`, []string{"read", "write"})
 	adminToken := create(adminSession, `{"name":"admin","scopes":["admin"]}`, []string{"admin"})
 	memberToken := create(memberSession, `{"name":"member","scopes":["admin"]}`, []string{"admin"})
+	readMember := create(memberSession, `{"name":"delegated reader","scopes":["read"]}`, []string{"read"})
 	limitedMember := create(memberSession, `{"name":"delegated member","scopes":["write"]}`, []string{"write"})
 	empty := create(adminSession, `{"name":"legacy","scopes":[]}`, []string{})
 	omitted := create(adminSession, `{"name":"console default"}`, []string{})
@@ -151,6 +164,16 @@ func TestAPITokenScopesHTTP(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &repo); err != nil || !slices.Equal(repo.AllowedActions, []string{"read"}) {
 		t.Fatalf("read token repository actions=%v err=%v", repo.AllowedActions, err)
 	}
+	expectStatus(request(readMember, http.MethodGet, repoPath, ""), http.StatusOK)
+	grant := store.memberGrant
+	store.memberGrant = nil
+	for _, token := range []string{readMember, limitedMember} {
+		w = request(token, http.MethodGet, repoPath, "")
+		expectStatus(w, http.StatusForbidden)
+		expectProblem(t, w, domain.ErrCodeForbidden)
+	}
+	expectStatus(request(memberToken, http.MethodGet, repoPath, ""), http.StatusOK)
+	store.memberGrant = grant
 	w = request(read, http.MethodGet, tokensPath, "")
 	expectStatus(w, http.StatusOK)
 	var list api.APITokenList
@@ -175,6 +198,8 @@ func TestAPITokenScopesHTTP(t *testing.T) {
 		{memberToken, http.MethodDelete, repoPath + "/assets?path=allowed/a.txt", ""},
 		{adminToken, http.MethodPost, tokensPath, `{"name":"new credential"}`},
 		{adminToken, http.MethodDelete, tokensPath + "/" + store.tokens[0].ID.String(), ""},
+		{adminToken, http.MethodPost, "/api/v1/users", `{"username":"new-admin","role":"admin","password":"new-password"}`},
+		{adminToken, http.MethodPatch, "/api/v1/users/" + member.ID.String(), `{"displayName":"must not persist","password":"new-password"}`},
 	} {
 		w := request(tc.token, tc.method, tc.path, tc.body)
 		expectStatus(w, http.StatusForbidden)
@@ -182,6 +207,13 @@ func TestAPITokenScopesHTTP(t *testing.T) {
 	}
 	if store.deletes != 0 {
 		t.Fatal("denied request deleted an asset")
+	}
+	if store.userWrites != 0 || len(store.users) != 2 || store.users[member.ID] != member {
+		t.Fatal("denied credential operation wrote to the identity store")
+	}
+	expectStatus(request(adminToken, http.MethodPatch, "/api/v1/users/"+member.ID.String(), `{"displayName":"updated"}`), http.StatusOK)
+	if got := store.users[member.ID]; store.userWrites != 1 || got.DisplayName != "updated" || got.PasswordHash != member.PasswordHash {
+		t.Fatal("profile-only update did not preserve the password")
 	}
 	expectStatus(request(write, http.MethodDelete, repoPath+"/assets?path=allowed/a.txt", ""), http.StatusNoContent)
 	store.memberGrant.Permission = domain.PermWrite

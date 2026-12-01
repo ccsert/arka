@@ -25,6 +25,9 @@ func (k *Kernel) IssueProtocolSession(ctx context.Context, principal domain.Prin
 	if !principal.Authenticated || principal.UserID.IsZero() {
 		return "", domain.Unauthorized("authentication required")
 	}
+	if principal.APITokenPermission != "" {
+		return "", domain.Unauthorized("scoped API tokens cannot exchange for protocol sessions")
+	}
 	user, err := k.store.GetUser(ctx, principal.UserID)
 	if err != nil || user.Disabled {
 		return "", domain.Unauthorized("account unavailable")
