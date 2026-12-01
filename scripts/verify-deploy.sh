@@ -71,6 +71,27 @@ if [[ $has_helm == true ]]; then
     render_helm staging-budget --set-string tmp.sizeLimit=4Gi \
         --set-string resources.requests.ephemeral-storage=4Gi \
         --set-string resources.limits.ephemeral-storage=5Gi
+    if [[ $has_yaml == true ]]; then
+        # --reuse-values can supply old chart defaults instead of the current values.yaml.
+        legacy_chart="$render_dir/legacy-chart"
+        cp -R "$chart" "$legacy_chart"
+        python3 -E - "$legacy_chart/values.yaml" <<'PY_LEGACY'
+import sys
+from pathlib import Path
+
+import yaml
+
+path = Path(sys.argv[1])
+values = yaml.safe_load(path.read_text())
+del values["tmp"]
+for bucket in ("requests", "limits"):
+    del values["resources"][bucket]["ephemeral-storage"]
+values["resources"]["requests"]["cpu"] = "375m"
+path.write_text(yaml.safe_dump(values))
+PY_LEGACY
+        echo "Rendering Helm upgrade with legacy values"
+        helm template verify-arka "$legacy_chart" --namespace verify-arka --is-upgrade > "$render_dir/helm-legacy-values.yaml"
+    fi
     render_helm dev -f "$chart/values-dev.yaml"
     render_helm init --set migration.mode=initContainer
     render_helm ingress-metrics --set ingress.enabled=true --set ingress.tlsSecretName=arka-tls \
@@ -397,6 +418,8 @@ def check_runtime(documents, variant, chart):
     resources = server["resources"]
     assert resources["requests"]["ephemeral-storage"] == storage_request, variant
     assert resources["limits"]["ephemeral-storage"] == storage_limit, variant
+    if variant == "helm-legacy-values":
+        assert resources["requests"]["cpu"] == "375m", variant
     assert pod["terminationGracePeriodSeconds"] == 45
     for probe, expected in (("startupProbe", "health"), ("livenessProbe", "health/live"),
                             ("readinessProbe", "ready")):

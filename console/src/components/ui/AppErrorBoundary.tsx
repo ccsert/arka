@@ -17,7 +17,12 @@ function AppErrorFallback() {
   );
 }
 
-export class AppErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
+type ErrorBoundaryProps = {
+  children: ReactNode;
+  fallback?: (reset: () => void) => ReactNode;
+};
+
+export class AppErrorBoundary extends Component<ErrorBoundaryProps, { hasError: boolean }> {
   state = { hasError: false };
 
   static getDerivedStateFromError() {
@@ -25,6 +30,8 @@ export class AppErrorBoundary extends Component<{ children: ReactNode }, { hasEr
   }
 
   render() {
-    return this.state.hasError ? <AppErrorFallback /> : this.props.children;
+    if (!this.state.hasError) return this.props.children;
+    const { fallback } = this.props;
+    return fallback ? fallback(() => this.setState({ hasError: false })) : <AppErrorFallback />;
   }
 }

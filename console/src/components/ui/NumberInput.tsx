@@ -29,7 +29,10 @@ export function NumberInput({
   const { t } = useI18n();
   const [focused, setFocused] = useState(false);
 
-  const clamp = (n: number) => Math.max(min, Math.min(max, n));
+  // Keep saved values inside the announced range even when they exceed a UI default.
+  const effectiveMin = Math.min(min, value);
+  const effectiveMax = Math.max(max, value);
+  const clamp = (n: number) => Math.max(effectiveMin, Math.min(effectiveMax, n));
   const adjust = (delta: number) => {
     if (!disabled) onChange(clamp(value + delta));
   };
@@ -66,7 +69,7 @@ export function NumberInput({
       >
         <button
           type="button"
-          disabled={disabled || value <= min}
+          disabled={disabled || value <= effectiveMin}
           onClick={() => adjust(-step)}
           className="flex h-full w-7 shrink-0 cursor-pointer items-center justify-center border-r transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-35"
           style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
@@ -83,8 +86,8 @@ export function NumberInput({
           role="spinbutton"
           aria-label={label ? undefined : t('input.number')}
           aria-valuenow={value}
-          aria-valuemin={min}
-          aria-valuemax={max}
+          aria-valuemin={effectiveMin}
+          aria-valuemax={effectiveMax}
           value={String(value)}
           disabled={disabled}
           onFocus={() => setFocused(true)}
@@ -106,7 +109,7 @@ export function NumberInput({
 
         <button
           type="button"
-          disabled={disabled || value >= max}
+          disabled={disabled || value >= effectiveMax}
           onClick={() => adjust(step)}
           className="flex h-full w-7 shrink-0 cursor-pointer items-center justify-center border-l transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-35"
           style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}

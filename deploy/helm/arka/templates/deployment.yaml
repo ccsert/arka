@@ -85,7 +85,8 @@ spec:
                   key: token
             {{- end }}
           resources:
-            {{- toYaml .Values.resources | nindent 12 }}
+            {{- $storageDefaults := dict "requests" (dict "ephemeral-storage" "2Gi") "limits" (dict "ephemeral-storage" "3Gi") }}
+            {{- mergeOverwrite $storageDefaults (.Values.resources | default dict) | toYaml | nindent 12 }}
           startupProbe:
             httpGet:
               path: /api/v1/health
@@ -114,7 +115,7 @@ spec:
       volumes:
         - name: tmp
           emptyDir:
-            sizeLimit: {{ .Values.tmp.sizeLimit | quote }}
+            sizeLimit: {{ index (.Values.tmp | default dict) "sizeLimit" | default "2Gi" | quote }}
         {{- if eq .Values.storage.driver "fs" }}
         - name: blobs
           persistentVolumeClaim:

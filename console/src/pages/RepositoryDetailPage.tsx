@@ -1,5 +1,5 @@
 import { repositoryAssetPage } from '../lib/repositoryQueries';
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -11,6 +11,7 @@ import {
   promoteRepository,
 } from '../client/sdk.gen';
 import { RepositoryBrowser } from '../components/RepositoryBrowser';
+import { AppErrorBoundary } from '../components/ui/AppErrorBoundary';
 import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
@@ -30,18 +31,54 @@ import { canShowDirectoryDeleteEntry } from '../lib/m3Payloads';
 
 import { RepositorySnippetsTab } from './repositories/RepositorySnippetsTab';
 
-const RepositorySecurityTab = lazy(() =>
-  import('../components/RepositorySecurityTab').then((module) => ({ default: module.RepositorySecurityTab })),
-);
-const RepositoryRetentionTab = lazy(() =>
-  import('./repositories/RepositoryRetentionTab').then((module) => ({ default: module.RepositoryRetentionTab })),
-);
-const RepositorySettingsTab = lazy(() =>
-  import('./repositories/RepositorySettingsTab').then((module) => ({ default: module.RepositorySettingsTab })),
-);
+const loadSecurityTab = () =>
+  import('../components/RepositorySecurityTab').then((module) => ({ default: module.RepositorySecurityTab }));
+const loadRetentionTab = () =>
+  import('./repositories/RepositoryRetentionTab').then((module) => ({ default: module.RepositoryRetentionTab }));
+const loadSettingsTab = () =>
+  import('./repositories/RepositorySettingsTab').then((module) => ({ default: module.RepositorySettingsTab }));
+
+function LazyRepositoryTab<Props>({
+  value, active, load, children,
+}: {
+  value: string;
+  active: boolean;
+  load: () => Promise<{ default: ComponentType<Props> }>;
+  children: (Panel: LazyExoticComponent<ComponentType<Props>>) => ReactNode;
+}) {
+  const { t } = useI18n();
+  const [Panel, setPanel] = useState(() => lazy(load));
+
+  return (
+    <AppErrorBoundary fallback={(reset) => active ? (
+      <Tabs.Content value={value}>
+        <div role="alert">
+          <ErrorState
+            compact
+            error={t('error.repositoryTabDescription')}
+            onRetry={() => {
+              setPanel(() => lazy(load));
+              reset();
+            }}
+          />
+        </div>
+      </Tabs.Content>
+    ) : null}>
+      <Suspense fallback={active ? <Tabs.Content value={value}><RouteFallback /></Tabs.Content> : null}>
+        {children(Panel)}
+      </Suspense>
+    </AppErrorBoundary>
+  );
+}
+
+type AssetDeleteTarget = { repoId: string; path: string };
 
 export function RepositoryDetailPage({ publicMode = false }: { publicMode?: boolean }) {
   const { id = '' } = useParams();
+  return <RepositoryDetail key={`${publicMode}:${id}`} id={id} publicMode={publicMode} />;
+}
+
+function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const { t } = useI18n();
   const { principal } = useAuth();
@@ -63,7 +100,7 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
   const canManageWaivers = !publicMode && hasCapability(principal, 'security:waiver:manage');
 
   const [confirmPromoteOpen, setConfirmPromoteOpen] = useState(false);
-  const [pendingDeleteAsset, setPendingDeleteAsset] = useState<string | null>(null);
+  const [pendingDeleteAsset, setPendingDeleteAsset] = useState<AssetDeleteTarget | null>(null);
   const repoQuery = useQuery({
     queryKey: ['repository', id],
     enabled: Boolean(id),
@@ -131,12 +168,12 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
   });
 
   const deleteAssetMut = useMutation({
-    mutationFn: async (assetPath: string) =>
-      unwrapVoid(await deleteRepositoryAsset({ path: { id }, query: { path: assetPath } })),
-    onSuccess: () => {
-      setPendingDeleteAsset(null);
+    mutationFn: async ({ repoId, path }: AssetDeleteTarget) =>
+      unwrapVoid(await deleteRepositoryAsset({ path: { id: repoId }, query: { path } })),
+    onSuccess: (_result, target) => {
+      setPendingDeleteAsset((current) => current === target ? null : current);
       toast.success(t('toast.deleted'));
-      void qc.invalidateQueries({ queryKey: ['repository', id] });
+      void qc.invalidateQueries({ queryKey: ['repository', target.repoId] });
     },
     onError: (err) => toast.apiError(err),
   });
@@ -283,44 +320,48 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
             showAssetEvidence={
               tab === 'assets' && !publicMode && Boolean(principal?.authenticated) && hasRepoAction(repo, 'read')
             }
-            onDeleteAsset={(path) => setPendingDeleteAsset(path)}
+            onDeleteAsset={(path) => setPendingDeleteAsset({ repoId: id, path })}
             deletingAsset={deleteAssetMut.isPending}
           />
         </Tabs.Content>
 
         <RepositorySnippetsTab id={id} active={tab === 'snippets'} />
 
-        {canViewSecurity && (
-          <Tabs.Content value="security" className="min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden">
-            <Suspense fallback={<RouteFallback />}>
-              <RepositorySecurityTab
-                repoId={id}
-                repoType={repo.type}
-                canAdmin={isAdmin}
-                canManageWaivers={canManageWaivers}
-                canAttachEvidence={canRepoWrite}
-                canReadScans={canReadScans}
-                assets={assetsQuery.data?.items ?? []}
-              />
-            </Suspense>
-          </Tabs.Content>
+        {canViewSecurity && tab === 'security' && (
+          <LazyRepositoryTab value="security" active load={loadSecurityTab}>
+            {(SecurityTab) => (
+              <Tabs.Content value="security" className="min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden">
+                <SecurityTab
+                  repoId={id}
+                  repoType={repo.type}
+                  canAdmin={isAdmin}
+                  canManageWaivers={canManageWaivers}
+                  canAttachEvidence={canRepoWrite}
+                  canReadScans={canReadScans}
+                  assets={assetsQuery.data?.items ?? []}
+                />
+              </Tabs.Content>
+            )}
+          </LazyRepositoryTab>
         )}
 
         {isAdmin && (tab === 'retention' || visitedTabs.has('retention')) && (
-          <Suspense fallback={tab === 'retention' ? <RouteFallback /> : null}>
-            <RepositoryRetentionTab repo={repo} active={tab === 'retention'} />
-          </Suspense>
+          <LazyRepositoryTab value="retention" active={tab === 'retention'} load={loadRetentionTab}>
+            {(RetentionTab) => <RetentionTab repo={repo} active={tab === 'retention'} />}
+          </LazyRepositoryTab>
         )}
         {canRepoAdmin && (tab === 'settings' || visitedTabs.has('settings')) && (
-          <Suspense fallback={tab === 'settings' ? <RouteFallback /> : null}>
-            <RepositorySettingsTab
-              repo={repo}
-              active={tab === 'settings'}
-              isAdmin={isAdmin}
-              canManageRouting={canManageRouting}
-              canManageSelectors={canManageSelectors}
-            />
-          </Suspense>
+          <LazyRepositoryTab value="settings" active={tab === 'settings'} load={loadSettingsTab}>
+            {(SettingsTab) => (
+              <SettingsTab
+                repo={repo}
+                active={tab === 'settings'}
+                isAdmin={isAdmin}
+                canManageRouting={canManageRouting}
+                canManageSelectors={canManageSelectors}
+              />
+            )}
+          </LazyRepositoryTab>
         )}
       </Tabs.Root>
 
@@ -339,17 +380,17 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
       />
 
       <ConfirmDialog
-        open={Boolean(pendingDeleteAsset)}
+        open={pendingDeleteAsset?.repoId === id}
         onOpenChange={(open) => {
           if (!open) setPendingDeleteAsset(null);
         }}
         title={t('confirm.deleteAssetTitle')}
         description={t('confirm.deleteAssetDesc')}
-        targetName={pendingDeleteAsset ?? undefined}
+        targetName={pendingDeleteAsset?.path}
         confirmLabel={t('common.delete')}
         loading={deleteAssetMut.isPending}
         onConfirm={() => {
-          if (pendingDeleteAsset) deleteAssetMut.mutate(pendingDeleteAsset);
+          if (pendingDeleteAsset?.repoId === id) deleteAssetMut.mutate(pendingDeleteAsset);
         }}
       />
 

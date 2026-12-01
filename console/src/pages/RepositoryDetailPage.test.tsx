@@ -1,0 +1,231 @@
+// @vitest-environment happy-dom
+import * as Tabs from '@radix-ui/react-tabs';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { client } from '../client/client.gen';
+import type { Asset, AssetDetailResponse, Repository, RetentionPolicy } from '../client/types.gen';
+import { AppErrorBoundary } from '../components/ui/AppErrorBoundary';
+import { Button } from '../components/ui/Button';
+import { ToastProvider } from '../components/ui/Toast';
+import { I18nProvider } from '../lib/i18n';
+import { ThemeProvider } from '../lib/theme';
+import { RepositoryDetailPage } from './RepositoryDetailPage';
+
+const settingsLoad = vi.hoisted(() => {
+  let resolve!: () => void;
+  const gate = new Promise<void>((complete) => { resolve = complete; });
+  return { gate, resolve, attempts: 0 };
+});
+
+vi.mock('../lib/auth', () => ({
+  useAuth: () => ({ principal: { authenticated: true, role: 'admin' } }),
+}));
+
+vi.mock('./repositories/RepositorySettingsTab', async () => {
+  await settingsLoad.gate;
+  return {
+    get RepositorySettingsTab() {
+      if (++settingsLoad.attempts === 1) throw new Error('Settings chunk unavailable');
+      return () => <Tabs.Content value="settings">Settings recovered</Tabs.Content>;
+    },
+  };
+});
+
+const now = '2026-01-01T00:00:00Z';
+const sharedPath = 'shared.txt';
+const currentPath = 'current.txt';
+const storedConfig = client.getConfig();
+let container: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+let queryClient: QueryClient;
+let detailRequests: string[];
+let deleteRequests: string[];
+
+function repository(id: string): Repository {
+  return {
+    id, name: `Repository ${id}`, format: 'raw', type: 'hosted', description: '', endpointUrl: '',
+    allowedActions: ['read', 'write', 'admin'], anonymousRead: false, assetCount: 2,
+    createdAt: now, updatedAt: now, memberIds: [], online: true, poolId: 'pool',
+    quotaBytes: 0, quotaStatus: 'unlimited', quotaUsagePercent: 0, quotaWarnPercent: 0,
+    totalBytes: 4, writePolicy: 'allow',
+  };
+}
+
+function asset(repoId: string, path: string): Asset {
+  return {
+    id: `${repoId}:${path}`, repoId, path, contentType: 'text/plain', sizeBytes: 2,
+    downloadCount: 0, downloadUrl: '', md5: '', sha1: '', sha256: '', sha512: '', origin: 'upload',
+    uploader: '', uploaderIp: '', createdAt: now, updatedAt: now,
+  };
+}
+
+function fixtureAPI(request: Request) {
+  const url = new URL(request.url);
+  const [, , , , repoId = '', area, operation] = url.pathname.split('/');
+  const path = url.searchParams.get('path') ?? '';
+  const files = repoId === 'a' ? [asset(repoId, sharedPath)] : [asset(repoId, currentPath), asset(repoId, sharedPath)];
+
+  if (repoId && !area) return Response.json(repository(repoId));
+  if (request.method === 'DELETE' && area === 'assets') {
+    deleteRequests.push(`${repoId}:${path}`);
+    return new Response(null, { status: 204 });
+  }
+  if (area === 'assets' && operation === 'detail') {
+    detailRequests.push(`${repoId}:${path}`);
+    const detail: AssetDetailResponse = {
+      asset: asset(repoId, path), filename: path, repoName: repository(repoId).name, format: 'raw',
+      repoType: 'hosted', downloadPath: `/repository/${repoId}/${path}`, siblingAssets: [], usageSnippets: [],
+      security: {
+        criticalCount: 0, highCount: 0, lowCount: 0, mediumCount: 0, latestScanStatus: '',
+        quarantineReason: '', quarantined: false, sbomCount: 0, verifiedSignatures: 0,
+      },
+    };
+    return Response.json(detail);
+  }
+  if (area === 'retention') {
+    return Response.json({
+      id: 'policy', repoId, createdAt: now, updatedAt: now, maxAgeDays: 5000,
+      keepLastVersions: 5, pathPrefix: '', enabled: true, versionGrouping: 'asset',
+    } satisfies RetentionPolicy);
+  }
+  if (operation === 'tree') {
+    return Response.json({
+      files, directories: [], prefix: '', totalEntries: files.length, nextCursor: '', hasMore: false,
+    });
+  }
+  return Response.json({ items: area === 'assets' ? files : [], total: area === 'assets' ? files.length : 0 });
+}
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  localStorage.setItem('arka_locale', 'en-US');
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+  for (const id of ['a', 'b']) queryClient.setQueryData(['repository', id], repository(id));
+  detailRequests = [];
+  deleteRequests = [];
+  client.setConfig({
+    baseUrl: 'https://registry.test',
+    fetch: async (request) => fixtureAPI(request instanceof Request ? request : new Request(request)),
+  });
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  queryClient.clear();
+  container.remove();
+  localStorage.removeItem('arka_locale');
+  client.setConfig(storedConfig);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function HistoryControls() {
+  const navigate = useNavigate();
+  return (
+    <>
+      <Button onClick={() => void navigate(-1)}>Back in history</Button>
+      <Button onClick={() => void navigate(1)}>Forward in history</Button>
+    </>
+  );
+}
+
+async function renderPage(url = `/repositories/a?path=${sharedPath}`) {
+  await act(async () => root.render(
+    <MemoryRouter initialEntries={[url, '/repositories/b']} initialIndex={0}>
+      <ThemeProvider>
+        <I18nProvider>
+          <AppErrorBoundary>
+            <QueryClientProvider client={queryClient}>
+              <ToastProvider>
+                <HistoryControls />
+                <Routes>
+                  <Route path="/repositories/:id" element={<RepositoryDetailPage />} />
+                </Routes>
+              </ToastProvider>
+            </QueryClientProvider>
+          </AppErrorBoundary>
+        </I18nProvider>
+      </ThemeProvider>
+    </MemoryRouter>,
+  ));
+}
+
+const button = (label: string, scope: ParentNode = container) =>
+  [...scope.querySelectorAll('button')].find((element) => element.textContent?.trim() === label);
+
+async function click(element: HTMLElement | null | undefined) {
+  if (!element) throw new Error('Missing control');
+  await act(async () => element.click());
+}
+
+async function selectTab(id: string) {
+  const tab = container.querySelector<HTMLElement>(`[role="tab"][id$="-trigger-${id}"]`);
+  if (!tab) throw new Error(`Missing tab ${id}`);
+  await act(async () => tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+  expect(tab.getAttribute('aria-selected')).toBe('true');
+}
+
+async function waitForUI(check: () => void) {
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    check();
+  });
+}
+
+it('discards the old delete confirmation and asset selection when history changes repository', async () => {
+  await renderPage();
+  await waitForUI(() => expect(button('Delete')).toBeDefined());
+  await click(button('Delete'));
+  const dialog = () => document.querySelector('[role="dialog"]');
+  expect(dialog()?.textContent).toContain(sharedPath);
+
+  await click(button('Forward in history'));
+  await waitForUI(() => {
+    expect(dialog()).toBeNull();
+    expect(detailRequests).toContain(`b:${currentPath}`);
+  });
+  expect(detailRequests).not.toContain(`b:${sharedPath}`);
+  expect(deleteRequests).toEqual([]);
+
+  await click(button('Back in history'));
+  await waitForUI(() => expect(button('Delete')).toBeDefined());
+  expect(dialog()).toBeNull();
+  await click(button('Delete'));
+  await click(button('Delete', dialog() ?? document));
+  await waitForUI(() => expect(deleteRequests).toEqual([`a:${sharedPath}`]));
+});
+
+it('keeps assets visible when a departed tab fails to load and retries the tab in place', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  await renderPage();
+  await selectTab('settings');
+  await vi.waitFor(() => expect(container.querySelector('[data-testid="route-fallback"]')).not.toBeNull());
+  await selectTab('assets');
+  await act(async () => settingsLoad.resolve());
+  await waitForUI(() => expect(settingsLoad.attempts).toBe(1));
+  await waitForUI(() => expect(button('Delete')).toBeDefined());
+  expect(container.textContent).toContain('Repository a');
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(container.textContent).not.toContain('The console encountered an unexpected error');
+
+  await selectTab('settings');
+  await waitForUI(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('This tab failed'));
+  expect(container.textContent).toContain('Repository a');
+  await click(button('Retry'));
+  await waitForUI(() => expect(container.textContent).toContain('Settings recovered'));
+  expect(settingsLoad.attempts).toBe(2);
+});
+
+it('announces a saved retention age above the input default within its spinbutton range', async () => {
+  await renderPage('/repositories/a?tab=retention');
+  const savedAge = () => container.querySelector<HTMLInputElement>('[role="spinbutton"][aria-valuenow="5000"]');
+  await waitForUI(() => expect(savedAge()?.value).toBe('5000'));
+  expect(savedAge()?.getAttribute('aria-valuemin')).toBe('0');
+  expect(savedAge()?.getAttribute('aria-valuemax')).toBe('5000');
+});
