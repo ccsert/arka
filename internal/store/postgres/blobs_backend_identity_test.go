@@ -9,28 +9,45 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/sas"
 	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
+	"github.com/ccsert/arka/internal/storage/azure"
 	"github.com/ccsert/arka/internal/storage/fs"
 	"github.com/ccsert/arka/internal/storage/s3"
 )
 
-func TestLiveBlobGCSharedEncryptedBackends(t *testing.T) {
+func identityTestRegistry() *spi.BlobStoreRegistry {
+	registry := spi.NewBlobStoreRegistry()
+	registry.MustRegisterWithIdentity("fs", fs.Factory, fs.BackendIdentity)
+	registry.MustRegisterWithIdentity("s3", s3.Factory, s3.BackendIdentity)
+	registry.MustRegisterWithIdentity("azure_blob", azure.Factory, azure.BackendIdentity)
+	return registry
+}
+
+func openIdentityTestStore(t *testing.T) *Store {
+	t.Helper()
 	dsn := blobTestDSN()
 	if dsn == "" {
 		t.Skip("set ARKA_TEST_USAGE_DATABASE_URL or ARKA_TEST_DATABASE_URL to an isolated PostgreSQL database")
 	}
-	ctx := t.Context()
-	store, err := Open(ctx, dsn)
+	store, err := OpenWithBlobStoreRegistry(t.Context(), dsn, identityTestRegistry())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(store.Close)
-	if err := store.Migrate(ctx); err != nil {
+	if err := store.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	return store
+}
+
+func TestLiveBlobGCSharedEncryptedBackends(t *testing.T) {
+	store := openIdentityTestStore(t)
 
 	t.Run("FS", func(t *testing.T) {
 		base := t.TempDir()
@@ -63,6 +80,47 @@ func TestLiveBlobGCSharedEncryptedBackends(t *testing.T) {
 		second := first
 		second.Endpoint = strings.TrimRight(endpoint, "/") + "/"
 		testSharedLegacyBackend(t, store, "s3", s3.Factory, first, second)
+	})
+	t.Run("Azure_SAS_aliases", func(t *testing.T) {
+		endpoint, key := os.Getenv("ARKA_TEST_AZURE_ENDPOINT"), os.Getenv("ARKA_TEST_AZURE_KEY")
+		if endpoint == "" || key == "" {
+			t.Skip("set an isolated Azure emulator endpoint and account key")
+		}
+		account := "arkatest"
+		credential, err := azblob.NewSharedKeyCredential(account, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		service, err := azblob.NewClientWithSharedKeyCredential(endpoint, credential, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := "arka-gc-" + domain.NewBlobID().String()
+		if _, err := service.CreateContainer(t.Context(), name, nil); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if _, err := service.DeleteContainer(context.Background(), name, nil); err != nil {
+				t.Error(err)
+			}
+		})
+		client := service.ServiceClient().NewContainerClient(name)
+		permissions := sas.ContainerPermissions{Read: true, Write: true, Create: true, Delete: true}
+		signedURL, err := client.GetSASURL(permissions, time.Now().Add(time.Hour), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, token, ok := strings.Cut(signedURL, "?")
+		if !ok {
+			t.Fatal("expected a container SAS")
+		}
+		first := azure.Config{
+			AccountName: account, Endpoint: endpoint, Container: name,
+			Prefix: "versions", AuthMode: "sas", SASToken: token,
+		}
+		second := first
+		second.AccountName = "aliasaccount"
+		testSharedLegacyBackend(t, store, "azure_blob", azure.Factory, first, second)
 	})
 }
 

@@ -300,24 +300,13 @@ func (s *Service) collectTrackedBlobs(ctx context.Context, orphans []domain.Blob
 		return domain.Internal("blob store resolver is not configured", nil)
 	}
 
-	poolStores := make(map[domain.PoolID]spi.BlobStore)
 	var failures error
 	for _, b := range orphans {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(failures, err)
 		}
-		getStore := func(ctx context.Context) (spi.BlobStore, error) {
-			if bs := poolStores[b.PoolID]; bs != nil {
-				return bs, nil
-			}
-			bs, err := s.resolveBS(ctx, b.PoolID)
-			if err == nil {
-				poolStores[b.PoolID] = bs
-			}
-			return bs, err
-		}
 		deleted, err := s.retention.CollectBlob(ctx, b, func(ctx context.Context, key string) error {
-			bs, err := getStore(ctx)
+			bs, err := s.resolveBS(ctx, b.PoolID)
 			if err != nil {
 				return err
 			}

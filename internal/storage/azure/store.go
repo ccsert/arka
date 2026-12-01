@@ -112,8 +112,12 @@ func BackendIdentity(raw json.RawMessage) string {
 	if err != nil {
 		return ""
 	}
+	return containerBackendIdentity(u, prefix)
+}
+
+func containerBackendIdentity(u *url.URL, prefix string) string {
 	if endpoint := spi.BlobEndpointIdentity(u); endpoint != "" {
-		return spi.BlobBackendIdentity("azure_blob", cfg.AccountName, endpoint, prefix)
+		return spi.BlobBackendIdentity("azure_blob", endpoint, prefix)
 	}
 	return ""
 }
@@ -299,6 +303,12 @@ func (s *Store) Exists(ctx context.Context, digest string) (bool, error) {
 }
 
 func (s *Store) Delete(ctx context.Context, digest string) error {
+	if spi.BlobDeletionIdentity(ctx) != "" {
+		u, _ := url.Parse(s.container.URL())
+		if err := spi.CheckBlobDeletionIdentity(ctx, containerBackendIdentity(u, s.prefix)); err != nil {
+			return err
+		}
+	}
 	key, err := s.name(digest)
 	if err != nil {
 		return err

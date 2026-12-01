@@ -118,7 +118,7 @@ func TestLiveBlobCollectionRecoversPendingDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer collector.Close(context.Background())
-	if key, _, err := claimBlobDeletion(ctx, collector, blob); key == "" || err != nil {
+	if key, _, _, err := s.claimBlobDeletion(ctx, collector, blob); key == "" || err != nil {
 		t.Fatalf("claim pending retry: key=%q err=%v", key, err)
 	}
 	assertBlobCandidate(t, s, blob.ID, false)

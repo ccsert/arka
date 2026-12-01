@@ -6,51 +6,48 @@ import (
 	"errors"
 
 	"github.com/ccsert/arka/internal/domain"
-	"github.com/ccsert/arka/internal/storage/azure"
-	"github.com/ccsert/arka/internal/storage/fs"
-	"github.com/ccsert/arka/internal/storage/s3"
 	"github.com/jackc/pgx/v5"
 )
 
 const poolColumns = "id, name, driver, config, is_default, created_at, updated_at"
 
-func storagePoolBackendIdentity(driver string, config json.RawMessage) string {
-	switch driver {
-	case "fs":
-		return fs.BackendIdentity(config)
-	case "s3":
-		return s3.BackendIdentity(config)
-	case "azure_blob":
-		return azure.BackendIdentity(config)
-	default:
-		return ""
-	}
+type storagePoolLocation struct {
+	ID       domain.PoolID
+	Driver   string
+	Config   json.RawMessage
+	Identity string
 }
 
-// Use the pool write lock so the fingerprint is derived from the configuration
-// committed with it, including when multiple replicas run migrations.
-func (s *Store) backfillPoolBackendIdentities(ctx context.Context) error {
+func (s *Store) resolvePoolIdentity(pool storagePoolLocation) (string, error) {
+	config, err := s.revealJSON(poolConfig, pool.ID.String(), pool.Config)
+	if err != nil {
+		return "", err
+	}
+	return s.blobStores.BackendIdentity(pool.Driver, config), nil
+}
+
+// RefreshPoolBackendIdentities serializes with pool writes. Recheck existing
+// fingerprints as well, since a configured directory can be moved or retargeted.
+func (s *Store) RefreshPoolBackendIdentities(ctx context.Context) error {
+	if s.blobStores == nil {
+		return nil
+	}
 	return s.poolTransaction(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id, driver, config FROM storage_pools
-			WHERE backend_identity = '' AND config <> '{}'::jsonb FOR UPDATE`)
+		rows, err := tx.Query(ctx, `SELECT id, driver, config, backend_identity FROM storage_pools
+			WHERE backend_identity <> '' OR config <> '{}'::jsonb FOR UPDATE`)
 		if err != nil {
 			return err
 		}
-		type poolLocation struct {
-			ID     domain.PoolID
-			Driver string
-			Config json.RawMessage
-		}
-		pools, err := pgx.CollectRows(rows, pgx.RowToStructByPos[poolLocation])
+		pools, err := pgx.CollectRows(rows, pgx.RowToStructByPos[storagePoolLocation])
 		if err != nil {
 			return err
 		}
 		for _, pool := range pools {
-			config, err := s.revealJSON(poolConfig, pool.ID.String(), pool.Config)
+			identity, err := s.resolvePoolIdentity(pool)
 			if err != nil {
 				return err
 			}
-			if identity := storagePoolBackendIdentity(pool.Driver, config); identity != "" {
+			if identity != pool.Identity {
 				if _, err := tx.Exec(ctx, "UPDATE storage_pools SET backend_identity = $2 WHERE id = $1", pool.ID, identity); err != nil {
 					return err
 				}
@@ -118,7 +115,7 @@ func (s *Store) insertPool(ctx context.Context, tx pgx.Tx, pool domain.StoragePo
 		INSERT INTO storage_pools (id, name, driver, config, is_default, backend_identity)
 		VALUES ($1, $2, $3, $4::jsonb, $5, $6) RETURNING `+poolColumns,
 		pool.ID, pool.Name, pool.Driver, s.seal(poolConfig, pool.ID.String(), string(config)), pool.IsDefault,
-		storagePoolBackendIdentity(pool.Driver, config)))
+		s.blobStores.BackendIdentity(pool.Driver, config)))
 }
 
 func clearOtherDefaults(ctx context.Context, tx pgx.Tx, id domain.PoolID) error {
@@ -162,7 +159,7 @@ func (s *Store) UpdatePool(ctx context.Context, pool domain.StoragePool) (out do
 		out, err = s.scanPool(tx.QueryRow(ctx, `
 			UPDATE storage_pools SET name = $2, config = $3::jsonb, is_default = $4, backend_identity = $5, updated_at = NOW()
 			WHERE id = $1 RETURNING `+poolColumns, pool.ID, pool.Name,
-			s.seal(poolConfig, pool.ID.String(), string(config)), pool.IsDefault, storagePoolBackendIdentity(current.Driver, config)))
+			s.seal(poolConfig, pool.ID.String(), string(config)), pool.IsDefault, s.blobStores.BackendIdentity(current.Driver, config)))
 		return err
 	})
 	return out, err

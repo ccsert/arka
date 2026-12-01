@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -89,25 +90,49 @@ const blobDeleteOwnerInactive = `(d.owner_pid IS NULL OR NOT EXISTS (
 // A second legacy row can still acquire an asset, so preserve its physical
 // object even if it is currently orphaned. A configured but unidentified pool
 // may share the same backend and cannot be ruled out.
-func legacyBlobDeletionProtection(ctx context.Context, tx pgx.Tx, blob domain.Blob) (shared, unknown bool, err error) {
+func (s *Store) legacyBlobDeletionProtection(ctx context.Context, tx pgx.Tx, blob domain.Blob) (identity string, shared, unknown bool, err error) {
 	// Serialize legacy claims for the digest so two collectors cannot each
 	// discard their row while assuming the other will clean up the object.
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", "legacy-blob-gc:"+blob.SHA256); err != nil {
-		return false, false, err
+		return "", false, false, err
 	}
-	err = tx.QueryRow(ctx, `
-		SELECT COALESCE(bool_or(p.backend_identity <> '' AND p.backend_identity = peer.backend_identity), FALSE),
-		       (p.backend_identity = '' AND p.config <> '{}'::jsonb)
-		           OR COALESCE(bool_or(peer.backend_identity = '' AND peer.config <> '{}'::jsonb), FALSE)
-		FROM storage_pools p
-		LEFT JOIN (
-			SELECT sp.backend_identity, sp.config
-			FROM blobs b JOIN storage_pools sp ON sp.id = b.pool_id
-			WHERE b.sha256 = $2 AND b.storage_key IS NULL AND b.pool_id <> $1
-		) peer ON TRUE
-		WHERE p.id = $1
-		GROUP BY p.id`, blob.PoolID, blob.SHA256).Scan(&shared, &unknown)
-	return shared, unknown, err
+	rows, err := tx.Query(ctx, `
+		SELECT id, driver, config, backend_identity FROM storage_pools WHERE id = $1
+		UNION ALL
+		SELECT p.id, p.driver, p.config, p.backend_identity
+		FROM blobs b JOIN storage_pools p ON p.id = b.pool_id
+		WHERE b.sha256 = $2 AND b.storage_key IS NULL AND b.pool_id <> $1`, blob.PoolID, blob.SHA256)
+	if err != nil {
+		return "", false, false, err
+	}
+	pools, err := pgx.CollectRows(rows, pgx.RowToStructByPos[storagePoolLocation])
+	if err != nil {
+		return "", false, false, err
+	}
+	for _, pool := range pools {
+		if pool.ID == blob.PoolID {
+			identity = pool.Identity
+		}
+		if string(pool.Config) == "{}" {
+			continue
+		}
+		if pool.Identity == "" || s.blobStores == nil {
+			return "", false, true, nil
+		}
+		current, err := s.resolvePoolIdentity(pool)
+		if err != nil {
+			return "", false, false, err
+		}
+		if current != pool.Identity {
+			return "", false, true, nil
+		}
+	}
+	for _, pool := range pools {
+		if pool.ID != blob.PoolID && identity != "" && pool.Identity == identity {
+			return identity, true, false, nil
+		}
+	}
+	return identity, false, false, nil
 }
 
 func queueOrphanForDeletion(ctx context.Context, tx pgx.Tx, blob domain.Blob) (string, error) {
@@ -130,7 +155,7 @@ func queueOrphanForDeletion(ctx context.Context, tx pgx.Tx, blob domain.Blob) (s
 	return storageKey, err
 }
 
-func claimBlobDeletion(ctx context.Context, conn *pgx.Conn, blob domain.Blob) (key string, collectedWithoutIO bool, err error) {
+func (s *Store) claimBlobDeletion(ctx context.Context, conn *pgx.Conn, blob domain.Blob) (key, identity string, collectedWithoutIO bool, err error) {
 	err = pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		if err := lockBlob(ctx, tx, blob); err != nil {
 			return err
@@ -150,7 +175,7 @@ func claimBlobDeletion(ctx context.Context, conn *pgx.Conn, blob domain.Blob) (k
 		}
 
 		if storageKey == "" {
-			shared, unknown, err := legacyBlobDeletionProtection(ctx, tx, blob)
+			confirmed, shared, unknown, err := s.legacyBlobDeletionProtection(ctx, tx, blob)
 			if err != nil {
 				return err
 			}
@@ -165,7 +190,9 @@ func claimBlobDeletion(ctx context.Context, conn *pgx.Conn, blob domain.Blob) (k
 					WHERE id = $1`, blob.ID)
 				return err
 			}
-			storageKey = blob.SHA256
+			storageKey, identity = blob.SHA256, confirmed
+		} else if err := tx.QueryRow(ctx, "SELECT backend_identity FROM storage_pools WHERE id = $1", blob.PoolID).Scan(&identity); err != nil {
+			return err
 		}
 
 		_, err = tx.Exec(ctx, `UPDATE pending_blob_deletes
@@ -176,7 +203,7 @@ func claimBlobDeletion(ctx context.Context, conn *pgx.Conn, blob domain.Blob) (k
 		key = storageKey
 		return err
 	})
-	return key, collectedWithoutIO, err
+	return key, identity, collectedWithoutIO, err
 }
 
 func (s *Store) CollectBlob(ctx context.Context, blob domain.Blob, remove func(context.Context, string) error) (bool, error) {
@@ -204,7 +231,7 @@ func (s *Store) CollectBlob(ctx context.Context, blob domain.Blob, remove func(c
 			_ = conn.Hijack().Close(closeCtx)
 		}
 	}()
-	key, collectedWithoutIO, err := claimBlobDeletion(ctx, conn.Conn(), blob)
+	key, identity, collectedWithoutIO, err := s.claimBlobDeletion(ctx, conn.Conn(), blob)
 	if err != nil {
 		return false, domain.Internal("claim blob deletion", err)
 	}
@@ -213,7 +240,7 @@ func (s *Store) CollectBlob(ctx context.Context, blob domain.Blob, remove func(c
 		return collectedWithoutIO, nil
 	}
 
-	removeErr := remove(ctx, key)
+	removeErr := remove(spi.WithBlobDeletionIdentity(ctx, identity), key)
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	deleted, err := finishBlobDeletion(finishCtx, conn.Conn(), blob.ID, removeErr)

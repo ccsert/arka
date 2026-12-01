@@ -387,6 +387,11 @@ func (s *Store) Exists(ctx context.Context, sha256Hex string) (bool, error) {
 }
 
 func (s *Store) Delete(ctx context.Context, sha256Hex string) error {
+	if spi.BlobDeletionIdentity(ctx) != "" {
+		if err := spi.CheckBlobDeletionIdentity(ctx, s.backendIdentity()); err != nil {
+			return err
+		}
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, s.objectURL(blobKey(sha256Hex)).String(), nil)
 	if err != nil {
 		return err

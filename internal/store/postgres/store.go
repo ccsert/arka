@@ -20,6 +20,7 @@ type Store struct {
 	notifications   notificationHub
 	keys            *credentialcrypto.Keyring
 	pool            *pgxpool.Pool
+	blobStores      *spi.BlobStoreRegistry
 	downloads       writeGroups[domain.AssetID, *downloadWrite]
 	migrationWrites writeGroups[domain.RepoID, *migrationWrite]
 	advisorySlots   chan struct{}
@@ -28,6 +29,10 @@ type Store struct {
 var _ spi.Store = (*Store)(nil)
 
 func Open(ctx context.Context, databaseURL string) (*Store, error) {
+	return OpenWithBlobStoreRegistry(ctx, databaseURL, nil)
+}
+
+func OpenWithBlobStoreRegistry(ctx context.Context, databaseURL string, blobStores *spi.BlobStoreRegistry) (*Store, error) {
 	keys, err := config.CredentialKeys()
 	if err != nil {
 		return nil, err
@@ -46,7 +51,8 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 	}
 	// Keep a quarter of query connections (at least one) available for normal
 	// requests and heartbeats while callbacks hold session-level advisory locks.
-	return &Store{keys: keys, pool: pool, advisorySlots: make(chan struct{}, max(0, int(cfg.MaxConns)-max(1, int(cfg.MaxConns)/4)))}, nil
+	return &Store{keys: keys, pool: pool, blobStores: blobStores,
+		advisorySlots: make(chan struct{}, max(0, int(cfg.MaxConns)-max(1, int(cfg.MaxConns)/4)))}, nil
 }
 
 func (s *Store) Pool() *pgxpool.Pool { return s.pool }
@@ -62,7 +68,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err := s.upgradeCredentials(ctx, rotate); err != nil {
 		return err
 	}
-	return s.backfillPoolBackendIdentities(ctx)
+	return s.RefreshPoolBackendIdentities(ctx)
 }
 
 func (s *Store) Health(ctx context.Context) error {

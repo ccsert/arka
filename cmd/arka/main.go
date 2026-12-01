@@ -96,6 +96,14 @@ func openapiCmd() *cobra.Command {
 	}
 }
 
+func blobStoreRegistry() *spi.BlobStoreRegistry {
+	registry := spi.NewBlobStoreRegistry()
+	registry.MustRegisterWithIdentity("fs", fsstore.Factory, fsstore.BackendIdentity)
+	registry.MustRegisterWithIdentity("s3", s3store.Factory, s3store.BackendIdentity)
+	registry.MustRegisterWithIdentity("azure_blob", azurestore.Factory, azurestore.BackendIdentity)
+	return registry
+}
+
 func migrateCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "migrate",
@@ -105,7 +113,7 @@ func migrateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			store, err := postgres.Open(cmd.Context(), cfg.DatabaseURL)
+			store, err := postgres.OpenWithBlobStoreRegistry(cmd.Context(), cfg.DatabaseURL, blobStoreRegistry())
 			if err != nil {
 				return err
 			}
@@ -151,7 +159,8 @@ func runServer() error {
 	defer stop()
 
 	// 1. Single shared PostgreSQL pool + advisory-locked migrations.
-	pgStore, err := postgres.Open(ctx, cfg.DatabaseURL)
+	blobRegistry := blobStoreRegistry()
+	pgStore, err := postgres.OpenWithBlobStoreRegistry(ctx, cfg.DatabaseURL, blobRegistry)
 	if err != nil {
 		return err
 	}
@@ -163,11 +172,6 @@ func runServer() error {
 	}
 
 	// 2. Pluggable BlobStore registry + default storage pool.
-	blobRegistry := spi.NewBlobStoreRegistry()
-	blobRegistry.MustRegister("fs", fsstore.Factory)
-	blobRegistry.MustRegister("s3", s3store.Factory)
-	blobRegistry.MustRegister("azure_blob", azurestore.Factory)
-
 	var poolCfg []byte
 	switch cfg.StorageDriver {
 	case "azure_blob":
@@ -204,9 +208,17 @@ func runServer() error {
 	if err != nil {
 		return err
 	}
+	needsBackendIdentity := blobRegistry.BackendIdentity(defaultPool.Driver, defaultPool.Config) == ""
 	defaultBlobStore, err := blobRegistry.Build(ctx, defaultPool.Driver, defaultPool.Config)
 	if err != nil {
 		return fmt.Errorf("init default blob store: %w", err)
+	}
+
+	// A fresh default filesystem root may get created by Build.
+	if needsBackendIdentity {
+		if err := pgStore.RefreshPoolBackendIdentities(ctx); err != nil {
+			return fmt.Errorf("refresh storage pool identities after bootstrap: %w", err)
+		}
 	}
 
 	// 3. Pluggable FormatDriver registry (add new formats here — zero core switches!).

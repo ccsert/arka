@@ -14,13 +14,16 @@ func BackendIdentity(raw json.RawMessage) string {
 		return ""
 	}
 	u, err := url.Parse(strings.TrimRight(cfg.Endpoint, "/"))
-	if err != nil {
+	if err != nil || u.Host == "" {
 		return ""
 	}
-	// Object addressing uses the decoded path and trims its trailing slashes.
-	u.Path, u.RawPath = strings.TrimRight(u.Path, "/"), ""
-	if endpoint := spi.BlobEndpointIdentity(u); endpoint != "" {
-		return spi.BlobBackendIdentity("s3", endpoint, cfg.Bucket)
+	return (&Store{cfg: cfg, baseURL: u}).backendIdentity()
+}
+
+func (s *Store) backendIdentity() string {
+	// An empty key leaves the exact request host and object path prefix.
+	if endpoint := spi.BlobEndpointIdentity(s.objectURL("")); endpoint != "" {
+		return spi.BlobBackendIdentity("s3", endpoint)
 	}
 	return ""
 }

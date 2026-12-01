@@ -35,7 +35,9 @@ type BlobStore interface {
 	Open(ctx context.Context, objectKey string) (io.ReadCloser, error)
 	// Exists checks whether the blob is physically present.
 	Exists(ctx context.Context, objectKey string) (bool, error)
-	// Delete removes a blob when no longer referenced.
+	// Delete removes a blob when no longer referenced. Drivers that register
+	// backend identities must validate the claim with CheckBlobDeletionIdentity
+	// against the actual destination before issuing I/O.
 	Delete(ctx context.Context, objectKey string) error
 	// Health verifies backend connectivity/writability.
 	Health(ctx context.Context) error
@@ -115,15 +117,18 @@ func BlobBackendIdentity(driver string, location ...string) string {
 	return fmt.Sprintf("%x", sha256.Sum256(encoded))
 }
 
-// BlobEndpointIdentity normalizes an HTTP endpoint with no embedded credentials
-// or request parameters. Drivers normalize the path according to their routing.
+// BlobEndpointIdentity normalizes the address of an HTTP endpoint, omitting
+// user information and query parameters. Drivers supply their actual request path.
 func BlobEndpointIdentity(u *url.URL) string {
-	if u == nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery ||
-		u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
+	if u == nil || u.Hostname() == "" {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
 		return ""
 	}
 	host, port := strings.ToLower(u.Hostname()), u.Port()
-	if (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
 		port = ""
 	}
 	switch {
@@ -136,34 +141,81 @@ func BlobEndpointIdentity(u *url.URL) string {
 	if path != "" && !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
-	return u.Scheme + "://" + host + path
+	return scheme + "://" + host + path
+}
+
+type blobDeletionIdentityKey struct{}
+
+// WithBlobDeletionIdentity carries the claim through the usual BlobStore
+// wrappers to the driver that owns the physical destination.
+func WithBlobDeletionIdentity(ctx context.Context, identity string) context.Context {
+	if identity == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, blobDeletionIdentityKey{}, identity)
+}
+
+func BlobDeletionIdentity(ctx context.Context) string {
+	identity, _ := ctx.Value(blobDeletionIdentityKey{}).(string)
+	return identity
+}
+
+func CheckBlobDeletionIdentity(ctx context.Context, actual string) error {
+	if expected := BlobDeletionIdentity(ctx); expected != "" && expected != actual {
+		return domain.InvalidState("blob deletion backend no longer matches the claimed location")
+	}
+	return nil
+}
+
+type BlobBackendIdentityResolver func(json.RawMessage) string
+
+type blobStoreDriver struct {
+	factory  BlobStoreFactory
+	identity BlobBackendIdentityResolver
 }
 
 // BlobStoreRegistry maps storage driver names ("fs", "s3") to factories.
 type BlobStoreRegistry struct {
-	mu        sync.RWMutex
-	factories map[string]BlobStoreFactory
+	mu      sync.RWMutex
+	drivers map[string]blobStoreDriver
 }
 
 func NewBlobStoreRegistry() *BlobStoreRegistry {
-	return &BlobStoreRegistry{factories: make(map[string]BlobStoreFactory)}
+	return &BlobStoreRegistry{drivers: make(map[string]blobStoreDriver)}
 }
 
 func (r *BlobStoreRegistry) MustRegister(driver string, factory BlobStoreFactory) {
+	r.MustRegisterWithIdentity(driver, factory, nil)
+}
+
+func (r *BlobStoreRegistry) MustRegisterWithIdentity(driver string, factory BlobStoreFactory, identity BlobBackendIdentityResolver) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, exists := r.factories[driver]; exists {
+	if _, exists := r.drivers[driver]; exists {
 		panic(fmt.Sprintf("blob store driver %q already registered", driver))
 	}
-	r.factories[driver] = factory
+	r.drivers[driver] = blobStoreDriver{factory: factory, identity: identity}
+}
+
+func (r *BlobStoreRegistry) BackendIdentity(driver string, config json.RawMessage) string {
+	if r == nil {
+		return ""
+	}
+	r.mu.RLock()
+	resolve := r.drivers[driver].identity
+	r.mu.RUnlock()
+	if resolve == nil {
+		return ""
+	}
+	return resolve(config)
 }
 
 func (r *BlobStoreRegistry) Build(ctx context.Context, driver string, config json.RawMessage) (BlobStore, error) {
 	r.mu.RLock()
-	factory, ok := r.factories[driver]
+	entry, ok := r.drivers[driver]
 	r.mu.RUnlock()
 	if !ok {
 		return nil, fmt.Errorf("unknown blob store driver %q", driver)
 	}
-	return factory(ctx, config)
+	return entry.factory(ctx, config)
 }
