@@ -19,6 +19,7 @@ var chartNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 // Driver implements spi.FormatDriver for Helm Chart repositories (index.yaml, PUT /charts/*.tgz, ChartMuseum POST /api/charts, Hosted/Proxy/Group, Nexus 3 compatible).
 type Driver struct {
 	cache          spi.MetadataFileCache
+	hostedCharts   spi.RevisionCache[ChartMeta]
 	proxyIndexes   spi.RevisionCache[proxyIndex]
 	archiveLimit   int64
 	archiveTempDir string

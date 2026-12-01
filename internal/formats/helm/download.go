@@ -3,16 +3,12 @@ package helm
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"net/url"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/ccsert/arka/internal/domain"
@@ -33,62 +29,6 @@ type proxyChart struct {
 	references    []string
 }
 
-const indexOriginTagPrefix = "helm-index-origin-v1:"
-
-type indexOrigin struct {
-	URL  string `json:"url"`
-	ETag string `json:"etag"`
-}
-
-// The proxy asset persists the origin with its validator so a warm index can
-// resolve relative references after restart without fetching the index again.
-func readIndexOrigin(tag string) indexOrigin {
-	if encoded, ok := strings.CutPrefix(tag, indexOriginTagPrefix); ok {
-		var origin indexOrigin
-		if json.Unmarshal([]byte(encoded), &origin) == nil {
-			return origin
-		}
-	}
-	return indexOrigin{ETag: tag}
-}
-
-func lookupProxyIndex(ctx context.Context, rt spi.Runtime, member spi.MetadataMember) (domain.Asset, error) {
-	const indexPath = "index.yaml"
-	ctx = spi.ProtocolAssetContext(ctx, rt, member.Repository, indexPath)
-	return member.Lookup(ctx, rt, indexPath, spi.ProxyCacheOptions{
-		Mutable: true, ContentType: "application/x-yaml", MaxBytes: maxIndexBytes,
-		Fetch: func(ctx context.Context, repo domain.Repository, relPath string) (*spi.UpstreamResponse, error) {
-			var origin indexOrigin
-			cached, err := rt.HeadAsset(ctx, repo, relPath)
-			if err == nil {
-				origin = readIndexOrigin(cached.UpstreamETag)
-			} else if !domain.IsCode(err, domain.ErrCodeNotFound) {
-				return nil, err
-			}
-			up, err := fetchHelmUpstream(ctx, rt, repo, relPath, spi.UpstreamFetchOptions{IfNoneMatch: origin.ETag})
-			if err != nil {
-				return nil, err
-			}
-			switch up.StatusCode {
-			case http.StatusOK:
-				origin = indexOrigin{URL: up.URL, ETag: up.ETag}
-			case http.StatusNotModified:
-				if up.URL != "" {
-					origin.URL = up.URL
-				}
-				if up.ETag != "" {
-					origin.ETag = up.ETag
-				}
-			default:
-				return up, nil
-			}
-			data, _ := json.Marshal(origin)
-			up.ETag = indexOriginTagPrefix + string(data)
-			return up, nil
-		},
-	})
-}
-
 func fetchHelmUpstream(ctx context.Context, rt spi.Runtime, repo domain.Repository, path string, opts spi.UpstreamFetchOptions) (*spi.UpstreamResponse, error) {
 	if upstream, ok := rt.(interface {
 		FetchUpstreamWithOptions(context.Context, domain.Repository, string, spi.UpstreamFetchOptions) (*spi.UpstreamResponse, error)
@@ -102,13 +42,13 @@ func fetchHelmUpstream(ctx context.Context, rt spi.Runtime, repo domain.Reposito
 }
 
 func (d *Driver) readProxyIndex(ctx context.Context, rt spi.Runtime, repo domain.Repository, asset domain.Asset) (proxyIndex, error) {
-	baseURL := readIndexOrigin(asset.UpstreamETag).URL
-	key := repo.ID.String() + ":" + asset.SHA256 + ":" + baseURL
+	key := repo.ID.String() + ":" + asset.SHA256
 	return d.proxyIndexes.Get(ctx, key, func() (proxyIndex, int, error) {
 		raw, err := spi.ReadMetadataInput(ctx, rt, repo, asset, maxIndexBytes)
 		if err != nil {
 			return proxyIndex{}, 0, err
 		}
+		baseURL := cachedIndexBase(string(raw))
 		index := proxyIndex{
 			entries: make(map[string][]indexEntry),
 			charts:  make(map[string]proxyChart),
@@ -134,7 +74,7 @@ func (d *Driver) readProxyIndex(ctx context.Context, rt spi.Runtime, repo domain
 				if _, exists := index.charts[localPath]; !exists {
 					index.charts[localPath] = chart
 				}
-				legacyPath := "charts/" + name + "-" + entry.Version + ".tgz"
+				legacyPath := legacyChartPath(name, entry.Version)
 				if _, exists := index.aliases[legacyPath]; !exists {
 					index.aliases[legacyPath] = chart
 				}
@@ -161,6 +101,7 @@ func (d *Driver) readProxyIndex(ctx context.Context, rt spi.Runtime, repo domain
 type chartCandidate struct {
 	repo  domain.Repository
 	chart proxyChart
+	path  string
 }
 
 func (d *Driver) serveChartDownload(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, route parsedHelmRoute, rt spi.Runtime) {
@@ -214,7 +155,23 @@ func (d *Driver) serveChartDownload(w http.ResponseWriter, r *http.Request, req 
 			}
 		}
 
-		asset, err := serveChartCandidate(w, r, rt, route, candidate, digest)
+		if member.Repository.Type == domain.RepoTypeHosted {
+			asset, lookupErr := d.hostedChartAsset(ctx, rt, member.Repository, route)
+			if lookupErr != nil && !chartUnavailable(lookupErr) {
+				writeError(w, lookupErr)
+				return
+			}
+			if asset.SHA256 != "" && !winnerKnown {
+				digest = chartDigest(asset.SHA256)
+				winnerKnown = true
+			}
+			if lookupErr != nil {
+				continue
+			}
+			candidate.path = asset.Path
+		}
+
+		err := serveChartCandidate(w, r, rt, route, candidate, digest)
 		if err == nil {
 			return
 		}
@@ -222,14 +179,10 @@ func (d *Driver) serveChartDownload(w http.ResponseWriter, r *http.Request, req 
 			writeError(w, err)
 			return
 		}
-		if !winnerKnown && asset.SHA256 != "" {
-			digest = chartDigest(asset.SHA256)
-			winnerKnown = true
-		}
 	}
 
 	for _, candidate := range fallback {
-		_, err := serveChartCandidate(w, r, rt, route, candidate, digest)
+		err := serveChartCandidate(w, r, rt, route, candidate, digest)
 		if err == nil {
 			return
 		}
@@ -260,85 +213,35 @@ func chartDigest(raw string) string {
 	return strings.ToLower(raw)
 }
 
-func serveChartCandidate(w http.ResponseWriter, r *http.Request, rt spi.Runtime, route parsedHelmRoute, candidate chartCandidate, expectedDigest string) (domain.Asset, error) {
+func serveChartCandidate(w http.ResponseWriter, r *http.Request, rt spi.Runtime, route parsedHelmRoute, candidate chartCandidate, expectedDigest string) error {
 	repo := candidate.repo
 	ctx := r.Context()
+	path := route.cleanPath
+	if candidate.path != "" {
+		path = candidate.path
+	}
 	if repo.Type == domain.RepoTypeProxy {
 		if digest := candidate.chart.digest; digest != "" {
 			if expectedDigest != "" && expectedDigest != digest {
-				return domain.Asset{}, domain.ChecksumMismatch("Helm chart differs from the selected index entry")
+				return domain.ChecksumMismatch("Helm chart differs from the selected index entry")
 			}
 			expectedDigest = digest
 		}
 		if err := resolveProxyChart(ctx, rt, route, candidate, expectedDigest); err != nil {
-			return domain.Asset{}, err
+			return err
 		}
 	}
-	asset, body, err := openChartAsset(ctx, rt, repo, route.cleanPath)
-	if err != nil {
-		return asset, err
-	}
-	defer body.Close()
-	if expectedDigest != "" && !strings.EqualFold(expectedDigest, asset.SHA256) {
-		return asset, domain.ChecksumMismatch("Helm chart differs from the selected index entry")
-	}
-	return asset, serveOpenedChart(w, r, asset, body)
-}
 
-func openChartAsset(ctx context.Context, rt spi.Runtime, repo domain.Repository, path string) (domain.Asset, io.ReadCloser, error) {
-	if guarded, ok := rt.(interface {
-		GetDownloadAsset(context.Context, domain.Repository, string) (domain.Asset, io.ReadCloser, error)
-	}); ok {
-		return guarded.GetDownloadAsset(ctx, repo, path)
+	opts := spi.ServeAssetOptions{AllowPresignRedirect: true, ExpectedSHA256: expectedDigest}
+	err := spi.ServeAsset(w, r, rt, repo, path, opts)
+	if repo.Type != domain.RepoTypeProxy || !domain.IsCode(err, domain.ErrCodeChecksumMismatch) {
+		return err
 	}
-	asset, body, err := rt.GetAsset(ctx, repo, path)
-	if err != nil {
-		return asset, nil, err
+	// A concurrent replacement between resolve and delivery must be checked again.
+	if err := resolveProxyChart(ctx, rt, route, candidate, expectedDigest); err != nil {
+		return err
 	}
-	if guard, ok := rt.(spi.DownloadGuard); ok {
-		if err := guard.CheckDownload(ctx, repo, asset); err != nil {
-			body.Close()
-			return asset, nil, err
-		}
-	}
-	return asset, body, nil
-}
-
-func serveOpenedChart(w http.ResponseWriter, r *http.Request, asset domain.Asset, body io.Reader) error {
-	headers := make(http.Header)
-	etag := spi.SetAssetHeaders(headers, asset, spi.ServeAssetOptions{CacheControl: "private, no-store"})
-	if spi.ETagMatches(strings.Join(r.Header.Values("If-None-Match"), ","), etag) {
-		maps.Copy(w.Header(), headers)
-		w.WriteHeader(http.StatusNotModified)
-		return nil
-	}
-	status, size := http.StatusOK, asset.SizeBytes
-	if r.Method != http.MethodHead {
-		br, ranged, satisfiable := spi.RequestByteRange(r, asset, etag)
-		if ranged && !satisfiable {
-			maps.Copy(w.Header(), headers)
-			(spi.ServeAssetOptions{}).WriteUnsatisfiableRange(w, asset.SizeBytes)
-			return nil
-		}
-		if ranged {
-			if seeker, ok := body.(io.Seeker); ok {
-				if _, err := seeker.Seek(br.Start, io.SeekStart); err != nil {
-					return domain.StorageError("seek Helm chart range", err)
-				}
-			} else if _, err := io.CopyN(io.Discard, body, br.Start); err != nil {
-				return domain.StorageError("read Helm chart range", err)
-			}
-			status, size = http.StatusPartialContent, br.Length()
-			headers.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", br.Start, br.End, asset.SizeBytes))
-		}
-	}
-	maps.Copy(w.Header(), headers)
-	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
-	w.WriteHeader(status)
-	if r.Method != http.MethodHead {
-		_, _ = io.CopyN(w, body, size)
-	}
-	return nil
+	return spi.ServeAsset(w, r, rt, repo, path, opts)
 }
 
 func resolveProxyChart(ctx context.Context, rt spi.Runtime, route parsedHelmRoute, candidate chartCandidate, expectedDigest string) error {

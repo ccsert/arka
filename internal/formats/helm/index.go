@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -102,7 +101,7 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 				entries = index.entries
 			} else {
 				var err error
-				entries, err = collectHostedEntries(ctx, src.repo, rt, src.charts)
+				entries, err = d.collectHostedEntries(ctx, src.repo, rt, src.charts)
 				if err != nil {
 					return nil, err
 				}
@@ -111,6 +110,11 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 				for _, entry := range list {
 					rank := 0
 					if group {
+						// Publish a unique route for the coordinates of legacy flat
+						// assets. Their original storage paths remain readable.
+						if src.repo.Type == domain.RepoTypeHosted && entry.URLs[0] == legacyChartPath(name, entry.Version) {
+							entry.URLs = []string{chartPath(name, entry.Version)}
+						}
 						chartPath := entry.URLs[0]
 						ranks, checked := visible[chartPath]
 						if !checked {
@@ -186,18 +190,13 @@ func chartInventory(ctx context.Context, rt spi.Runtime, m spi.MetadataMember, r
 	}
 	return charts, err
 }
-func collectHostedEntries(ctx context.Context, repo domain.Repository, rt spi.Runtime, charts []domain.Asset) (map[string][]indexEntry, error) {
+func (d *Driver) collectHostedEntries(ctx context.Context, repo domain.Repository, rt spi.Runtime, charts []domain.Asset) (map[string][]indexEntry, error) {
 	entries := make(map[string][]indexEntry)
 	for _, a := range charts {
-		var meta ChartMeta
-		rc, err := spi.OpenMetadataInput(ctx, rt, repo, a)
+		meta, err := d.hostedChartMeta(ctx, rt, repo, a)
 		if err != nil {
 			return nil, err
 		}
-		// The index only needs to inspect stored metadata. Uploads validate
-		// the complete archive before publishing the asset.
-		meta, _ = extractChartMeta(io.LimitReader(rc, maxChartArchiveBytes), maxChartUnpackedBytes, false)
-		rc.Close()
 		if meta.Name == "" || meta.Version == "" {
 			name, ver := splitChartFilename(path.Base(a.Path))
 			if meta.Name == "" {
@@ -339,8 +338,8 @@ func applyIndexEntryKV(e *indexEntry, kv string, inURLs *bool, urlsIndent *int, 
 	case "version":
 		e.Version = val
 	case "urls":
-		if strings.HasPrefix(rawVal, "[") && strings.HasSuffix(rawVal, "]") {
-			e.URLs = append(e.URLs, splitInlineURLs(rawVal[1:len(rawVal)-1])...)
+		if strings.HasPrefix(rawVal, "[") {
+			e.URLs = append(e.URLs, splitInlineURLs(rawVal[1:])...)
 		} else {
 			*inURLs = true
 			*urlsIndent = indent
@@ -371,6 +370,14 @@ func splitInlineURLs(list string) []string {
 			if strings.TrimSpace(list[start:i]) == "" {
 				quote = c
 			}
+		case ']':
+			if rest := strings.TrimSpace(list[i+1:]); rest != "" && !strings.HasPrefix(rest, "#") {
+				return nil
+			}
+			if ref := unquoteYAMLScalar(list[start:i]); ref != "" {
+				urls = append(urls, ref)
+			}
+			return urls
 		case ',':
 			if ref := unquoteYAMLScalar(list[start:i]); ref != "" {
 				urls = append(urls, ref)
@@ -378,12 +385,7 @@ func splitInlineURLs(list string) []string {
 			start = i + 1
 		}
 	}
-	if quote == 0 {
-		if ref := unquoteYAMLScalar(list[start:]); ref != "" {
-			urls = append(urls, ref)
-		}
-	}
-	return urls
+	return nil
 }
 
 func renderIndexYAML(entries map[string][]indexEntry) []byte {

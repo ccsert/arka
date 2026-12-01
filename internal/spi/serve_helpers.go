@@ -210,6 +210,14 @@ func (opts ServeAssetOptions) WriteUnsatisfiableRange(w http.ResponseWriter, siz
 	w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 }
 
+// CheckAssetDigest rejects a snapshot that differs from the caller's expected content.
+func (opts ServeAssetOptions) CheckAssetDigest(asset domain.Asset) error {
+	if opts.ExpectedSHA256 != "" && !strings.EqualFold(opts.ExpectedSHA256, asset.SHA256) {
+		return domain.ChecksumMismatch("asset differs from the expected SHA-256")
+	}
+	return nil
+}
+
 // ServeAsset serves an asset via rt.ServeAsset if supported by the runtime (enabling RustFS 302
 // presign offloading, storage-level Range reads, and metrics), or falls back cleanly with full
 // ETag/304 and Range/206 support over HeadAsset/GetAsset.
@@ -220,6 +228,9 @@ func ServeAsset(w http.ResponseWriter, r *http.Request, rt Runtime, repo domain.
 
 	asset, err := CheckDownloadAllowed(r.Context(), rt, repo, relPath)
 	if err != nil {
+		return err
+	}
+	if err := opts.CheckAssetDigest(asset); err != nil {
 		return err
 	}
 	headers := make(http.Header)
@@ -243,11 +254,14 @@ func ServeAsset(w http.ResponseWriter, r *http.Request, rt Runtime, repo domain.
 		return nil
 	}
 
-	_, rc, err := rt.GetAsset(r.Context(), repo, relPath)
+	opened, rc, err := rt.GetAsset(r.Context(), repo, relPath)
 	if err != nil {
 		return err
 	}
 	defer rc.Close()
+	if err := opts.CheckAssetDigest(opened); err != nil {
+		return err
+	}
 
 	if hasRange {
 		if seeker, ok := rc.(io.ReadSeeker); ok {

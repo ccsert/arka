@@ -106,6 +106,8 @@ type UpstreamResponse struct {
 
 // ServeAssetOptions controls HTTP caching, headers, and optional S3/RustFS 302 presigned offloading.
 type ServeAssetOptions struct {
+	// ExpectedSHA256 binds delivery to the selected content when provided.
+	ExpectedSHA256       string
 	AllowPresignRedirect bool
 	ContentTypeOverride  string
 	CacheControl         string

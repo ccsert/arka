@@ -258,9 +258,9 @@ func TestRedirectedProxyIndexRetainsBaseAndQuotedURL(t *testing.T) {
 		Upstream: &domain.UpstreamConfig{URL: "https://charts.example.com/stable"}}
 	body := buildChartTgz(t, "widget", "name: widget\nversion: 1.2.3\n")
 	rt.upstream["index.yaml"] = func() (*spi.UpstreamResponse, error) {
-		index := fmt.Sprintf("entries:\n  widget:\n  - version: 1.2.3\n    digest: %x\n    urls: [\".\\/packages/widget.tgz?versions=1,2\"]\n", sha256.Sum256(body))
+		index := fmt.Sprintf("entries:\n  widget:\n  - version: 1.2.3\n    digest: %x\n    urls: [\".\\/packages/widget.tgz?versions=1,2\"] # mirror\n", sha256.Sum256(body))
 		res := upstreamBody(http.StatusOK, []byte(index))
-		res.URL = "https://charts.example.com/releases/current/index.yaml"
+		res.URL = "https://user:secret@charts.example.com/releases/current/index.yaml?credential=hidden#fragment"
 		res.ETag = `"upstream"`
 		return res, nil
 	}
@@ -271,6 +271,11 @@ func TestRedirectedProxyIndexRetainsBaseAndQuotedURL(t *testing.T) {
 	index := indexResponse(New(), rt, req, "")
 	if index.Code != http.StatusOK || !strings.Contains(index.Body.String(), testChartPath) {
 		t.Fatalf("redirected index = %d %s", index.Code, index.Body)
+	}
+	stored := rt.assets[repo.ID]["index.yaml"]
+	if stored.asset.UpstreamETag != `"upstream"` || cachedIndexBase(string(stored.data)) != "https://charts.example.com/releases/current/" ||
+		strings.Contains(string(stored.data), "credential=") || strings.Contains(string(stored.data), "user:secret") || strings.Contains(string(stored.data), "#fragment") {
+		t.Fatal("cached index retained redirect credentials or did not preserve the raw validator")
 	}
 	req.RelPath = testChartPath
 	got := indexResponse(New(), rt, req, "")
@@ -303,6 +308,93 @@ func TestProxyIndexKeepsAmbiguousChartCoordinatesSeparate(t *testing.T) {
 		got := indexResponse(d, rt, req, "")
 		if got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), item.want) {
 			t.Fatalf("%s at %s returned %d %q", item.name, req.RelPath, got.Code, got.Body)
+		}
+	}
+}
+
+type unavailableHostedChart struct {
+	*mockRuntime
+	hostedID    domain.RepoID
+	unavailable bool
+}
+
+func (rt *unavailableHostedChart) GetAsset(ctx context.Context, repo domain.Repository, path string) (domain.Asset, io.ReadCloser, error) {
+	if rt.unavailable && repo.ID == rt.hostedID && path == testChartPath {
+		return domain.Asset{}, nil, domain.StorageError("open fixture blob", nil)
+	}
+	return rt.mockRuntime.GetAsset(ctx, repo, path)
+}
+
+func TestGroupKeepsHostedIndexDigestWhenBlobCannotOpen(t *testing.T) {
+	primary := buildChartTgz(t, "widget", "name: widget\nversion: 1.2.3\ndescription: primary\n")
+	other := buildChartTgz(t, "widget", "name: widget\nversion: 1.2.3\ndescription: other\n")
+	for _, tc := range []struct {
+		name string
+		body []byte
+		want int
+	}{{"matching fallback", primary, http.StatusOK}, {"different fallback", other, http.StatusNotFound}} {
+		t.Run(tc.name, func(t *testing.T) {
+			hosted := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeHosted}
+			proxy := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeProxy}
+			group := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeGroup}
+			rt := &unavailableHostedChart{mockRuntime: newMockRuntime(), hostedID: hosted.ID}
+			rt.groupMap[group.ID] = []domain.Repository{hosted, proxy}
+			asset, err := rt.PutAsset(t.Context(), spi.PutAssetRequest{Repository: hosted, RelPath: testChartPath, Body: bytes.NewReader(primary)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rt.upstream["index.yaml"] = upstreamIndex(tc.body, "proxy", "pkg.tgz")
+			rt.upstream["pkg.tgz"] = func() (*spi.UpstreamResponse, error) { return upstreamBody(http.StatusOK, tc.body), nil }
+
+			d := New()
+			req := spi.ProtocolRequest{Repository: group, RelPath: "index.yaml"}
+			index := indexResponse(d, rt, req, "")
+			if index.Code != http.StatusOK || !strings.Contains(index.Body.String(), asset.SHA256) {
+				t.Fatalf("group index = %d %s", index.Code, index.Body)
+			}
+			rt.unavailable = true
+			req.RelPath = testChartPath
+			got := indexResponse(d, rt, req, "")
+			if got.Code != tc.want || got.Code == http.StatusOK && !bytes.Equal(got.Body.Bytes(), primary) {
+				t.Fatalf("fallback = %d %q", got.Code, got.Body)
+			}
+		})
+	}
+}
+
+func TestGroupPublishesDistinctRoutesForLegacyHostedAndProxy(t *testing.T) {
+	rt := newMockRuntime()
+	hosted := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeHosted}
+	proxy := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeProxy}
+	group := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeGroup}
+	rt.groupMap[group.ID] = []domain.Repository{hosted, proxy}
+	proxyBody := buildChartTgz(t, "widget", "name: widget\nversion: 1.2.3-2.0.0\n")
+	hostedBody := buildChartTgz(t, "widget-1.2.3", "name: widget-1.2.3\nversion: 2.0.0\n")
+	sharedPath := "charts/widget-1.2.3-2.0.0.tgz"
+	if _, err := rt.PutAsset(t.Context(), spi.PutAssetRequest{Repository: hosted, RelPath: sharedPath, Body: bytes.NewReader(hostedBody)}); err != nil {
+		t.Fatal(err)
+	}
+	index := fmt.Sprintf("entries:\n  widget:\n  - version: 1.2.3-2.0.0\n    urls: [source.tgz]\n    digest: %x\n", sha256.Sum256(proxyBody))
+	rt.upstream["index.yaml"] = func() (*spi.UpstreamResponse, error) { return upstreamBody(http.StatusOK, []byte(index)), nil }
+	rt.upstream["source.tgz"] = func() (*spi.UpstreamResponse, error) { return upstreamBody(http.StatusOK, proxyBody), nil }
+	req := spi.ProtocolRequest{Repository: group, RelPath: "index.yaml"}
+	rec := indexResponse(New(), rt, req, "")
+	entries := parseIndexYAML(rec.Body.Bytes())
+	if rec.Code != http.StatusOK || len(entries["widget"]) != 1 || len(entries["widget-1.2.3"]) != 1 {
+		t.Fatalf("group index = %d %s", rec.Code, rec.Body)
+	}
+	proxyURL, hostedURL := entries["widget"][0].URLs[0], entries["widget-1.2.3"][0].URLs[0]
+	if proxyURL != sharedPath || hostedURL == proxyURL {
+		t.Fatalf("expected distinct routes with the canonical flat name preserved, got %s and %s", proxyURL, hostedURL)
+	}
+	for _, item := range []struct {
+		url  string
+		want []byte
+	}{{proxyURL, proxyBody}, {hostedURL, hostedBody}} {
+		req.RelPath = item.url
+		got := indexResponse(New(), rt, req, "")
+		if got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), item.want) {
+			t.Fatalf("%s returned %d %q", item.url, got.Code, got.Body)
 		}
 	}
 }
