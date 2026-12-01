@@ -4,7 +4,7 @@ umask 077
 
 usage() {
   cat <<'USAGE'
-用法：scripts/cli-matrix-core.sh --base-url URL [--docker-clients]
+用法：scripts/cli-matrix-core.sh --base-url URL [--docker-clients] [--formats name[,name...]]
 创建本次专用的临时仓库与 Token，分别用 Maven、npm、pip 和 crane 发布及重复读取。
 用 ARKA_MATRIX_USER/PASSWORD 提供测试实例的管理员凭据。Maven 插件源可用
 ARKA_MATRIX_MAVEN_CENTRAL 覆盖。容器模式默认用 host 网络，可设置 ARKA_MATRIX_DOCKER_NETWORK。
@@ -12,12 +12,17 @@ ARKA_MATRIX_MAVEN_CENTRAL 覆盖。容器模式默认用 host 网络，可设置
 USAGE
 }
 
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=scripts/cli-matrix-formats.sh
+source "$script_dir/cli-matrix-formats.sh"
 base=''
+selected=$core
 docker_clients=false
 while (($#)); do
   case "$1" in
     --base-url) [[ $# -ge 2 ]] || { usage >&2; exit 2; }; base=$2; shift ;;
     --base-url=*) base=${1#*=} ;;
+    --formats) [[ ${2:-} && $2 != --* ]] || { usage >&2; exit 2; }; selected=$2; shift ;;
     --docker-clients) docker_clients=true ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
@@ -29,14 +34,14 @@ base=${base%/}
 if [[ ! $base =~ ^https?://(\[[a-fA-F0-9:]+\]|[a-zA-Z0-9.-]+)(:[0-9]+)?$ ]]; then
   echo '--base-url 需要完整的 http(s)://主机[:端口]' >&2; exit 2
 fi
-script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-formats=(maven npm pypi oci)
+matrix_validate_formats "$core" "$selected" || { usage >&2; exit 2; }
+IFS=, read -ra formats <<<"$selected"
 unavailable() {
   printf 'FORMAT\tSTATUS\tREASON\n'
   for format in "${formats[@]}"; do printf '%s\t%s\t%s\n' "$format" "$1" "$2"; done
 }
 if "$docker_clients"; then
-  if ! command -v docker >/dev/null; then unavailable SKIPPED '缺少 docker'; exit 2; fi
+  if ! command -v docker >/dev/null; then unavailable MISSING_TOOL '缺少 docker'; exit 2; fi
   image=${ARKA_MATRIX_CLIENT_IMAGE:-arka-cli-matrix:local}
   if ! docker image inspect "$image" >/dev/null 2>&1; then
     if ! docker build -t "$image" -f "$script_dir/cli-matrix.Dockerfile" "$script_dir" >&2; then
@@ -45,10 +50,10 @@ if "$docker_clients"; then
   fi
   exec docker run --rm --init --network "${ARKA_MATRIX_DOCKER_NETWORK:-host}" \
     -v "$script_dir:/matrix:ro" -e ARKA_MATRIX_USER -e ARKA_MATRIX_PASSWORD -e ARKA_MATRIX_MAVEN_CENTRAL \
-    "$image" /matrix/cli-matrix-core.sh --base-url "$base"
+    "$image" /matrix/cli-matrix-core.sh --base-url "$base" --formats "$selected"
 fi
 for tool in curl jq python3; do
-  if ! command -v "$tool" >/dev/null; then unavailable SKIPPED "缺少 $tool"; exit 2; fi
+  if ! command -v "$tool" >/dev/null; then unavailable MISSING_TOOL "缺少 $tool"; exit 2; fi
 done
 
 work=$(mktemp -d)
@@ -207,7 +212,7 @@ exit_code=0
 for format in "${formats[@]}"; do
   needs=$(missing "$format" | paste -sd ',' -)
   if [[ -n $needs ]]; then
-    printf '%s\tSKIPPED\t缺少 %s\n' "$format" "$needs" >> "$results"
+    printf '%s\tMISSING_TOOL\t缺少 %s\n' "$format" "$needs" >> "$results"
     if ((exit_code == 0)); then exit_code=2; fi
     continue
   fi

@@ -26,6 +26,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  full-cli-matrix:
+    name: Release client compatibility gate
+    uses: ./.github/workflows/cli-matrix.yml
+    with:
+      full: true
+
   verify:
     name: Verify source and build Console
     runs-on: ubuntu-latest
@@ -273,7 +279,7 @@ jobs:
 
   assemble:
     name: Assemble release manifest and SHA256 checksums
-    needs: [verify, package, windows, images, chart]
+    needs: [verify, package, windows, images, chart, full-cli-matrix]
     runs-on: ubuntu-latest
     env:
       TAG: ${{ needs.verify.outputs.tag }}

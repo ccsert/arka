@@ -5,32 +5,31 @@ umask 077
 usage() {
   cat <<'USAGE'
 用法：scripts/cli-matrix-all.sh [--wave core|wave2|wave3|all]
-       [--formats name[,name...]] [--report-dir DIR]
+       [--formats name[,name...]] [--report-dir DIR] [--report-json FILE] [--report-md FILE]
 每轮启动独立 PostgreSQL/RustFS Quickstart，构建当前检出或使用 ARKA_MATRIX_SERVER_IMAGE。
---formats 仅用于 Wave 3 定向复跑。报告目录保留 summary.md、逐轮输出及 Wave 3 JSON。
+--formats 用于指定单个 Wave 内的格式。报告目录保留 summary.md、summary.json 及逐轮输出。
 Wave 2 的 OHPM 需要 ARKA_MATRIX_OHPM_HOME 指向已解包的官方 CLI。
-退出码 0=全过，1=有失败（含缺依赖或缺结果），2=参数错误。
+Markdown 也会追加到 GITHUB_STEP_SUMMARY。全量入口要求每一项通过（含工具齐备）。
+退出码 0=全过，1=矩阵未通过，2=参数错误。
 USAGE
 }
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-# Referenced by wave name when collecting results.
-# shellcheck disable=SC2034
-core=maven,npm,pypi,oci
-# shellcheck disable=SC2034
-wave2=go,cargo,helm,nuget,rubygems,apt,rpm,conan,alpine,composer,pub,ohpm
-wave3=raw,ansible,cocoapods,conda,cran,gitlfs,hex,huggingface,swift,terraform
+# shellcheck source=scripts/cli-matrix-formats.sh
+source "$root/scripts/cli-matrix-formats.sh"
 wave=all
 selection=''
-report=''
+report='' report_json='' report_md=''
 while (($#)); do
   case $1 in
-    --wave|--formats|--report-dir)
+    --wave|--formats|--report-dir|--report-json|--report-md)
       [[ ${2:-} && $2 != --* ]] || { usage >&2; exit 2; }
       case $1 in
         --wave) wave=$2 ;;
         --formats) selection=$2 ;;
         --report-dir) report=$2 ;;
+        --report-json) report_json=$2 ;;
+        --report-md) report_md=$2 ;;
       esac
       shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -42,17 +41,12 @@ case $wave in
   all) waves=(core wave2 wave3) ;;
   *) usage >&2; exit 2 ;;
 esac
-if [[ $selection ]]; then
-  [[ $wave == wave3 && $selection != *, ]] || { usage >&2; exit 2; }
-  IFS=, read -ra requested <<<"$selection"
-  seen=,
-  for format in "${requested[@]}"; do
-    [[ $format && ,$wave3, == *",$format,"* && $seen != *",$format,"* ]] || { usage >&2; exit 2; }
-    seen+="$format,"
-  done
-  wave3=$selection
+if [[ $selection ]] && { [[ $wave == all ]] || ! matrix_validate_formats "${!wave}" "$selection"; }; then
+  usage >&2
+  exit 2
 fi
 
+command -v python3 >/dev/null || { echo 'Required reporting tool missing: python3' >&2; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT
@@ -60,11 +54,11 @@ trap 'exit 143' TERM
 report=${report:-$work/report}
 mkdir -p "$report"
 report=$(cd "$report" && pwd)
-summary="$report/summary.md"
-printf '| Wave | 格式 | 状态 | 证据 |\n|---|---|---|---|\n' >"$summary"
+report_json=${report_json:-$report/summary.json}
+report_md=${report_md:-$report/summary.md}
 
 setup_error=''
-for tool in docker python3 jq curl openssl; do
+for tool in docker jq curl openssl; do
   if ! command -v "$tool" >/dev/null; then setup_error="缺少控制端依赖 $tool"; break; fi
 done
 if [[ ! $setup_error ]] && ! docker compose version >/dev/null; then setup_error='Docker Compose 不可用'; fi
@@ -194,8 +188,8 @@ PY
   export ARKA_MATRIX_DOCKER_NETWORK="container:$gateway"
   (
     case $current in
-      core) exec "$root/scripts/cli-matrix-core.sh" --base-url "$host" --docker-clients ;;
-      wave2) exec "$root/scripts/cli-matrix-wave2.sh" --base-url "$host" --docker-clients \
+      core) exec "$root/scripts/cli-matrix-core.sh" --base-url "$host" --docker-clients --formats "$selected" ;;
+      wave2) exec "$root/scripts/cli-matrix-wave2.sh" --base-url "$host" --docker-clients --formats "$selected" \
           --report-json "$report/wave2.json" --report-md "$report/wave2.md" ;;
       wave3) exec "$root/scripts/cli-matrix-wave3.sh" --fixture "$host" "$origin" "$stack/ca.crt" \
           "$gateway" "$project" "$selected" "$report/wave3.json" ;;
@@ -209,14 +203,19 @@ PY
 }
 
 result=0
+report_waves=()
 for current in "${waves[@]}"; do
-  formats=${!current}
+  formats=${selection:-${!current}}
+  report_waves+=(--wave "$current=$formats")
   rc=0
   tsv="$report/$current.tsv"
   log="$report/$current.log"
   if [[ $setup_error ]]; then
     printf '%s\n' "$setup_error" >"$log"
-    : >"$tsv"
+    IFS=, read -ra expected <<<"$formats"
+    for format in "${expected[@]}"; do
+      printf '%s\tMISSING_TOOL\t%s\n' "$format" "$setup_error"
+    done >"$tsv"
     rc=1
   else
     # A separate Bash execution context preserves errexit in setup and test cases.
@@ -227,19 +226,10 @@ for current in "${waves[@]}"; do
     wait "$wave_pid" || rc=$?
   fi
   cat "$log" >&2
-  IFS=, read -ra expected <<<"$formats"
-  for format in "${expected[@]}"; do
-    row=$(awk -F '\t' -v format="$format" '$1==format {print; exit}' "$tsv")
-    status=FAIL
-    reason=${setup_error:-"本轮未返回该项目结果（退出码 ${rc}）"}
-    if [[ $row ]]; then
-      IFS=$'\t' read -r _ status reason <<<"$row"
-      if [[ $status != PASS && $status != FAIL ]]; then reason="$status · $reason"; status=FAIL; fi
-    fi
-    [[ $status == PASS ]] || result=1
-    printf '| %s | %s | %s | %s |\n' "$current" "$format" "$status" "${reason//|/&#124;}" >>"$summary"
-  done
   if ((rc)); then result=1; fi
 done
-cat "$summary"
+name='Full 26-Format Matrix'
+if [[ $wave != all ]]; then name="Format shard ($wave)"; fi
+python3 "$root/scripts/cli-matrix-report.py" --name "$name" --rows-dir "$report" \
+  "${report_waves[@]}" --report-json "$report_json" --report-md "$report_md" --require-complete || result=1
 exit "$result"

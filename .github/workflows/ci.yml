@@ -175,8 +175,11 @@ jobs:
       - name: Lint workflows
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
+      - name: Test CLI matrix reports and path selection
+        run: scripts/test-cli-matrix.sh
+
   e2e:
-    name: E2E (PostgreSQL 16)
+    name: E2E (PostgreSQL 16 + Azurite)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -192,6 +195,15 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      azurite:
+        image: mcr.microsoft.com/azure-storage/azurite:3.38.0
+        env:
+          # Emulator-only keys. The first account uses two keys to exercise rotation.
+          AZURITE_ACCOUNTS: arkatest:YXJrYS1henVyaXRlLXByaW1hcnkta2V5:YXJrYS1henVyaXRlLXJvdGF0ZWQta2V5;arkasecondary:YXJrYS1henVyaXRlLXNlY29uZGFyeS1hY2NvdW50LWtleQ==
+          # azblob v1.8.3 sends API version 2026-12-06.
+          AZURITE_SKIP_API_VERSION_CHECK: 'true'
+        ports:
+          - 10000/tcp
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -204,8 +216,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Run E2E test suite
+      - name: Run E2E suite and require live Azure Blob coverage
         env:
           ARKA_ENV: development
           ARKA_E2E_DATABASE_URL: postgres://arka:arka-dev-password@localhost:5439/arka?sslmode=disable
-        run: make test-e2e
+          ARKA_TEST_AZURE_ENDPOINT: http://127.0.0.1:${{ job.services.azurite.ports['10000'] }}/arkatest
+          ARKA_TEST_AZURE_KEY: YXJrYS1henVyaXRlLXByaW1hcnkta2V5
+          ARKA_TEST_AZURE_ROTATED_KEY: YXJrYS1henVyaXRlLXJvdGF0ZWQta2V5
+        run: scripts/verify-e2e-azure.sh
