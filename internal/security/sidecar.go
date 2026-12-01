@@ -47,11 +47,7 @@ func (s *Service) scanSidecar(ctx context.Context, p spi.ScanJobPayload, scan do
 	if err != nil {
 		return evidence, false, err
 	}
-	blob, err := s.resolve(ctx, repo.PoolID)
-	if err != nil {
-		return evidence, false, err
-	}
-	stream, err := blob.Open(ctx, p.SHA256)
+	stream, err := s.openBlob(ctx, repo.PoolID, p.SHA256)
 	if err != nil {
 		return evidence, false, domain.StorageError("open artifact for sidecar scan", err)
 	}

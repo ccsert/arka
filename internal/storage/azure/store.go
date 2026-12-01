@@ -56,7 +56,7 @@ type sharedKeyStore struct{ *Store }
 var (
 	accountName   = regexp.MustCompile(`^[a-z0-9]{3,24}$`)
 	containerName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`)
-	digestName    = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
 	prefixSegment = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]*$`)
 )
 
@@ -151,7 +151,7 @@ func New(cfg Config) (spi.BlobStore, error) {
 func (*Store) Driver() string { return "azure_blob" }
 
 func (s *Store) name(digest string) (string, error) {
-	if !digestName.MatchString(digest) {
+	if !spi.ValidBlobKey(digest) {
 		return "", errors.New("invalid Azure Blob SHA-256 digest")
 	}
 	key := "blobs/" + digest[:2] + "/" + digest[2:4] + "/" + digest
@@ -174,6 +174,10 @@ func (r contextReader) Read(p []byte) (int, error) {
 }
 
 func (s *Store) Put(ctx context.Context, body io.Reader) (spi.BlobDigest, error) {
+	return s.PutWithKey(ctx, body, nil)
+}
+
+func (s *Store) PutWithKey(ctx context.Context, body io.Reader, prepare func(spi.BlobDigest) (string, error)) (spi.BlobDigest, error) {
 	f, err := os.CreateTemp("", "arka-azure-blob-*")
 	if err != nil {
 		return spi.BlobDigest{}, err
@@ -188,7 +192,14 @@ func (s *Store) Put(ctx context.Context, body io.Reader) (spi.BlobDigest, error)
 	}
 	digest := spi.BlobDigest{SHA256: hex.EncodeToString(h256.Sum(nil)), SHA512: hex.EncodeToString(h512.Sum(nil)),
 		SHA1: hex.EncodeToString(h1.Sum(nil)), MD5: hex.EncodeToString(hmd5.Sum(nil)), SizeBytes: n}
-	key, err := s.name(digest.SHA256)
+	objectKey := digest.SHA256
+	if prepare != nil {
+		objectKey, err = prepare(digest)
+		if err != nil || objectKey == "" {
+			return digest, err
+		}
+	}
+	key, err := s.name(objectKey)
 	if err != nil {
 		return spi.BlobDigest{}, err
 	}
@@ -197,7 +208,7 @@ func (s *Store) Put(ctx context.Context, body io.Reader) (spi.BlobDigest, error)
 	if err != nil && !statusIs(err, http.StatusPreconditionFailed, http.StatusConflict, "BlobAlreadyExists") {
 		// Another writer can commit the same digest while this upload is staging blocks.
 		if statusIs(err, http.StatusBadRequest, 0, "") {
-			if exists, checkErr := s.Exists(ctx, digest.SHA256); checkErr == nil && exists {
+			if exists, checkErr := s.Exists(ctx, objectKey); checkErr == nil && exists {
 				return digest, nil
 			}
 		}

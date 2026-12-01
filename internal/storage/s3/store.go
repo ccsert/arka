@@ -216,6 +216,10 @@ func (s *Store) EnsureBucket(ctx context.Context) error {
 }
 
 func (s *Store) Put(ctx context.Context, r io.Reader) (spi.BlobDigest, error) {
+	return s.PutWithKey(ctx, r, nil)
+}
+
+func (s *Store) PutWithKey(ctx context.Context, r io.Reader, prepare func(spi.BlobDigest) (string, error)) (spi.BlobDigest, error) {
 	// Spool to temp file to compute all digests + exact Content-Length without buffering large artifacts in RAM.
 	tmp, err := os.CreateTemp("", "arka-s3-*")
 	if err != nil {
@@ -243,12 +247,24 @@ func (s *Store) Put(ctx context.Context, r io.Reader) (spi.BlobDigest, error) {
 		SizeBytes: n,
 	}
 
+	objectKey := digest.SHA256
+	if prepare != nil {
+		objectKey, err = prepare(digest)
+		if err != nil || objectKey == "" {
+			return digest, err
+		}
+	}
 	// Content-addressed dedup: skip redundant upload when identical blob is already stored.
-	if exists, err := s.Exists(ctx, digest.SHA256); err == nil && exists {
-		return digest, nil
+	if !spi.ValidBlobKey(objectKey) {
+		return spi.BlobDigest{}, fmt.Errorf("invalid blob key")
+	}
+	if prepare == nil {
+		if exists, err := s.Exists(ctx, objectKey); err == nil && exists {
+			return digest, nil
+		}
 	}
 
-	key := blobKey(digest.SHA256)
+	key := blobKey(objectKey)
 	if n >= s.multipartThreshold {
 		if err := s.putMultipart(ctx, key, tmp, parts); err != nil {
 			return spi.BlobDigest{}, err

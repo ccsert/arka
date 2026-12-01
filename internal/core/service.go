@@ -44,10 +44,11 @@ type Kernel struct {
 	poolCache map[domain.PoolID]cachedBlobStore
 	poolOps   sync.Mutex
 
-	bgMu     sync.Mutex
-	bgWG     sync.WaitGroup
-	bgCtx    context.Context
-	bgCancel context.CancelFunc
+	blobWriteRenewInterval time.Duration
+	bgMu                   sync.Mutex
+	bgWG                   sync.WaitGroup
+	bgCtx                  context.Context
+	bgCancel               context.CancelFunc
 }
 
 type KernelOptions struct {
@@ -67,6 +68,8 @@ type KernelOptions struct {
 	JobEnqueuer        spi.AsyncJobEnqueuer
 	DownloadGuard      spi.DownloadGuard
 	MetadataSigner     spi.MetadataSigner
+	// BlobWriteRenewInterval can shorten the default renewal interval.
+	BlobWriteRenewInterval time.Duration
 }
 
 func NewKernel(opts KernelOptions) *Kernel {
@@ -80,27 +83,32 @@ func NewKernel(opts KernelOptions) *Kernel {
 		httpClient = &http.Client{Timeout: 2 * time.Minute}
 	}
 	poolCache := make(map[domain.PoolID]cachedBlobStore)
+	renewInterval := spi.BlobWriteLease / 3
+	if opts.BlobWriteRenewInterval > 0 {
+		renewInterval = min(renewInterval, opts.BlobWriteRenewInterval)
+	}
 
 	k := &Kernel{
-		store:            opts.Store,
-		formats:          opts.Formats,
-		blobStores:       opts.BlobStores,
-		migrationDrivers: opts.MigrationDrivers,
-		auth:             opts.Auth,
-		events:           opts.Events,
-		httpClient:       httpClient,
-		baseURL:          strings.TrimRight(opts.BaseURL, "/"),
-		defaultPoolID:    opts.DefaultPoolID,
-		metrics:          metrics,
-		tracer:           opts.Tracer,
-		presign:          opts.Presign,
-		proxyCache:       newProxyCacheManager(),
-		jobEnqueuer:      opts.JobEnqueuer,
-		downloadGuard:    opts.DownloadGuard,
-		metadataSigner:   opts.MetadataSigner,
-		poolCache:        poolCache,
-		bgCtx:            bgCtx,
-		bgCancel:         bgCancel,
+		store:                  opts.Store,
+		formats:                opts.Formats,
+		blobStores:             opts.BlobStores,
+		migrationDrivers:       opts.MigrationDrivers,
+		auth:                   opts.Auth,
+		events:                 opts.Events,
+		httpClient:             httpClient,
+		baseURL:                strings.TrimRight(opts.BaseURL, "/"),
+		defaultPoolID:          opts.DefaultPoolID,
+		metrics:                metrics,
+		tracer:                 opts.Tracer,
+		presign:                opts.Presign,
+		proxyCache:             newProxyCacheManager(),
+		jobEnqueuer:            opts.JobEnqueuer,
+		downloadGuard:          opts.DownloadGuard,
+		metadataSigner:         opts.MetadataSigner,
+		poolCache:              poolCache,
+		blobWriteRenewInterval: renewInterval,
+		bgCtx:                  bgCtx,
+		bgCancel:               bgCancel,
 	}
 
 	if k.downloadGuard != nil {

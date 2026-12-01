@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"sync"
 	"time"
+
+	"github.com/ccsert/arka/internal/domain"
 )
 
 // BlobDigest holds verified cryptographic digests computed in a single streaming pass.
@@ -24,32 +27,78 @@ type BlobStore interface {
 	// Put streams data into content-addressed storage, returning verified digests.
 	// Implementations MUST guarantee atomic visibility (no partial reads).
 	Put(ctx context.Context, r io.Reader) (BlobDigest, error)
-	// Open returns a reader for the blob identified by its hex SHA-256 digest.
-	Open(ctx context.Context, sha256Hex string) (io.ReadCloser, error)
+	// Open returns a reader for the blob at its physical object key.
+	Open(ctx context.Context, objectKey string) (io.ReadCloser, error)
 	// Exists checks whether the blob is physically present.
-	Exists(ctx context.Context, sha256Hex string) (bool, error)
+	Exists(ctx context.Context, objectKey string) (bool, error)
 	// Delete removes a blob when no longer referenced.
-	Delete(ctx context.Context, sha256Hex string) error
+	Delete(ctx context.Context, objectKey string) error
 	// Health verifies backend connectivity/writability.
 	Health(ctx context.Context) error
+}
+
+// KeyedBlobStore stages and hashes the entire body before calling prepare once.
+// An empty key skips the physical write. A nonempty key belongs to this write only.
+type KeyedBlobStore interface {
+	PutWithKey(context.Context, io.Reader, func(BlobDigest) (string, error)) (BlobDigest, error)
+}
+
+// BlobWriteStore commits an immutable generation or reuses a live digest. The
+// intent persists before the physical write and remains discoverable on failure.
+type BlobWriteStore interface {
+	PrepareBlobWrite(ctx context.Context, candidate domain.Blob, missing *domain.Blob) (domain.Blob, error)
+	RenewBlobWriteLease(context.Context, domain.BlobID) error
+	CommitBlobWrite(ctx context.Context, candidate domain.Blob, missing *domain.Blob) (domain.Blob, error)
+	ConfirmUnpublishedBlobWrite(context.Context, domain.BlobID) error
+}
+
+// Bound physical writes and allow a quiet interval for an ambiguous storage response.
+const (
+	BlobWriteLease        = time.Minute
+	BlobWriteMaxDuration  = 24 * time.Hour
+	BlobWriteCleanupGrace = time.Minute
+)
+
+type BlobObjectKeyLookup interface {
+	LookupBlobObjectKey(context.Context, domain.PoolID, string) (string, error)
+}
+
+var blobKeyPattern = regexp.MustCompile(`^[a-f0-9]{64}([a-f0-9]{32})?$`)
+
+// ValidBlobKey accepts legacy digest keys and digest-prefixed generation keys.
+func ValidBlobKey(key string) bool { return blobKeyPattern.MatchString(key) }
+
+// IsGenerationKey excludes the legacy digest-only namespace.
+func IsGenerationKey(key string) bool { return len(key) == 96 && ValidBlobKey(key) }
+
+type GenerationObject struct {
+	Key       string
+	SizeBytes int64
+}
+
+// GenerationObjectInventory walks only ordinary generation objects modified
+// before the cutoff. The caller may stop enumeration by returning an error.
+// An inventoried directory or bucket must belong to the same Arka database.
+type GenerationObjectInventory interface {
+	WalkGenerationObjects(ctx context.Context, before time.Time, visit func(GenerationObject) error) error
 }
 
 // PresignableBlobStore is an optional BlobStore capability for generating
 // time-limited direct download URLs (e.g. RustFS / S3 SigV4 presigned GET).
 type PresignableBlobStore interface {
-	PresignGet(ctx context.Context, sha256Hex string, ttl time.Duration) (string, error)
+	PresignGet(ctx context.Context, objectKey string, ttl time.Duration) (string, error)
 }
 
 // RangeBlobStore is an optional BlobStore capability for reading an inclusive
 // byte range [start, end] directly from storage without fetching the entire blob.
 type RangeBlobStore interface {
-	OpenRange(ctx context.Context, sha256Hex string, start, end int64) (io.ReadCloser, error)
+	OpenRange(ctx context.Context, objectKey string, start, end int64) (io.ReadCloser, error)
 }
 
 // InternalRedirectBlobStore supplies a reverse-proxy target for an authorized
 // blob download. A false result requests normal streaming.
 type InternalRedirectBlobStore interface {
-	InternalRedirect(sha256Hex string) (header, value string, ok bool)
+	InternalRedirect(objectKey string) (header, value string, ok bool)
 }
 
 // BlobStoreFactory constructs a BlobStore from pool JSON configuration.

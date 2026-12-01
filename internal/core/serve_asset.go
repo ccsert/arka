@@ -112,7 +112,7 @@ func (k *Kernel) ServeAsset(w http.ResponseWriter, r *http.Request, repo domain.
 	if r.Method == http.MethodGet && r.Header.Get("Range") == "" && auth.IsTrustedProxy(ctx) &&
 		auth.PrincipalFrom(ctx).Authenticated && auth.HasResourceScope(ctx) && blob.redirect != nil {
 		if disposition := offloadDisposition(headers, asset.Path); disposition != "" {
-			if header, value, ok := blob.redirect.InternalRedirect(asset.SHA256); ok {
+			if header, value, ok := blob.redirect.InternalRedirect(asset.ObjectKey()); ok {
 				maps.Copy(w.Header(), headers)
 				w.Header().Set("Content-Disposition", disposition)
 				w.Header().Set("Cache-Control", "private, no-store")
@@ -131,7 +131,7 @@ func (k *Kernel) ServeAsset(w http.ResponseWriter, r *http.Request, repo domain.
 			if ttl <= 0 {
 				ttl = 5 * time.Minute
 			}
-			presignedURL, presignErr := presigner.PresignGet(ctx, asset.SHA256, ttl)
+			presignedURL, presignErr := presigner.PresignGet(ctx, asset.ObjectKey(), ttl)
 			if presignErr == nil && presignedURL != "" {
 				k.metrics.RecordPresignRedirect(repo.Format)
 				k.emit(ctx, auth.PrincipalFrom(ctx), "asset.download.presign", "asset", asset.ID.String(), "success", presignAuditDetail{
@@ -156,9 +156,9 @@ func (k *Kernel) ServeAsset(w http.ResponseWriter, r *http.Request, repo domain.
 	if hasRange {
 		var rc io.ReadCloser
 		if rbs, ok := bs.(spi.RangeBlobStore); ok {
-			rc, err = rbs.OpenRange(ctx, asset.SHA256, br.Start, br.End)
+			rc, err = rbs.OpenRange(ctx, asset.ObjectKey(), br.Start, br.End)
 		} else {
-			rc, err = bs.Open(ctx, asset.SHA256)
+			rc, err = bs.Open(ctx, asset.ObjectKey())
 			if err == nil {
 				if seeker, ok := rc.(io.ReadSeeker); ok {
 					if _, seekErr := seeker.Seek(br.Start, io.SeekStart); seekErr != nil {
@@ -190,7 +190,7 @@ func (k *Kernel) ServeAsset(w http.ResponseWriter, r *http.Request, repo domain.
 	}
 
 	// 6. Standard full blob stream (200 OK).
-	rc, err := bs.Open(ctx, asset.SHA256)
+	rc, err := bs.Open(ctx, asset.ObjectKey())
 	if err != nil {
 		spanErr = domain.StorageError("open blob stream", err)
 		return spanErr

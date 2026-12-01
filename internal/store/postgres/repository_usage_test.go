@@ -13,11 +13,22 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+func blobTestDSN() string {
+	if dsn := os.Getenv("ARKA_TEST_USAGE_DATABASE_URL"); dsn != "" {
+		return dsn
+	}
+	return os.Getenv("ARKA_TEST_DATABASE_URL")
+}
+
 func usageFixture(t *testing.T) (*Store, domain.Repository, domain.Asset) {
 	t.Helper()
-	dsn := os.Getenv("ARKA_TEST_USAGE_DATABASE_URL")
+	return usageFixtureForDSN(t, os.Getenv("ARKA_TEST_USAGE_DATABASE_URL"))
+}
+
+func usageFixtureForDSN(t *testing.T, dsn string) (*Store, domain.Repository, domain.Asset) {
+	t.Helper()
 	if dsn == "" {
-		t.Skip("set ARKA_TEST_USAGE_DATABASE_URL to an isolated PostgreSQL database")
+		t.Skip("set ARKA_TEST_USAGE_DATABASE_URL or ARKA_TEST_DATABASE_URL to an isolated PostgreSQL database")
 	}
 	ctx := t.Context()
 	s, err := Open(ctx, dsn)

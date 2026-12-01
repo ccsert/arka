@@ -146,9 +146,20 @@ func (f v10Fixture) cleanupBlobs(t testing.TB, payloads ...[]byte) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		for _, payload := range payloads {
-			mustV10(t, f.blob.Delete(ctx, sha256Hex(payload)))
+			mustV10(t, f.deleteBlob(ctx, sha256Hex(payload)))
 		}
 	})
+}
+
+func (f v10Fixture) deleteBlob(ctx context.Context, digest string) error {
+	key, err := f.store.LookupBlobObjectKey(ctx, f.pool.ID, digest)
+	if domain.IsCode(err, domain.ErrCodeNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return f.blob.Delete(ctx, key)
 }
 
 func mustV10(t testing.TB, err error) {
@@ -443,7 +454,7 @@ func (f v10ScaleFixture) cleanupProtocolBlobs(t testing.TB, count int) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		mustV10(t, runV10Concurrent(make([]time.Duration, count), v10ProtocolWorkers, func(i int) error {
-			return f.blob.Delete(ctx, sha256Hex(f.protocolPayload(i)))
+			return f.deleteBlob(ctx, sha256Hex(f.protocolPayload(i)))
 		}))
 	})
 }

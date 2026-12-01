@@ -286,50 +286,6 @@ func (s *Store) DeleteRetentionPolicy(ctx context.Context, repoID domain.RepoID)
 	return nil
 }
 
-func (s *Store) ListUnreferencedBlobs(ctx context.Context, limit int) ([]domain.Blob, error) {
-	if limit <= 0 {
-		limit = 200
-	} else if limit > 2000 {
-		limit = 2000
-	}
-	rows, err := s.pool.Query(ctx, `
-		SELECT id, pool_id, sha256, sha1, md5, size_bytes, created_at
-		FROM blobs
-		WHERE NOT EXISTS (SELECT 1 FROM assets a WHERE a.blob_id = blobs.id)
-		ORDER BY created_at ASC
-		LIMIT $1
-	`, limit)
-	if err != nil {
-		return nil, domain.Internal("list unreferenced blobs", err)
-	}
-	defer rows.Close()
-
-	var items []domain.Blob
-	for rows.Next() {
-		var b domain.Blob
-		if err := rows.Scan(&b.ID, &b.PoolID, &b.SHA256, &b.SHA1, &b.MD5, &b.SizeBytes, &b.CreatedAt); err != nil {
-			return nil, domain.Internal("scan unreferenced blob", err)
-		}
-		items = append(items, b)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, domain.Internal("iterate unreferenced blobs", err)
-	}
-	return items, nil
-}
-
-func (s *Store) DeleteBlobIfUnreferenced(ctx context.Context, blobID domain.BlobID) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `
-		DELETE FROM blobs
-		WHERE id = $1
-		  AND NOT EXISTS (SELECT 1 FROM assets a WHERE a.blob_id = blobs.id)
-	`, blobID)
-	if err != nil {
-		return false, domain.Internal("delete unreferenced blob", err)
-	}
-	return tag.RowsAffected() > 0, nil
-}
-
 // ---------------------------------------------------------------------------
 // OIDCStore
 // ---------------------------------------------------------------------------

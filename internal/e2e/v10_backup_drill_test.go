@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ccsert/arka/internal/httpapi"
+	"github.com/ccsert/arka/internal/spi"
 	s3store "github.com/ccsert/arka/internal/storage/s3"
 	"github.com/ccsert/arka/internal/store/postgres"
 	"github.com/ccsert/arka/pkg/api"
@@ -51,14 +52,16 @@ func TestV10BackupDrill(t *testing.T) {
 			if t.Failed() {
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 				defer cancel()
-				mustV10(t, f.blob.Delete(ctx, sha256Hex(payload)))
+				mustV10(t, f.deleteBlob(ctx, sha256Hex(payload)))
 			}
 		})
 		_, err = cli.CreateRepository(ctx, api.CreateRepositoryRequest{Name: drillRepo, Format: "raw", Type: "hosted"})
 		mustV10(t, err)
 		mustV10(t, cli.UploadAsset(ctx, drillRepo, drillAsset, bytes.NewReader(payload), "application/octet-stream"))
 		mustV10(t, v10CheckDownload(ctx, cli, drillRepo, drillAsset, payload))
-		stream, err := f.blob.Open(ctx, sha256Hex(payload))
+		key, err := store.LookupBlobObjectKey(ctx, f.pool.ID, sha256Hex(payload))
+		mustV10(t, err)
+		stream, err := f.blob.Open(ctx, key)
 		mustV10(t, err)
 		data, err := readDrillBlob(stream)
 		mustV10(t, err)
@@ -87,14 +90,14 @@ func TestV10BackupDrill(t *testing.T) {
 		target, err := s3store.New(config)
 		mustV10(t, err)
 		mustV10(t, target.EnsureBucket(ctx))
-		exists, err := target.Exists(ctx, asset.SHA256)
+		exists, err := target.Exists(ctx, asset.ObjectKey())
 		mustV10(t, err)
 		if exists {
 			t.Fatal("drill fixture already exists in the restore bucket")
 		}
-		digest, err := target.Put(ctx, bytes.NewReader(data))
+		digest, err := target.PutWithKey(ctx, bytes.NewReader(data), func(spi.BlobDigest) (string, error) { return asset.ObjectKey(), nil })
 		mustV10(t, err)
-		stream, err := target.Open(ctx, asset.SHA256)
+		stream, err := target.Open(ctx, asset.ObjectKey())
 		mustV10(t, err)
 		restored, err := readDrillBlob(stream)
 		mustV10(t, err)
@@ -120,10 +123,15 @@ func TestV10BackupDrill(t *testing.T) {
 	case "cleanup":
 		data, err := os.ReadFile(backup)
 		mustV10(t, err)
+		db := openDrillDB(t, ctx, drillSourceDB)
+		repo, err := db.GetRepositoryByName(ctx, drillRepo)
+		mustV10(t, err)
+		key, err := db.LookupBlobObjectKey(ctx, repo.PoolID, sha256Hex(data))
+		mustV10(t, err)
 		for _, bucket := range []string{drillSourceBucket, drillTargetBucket} {
 			store, err := s3store.New(v10S3Config(bucket))
 			mustV10(t, err)
-			mustV10(t, store.Delete(ctx, sha256Hex(data)))
+			mustV10(t, store.Delete(ctx, key))
 		}
 	default:
 		t.Fatalf("unexpected backup drill stage %q", stage)

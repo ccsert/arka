@@ -1,7 +1,6 @@
 package e2e
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/ccsert/arka/internal/config"
 	"github.com/ccsert/arka/internal/core"
+	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/httpapi"
 	"github.com/ccsert/arka/internal/security"
 	"github.com/ccsert/arka/internal/spi"
@@ -59,11 +59,15 @@ func TestLiveFilesystemAcceleratedDownload(t *testing.T) {
 	}).Handler())
 	defer trusted.Close()
 
-	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(payload)))
+	repoID, err := domain.ParseRepoID(repo.ID)
+	mustOperations(t, err)
+	asset, err := f.db.GetAssetByPath(f.ctx, repoID, "path/test.txt")
+	mustOperations(t, err)
+	storageKey := asset.ObjectKey()
 	const rel = "/repository/accel/path/test.txt"
 	const hiddenRel = "/repository/accel/path/hidden.txt"
 	const groupRel = "/repository/accel-group/path/test.txt"
-	offload := "/internal-blobs/" + digest[:2] + "/" + digest[2:4] + "/" + digest
+	offload := "/internal-blobs/" + storageKey[:2] + "/" + storageKey[2:4] + "/" + storageKey
 	for _, tc := range []struct {
 		name, base, path, method, token, byteRange, wantOffload, wantBody string
 		wantStatus                                                        int
@@ -105,7 +109,7 @@ func TestLiveFilesystemAcceleratedDownload(t *testing.T) {
 			if tc.wantOffload != "" && res.Header.Get("Content-Disposition") != "attachment; filename=test.txt" {
 				t.Fatalf("unsafe or missing offload disposition: %v", res.Header)
 			}
-			if tc.wantStatus < 400 && (string(body) != tc.wantBody || res.Header.Get("ETag") != fmt.Sprintf(`"%s"`, digest) || res.Header.Get("Content-Type") != "text/plain") {
+			if tc.wantStatus < 400 && (string(body) != tc.wantBody || res.Header.Get("ETag") != fmt.Sprintf(`"%s"`, asset.SHA256) || res.Header.Get("Content-Type") != "text/plain") {
 				t.Fatalf("wrong response body or metadata headers: %q %v", body, res.Header)
 			}
 		})

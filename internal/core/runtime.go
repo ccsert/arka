@@ -49,21 +49,9 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 	if err != nil {
 		return domain.Asset{}, err
 	}
-	digest, err := bs.Put(ctx, req.Body)
+	blob, err := k.putAssetBlob(ctx, bs, req)
 	if err != nil {
-		if de, ok := domain.AsError(err); ok && de.Code == domain.ErrCodeChecksumMismatch {
-			return domain.Asset{}, de
-		}
-		return domain.Asset{}, domain.StorageError("store blob bytes", err)
-	}
-	if req.ExpectedSHA256 != "" && !strings.EqualFold(req.ExpectedSHA256, digest.SHA256) {
-		return domain.Asset{}, domain.ChecksumMismatch(fmt.Sprintf("sha256 mismatch: expected %s, got %s", req.ExpectedSHA256, digest.SHA256))
-	}
-	if req.ExpectedSHA1 != "" && !strings.EqualFold(req.ExpectedSHA1, digest.SHA1) {
-		return domain.Asset{}, domain.ChecksumMismatch(fmt.Sprintf("sha1 mismatch: expected %s, got %s", req.ExpectedSHA1, digest.SHA1))
-	}
-	if req.ExpectedMD5 != "" && !strings.EqualFold(req.ExpectedMD5, digest.MD5) {
-		return domain.Asset{}, domain.ChecksumMismatch(fmt.Sprintf("md5 mismatch: expected %s, got %s", req.ExpectedMD5, digest.MD5))
+		return domain.Asset{}, err
 	}
 
 	if req.IsProxyCache {
@@ -71,17 +59,16 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 			return domain.Asset{}, err
 		}
 	}
-	blob, err := k.store.UpsertBlob(ctx, domain.Blob{
-		ID:        domain.NewBlobID(),
-		PoolID:    req.Repository.PoolID,
-		SHA256:    digest.SHA256,
-		SHA512:    digest.SHA512,
-		SHA1:      digest.SHA1,
-		MD5:       digest.MD5,
-		SizeBytes: digest.SizeBytes,
-	})
+
+	// A reused generation can be reclaimed before the new reference is written.
+	// Verify the physical address before creating a reference;
+	// if GC claims this row after the check, the asset's FK rejects the stale ID.
+	exists, err := bs.Exists(ctx, blob.ObjectKey())
 	if err != nil {
-		return domain.Asset{}, err
+		return domain.Asset{}, domain.StorageError("verify published blob bytes", err)
+	}
+	if !exists {
+		return domain.Asset{}, domain.Conflict("blob changed during publication, retry the upload")
 	}
 
 	if auth.AssetOriginFrom(ctx) == "migration" || req.IsProxyCache {
@@ -95,6 +82,144 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 	})
 	return saved, err
 }
+func (k *Kernel) putAssetBlob(ctx context.Context, bs spi.BlobStore, req spi.PutAssetRequest) (domain.Blob, error) {
+	blobForDigest := func(d spi.BlobDigest) (domain.Blob, error) {
+		if req.ExpectedSHA256 != "" && !strings.EqualFold(req.ExpectedSHA256, d.SHA256) {
+			return domain.Blob{}, domain.ChecksumMismatch(fmt.Sprintf("sha256 mismatch: expected %s, got %s", req.ExpectedSHA256, d.SHA256))
+		}
+		if req.ExpectedSHA1 != "" && !strings.EqualFold(req.ExpectedSHA1, d.SHA1) {
+			return domain.Blob{}, domain.ChecksumMismatch(fmt.Sprintf("sha1 mismatch: expected %s, got %s", req.ExpectedSHA1, d.SHA1))
+		}
+		if req.ExpectedMD5 != "" && !strings.EqualFold(req.ExpectedMD5, d.MD5) {
+			return domain.Blob{}, domain.ChecksumMismatch(fmt.Sprintf("md5 mismatch: expected %s, got %s", req.ExpectedMD5, d.MD5))
+		}
+		return domain.Blob{ID: domain.NewBlobID(), PoolID: req.Repository.PoolID, SHA256: d.SHA256, SHA512: d.SHA512, SHA1: d.SHA1, MD5: d.MD5, SizeBytes: d.SizeBytes}, nil
+	}
+	writer, managed := k.store.(spi.BlobWriteStore)
+	if !managed {
+		digest, err := bs.Put(ctx, req.Body)
+		if err != nil {
+			return domain.Blob{}, putBlobError(err)
+		}
+		blob, err := blobForDigest(digest)
+		if err != nil {
+			return domain.Blob{}, err
+		}
+		return k.store.UpsertBlob(ctx, blob)
+	}
+	keyed, ok := bs.(spi.KeyedBlobStore)
+	if !ok {
+		return domain.Blob{}, domain.InvalidState("blob storage does not support immutable object keys")
+	}
+	limited, stopLimit := context.WithTimeout(ctx, spi.BlobWriteMaxDuration)
+	defer stopLimit()
+	writeCtx, stopWrite := context.WithCancelCause(limited)
+	defer stopWrite(nil)
+	stopShutdown := context.AfterFunc(k.bgCtx, func() { stopWrite(context.Canceled) })
+	defer stopShutdown()
+	leaseCtx, stopLease := context.WithCancel(writeCtx)
+	var heartbeatDone <-chan struct{}
+	finishLease := func() {
+		stopLease()
+		if heartbeatDone != nil {
+			<-heartbeatDone
+		}
+	}
+	defer finishLease()
+
+	var blob domain.Blob
+	var missing *domain.Blob
+	var fresh bool
+	_, err := keyed.PutWithKey(writeCtx, req.Body, func(digest spi.BlobDigest) (string, error) {
+		candidate, err := blobForDigest(digest)
+		if err != nil {
+			return "", err
+		}
+		candidate.StorageKey = candidate.SHA256 + strings.ReplaceAll(candidate.ID.String(), "-", "")
+		blob, err = writer.PrepareBlobWrite(writeCtx, candidate, nil)
+		if err != nil {
+			return "", err
+		}
+		if blob.ID != candidate.ID {
+			exists, err := bs.Exists(writeCtx, blob.ObjectKey())
+			if err != nil {
+				return "", domain.StorageError("verify existing blob bytes", err)
+			}
+			if exists {
+				return "", nil
+			}
+			observed := blob
+			missing = &observed
+			blob, err = writer.PrepareBlobWrite(writeCtx, candidate, missing)
+			if err != nil || blob.ID != candidate.ID {
+				return "", err
+			}
+		}
+		k.bgMu.Lock()
+		defer k.bgMu.Unlock()
+		if err := k.bgCtx.Err(); err != nil {
+			return "", err
+		}
+		fresh = true
+		done := make(chan struct{})
+		heartbeatDone = done
+		k.bgWG.Go(func() {
+			defer close(done)
+			ticker := time.NewTicker(k.blobWriteRenewInterval)
+			defer ticker.Stop()
+			if err := renewBlobWriteLease(leaseCtx, writer, candidate.ID, ticker.C); err != nil && leaseCtx.Err() == nil {
+				stopWrite(err)
+			}
+		})
+		return candidate.StorageKey, nil
+	})
+	// Once storage returns, the registration transaction owns the lease check.
+	// Stop the heartbeat before it can mistake a committed intent for a lost lease.
+	finishLease()
+	if err != nil {
+		// A storage error after handing off the key may still have committed bytes.
+		// The inactive lease and quiet interval let GC resolve that outcome.
+		if cause := context.Cause(writeCtx); cause != nil {
+			return domain.Blob{}, putBlobError(cause)
+		}
+		return domain.Blob{}, putBlobError(err)
+	}
+	if !fresh {
+		return blob, nil
+	}
+	saved, err := writer.CommitBlobWrite(writeCtx, blob, missing)
+	if err != nil {
+		// Storage confirmed the PUT. Release its lease even if registration failed.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		_ = writer.ConfirmUnpublishedBlobWrite(cleanup, blob.ID)
+	}
+	return saved, err
+}
+
+func renewBlobWriteLease(ctx context.Context, writer spi.BlobWriteStore, id domain.BlobID, ticks <-chan time.Time) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticks:
+			renewCtx, cancel := context.WithTimeout(ctx, spi.BlobWriteLease/3)
+			err := writer.RenewBlobWriteLease(renewCtx, id)
+			cancel()
+			if err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func putBlobError(err error) error {
+	if de, ok := domain.AsError(err); ok {
+		return de
+	}
+	return domain.StorageError("store blob bytes", err)
+}
+
 func (k *Kernel) recordAsset(ctx context.Context, req spi.PutAssetRequest, blob domain.Blob) (domain.Asset, error) {
 	var err error
 	var artifactID *domain.ArtifactID
@@ -146,6 +271,7 @@ func (k *Kernel) recordAsset(ctx context.Context, req spi.PutAssetRequest, blob 
 		RepoID:       req.Repository.ID,
 		ArtifactID:   artifactID,
 		BlobID:       blob.ID,
+		StorageKey:   blob.StorageKey,
 		Path:         req.RelPath,
 		ContentType:  contentType,
 		SizeBytes:    blob.SizeBytes,
@@ -275,7 +401,7 @@ func (k *Kernel) getAsset(ctx context.Context, repo domain.Repository, relPath s
 	if err != nil {
 		return domain.Asset{}, nil, err
 	}
-	rc, err := bs.Open(ctx, asset.SHA256)
+	rc, err := bs.Open(ctx, asset.ObjectKey())
 	if err != nil {
 		return domain.Asset{}, nil, domain.StorageError("open blob stream", err)
 	}
