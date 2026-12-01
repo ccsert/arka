@@ -692,19 +692,6 @@ export const zMigrationChecksumMismatch = z.object({
     remoteValue: z.string()
 });
 
-export const zMigrationCutoverBlocker = z.object({
-    expression: z.string(),
-    itemId: z.string(),
-    kind: z.string(),
-    reason: z.string(),
-    status: z.enum([
-        'failed',
-        'manual_required',
-        'blocked'
-    ]),
-    suggestedAction: z.string()
-});
-
 export const zMigrationDriver = z.object({
     displayName: z.string(),
     driver: z.string()
@@ -754,6 +741,34 @@ export const zMigrationJobList = z.object({
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
+export const zMigrationParityBlocker = z.object({
+    code: z.enum([
+        'source_inventory_incomplete',
+        'source_digest_missing',
+        'byte_read_failed',
+        'target_asset_missing',
+        'checksum_mismatch',
+        'extra_target_asset'
+    ]),
+    count: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    detail: z.string(),
+    path: z.string().optional()
+});
+
+export const zMigrationCutoverBlocker = z.object({
+    expression: z.string(),
+    itemId: z.string(),
+    kind: z.string(),
+    parityBlockers: z.array(zMigrationParityBlocker).nullish(),
+    reason: z.string(),
+    status: z.enum([
+        'failed',
+        'manual_required',
+        'blocked'
+    ]),
+    suggestedAction: z.string()
+});
+
 export const zMigrationPreflightResponse = z.object({
     $schema: z.string().url().readonly().optional(),
     groupCount: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
@@ -784,6 +799,7 @@ export const zMigrationReconciliationItem = z.object({
         'repository_config'
     ]),
     lastAttemptAt: z.string().datetime(),
+    parityBlockers: z.array(zMigrationParityBlocker).nullish(),
     reason: z.string(),
     retryCount: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     sourceModifiedAt: z.string().datetime().nullable(),
@@ -920,7 +936,17 @@ export const zObservabilityStatus = z.object({
     gcDeletedBlobs: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     gcReclaimedBytes: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     httpRequestsTotal: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    metricsAuthMode: z.enum([
+        'none',
+        'bearer',
+        'bearer_or_admin'
+    ]),
     metricsEnabled: z.boolean(),
+    metricsMode: z.enum([
+        'disabled',
+        'main',
+        'dedicated'
+    ]),
     metricsPath: z.string(),
     notModifiedCount: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     presignMinBytes: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
@@ -1847,6 +1873,8 @@ export const zVerifyMigrationRequest = z.object({
 
 export const zVerifyMigrationResponse = z.object({
     $schema: z.string().url().readonly().optional(),
+    blockers: z.array(zMigrationParityBlocker).nullable(),
+    byteVerifiedCount: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     checksumMismatchCount: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     checksumMismatches: z.array(zMigrationChecksumMismatch).nullable(),
     durationMs: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
@@ -2536,7 +2564,17 @@ export const zObservabilityStatusWritable = z.object({
     gcDeletedBlobs: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     gcReclaimedBytes: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     httpRequestsTotal: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    metricsAuthMode: z.enum([
+        'none',
+        'bearer',
+        'bearer_or_admin'
+    ]),
     metricsEnabled: z.boolean(),
+    metricsMode: z.enum([
+        'disabled',
+        'main',
+        'dedicated'
+    ]),
     metricsPath: z.string(),
     notModifiedCount: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     presignMinBytes: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
@@ -3219,6 +3257,8 @@ export const zVerifyMigrationRequestWritable = z.object({
 });
 
 export const zVerifyMigrationResponseWritable = z.object({
+    blockers: z.array(zMigrationParityBlocker).nullable(),
+    byteVerifiedCount: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     checksumMismatchCount: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     checksumMismatches: z.array(zMigrationChecksumMismatch).nullable(),
     durationMs: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
@@ -3458,6 +3498,11 @@ export const zListFormatsResponse = zFormatList;
  * OK
  */
 export const zGetHealthResponse = zHealthResponse;
+
+/**
+ * OK
+ */
+export const zGetLivenessResponse = zHealthResponse;
 
 export const zListJobsQuery = z.object({
     kind: z.enum([

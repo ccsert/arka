@@ -497,3 +497,27 @@ func TestProxyBodyIdleTimeoutAbortsStalledRedirect(t *testing.T) {
 		t.Fatalf("stalled redirect made %d destination requests", got)
 	}
 }
+
+type closeTrackingBody struct {
+	io.Reader
+	closed atomic.Int32
+}
+
+func (b *closeTrackingBody) Close() error {
+	b.closed.Add(1)
+	return nil
+}
+
+func TestProxyIdleTransportClosesRequestBodyWhenStalled(t *testing.T) {
+	tr := &proxyIdleTransport{timeout: time.Second}
+	tr.stalled.Store(true)
+	body := &closeTrackingBody{Reader: strings.NewReader("payload")}
+	req := httptest.NewRequest(http.MethodPost, "http://upstream.example/next", body)
+	resp, err := tr.RoundTrip(req)
+	if resp != nil || !errors.Is(err, errProxyReadIdle) {
+		t.Fatalf("expected errProxyReadIdle, got resp=%v err=%v", resp, err)
+	}
+	if got := body.closed.Load(); got != 1 {
+		t.Fatalf("expected stalled RoundTrip to close request body once, got %d", got)
+	}
+}

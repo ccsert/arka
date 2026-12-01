@@ -13,21 +13,28 @@ import (
 )
 
 func (s *Store) WalkGenerationObjects(ctx context.Context, before time.Time, visit func(spi.GenerationObject) error) error {
-	return filepath.WalkDir(s.root, func(path string, entry fs.DirEntry, err error) error {
+	root, err := filepath.EvalSymlinks(s.root)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if err != nil {
-			if path != s.root && errors.Is(err, fs.ErrNotExist) {
+			if path != root && errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}
 			return err
 		}
-		if path == s.root {
+		if path == root {
 			return nil
 		}
 		if entry.IsDir() {
-			rel, err := filepath.Rel(s.root, path)
+			rel, err := filepath.Rel(root, path)
 			if err != nil {
 				return err
 			}
@@ -41,7 +48,7 @@ func (s *Store) WalkGenerationObjects(ctx context.Context, before time.Time, vis
 		}
 		key := entry.Name()
 		if !entry.Type().IsRegular() || !spi.IsGenerationKey(key) ||
-			path != filepath.Join(s.root, key[:2], key[2:4], key) {
+			path != filepath.Join(root, key[:2], key[2:4], key) {
 			return nil
 		}
 		info, err := entry.Info()

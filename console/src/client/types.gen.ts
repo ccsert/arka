@@ -959,6 +959,7 @@ export type MigrationCutoverBlocker = {
     expression: string;
     itemId: string;
     kind: string;
+    parityBlockers?: Array<MigrationParityBlocker> | null;
     reason: string;
     status: 'failed' | 'manual_required' | 'blocked';
     suggestedAction: string;
@@ -1034,6 +1035,19 @@ export type MigrationJobList = {
     total: number;
 };
 
+export type MigrationParityBlocker = {
+    code: 'source_inventory_incomplete' | 'source_digest_missing' | 'byte_read_failed' | 'target_asset_missing' | 'checksum_mismatch' | 'extra_target_asset';
+    /**
+     * Number of occurrences of this blocker
+     */
+    count: number;
+    detail: string;
+    /**
+     * Path from the first occurrence, when applicable
+     */
+    path?: string;
+};
+
 export type MigrationPreflightResponse = {
     /**
      * A URL to the JSON Schema for this object.
@@ -1062,6 +1076,7 @@ export type MigrationReconciliationItem = {
     itemId: string;
     kind: 'asset' | 'user' | 'role' | 'privilege' | 'content_selector' | 'routing_rule' | 'repository_config';
     lastAttemptAt: string;
+    parityBlockers?: Array<MigrationParityBlocker> | null;
     reason: string;
     retryCount: number;
     sourceModifiedAt: string | null;
@@ -1221,7 +1236,18 @@ export type ObservabilityStatus = {
     gcDeletedBlobs: number;
     gcReclaimedBytes: number;
     httpRequestsTotal: number;
+    /**
+     * Scrape authentication: public, static bearer token, or static token or platform administrator
+     */
+    metricsAuthMode: 'none' | 'bearer' | 'bearer_or_admin';
     metricsEnabled: boolean;
+    /**
+     * Listener serving Prometheus metrics
+     */
+    metricsMode: 'disabled' | 'main' | 'dedicated';
+    /**
+     * Scrape path on the selected listener, or empty when disabled
+     */
     metricsPath: string;
     notModifiedCount: number;
     presignMinBytes: number;
@@ -2339,7 +2365,7 @@ export type VerifyMigrationRequest = {
     allowExtraInArka?: boolean;
     maxDiffItems?: number;
     /**
-     * Sample up to N matched assets for live byte/SHA-256 shadow-read parity check
+     * Sample up to N digest-matched assets for live byte/SHA-256 shadow-read parity check
      */
     shadowReadSample?: number;
     sourceRepoName: string;
@@ -2351,6 +2377,14 @@ export type VerifyMigrationResponse = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    /**
+     * Evidence gaps and mismatches that block cutover, grouped by code
+     */
+    blockers: Array<MigrationParityBlocker> | null;
+    /**
+     * Matched assets verified by reading both streams because the source had no supported digest
+     */
+    byteVerifiedCount: number;
     checksumMismatchCount: number;
     checksumMismatches: Array<MigrationChecksumMismatch> | null;
     durationMs: number;
@@ -3149,7 +3183,18 @@ export type ObservabilityStatusWritable = {
     gcDeletedBlobs: number;
     gcReclaimedBytes: number;
     httpRequestsTotal: number;
+    /**
+     * Scrape authentication: public, static bearer token, or static token or platform administrator
+     */
+    metricsAuthMode: 'none' | 'bearer' | 'bearer_or_admin';
     metricsEnabled: boolean;
+    /**
+     * Listener serving Prometheus metrics
+     */
+    metricsMode: 'disabled' | 'main' | 'dedicated';
+    /**
+     * Scrape path on the selected listener, or empty when disabled
+     */
     metricsPath: string;
     notModifiedCount: number;
     presignMinBytes: number;
@@ -3847,7 +3892,7 @@ export type VerifyMigrationRequestWritable = {
     allowExtraInArka?: boolean;
     maxDiffItems?: number;
     /**
-     * Sample up to N matched assets for live byte/SHA-256 shadow-read parity check
+     * Sample up to N digest-matched assets for live byte/SHA-256 shadow-read parity check
      */
     shadowReadSample?: number;
     sourceRepoName: string;
@@ -3855,6 +3900,14 @@ export type VerifyMigrationRequestWritable = {
 };
 
 export type VerifyMigrationResponseWritable = {
+    /**
+     * Evidence gaps and mismatches that block cutover, grouped by code
+     */
+    blockers: Array<MigrationParityBlocker> | null;
+    /**
+     * Matched assets verified by reading both streams because the source had no supported digest
+     */
+    byteVerifiedCount: number;
     checksumMismatchCount: number;
     checksumMismatches: Array<MigrationChecksumMismatch> | null;
     durationMs: number;
@@ -4452,6 +4505,31 @@ export type GetHealthResponses = {
 };
 
 export type GetHealthResponse = GetHealthResponses[keyof GetHealthResponses];
+
+export type GetLivenessData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/health/live';
+};
+
+export type GetLivenessErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetLivenessError = GetLivenessErrors[keyof GetLivenessErrors];
+
+export type GetLivenessResponses = {
+    /**
+     * OK
+     */
+    200: HealthResponse;
+};
+
+export type GetLivenessResponse = GetLivenessResponses[keyof GetLivenessResponses];
 
 export type ListJobsData = {
     body?: never;

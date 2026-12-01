@@ -3008,6 +3008,15 @@
           "kind": {
             "type": "string"
           },
+          "parityBlockers": {
+            "items": {
+              "$ref": "#/components/schemas/MigrationParityBlocker"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "reason": {
             "type": "string"
           },
@@ -3299,6 +3308,40 @@
         ],
         "type": "object"
       },
+      "MigrationParityBlocker": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              "source_inventory_incomplete",
+              "source_digest_missing",
+              "byte_read_failed",
+              "target_asset_missing",
+              "checksum_mismatch",
+              "extra_target_asset"
+            ],
+            "type": "string"
+          },
+          "count": {
+            "description": "Number of occurrences of this blocker",
+            "format": "int64",
+            "type": "integer"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "path": {
+            "description": "Path from the first occurrence, when applicable",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "count",
+          "detail"
+        ],
+        "type": "object"
+      },
       "MigrationPreflightResponse": {
         "additionalProperties": false,
         "properties": {
@@ -3403,6 +3446,15 @@
           "lastAttemptAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "parityBlockers": {
+            "items": {
+              "$ref": "#/components/schemas/MigrationParityBlocker"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "reason": {
             "type": "string"
@@ -3976,10 +4028,29 @@
             "minimum": 0,
             "type": "integer"
           },
+          "metricsAuthMode": {
+            "description": "Scrape authentication: public, static bearer token, or static token or platform administrator",
+            "enum": [
+              "none",
+              "bearer",
+              "bearer_or_admin"
+            ],
+            "type": "string"
+          },
           "metricsEnabled": {
             "type": "boolean"
           },
+          "metricsMode": {
+            "description": "Listener serving Prometheus metrics",
+            "enum": [
+              "disabled",
+              "main",
+              "dedicated"
+            ],
+            "type": "string"
+          },
           "metricsPath": {
+            "description": "Scrape path on the selected listener, or empty when disabled",
             "type": "string"
           },
           "notModifiedCount": {
@@ -4035,6 +4106,8 @@
         "required": [
           "metricsEnabled",
           "metricsPath",
+          "metricsMode",
+          "metricsAuthMode",
           "tracingEnabled",
           "presignRedirectEnabled",
           "presignTtlSeconds",
@@ -7712,7 +7785,7 @@
             "type": "integer"
           },
           "shadowReadSample": {
-            "description": "Sample up to N matched assets for live byte/SHA-256 shadow-read parity check",
+            "description": "Sample up to N digest-matched assets for live byte/SHA-256 shadow-read parity check",
             "format": "int64",
             "maximum": 100,
             "minimum": 0,
@@ -7744,6 +7817,21 @@
             "format": "uri",
             "readOnly": true,
             "type": "string"
+          },
+          "blockers": {
+            "description": "Evidence gaps and mismatches that block cutover, grouped by code",
+            "items": {
+              "$ref": "#/components/schemas/MigrationParityBlocker"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "byteVerifiedCount": {
+            "description": "Matched assets verified by reading both streams because the source had no supported digest",
+            "format": "int64",
+            "type": "integer"
           },
           "checksumMismatchCount": {
             "format": "int64",
@@ -7860,6 +7948,8 @@
           "targetRepoId",
           "targetRepoName",
           "format",
+          "blockers",
+          "byteVerifiedCount",
           "readyForCutover",
           "totalRemote",
           "totalLocal",
@@ -9096,6 +9186,37 @@
           }
         },
         "summary": "Check server and PostgreSQL readiness",
+        "tags": [
+          "System"
+        ]
+      }
+    },
+    "/api/v1/health/live": {
+      "get": {
+        "operationId": "getLiveness",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Check process liveness without consulting dependencies",
         "tags": [
           "System"
         ]

@@ -6,7 +6,12 @@ import (
 	"crypto/sha512"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/ccsert/arka/internal/spi"
 )
 
 func TestFSBlobStorePutOpenDeduplicate(t *testing.T) {
@@ -81,5 +86,38 @@ func TestOpenRange(t *testing.T) {
 	cancel()
 	if _, err := store.OpenRange(cancelled, digest.SHA256, 0, 0); err != context.Canceled {
 		t.Fatalf("cancelled range error = %v", err)
+	}
+}
+
+func TestFSWalkGenerationObjectsThroughSymlinkRoot(t *testing.T) {
+	realRoot := filepath.Join(t.TempDir(), "real-blobs")
+	if err := os.MkdirAll(realRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkRoot := filepath.Join(t.TempDir(), "link-blobs")
+	if err := os.Symlink(realRoot, linkRoot); err != nil {
+		t.Fatal(err)
+	}
+	store, err := New(linkRoot)
+	if err != nil {
+		t.Fatalf("new fs store via symlink: %v", err)
+	}
+	var genKey string
+	if _, err := store.PutWithKey(t.Context(), bytes.NewReader([]byte("orphan-gen")), func(d spi.BlobDigest) (string, error) {
+		genKey = d.SHA256 + "0123456789abcdef0123456789abcdef"
+		return genKey, nil
+	}); err != nil {
+		t.Fatalf("put generation object: %v", err)
+	}
+	var found []string
+	err = store.WalkGenerationObjects(t.Context(), time.Now().Add(time.Minute), func(obj spi.GenerationObject) error {
+		found = append(found, obj.Key)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk generation objects: %v", err)
+	}
+	if len(found) != 1 || found[0] != genKey {
+		t.Fatalf("expected symlinked root walk to find %q, got %v", genKey, found)
 	}
 }

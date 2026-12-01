@@ -31,6 +31,7 @@ func (s *Service) sweepUntrackedGenerations(ctx context.Context, dryRun bool, li
 		return err
 	}
 	cutoff := s.now().Add(-generationCleanupGrace)
+	seen := make(map[string]struct{})
 	var failures error
 	for _, pool := range pools {
 		if err := ctx.Err(); err != nil {
@@ -39,7 +40,7 @@ func (s *Service) sweepUntrackedGenerations(ctx context.Context, dryRun bool, li
 		backend, err := s.resolveBS(ctx, pool.ID)
 		if err == nil {
 			if inventory, ok := backend.(spi.GenerationObjectInventory); ok {
-				err = sweepGenerationPool(ctx, metadata, backend, inventory, cutoff, dryRun, limit, res)
+				err = sweepGenerationPool(ctx, metadata, backend, inventory, cutoff, dryRun, limit, seen, res)
 			}
 		}
 		if err != nil {
@@ -53,7 +54,7 @@ func (s *Service) sweepUntrackedGenerations(ctx context.Context, dryRun bool, li
 }
 
 func sweepGenerationPool(ctx context.Context, metadata generationMetadata, backend spi.BlobStore, inventory spi.GenerationObjectInventory,
-	cutoff time.Time, dryRun bool, limit int, res *domain.BlobGCResult) error {
+	cutoff time.Time, dryRun bool, limit int, seen map[string]struct{}, res *domain.BlobGCResult) error {
 	objects := make([]spi.GenerationObject, 0, generationLookupBatch)
 	var failures error
 	flush := func() error {
@@ -100,6 +101,10 @@ func sweepGenerationPool(ctx context.Context, metadata generationMetadata, backe
 		if !spi.IsGenerationKey(object.Key) {
 			return nil
 		}
+		if _, dup := seen[object.Key]; dup {
+			return nil
+		}
+		seen[object.Key] = struct{}{}
 		objects = append(objects, object)
 		if len(objects) == cap(objects) {
 			return flush()

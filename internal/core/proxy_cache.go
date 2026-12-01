@@ -479,6 +479,9 @@ type proxyIdleTransport struct {
 func (t *proxyIdleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// http.Client ignores errors while draining an intermediate response.
 	if t.stalled.Load() {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
 		return nil, errProxyReadIdle
 	}
 	base := t.base

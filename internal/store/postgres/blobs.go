@@ -86,7 +86,7 @@ const blobDeleteOwnerInactive = `(d.owner_pid IS NULL OR NOT EXISTS (
 	  AND (d.owner_started_at IS NULL OR a.backend_start IS NULL OR a.backend_start = d.owner_started_at)
 ))`
 
-func claimBlobDeletion(ctx context.Context, conn *pgx.Conn, blob domain.Blob) (key string, err error) {
+func claimBlobDeletion(ctx context.Context, conn *pgx.Conn, blob domain.Blob) (key string, collectedWithoutIO bool, err error) {
 	err = pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		if err := lockBlob(ctx, tx, blob); err != nil {
 			return err
@@ -115,23 +115,41 @@ func claimBlobDeletion(ctx context.Context, conn *pgx.Conn, blob domain.Blob) (k
 		if err != nil {
 			return err
 		}
+		var removedOrphan bool
 		err = tx.QueryRow(ctx, `
 			WITH orphan AS (
 				DELETE FROM blobs WHERE id = $1
 				AND NOT EXISTS (SELECT 1 FROM assets WHERE blob_id = $1)
 				RETURNING id, pool_id, sha256, size_bytes, created_at, storage_key
+			), pending AS (
+				INSERT INTO pending_blob_deletes (id, pool_id, sha256, size_bytes, created_at, storage_key, owner_pid, owner_started_at, gc_claimed)
+				SELECT o.*, pg_backend_pid(), (SELECT backend_start
+					FROM pg_catalog.pg_stat_activity WHERE pid = pg_backend_pid()), TRUE
+				FROM orphan o
+				WHERE o.storage_key IS NOT NULL
+				   OR NOT EXISTS (
+					   SELECT 1
+					   FROM blobs b2
+					   JOIN storage_pools p1 ON p1.id = o.pool_id
+					   JOIN storage_pools p2 ON p2.id = b2.pool_id
+					   WHERE b2.pool_id <> o.pool_id
+					     AND b2.storage_key IS NULL
+					     AND b2.sha256 = o.sha256
+					     AND p1.driver = p2.driver
+				   )
+				RETURNING COALESCE(storage_key, sha256) AS key
 			)
-			INSERT INTO pending_blob_deletes (id, pool_id, sha256, size_bytes, created_at, storage_key, owner_pid, owner_started_at, gc_claimed)
-			SELECT o.*, pg_backend_pid(), (SELECT backend_start
-				FROM pg_catalog.pg_stat_activity WHERE pid = pg_backend_pid()), TRUE
-			FROM orphan o RETURNING COALESCE(storage_key,sha256)
-		`, id).Scan(&key)
+			SELECT COALESCE((SELECT key FROM pending), ''), EXISTS (SELECT 1 FROM orphan)
+		`, id).Scan(&key, &removedOrphan)
 		if err == pgx.ErrNoRows {
 			return nil
 		}
+		if err == nil && removedOrphan && key == "" {
+			collectedWithoutIO = true
+		}
 		return err
 	})
-	return key, err
+	return key, collectedWithoutIO, err
 }
 
 func (s *Store) CollectBlob(ctx context.Context, blob domain.Blob, remove func(context.Context, string) error) (bool, error) {
@@ -159,13 +177,13 @@ func (s *Store) CollectBlob(ctx context.Context, blob domain.Blob, remove func(c
 			_ = conn.Hijack().Close(closeCtx)
 		}
 	}()
-	key, err := claimBlobDeletion(ctx, conn.Conn(), blob)
+	key, collectedWithoutIO, err := claimBlobDeletion(ctx, conn.Conn(), blob)
 	if err != nil {
 		return false, domain.Internal("claim blob deletion", err)
 	}
 	if key == "" {
 		sessionMayOwn = false
-		return false, nil
+		return collectedWithoutIO, nil
 	}
 
 	removeErr := remove(ctx, key)
