@@ -20,6 +20,7 @@ import (
 	storagefs "github.com/ccsert/arka/internal/storage/fs"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestLiveAdvisoryPublicationCancelsRunningSQLWithoutLosingLock(t *testing.T) {
@@ -87,6 +88,112 @@ func TestLiveAdvisoryPublicationCancelsRunningSQLWithoutLosingLock(t *testing.T)
 		if !ok || err != nil {
 			t.Fatalf("advisory publication: acquired=%v, error=%v", ok, err)
 		}
+	}
+}
+
+// Trigger cancellation inside pgx's query entry point, before it sends SQL.
+type boundaryCancelKey struct{}
+type publicationBoundaryTracer struct{}
+
+type publicationBoundaryCancellation struct {
+	command string
+	cancel  context.CancelFunc
+}
+
+func (publicationBoundaryTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if hook, ok := ctx.Value(boundaryCancelKey{}).(publicationBoundaryCancellation); ok && data.SQL == hook.command {
+		hook.cancel()
+	}
+	return ctx
+}
+
+func (publicationBoundaryTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestLiveAdvisoryPublicationCancellationAtTransactionBoundaries(t *testing.T) {
+	fixture, repo, _ := publicationFixture(t, "raw")
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	config := fixture.pool.Config()
+	config.ConnConfig.Tracer = publicationBoundaryTracer{}
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Store{pool: pool, advisorySlots: make(chan struct{}, 1)}
+	defer s.Close()
+	peer, err := pgx.ConnectConfig(ctx, config.ConnConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close(context.Background())
+
+	for _, test := range []struct {
+		name, command string
+		wantCommit    bool
+	}{
+		{name: "during commit dispatch", command: "commit", wantCommit: true},
+		{name: "before commit decision"},
+		{name: "during begin dispatch", command: "begin"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			key := "transaction-boundary:" + repo.ID.String()
+			ok, err := s.TryWithAdvisoryLock(ctx, key, func(outer context.Context) error {
+				session := outer.Value(advisoryPublicationKey{}).(*advisoryPublicationSession)
+				pid := session.conn.Conn().PgConn().PID()
+				child, stop := context.WithCancel(outer)
+				defer stop()
+				child = context.WithValue(child, boundaryCancelKey{}, publicationBoundaryCancellation{test.command, stop})
+				err := s.WithPublication(child, repo.ID, func(txCtx context.Context) error {
+					if test.command == "begin" {
+						t.Error("publication callback started after cancellation at BEGIN")
+					}
+					tx := txCtx.Value(publicationKey{}).(publication).tx
+					if _, err := tx.Exec(txCtx, "UPDATE repositories SET description=$2 WHERE id=$1", repo.ID, test.name); err != nil {
+						return err
+					}
+					if test.command == "" {
+						stop()
+					}
+					return nil
+				})
+				if test.wantCommit && err != nil || !test.wantCommit && !errors.Is(err, context.Canceled) {
+					t.Errorf("boundary publication returned %v", err)
+				}
+				if child.Err() == nil || outer.Err() != nil {
+					t.Errorf("expected only child to be canceled: child=%v, outer=%v", child.Err(), outer.Err())
+				}
+
+				var acquired bool
+				if err := peer.QueryRow(ctx, "SELECT pg_try_advisory_lock(hashtextextended($1,0))", key).Scan(&acquired); err != nil || acquired {
+					if acquired {
+						_, _ = peer.Exec(ctx, "SELECT pg_advisory_unlock(hashtextextended($1,0))", key)
+					}
+					t.Errorf("peer acquired outer session's lock: %v, %v", acquired, err)
+				}
+				return s.WithPublication(outer, repo.ID, func(txCtx context.Context) error {
+					tx := txCtx.Value(publicationKey{}).(publication).tx
+					if got := tx.Conn().PgConn().PID(); got != pid {
+						t.Errorf("backend PID changed: %d -> %d", pid, got)
+					}
+					var description string
+					if err := tx.QueryRow(txCtx, "SELECT description FROM repositories WHERE id=$1", repo.ID).Scan(&description); err != nil {
+						return err
+					}
+					if (description == test.name) != test.wantCommit {
+						t.Errorf("boundary write visibility: got %q, want commit=%v", description, test.wantCommit)
+					}
+					_, err := tx.Exec(txCtx, "UPDATE repositories SET description='reused session' WHERE id=$1", repo.ID)
+					return err
+				})
+			})
+			if !ok || err != nil {
+				t.Fatalf("subsequent publication on the outer lock: acquired=%v, error=%v", ok, err)
+			}
+			var description string
+			if err := peer.QueryRow(ctx, "SELECT description FROM repositories WHERE id=$1", repo.ID).Scan(&description); err != nil || description != "reused session" {
+				t.Fatalf("reused session did not commit: %q, %v", description, err)
+			}
+		})
 	}
 }
 

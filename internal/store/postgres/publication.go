@@ -82,18 +82,30 @@ func (s *advisoryPublicationSession) transact(ctx context.Context, write func(co
 			err = errors.Join(err, errAdvisorySessionLost)
 		}
 	}()
-	tx, err = conn.Begin(ctx)
+	// pgx can close the connection when BEGIN or COMMIT returns a context
+	// error before sending SQL. Give transaction control its own deadline.
+	beginCtx, stopBegin := context.WithTimeout(context.WithoutCancel(ctx), publicationCleanupTimeout)
+	tx, err = conn.Begin(beginCtx)
+	stopBegin()
 	if err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	err = write(ctx, tx)
+	commitCtx, stopCommit := context.WithTimeout(context.WithoutCancel(ctx), publicationCleanupTimeout)
+	defer stopCommit()
+	// Cancellation observed before the commit decision rolls back. Once
+	// admitted, COMMIT must settle independently of the child's cancellation.
 	if cause := ctx.Err(); cause != nil {
 		return errors.Join(cause, err)
 	}
 	if err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	return tx.Commit(commitCtx)
 }
 
 func (s *Store) WithPublication(ctx context.Context, repo domain.RepoID, write func(context.Context) error) error {
