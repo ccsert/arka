@@ -16,12 +16,21 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-const databaseEnv = "ARKA_PERF_DATABASE_URL"
+const (
+	databaseEnv     = "ARKA_PERF_DATABASE_URL"
+	maxRequests     = 1_000_000
+	maxWorkers      = 1024
+	maxLargeWorkers = 128
+	maxSmallBytes   = 1 << 20
+	maxLargeMiB     = 16 << 10
+	maxTimeout      = time.Hour
+)
 
 type config struct {
 	Scenario        string        `json:"scenario"`
@@ -36,7 +45,7 @@ type config struct {
 	Timeout         time.Duration `json:"-"`
 	Storage         string        `json:"-"`
 	PostgresVersion string        `json:"-"`
-	BuildCommit     string        `json:"-"`
+	ServerCommit    string        `json:"-"`
 }
 
 var repoName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
@@ -58,12 +67,21 @@ func parseConfig(args []string) (config, error) {
 	flags.DurationVar(&cfg.Timeout, "timeout", 2*time.Minute, "per-request timeout")
 	flags.StringVar(&cfg.Storage, "storage", "", "storage driver and implementation/version if known (e.g. s3/RustFS-1.0.4)")
 	flags.StringVar(&cfg.PostgresVersion, "postgres-version", "", "server version when "+databaseEnv+" is unavailable")
-	flags.StringVar(&cfg.BuildCommit, "server-commit", "", "Git commit of the deployed server, from its build record")
+	flags.StringVar(&cfg.ServerCommit, "server-commit", "", "Git commit of the deployed server, from its build record")
 	if err := flags.Parse(args); err != nil {
 		return cfg, err
 	}
-	if flags.NArg() != 0 || cfg.Requests < 1 || cfg.Workers < 1 || cfg.Timeout <= 0 {
-		return cfg, errors.New("requests, workers and timeout must be positive, with no positional arguments")
+	if flags.NArg() != 0 {
+		return cfg, errors.New("unexpected positional arguments")
+	}
+	if err := checkLimits(
+		limit{"requests", int64(cfg.Requests), maxRequests},
+		limit{"workers", int64(cfg.Workers), maxWorkers},
+	); err != nil {
+		return cfg, err
+	}
+	if cfg.Timeout <= 0 || cfg.Timeout > maxTimeout {
+		return cfg, fmt.Errorf("--timeout must be greater than zero and at most %s", maxTimeout)
 	}
 	target, err := url.Parse(cfg.Target)
 	if err != nil || target == nil || (target.Scheme != "http" && target.Scheme != "https") ||
@@ -74,7 +92,7 @@ func parseConfig(args []string) (config, error) {
 	if strings.TrimSpace(cfg.Storage) == "" {
 		return cfg, errors.New("--storage is required to identify the benchmark repository's storage backend")
 	}
-	if cfg.BuildCommit != "" && !commitSHA.MatchString(cfg.BuildCommit) {
+	if cfg.ServerCommit != "" && !commitSHA.MatchString(cfg.ServerCommit) {
 		return cfg, errors.New("--server-commit requires a full lowercase Git SHA")
 	}
 	switch cfg.Scenario {
@@ -82,11 +100,17 @@ func parseConfig(args []string) (config, error) {
 		if !repoName.MatchString(cfg.Repo) || cfg.IndexPath != "" {
 			return cfg, errors.New("mixed-upload requires --repo with a single repository name")
 		}
-		if cfg.LargeWorkers < 1 || cfg.SmallBytes < 1 || *largeMiB < 1 || *largeMiB > (1<<31)-1 ||
-			*largeMiB<<20 <= cfg.SmallBytes {
-			return cfg, errors.New("upload workers and sizes must be positive, and the large object must be larger than the small object")
+		if err := checkLimits(
+			limit{"large-workers", int64(cfg.LargeWorkers), maxLargeWorkers},
+			limit{"small-bytes", cfg.SmallBytes, maxSmallBytes},
+			limit{"large-mib", *largeMiB, maxLargeMiB},
+		); err != nil {
+			return cfg, err
 		}
 		cfg.LargeBytes = *largeMiB << 20
+		if cfg.LargeBytes <= cfg.SmallBytes {
+			return cfg, errors.New("the large object must be larger than the small object")
+		}
 	case "hot-index":
 		if cfg.Repo != "" || !validIndexPath(cfg.IndexPath) {
 			return cfg, errors.New("hot-index requires --index-path, an absolute path on the target without a query or fragment")
@@ -108,6 +132,20 @@ func parseConfig(args []string) (config, error) {
 	return cfg, nil
 }
 
+type limit struct {
+	flag       string
+	value, max int64
+}
+
+func checkLimits(limits ...limit) error {
+	for _, l := range limits {
+		if l.value < 1 || l.value > l.max {
+			return fmt.Errorf("--%s must be between 1 and %d", l.flag, l.max)
+		}
+	}
+	return nil
+}
+
 func validIndexPath(path string) bool {
 	u, err := url.Parse(path)
 	if err != nil || !strings.HasPrefix(path, "/") || strings.ContainsAny(path, "%?#\\") ||
@@ -122,44 +160,58 @@ func validIndexPath(path string) bool {
 	return true
 }
 
-type provenance struct {
-	GitCommit       string `json:"git_commit"`
-	Dirty           bool   `json:"dirty"`
-	BuildVersion    string `json:"build_version"`
-	ServerCommit    string `json:"server_commit,omitempty"`
-	GoVersion       string `json:"go_version"`
-	OS              string `json:"os"`
-	Arch            string `json:"arch"`
+type runnerProvenance struct {
+	GitCommit string `json:"git_commit"`
+	Dirty     bool   `json:"dirty"`
+	GoVersion string `json:"go_version"`
+	OS        string `json:"os"`
+	Arch      string `json:"arch"`
+}
+
+type serverProvenance struct {
+	Commit          string `json:"server_commit"`
+	Version         string `json:"server_version"`
 	PostgresVersion string `json:"postgres_version"`
 	PostgresSource  string `json:"postgres_version_source"`
 	StorageBackend  string `json:"storage_backend"`
 }
 
 type report struct {
-	Metadata       provenance `json:"metadata"`
-	Parameters     config     `json:"parameters"`
-	RequestTimeout string     `json:"request_timeout"`
-	StartedAt      time.Time  `json:"started_at"`
-	ETag           string     `json:"index_etag,omitempty"`
-	ObjectPrefix   string     `json:"object_prefix,omitempty"`
-	Results        []result   `json:"results"`
+	Runner         runnerProvenance `json:"runner"`
+	Server         serverProvenance `json:"server"`
+	Parameters     config           `json:"parameters"`
+	RequestTimeout string           `json:"request_timeout"`
+	StartedAt      time.Time        `json:"started_at"`
+	ETag           string           `json:"index_etag,omitempty"`
+	ObjectPrefix   string           `json:"object_prefix,omitempty"`
+	OverlapMethod  string           `json:"overlap_method,omitempty"`
+	Results        []result         `json:"results"`
 }
 
 func run(ctx context.Context, cfg config, token, dsn string, output io.Writer) error {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// Wait for the HTTP peer to accept a large body, within the request deadline.
+	transport.ExpectContinueTimeout = cfg.Timeout
 	client := &http.Client{
-		Timeout: cfg.Timeout,
+		Timeout:   cfg.Timeout,
+		Transport: transport,
 		// A redirect can measure the wrong backend and forward a publish request.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	defer client.CloseIdleConnections()
 	target := requester{client: client, token: token, base: cfg.Target}
-	meta, err := captureProvenance(ctx, target, cfg, dsn)
+	runner, err := captureRunner(ctx)
 	if err != nil {
 		return err
 	}
-	out := report{Metadata: meta, Parameters: cfg, RequestTimeout: cfg.Timeout.String(), StartedAt: time.Now().UTC()}
+	server, err := captureServer(ctx, target, cfg, dsn)
+	if err != nil {
+		return err
+	}
+	out := report{Runner: runner, Server: server, Parameters: cfg, RequestTimeout: cfg.Timeout.String(), StartedAt: time.Now().UTC()}
 	switch cfg.Scenario {
 	case "mixed-upload":
+		out.OverlapMethod = overlapMethod
 		out.Results, out.ObjectPrefix, err = mixedUpload(ctx, target, cfg)
 	case "hot-index":
 		out.Results, out.ETag, err = hotIndex(ctx, target, cfg)
@@ -172,9 +224,8 @@ func run(ctx context.Context, cfg config, token, dsn string, output io.Writer) e
 	return encoder.Encode(out)
 }
 
-func captureProvenance(ctx context.Context, target requester, cfg config, dsn string) (provenance, error) {
-	meta := provenance{GoVersion: runtime.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH,
-		StorageBackend: cfg.Storage, ServerCommit: cfg.BuildCommit}
+func captureRunner(ctx context.Context) (runnerProvenance, error) {
+	meta := runnerProvenance{GoVersion: runtime.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH}
 	sha, err := exec.CommandContext(ctx, "git", "rev-parse", "HEAD").Output()
 	if err != nil {
 		return meta, fmt.Errorf("read benchmark Git commit: %w", err)
@@ -185,6 +236,15 @@ func captureProvenance(ctx context.Context, target requester, cfg config, dsn st
 		return meta, fmt.Errorf("read benchmark Git status: %w", err)
 	}
 	meta.Dirty = len(status) != 0
+	return meta, nil
+}
+
+func captureServer(ctx context.Context, target requester, cfg config, dsn string) (serverProvenance, error) {
+	meta := serverProvenance{StorageBackend: cfg.Storage, Commit: cfg.ServerCommit, Version: "unknown"}
+	if meta.Commit == "" {
+		meta.Commit = "unknown"
+	}
+	var err error
 	meta.PostgresVersion, meta.PostgresSource, err = postgresVersion(ctx, cfg, dsn)
 	if err != nil {
 		return meta, err
@@ -198,10 +258,9 @@ func captureProvenance(ctx context.Context, target requester, cfg config, dsn st
 	if err != nil {
 		return meta, fmt.Errorf("read target build version: %w", err)
 	}
-	if health.Version == "" {
-		return meta, errors.New("target health response is missing the build version")
+	if version := strings.TrimSpace(health.Version); version != "" {
+		meta.Version = version
 	}
-	meta.BuildVersion = health.Version
 	return meta, nil
 }
 
@@ -232,7 +291,7 @@ func main() {
 		return
 	}
 	if err == nil {
-		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
 		err = run(ctx, cfg, os.Getenv("ARKA_TOKEN"), os.Getenv(databaseEnv), os.Stdout)
 	}

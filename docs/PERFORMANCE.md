@@ -25,7 +25,9 @@ The historical run used [`scripts/bench.sh`](../scripts/bench.sh) on an Apple M3
 
 ## 2. Reproduce and Record a Run
 
-Use disposable benchmark infrastructure. Save the exact command and JSON alongside the release record. Record the server image digest or artifact checksum for an external deployment, the PostgreSQL server version, the storage driver and implementation/version, and any resource limits or database-pool overrides. Capture results from a clean checkout. `git_commit` and `dirty` describe the runner checkout at startup. For the HTTP workloads, `build_version` comes from the target's health response and `server_commit` is optional metadata supplied from the deployed artifact's build record. `go_version` and `os`/`arch` describe the benchmark process, so record the target toolchain and platform separately when they differ.
+Use disposable benchmark infrastructure. Save the exact command and JSON alongside the release record. Record the PostgreSQL server version, the storage driver and implementation/version, and any resource limits or database-pool overrides. Capture results from a clean checkout.
+
+HTTP reports separate `runner` and `server`. The `runner.git_commit`, `runner.dirty`, `runner.go_version`, and `runner.os`/`arch` fields describe the benchmark checkout and process. The `server.server_version` field comes from the target health response. Pass `--server-commit` with the full SHA from the deployed artifact's build record. Unavailable server version or commit fields read `unknown`. **For a release archive, provide `--server-commit` or save the deployed server image digest alongside the JSON.** Record the target toolchain and platform separately when they differ from the runner.
 
 ### Local 1 KiB baseline
 
@@ -41,15 +43,16 @@ The default output includes the existing Markdown tables and a structured metada
 
 ### Small-object publishing during same-repository large uploads
 
-Create a disposable, hosted Raw repository. Set `ARKA_TOKEN` in the environment to a bearer token with write access. Set `ARKA_PERF_DATABASE_URL` to the deployment's PostgreSQL connection string so the runner can query `SHOW server_version`, or pass `--postgres-version` from the database's build record. Both HTTP workloads require `--storage` to identify the storage backend backing the measured repository.
+Create a disposable, hosted Raw repository. Set `ARKA_TOKEN` in the environment to a bearer token with write access. Set `ARKA_PERF_DATABASE_URL` to the deployment's PostgreSQL connection string so the runner can query `SHOW server_version`, or pass `--postgres-version` from the database's build record. Both HTTP workloads require `--storage` to identify the storage backend backing the measured repository. Set `ARKA_SERVER_SHA` in these examples to the deployed server's source commit.
 
 ```bash
 ./scripts/bench.sh mixed-upload --url http://127.0.0.1:8080 \
-  --repo perf-raw --storage s3/RustFS-1.0.4 --large-mib 64 --large-workers 2 \
+  --repo perf-raw --storage s3/RustFS-1.0.4 --server-commit "$ARKA_SERVER_SHA" \
+  --large-mib 64 --large-workers 2 \
   --small-bytes 1024 --workers 4 --requests 1000 > /tmp/arka-mixed-upload.json
 ```
 
-Large PUTs repeat until the small phase ends. In-flight large requests finish before the runner exits. Each PUT uses a unique path and streams a distinct payload, so it exercises blob writes without allocating the full object in the runner. The report includes the number of successful requests in each phase, throughput and p50/p95/p99. The small-upload percentiles include only requests whose entire measured interval overlapped at least one in-flight large request as observed by the client. Small-upload throughput divides those overlapping samples by the full small-phase duration. Compare `samples` with `requests` to see coverage. Increase the large object size or concurrency when the overlap sample count is too low. Generated assets remain under the reported `object_prefix`. Remove the disposable repository or clean up that prefix afterward. Use one setup for repeated comparisons because the legacy baseline uses multiple repositories and measures PUT + GET together.
+Large PUTs repeat until the small phase ends. In-flight large requests finish before the runner exits. Each PUT uses a unique path and streams a distinct payload, so it exercises blob writes without allocating the full object in the runner. The report includes the number of successful requests in each phase, throughput and p50/p95/p99. The JSON field `overlap_method` records the sample rule. A large PUT requests `100 Continue` before sending its body. Its overlap window starts once the transport has written the request headers and begun reading body bytes for transmission. The window ends at final response headers or failure. Each included small PUT must fit entirely within a continuous large-upload window. This measures the runner's HTTP connection. If an ingress acknowledges the body before forwarding it, use a direct endpoint or a streaming ingress to measure contention at Arka. Small-upload throughput divides those overlapping samples by the full small-phase duration. Compare `samples` with `requests` to see coverage. Increase the large object size or concurrency when the overlap sample count is too low. Generated assets remain under the reported `object_prefix`. Remove the disposable repository or clean up that prefix afterward. Use one setup for repeated comparisons because the legacy baseline uses multiple repositories and measures PUT + GET together.
 
 ### Hot index GET and conditional GET
 
@@ -58,12 +61,15 @@ Use a populated, stable index that serves `ETag` and honors `If-None-Match`. Thi
 ```bash
 ./scripts/bench.sh hot-index --url http://127.0.0.1:8080 \
   --index-path /repository/perf-apt/dists/stable/main/binary-amd64/Packages.gz \
-  --storage s3/RustFS-1.0.4 --workers 16 --requests 1000 > /tmp/arka-hot-index.json
+  --storage s3/RustFS-1.0.4 --server-commit "$ARKA_SERVER_SHA" \
+  --workers 16 --requests 1000 > /tmp/arka-hot-index.json
 ```
 
 The runner does one unmeasured GET to prime the index and capture its ETag. It then measures full-body `200` reads and matching `If-None-Match` requests returning `304` in two phases. Each phase reports its own count, throughput and p50/p95/p99. A changed ETag or unexpected status fails the run. Tail percentiles from short smoke runs depend heavily on the slowest samples. Use repeated runs with enough samples before interpreting them.
 
-For PostgreSQL queries, search and the management repository list on the seeded million-asset fixture, see the [A/B suite](../scripts/perf/README.md).
+The HTTP runner accepts up to 1,000,000 requests per phase and 1,024 foreground workers. Mixed uploads accept up to 128 large-upload workers, 1 MiB small objects, and 16 GiB large objects. The per-request timeout is capped at one hour.
+
+For PostgreSQL queries, search and the management repository list on the seeded million-asset fixture, see the [A/B suite](../scripts/perf/README.md). Its `suite_hash` identifies the measured workloads, including the SQL templates and their SQL control renderer, and the Go metadata scenarios. Report formatting and provenance fields can change independently. The comparison recognizes the original Baseline A hash for this unchanged workload. Fixture, configuration, and environment checks still apply.
 
 ---
 

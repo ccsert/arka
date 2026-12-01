@@ -10,12 +10,17 @@ import (
 	"io"
 	randv2 "math/rand/v2"
 	"net/http"
+	"net/http/httptrace"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 )
+
+const overlapMethod = "A small PUT must fit entirely within a continuous large-upload window. " +
+	"A large PUT counts after request headers are written and the transport first reads body bytes, " +
+	"until final response headers arrive or the request fails. This observes the client-facing HTTP connection."
 
 type result struct {
 	Name         string  `json:"name"`
@@ -68,7 +73,16 @@ func (t requester) request(ctx context.Context, method, path, etag string, size 
 		req.ContentLength = size
 		req.Header.Set("Content-Type", "application/octet-stream")
 	}
+	transfer, tracked := body.(*uploadTransfer)
+	if tracked {
+		req.Header.Set("Expect", "100-continue")
+		trace := &httptrace.ClientTrace{WroteHeaders: transfer.wroteHeaders}
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
+	}
 	resp, err := t.client.Do(req)
+	if tracked {
+		transfer.finish()
+	}
 	if err != nil {
 		return "", err
 	}
@@ -183,6 +197,52 @@ func (f *flights) snapshot() flightState {
 	return f.state
 }
 
+// The transport can call its header hook and read the body on different goroutines.
+type uploadTransfer struct {
+	io.Reader
+	flights                                    *flights
+	mu                                         sync.Mutex
+	headersWritten, bodyRead, active, finished bool
+	firstBodyRead                              sync.Once
+}
+
+func (u *uploadTransfer) Read(buf []byte) (int, error) {
+	n, err := u.Reader.Read(buf)
+	if n > 0 {
+		u.firstBodyRead.Do(func() {
+			u.mu.Lock()
+			defer u.mu.Unlock()
+			u.bodyRead = true
+			u.startIfReady()
+		})
+	}
+	return n, err
+}
+
+func (u *uploadTransfer) wroteHeaders() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.headersWritten = true
+	u.startIfReady()
+}
+
+func (u *uploadTransfer) startIfReady() {
+	if u.headersWritten && u.bodyRead && !u.active && !u.finished {
+		u.flights.start()
+		u.active = true
+	}
+}
+
+func (u *uploadTransfer) finish() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.active {
+		u.flights.end()
+		u.active = false
+	}
+	u.finished = true
+}
+
 func mixedUpload(ctx context.Context, target requester, cfg config) ([]result, string, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -190,45 +250,42 @@ func mixedUpload(ctx context.Context, target requester, cfg config) ([]result, s
 	rand.Read(runID[:])
 	prefix := "bench-" + hex.EncodeToString(runID[:])
 	root := "/repository/" + cfg.Repo + "/" + prefix + "/"
+	var active flights
 	publish := func(ctx context.Context, class string, i int64, size int64) error {
 		path := fmt.Sprintf("%s%s-%d.bin", root, class, i)
 		data := randv2.NewChaCha8(sha256.Sum256([]byte(path)))
-		_, err := target.request(ctx, http.MethodPut, path, "", size, io.LimitReader(data, size), http.StatusCreated, nil)
+		var body io.Reader = io.LimitReader(data, size)
+		if class == "large" {
+			body = &uploadTransfer{Reader: body, flights: &active}
+		}
+		_, err := target.request(ctx, http.MethodPut, path, "", size, body, http.StatusCreated, nil)
 		return err
 	}
 
-	var active flights
-	var wg, ready sync.WaitGroup
+	var wg sync.WaitGroup
 	var next atomic.Int64
 	background := make([][]time.Duration, cfg.LargeWorkers)
 	stop := make(chan struct{})
-	ready.Add(cfg.LargeWorkers)
 	backgroundStarted := time.Now()
 	for worker := range cfg.LargeWorkers {
 		wg.Go(func() {
-			active.start()
-			ready.Done()
 			for {
-				start := time.Now()
-				err := publish(ctx, "large", next.Add(1), cfg.LargeBytes)
-				active.end()
-				if err != nil {
-					cancel(fmt.Errorf("large upload: %w", err))
-					return
-				}
-				background[worker] = append(background[worker], time.Since(start))
 				select {
 				case <-stop:
 					return
 				case <-ctx.Done():
 					return
 				default:
-					active.start()
 				}
+				start := time.Now()
+				if err := publish(ctx, "large", next.Add(1), cfg.LargeBytes); err != nil {
+					cancel(fmt.Errorf("large upload: %w", err))
+					return
+				}
+				background[worker] = append(background[worker], time.Since(start))
 			}
 		})
 	}
-	ready.Wait()
 	started := time.Now()
 	small, err := measure(ctx, cfg.Workers, cfg.Requests, func(ctx context.Context, i int) (time.Duration, error) {
 		flight := active.snapshot()

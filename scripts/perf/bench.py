@@ -77,6 +77,11 @@ def measure_sql(name, query, args, raw, scratch):
                 plan=plan, **percentiles(samples))
 
 
+def workload_hash():
+    inputs = [HERE / "workloads.py", HERE / "metadata_test.go", *sorted((HERE / "queries").glob("*.sql"))]
+    return hashlib.sha256(b"".join(path.read_bytes() for path in inputs)).hexdigest()
+
+
 def capture(args, out):
     provenance = capture_provenance("dev")
     raw = Path(tempfile.mkdtemp(prefix="arka-perf-"+args.mode+"-raw-", dir=out))
@@ -111,8 +116,7 @@ def capture(args, out):
     for name, item in json.loads((raw/"go.json").read_text()).items():
         samples = item.pop("latency_ms")
         data["results"][name] = dict(samples=len(samples), errors=0, **item, **percentiles(samples))
-    inputs = [HERE/n for n in ("workloads.py", "bench.py", "provenance.py", "metadata_test.go")]
-    data["suite_hash"] = hashlib.sha256(b"".join(p.read_bytes() for p in inputs+sorted((HERE/"queries").glob("*.sql")))).hexdigest()
+    data["suite_hash"] = workload_hash()
     data["finished_at"] = datetime.now(timezone.utc).isoformat()
     prefix = out / ("arka-perf-baseline-a" if args.mode=="baseline" else "arka-perf-candidate-b")
     save(prefix, data, render(data))

@@ -1,13 +1,22 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -38,13 +47,44 @@ func TestParseConfig(t *testing.T) {
 	}
 }
 
-func TestMixedUploadMeasuresOverlappingSmallRequests(t *testing.T) {
+func TestParseConfigLimits(t *testing.T) {
+	base := []string{"--url", "http://localhost:8080", "--storage", "fs",
+		"--scenario", "mixed-upload", "--repo", "bench"}
+	for _, test := range []struct {
+		flag string
+		max  int
+	}{
+		{"--requests", maxRequests},
+		{"--workers", maxWorkers},
+		{"--large-workers", maxLargeWorkers},
+		{"--large-mib", maxLargeMiB},
+		{"--small-bytes", maxSmallBytes},
+	} {
+		t.Run(test.flag, func(t *testing.T) {
+			if _, err := parseConfig(append(base, test.flag, strconv.Itoa(test.max))); err != nil {
+				t.Fatalf("maximum rejected: %v", err)
+			}
+			for _, value := range []string{strconv.Itoa(test.max + 1), "9223372036854775807"} {
+				if _, err := parseConfig(append(base, test.flag, value)); err == nil ||
+					!strings.Contains(err.Error(), test.flag) {
+					t.Errorf("value %s: expected %s bounds error, got %v", value, test.flag, err)
+				}
+			}
+		})
+	}
+	if _, err := parseConfig(append(base, "--timeout", "1h1ns")); err == nil || !strings.Contains(err.Error(), "--timeout") {
+		t.Fatalf("expected timeout bounds error, got %v", err)
+	}
+}
+
+func TestMixedUploadExcludesSmallRequestsWhileProxyDelaysLargeTransfer(t *testing.T) {
 	const requests = 12
 	allSmall := make(chan struct{})
-	largeStarted := make(chan struct{})
+	largeBodyStarted := make(chan struct{})
 	var paths sync.Map
 	var small, large atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var firstBody sync.Once
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/repository/bench/bench-") || r.Method != http.MethodPut ||
 			r.Header.Get("Authorization") != "Bearer test-token" {
 			t.Errorf("wrong publish request: %s %s", r.Method, r.URL.Path)
@@ -52,43 +92,168 @@ func TestMixedUploadMeasuresOverlappingSmallRequests(t *testing.T) {
 		if _, duplicate := paths.LoadOrStore(r.URL.Path, true); duplicate {
 			t.Errorf("duplicate upload path %s", r.URL.Path)
 		}
-		switch {
-		case strings.Contains(r.URL.Path, "/large-"):
-			if large.Add(1) == 2 {
-				close(largeStarted)
+		if strings.Contains(r.URL.Path, "/large-") {
+			large.Add(1)
+			var firstByte [1]byte
+			if _, err := io.ReadFull(r.Body, firstByte[:]); err != nil {
+				t.Errorf("read first large body byte: %v", err)
+				return
 			}
+			firstBody.Do(func() { close(largeBodyStarted) })
 			select {
 			case <-allSmall:
 			case <-r.Context().Done():
 				return
 			}
-			checkBody(t, r, 2<<20)
-		case strings.Contains(r.URL.Path, "/small-"):
-			// Prove both large requests reached the server before small requests complete.
-			select {
-			case <-largeStarted:
-			case <-time.After(3 * time.Second):
-				t.Error("large uploads never reached the server")
-				return
+			n, err := io.Copy(io.Discard, r.Body)
+			if r.ContentLength != 2<<20 || n+1 != 2<<20 || err != nil {
+				t.Errorf("large body length=%d read=%d err=%v", r.ContentLength, n+1, err)
 			}
+		} else {
 			checkBody(t, r, 1024)
 			if small.Add(1) == requests {
-				// Keep the uploads in flight through the last response.
+				// Keep the large request open while the client reads this last response.
 				time.AfterFunc(100*time.Millisecond, func() { close(allSmall) })
 			}
-		default:
-			t.Errorf("unexpected path %s", r.URL.Path)
 		}
 		w.WriteHeader(http.StatusCreated)
 	}))
+	defer origin.Close()
+	originURL, err := url.Parse(origin.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(originURL)
+	headersSeen, forwardLarge := make(chan struct{}), make(chan struct{})
+	var firstHeaders sync.Once
+	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/health":
+			_, _ = io.WriteString(w, `{"status":"ok","version":"fixture"}`)
+			return
+		case strings.Contains(r.URL.Path, "/large-"):
+			if r.Header.Get("Expect") != "100-continue" {
+				t.Error("large upload did not ask the HTTP peer to accept its body")
+			}
+			firstHeaders.Do(func() { close(headersSeen) })
+			// No read from r.Body here, so the client is still waiting to begin sending it.
+			select {
+			case <-forwardLarge:
+			case <-r.Context().Done():
+				return
+			}
+		case strings.HasSuffix(r.URL.Path, "/small-0.bin"):
+			select {
+			case <-headersSeen:
+			case <-r.Context().Done():
+				return
+			}
+			if large.Load() != 0 {
+				t.Error("large upload reached origin while forwarding was blocked")
+			}
+		case strings.HasSuffix(r.URL.Path, "/small-1.bin"):
+			close(forwardLarge)
+			select {
+			case <-largeBodyStarted:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	defer edge.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	cfg := config{Target: edge.URL, Scenario: "mixed-upload", Repo: "bench", Requests: requests,
+		Workers: 1, LargeWorkers: 1, SmallBytes: 1024, LargeBytes: 2 << 20,
+		Storage: "stub", PostgresVersion: "stub", Timeout: 3 * time.Second}
+	var out strings.Builder
+	if err := run(ctx, cfg, "test-token", "", &out); err != nil {
+		t.Fatal(err)
+	}
+	var data report
+	if err := json.Unmarshal([]byte(out.String()), &data); err != nil {
+		t.Fatal(err)
+	}
+	if data.OverlapMethod != overlapMethod {
+		t.Fatalf("missing overlap method: %s", &out)
+	}
+	got := data.Results
+	// The first small PUT completes before forwarding. The second starts before
+	// it and finishes after the origin sees the large body. Both must be excluded.
+	if len(got) != 2 || got[0].Requests != requests || got[0].Samples != requests-2 ||
+		got[0].P99MS <= 0 || got[1].Samples != 1 || small.Load() != requests {
+		t.Fatalf("result=%+v small=%d", got, small.Load())
+	}
+}
+
+func TestBenchScriptSIGTERMStopsRequests(t *testing.T) {
+	const etag = `"fixture-index"`
+	var calls atomic.Int32
+	started, canceled := make(chan struct{}), make(chan struct{})
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/health" {
+			_, _ = io.WriteString(w, `{"status":"ok","version":"fixture"}`)
+			return
+		}
+		w.Header().Set("ETag", etag)
+		switch calls.Add(1) {
+		case 1:
+			_, _ = io.WriteString(w, "index")
+		case 2:
+			close(started)
+			select {
+			case <-r.Context().Done():
+				close(canceled)
+			case <-release:
+			}
+		default:
+			t.Error("runner issued a subsequent request after TERM")
+			http.Error(w, "unexpected request", http.StatusServiceUnavailable)
+		}
+	}))
 	defer server.Close()
-	cfg := config{Target: server.URL, Scenario: "mixed-upload", Repo: "bench", Requests: requests,
-		Workers: 3, LargeWorkers: 2, SmallBytes: 1024, LargeBytes: 2 << 20}
-	got, _, err := mixedUpload(t.Context(), requester{client: server.Client(), token: "test-token",
-		base: server.URL}, cfg)
-	if err != nil || len(got) != 2 || got[0].Requests != requests || got[0].Samples != requests ||
-		got[0].P99MS <= 0 || got[1].Samples < 2 || small.Load() != requests {
-		t.Fatalf("result=%+v small=%d error=%v", got, small.Load(), err)
+	defer close(release)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "../../bench.sh", "hot-index", "--url", server.URL,
+		"--index-path", "/index", "--workers", "1", "--requests", "10", "--timeout", "15s",
+		"--storage", "stub", "--postgres-version", "stub")
+	cmd.Env = append(os.Environ(), databaseEnv+"=", "ARKA_TOKEN=")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	select {
+	case <-started:
+	case err := <-exited:
+		t.Fatalf("script exited before the first measured request: %v, %s", err, &stderr)
+	case <-ctx.Done():
+		t.Fatal("script never issued first measured request")
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-exited:
+		var status *exec.ExitError
+		if !errors.As(err, &status) || status.ExitCode() != 143 || stdout.Len() != 0 {
+			t.Fatalf("script exit %v stdout %s stderr %s", err, &stdout, &stderr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("script did not exit after TERM")
+	}
+	select {
+	case <-canceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("TERM did not cancel the in-flight request")
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("received %d index requests, want prime plus one measured request", got)
 	}
 }
 
@@ -102,9 +267,11 @@ func checkBody(t *testing.T, r *http.Request, size int64) {
 
 func TestHotIndexReport(t *testing.T) {
 	for _, test := range []struct {
-		name, wantError string
+		name, wantError, commit string
 	}{
 		{name: "stable"},
+		{name: "known-server", commit: strings.Repeat("a", 40)},
+		{name: "missing-version"},
 		{name: "conditional-status", wantError: "expected 304"},
 		{name: "changed-index", wantError: "ETag changed"},
 		{name: "missing-etag", wantError: "valid ETag"},
@@ -115,7 +282,11 @@ func TestHotIndexReport(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/health":
-					_, _ = io.WriteString(w, `{"status":"ok","version":"1.0.0-rc.1"}`)
+					if test.name == "missing-version" {
+						_, _ = io.WriteString(w, `{"status":"ok"}`)
+					} else {
+						_, _ = io.WriteString(w, `{"status":"ok","version":"1.0.0-rc.1"}`)
+					}
 				case "/repository/apt/index":
 					if test.name != "missing-etag" {
 						w.Header().Set("ETag", etag)
@@ -141,7 +312,8 @@ func TestHotIndexReport(t *testing.T) {
 			}))
 			defer server.Close()
 			cfg := config{Target: server.URL, Scenario: "hot-index", IndexPath: "/repository/apt/index",
-				Requests: 8, Workers: 3, Storage: "httptest", PostgresVersion: "not-applicable", Timeout: time.Second}
+				Requests: 8, Workers: 3, Storage: "httptest", PostgresVersion: "not-applicable",
+				ServerCommit: test.commit, Timeout: time.Second}
 			var out strings.Builder
 			err := run(t.Context(), cfg, "fixture-secret", "", &out)
 			if test.wantError != "" {
@@ -154,8 +326,17 @@ func TestHotIndexReport(t *testing.T) {
 			if err != nil || json.Unmarshal([]byte(out.String()), &report) != nil {
 				t.Fatalf("run: %v, %s", err, &out)
 			}
-			if full.Load() != 9 || conditional.Load() != 8 || report.Metadata.GitCommit == "" ||
-				report.Metadata.BuildVersion != "1.0.0-rc.1" || report.Metadata.GoVersion == "" ||
+			wantVersion, wantCommit := "1.0.0-rc.1", "unknown"
+			if test.name == "missing-version" {
+				wantVersion = "unknown"
+			}
+			if test.commit != "" {
+				wantCommit = test.commit
+			}
+			if full.Load() != 9 || conditional.Load() != 8 || !commitSHA.MatchString(report.Runner.GitCommit) ||
+				report.Runner.GoVersion == "" || report.Runner.OS == "" || report.Runner.Arch == "" ||
+				report.Server.Version != wantVersion || report.Server.Commit != wantCommit ||
+				report.Server.StorageBackend != "httptest" || report.Server.PostgresSource != "supplied" ||
 				report.Parameters.Requests != 8 || report.Parameters.Workers != 3 ||
 				report.ETag != etag || report.Results[0].Status != 200 || report.Results[1].Status != 304 ||
 				report.Results[1].Samples != 8 || report.Results[1].OpsPerSecond <= 0 ||
