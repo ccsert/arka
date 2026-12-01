@@ -82,6 +82,18 @@ func TrackMetadataProxyFreshness(ctx context.Context, until time.Time) (context.
 	return context.WithValue(ctx, metadataProxyFreshnessKey{}, &until), func() time.Time { return until }
 }
 
+// RecordMetadataProxyFreshness folds an expiry bound into the nearest tracked
+// freshness window in ctx.
+func RecordMetadataProxyFreshness(ctx context.Context, fresh time.Time) {
+	until, _ := ctx.Value(metadataProxyFreshnessKey{}).(*time.Time)
+	if until == nil || fresh.IsZero() {
+		return
+	}
+	if until.IsZero() || fresh.Before(*until) {
+		*until = fresh
+	}
+}
+
 func observeMetadataProxyFreshness(ctx context.Context, rt MetadataCatalogRuntime, repo domain.Repository, path string, opts ProxyCacheOptions, asset domain.Asset, err error) {
 	until, _ := ctx.Value(metadataProxyFreshnessKey{}).(*time.Time)
 	if until == nil {

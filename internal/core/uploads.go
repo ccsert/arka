@@ -288,8 +288,17 @@ func (k *Kernel) CancelUpload(ctx context.Context, r domain.Repository, target s
 func (k *Kernel) tryCleanUpload(ctx context.Context, s uploadStore, u domain.UploadSession) {
 	cleanupCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	stage, stageErr := k.stagingFor(cleanupCtx, u.PoolID)
-	err := s.CleanUpload(cleanupCtx, u.ID, func(current domain.UploadSession) error {
+	stageCtx, stageCancel := context.WithTimeout(cleanupCtx, 45*time.Second)
+	stage, stageErr := k.stagingFor(stageCtx, u.PoolID)
+	stageCancel()
+	recordCtx := cleanupCtx
+	if stageErr != nil && ctx.Err() == nil && cleanupCtx.Err() != nil {
+		// Preserve a bounded DB window to advance retry ordering when pool init timed out.
+		var recordCancel context.CancelFunc
+		recordCtx, recordCancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer recordCancel()
+	}
+	err := s.CleanUpload(recordCtx, u.ID, func(current domain.UploadSession) error {
 		if stageErr != nil {
 			return stageErr
 		}

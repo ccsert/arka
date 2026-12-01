@@ -20,7 +20,9 @@ select_shards() {
         selected+="$format," ;;
       internal/core/*|internal/spi/*|internal/protocol/*|internal/httpapi/*|internal/auth/*|\
       internal/storage/*|internal/store/postgres/*|internal/security/*|internal/config/*|internal/domain/*|\
-      cmd/arka/*|scripts/cli-matrix*|.github/workflows/cli-matrix.yml|Dockerfile|\
+      internal/observability/*|internal/events/*|internal/signing/*|internal/jobs/*|internal/retention/*|\
+      internal/webhooks/*|internal/compat/*|pkg/*|cmd/arka/*|cmd/arkactl/*|\
+      scripts/cli-matrix*|.github/workflows/cli-matrix.yml|Dockerfile|\
       docker-compose.quickstart.yml|go.mod|go.sum)
         selected=",$core,$wave2,$wave3," ;;
     esac

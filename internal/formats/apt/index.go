@@ -246,9 +246,19 @@ func (d *Driver) prepareIndex(ctx context.Context, rt spi.Runtime, req spi.Proto
 		}
 		for _, target := range targets {
 			p := "dists/" + parts[1] + "/" + target.path()
-			a, err := aptLookup(ctx, rt, src.member, p, "text/plain")
+			probeCtx, probeFresh := spi.TrackMetadataProxyFreshness(ctx, time.Time{})
+			a, err := aptLookup(probeCtx, rt, src.member, p, "text/plain")
 			if domain.IsCode(err, domain.ErrCodeNotFound) {
-				a, err = aptLookup(ctx, rt, src.member, p+".gz", "application/gzip")
+				gzCtx, gzFresh := spi.TrackMetadataProxyFreshness(ctx, time.Time{})
+				a, err = aptLookup(gzCtx, rt, src.member, p+".gz", "application/gzip")
+				if err == nil {
+					spi.RecordMetadataProxyFreshness(ctx, gzFresh())
+				} else {
+					spi.RecordMetadataProxyFreshness(ctx, probeFresh())
+					spi.RecordMetadataProxyFreshness(ctx, gzFresh())
+				}
+			} else {
+				spi.RecordMetadataProxyFreshness(ctx, probeFresh())
 			}
 			if domain.IsCode(err, domain.ErrCodeNotFound) {
 				continue

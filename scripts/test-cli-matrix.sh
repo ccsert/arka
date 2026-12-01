@@ -170,7 +170,8 @@ printf '%s\0' internal/formats/golang/driver.go internal/formats/npm/driver.go \
 for path in internal/core/kernel.go internal/spi/format.go internal/protocol/router.go \
   internal/httpapi/server.go internal/auth/auth.go internal/storage/s3/store.go \
   internal/store/postgres/migrations/0001_init.sql internal/security/crypto/key.go \
-  internal/config/config.go internal/domain/models.go cmd/arka/main.go \
+  internal/config/config.go internal/domain/models.go internal/observability/tracing.go \
+  pkg/api/types.go cmd/arka/main.go \
   scripts/cli-matrix.sh scripts/cli-matrix-report.py; do
   printf '%s\0' "$path" | "$root/scripts/cli-matrix-shards.sh" |
     jq -e '([.include[].wave] == ["core", "wave2", "wave3"]) and

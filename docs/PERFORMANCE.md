@@ -69,7 +69,7 @@ The runner does one unmeasured GET to prime the index and capture its ETag. It t
 
 The HTTP runner accepts up to 1,000,000 requests per phase and 1,024 foreground workers. Mixed uploads accept up to 128 large-upload workers, 1 MiB small objects, and 16 GiB large objects. The per-request timeout is capped at one hour.
 
-For PostgreSQL queries, search and the management repository list on the seeded million-asset fixture, see the [A/B suite](../scripts/perf/README.md). Its `suite_hash` identifies the measured workloads, including the SQL templates and their control renderer, the measurement commands and sampling logic, and the Go metadata scenarios. Report formatting and provenance fields can change independently. The comparison recognizes the original Baseline A hash for this unchanged workload. Reports from the intermediate runner that omitted the measurement commands from its hash require a fresh run. Fixture, configuration, and environment checks still apply.
+For PostgreSQL queries, search and the management repository list on the seeded million-asset fixture, see the [A/B suite](../scripts/perf/README.md). Its `suite_hash` identifies the measured workloads, including the SQL templates and their control renderer, the measurement commands and sampling logic, and the Go metadata scenarios. Report formatting and provenance fields can change independently. The comparison recognizes the original Baseline A hash for this unchanged workload. Fixture, configuration, and environment checks still apply.
 
 ---
 

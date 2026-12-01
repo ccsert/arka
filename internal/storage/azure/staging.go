@@ -87,7 +87,7 @@ func (s *Store) ClearParts(ctx context.Context, id domain.UploadID) error {
 					return domain.StorageError("unexpected Azure Blob staging object name", nil)
 				}
 				_, err = s.container.NewBlobClient(name).Delete(ctx, nil)
-				if err != nil && !statusIs(err, http.StatusNotFound, 0, "") {
+				if err != nil && !(statusIs(err, http.StatusNotFound, 0, "") && bloberror.HasCode(err, bloberror.BlobNotFound, bloberror.ContainerNotFound)) {
 					return backendError("delete staged upload part", err)
 				}
 				removed = true

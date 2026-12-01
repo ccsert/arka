@@ -1,6 +1,8 @@
 package postgres
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"fmt"
 	"io"
@@ -63,14 +65,17 @@ func TestLiveMetadataCatalogBatchAuditWithOneConnection(t *testing.T) {
 
 func TestLiveMetadataCatalogNestedGroupQueryCounts(t *testing.T) {
 	for _, tc := range []struct {
-		driver spi.FormatDriver
-		index  string
-		kind   domain.RepoType
+		name     string
+		driver   spi.FormatDriver
+		index    string
+		kind     domain.RepoType
+		gzipOnly bool
 	}{
-		{pypi.New(), "simple/demo/", domain.RepoTypeHosted},
-		{apt.New(), "dists/stable/Release", domain.RepoTypeProxy},
+		{"pypi", pypi.New(), "simple/demo/", domain.RepoTypeHosted, false},
+		{"apt", apt.New(), "dists/stable/Release", domain.RepoTypeProxy, false},
+		{"apt-gz-only", apt.New(), "dists/stable/Release", domain.RepoTypeProxy, true},
 	} {
-		t.Run(tc.driver.Descriptor().Name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			writer, seed, dsn := publicationFixture(t, tc.driver.Descriptor().Name)
 			k, reader := catalogKernel(t, writer, seed, dsn, tc.driver)
 			user, err := writer.CreateUser(t.Context(), domain.User{ID: domain.NewUserID(), Username: seed.Name, Role: domain.RoleMember})
@@ -95,9 +100,22 @@ func TestLiveMetadataCatalogNestedGroupQueryCounts(t *testing.T) {
 			for i := range 32 {
 				components = append(components, fmt.Sprintf("comp%02d", i))
 			}
+			var gzUpstream *httptest.Server
+			if tc.gzipOnly {
+				gzUpstream = httptest.NewServer(http.NotFoundHandler())
+				t.Cleanup(gzUpstream.Close)
+			}
 			var leaves []domain.RepoID
 			for i := range 8 {
-				leaf := private(catalogRepo(t, writer, seed, tc.kind))
+				leafRepo := catalogRepo(t, writer, seed, tc.kind)
+				if tc.gzipOnly {
+					leafRepo.Upstream = &domain.UpstreamConfig{
+						URL:                 gzUpstream.URL,
+						MetadataCacheTTLSec: 300,
+						NegativeCacheTTLSec: 0,
+					}
+				}
+				leaf := private(leafRepo)
 				leaves = append(leaves, leaf.ID)
 				name := fmt.Sprintf("item%d", i)
 				if tc.kind == domain.RepoTypeHosted {
@@ -115,7 +133,21 @@ func TestLiveMetadataCatalogNestedGroupQueryCounts(t *testing.T) {
 				for _, component := range components {
 					path := "dists/stable/" + component + "/binary-amd64/Packages"
 					data := fmt.Sprintf("Package: %s-%s\nVersion: 1\nArchitecture: amd64\nFilename: pool/%s/%s.deb\n\n", name, component, component, name)
-					catalogPut(t, k, leaf, path, []byte(data))
+					payload := []byte(data)
+					if tc.gzipOnly {
+						path += ".gz"
+						var buf bytes.Buffer
+						zw := gzip.NewWriter(&buf)
+						_, _ = zw.Write(payload)
+						_ = zw.Close()
+						payload = buf.Bytes()
+					}
+					pkgAsset := catalogPut(t, k, leaf, path, payload)
+					if tc.gzipOnly && i == 0 {
+						if _, err := reader.pool.Exec(t.Context(), "UPDATE assets SET cached_at=now() WHERE id=$1", pkgAsset.ID); err != nil {
+							t.Fatal(err)
+						}
+					}
 				}
 			}
 			var firstGET, first304 int

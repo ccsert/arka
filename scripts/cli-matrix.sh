@@ -102,21 +102,27 @@ if [[ $mode == docker ]]; then
     exit 2
   fi
   image=arka-cli-matrix:local
-  docker build -t "$image" -f "$root/scripts/cli-matrix.Dockerfile" "$root/scripts"
-  docker_args=()
-  if "$strict"; then docker_args+=(--fail-on-missing-tool); fi
+  docker_pid=''
   stop_docker() {
-    local signal=$1 status=$2 pid=${!:-}
+    local signal=$1 status=$2
     trap '' INT TERM
-    if [[ $pid ]]; then
-      kill -s "$signal" "$pid" 2>/dev/null || true
-      wait "$pid" || true
+    if [[ -n $docker_pid ]]; then
+      kill -s "$signal" "$docker_pid" 2>/dev/null || true
+      wait "$docker_pid" || true
     fi
     exit "$status"
   }
   trap 'stop_docker INT 130' INT
   trap 'stop_docker TERM 143' TERM
-  # With job control enabled, an asynchronous Docker client inherits a usable SIGINT disposition.
+  # With job control enabled, asynchronous Docker children inherit a usable SIGINT disposition.
+  set -m
+  docker build -t "$image" -f "$root/scripts/cli-matrix.Dockerfile" "$root/scripts" &
+  docker_pid=$!
+  set +m
+  wait "$docker_pid" || exit "$?"
+  docker_pid=''
+  docker_args=()
+  if "$strict"; then docker_args+=(--fail-on-missing-tool); fi
   set -m
   docker run --rm --init --network "${ARKA_MATRIX_DOCKER_NETWORK:-host}" \
     -e ARKA_URL -e ARKA_DATABASE_URL -e ARKA_S3_ENDPOINT -e ARKA_S3_REGION \
@@ -135,6 +141,7 @@ if [[ $mode == docker ]]; then
   docker_pid=$!
   set +m
   wait "$docker_pid" || exit "$?"
+  docker_pid=''
   exit 0
 fi
 
