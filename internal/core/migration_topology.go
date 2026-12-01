@@ -200,15 +200,16 @@ func (k *Kernel) confirmExistingMigrationGroup(ctx context.Context, existing dom
 		}
 		return nil
 	}
-	if err := k.withReadSnapshot(ctx, func(readCtx context.Context) error {
+	checkTopology := func(readCtx context.Context) error {
 		if err := k.verifyMigrationGroupDependencies(readCtx, names, results); err != nil {
 			return err
 		}
 		return checkParent(readCtx)
-	}); err != nil {
+	}
+	if err := k.withReadSnapshot(ctx, checkTopology); err != nil {
 		return err
 	}
-	// A topology write may commit during the first snapshot. Re-read the
-	// parent in a fresh snapshot before reporting that it can be reused.
-	return k.withReadSnapshot(ctx, checkParent)
+	// A topology write may commit during the first snapshot. Confirm the
+	// parent and its descendants together again before reporting reuse.
+	return k.withReadSnapshot(ctx, checkTopology)
 }

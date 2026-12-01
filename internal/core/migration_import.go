@@ -53,11 +53,59 @@ func (r *migrationSourceReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (k *Kernel) importMigrationAsset(ctx context.Context, sourceDriver spi.MigrationSourceDriver, format spi.FormatDriver, source domain.MigrationSource, target domain.Repository, remote spi.RemoteAsset, targetPath string) migrationImportResult {
-	return k.importMigrationAssetWithChecksum(ctx, sourceDriver, format, source, target, remote, targetPath, remoteChecksumKey(remote))
+// Check for EOF as the declared length is reached. Importers can publish as
+// soon as they have all the requested bytes, so the final read must check
+// for a trailing byte even if the caller never issues another Read.
+type migrationSizedReader struct {
+	body      io.Reader
+	remaining int64
+	expected  int64
+	path      string
+	err       error
+	blocker   *MigrationParityBlocker
 }
 
-func (k *Kernel) importMigrationAssetWithChecksum(ctx context.Context, sourceDriver spi.MigrationSourceDriver, format spi.FormatDriver, source domain.MigrationSource, target domain.Repository, remote spi.RemoteAsset, targetPath string, checksum migrationChecksumKey) migrationImportResult {
+func (r *migrationSizedReader) Read(p []byte) (int, error) {
+	if r.err != nil {
+		return 0, r.err
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	var n int
+	var err error
+	if r.remaining > 0 {
+		n, err = r.body.Read(p[:min(int64(len(p)), r.remaining)])
+		r.remaining -= int64(n)
+	}
+	if err == io.EOF && r.remaining > 0 {
+		err = r.lengthError(fmt.Sprintf("source stream length %d differs from inventory length %d", r.expected-r.remaining, r.expected))
+	} else if err == nil && r.remaining == 0 {
+		var extra [1]byte
+		if _, err = io.ReadFull(r.body, extra[:]); err == nil {
+			err = r.lengthError(fmt.Sprintf("source stream exceeds inventory length %d", r.expected))
+		}
+	}
+	r.err = err
+	if err != nil && err != io.EOF {
+		// io.ReadFull can suppress an error when the requested bytes were
+		// delivered. Withhold the last chunk if verification failed.
+		return 0, err
+	}
+	return n, err
+}
+
+func (r *migrationSizedReader) lengthError(detail string) MigrationParityBlocker {
+	blocker := MigrationParityBlocker{Code: parityByteReadFailed, Count: 1, Path: r.path, Detail: detail}
+	r.blocker = &blocker
+	return blocker
+}
+
+func (k *Kernel) importMigrationAsset(ctx context.Context, sourceDriver spi.MigrationSourceDriver, format spi.FormatDriver, source domain.MigrationSource, target domain.Repository, remote spi.RemoteAsset, targetPath string) migrationImportResult {
+	return k.importMigrationAssetWithChecksum(ctx, sourceDriver, format, source, target, remote, targetPath, remoteChecksumKey(remote), nil)
+}
+
+func (k *Kernel) importMigrationAssetWithChecksum(ctx context.Context, sourceDriver spi.MigrationSourceDriver, format spi.FormatDriver, source domain.MigrationSource, target domain.Repository, remote spi.RemoteAsset, targetPath string, checksum migrationChecksumKey, expectedSize *int64) migrationImportResult {
 	body, contentType, err := sourceDriver.DownloadAsset(ctx, source, remote)
 	if err != nil {
 		return migrationImportResult{err: fmt.Errorf("download %s: %w", remote.Path, err), sourceReadFailed: true}
@@ -71,7 +119,19 @@ func (k *Kernel) importMigrationAssetWithChecksum(ctx context.Context, sourceDri
 		expectedSHA256 = checksum.value
 	}
 	sourceBody := migrationSourceReader{Reader: body}
-	asset, err := format.ImportAsset(ctx, k, target, targetPath, contentType, checkedMigrationBody(&sourceBody, checksum), expectedSHA256)
+	var verified io.Reader = &sourceBody
+	var sized *migrationSizedReader
+	if expectedSize != nil {
+		sized = &migrationSizedReader{body: verified, remaining: *expectedSize, expected: *expectedSize, path: remote.Path}
+		if *expectedSize < 0 {
+			return migrationImportResult{err: sized.lengthError("source inventory length is negative")}
+		}
+		verified = sized
+	}
+	asset, err := format.ImportAsset(ctx, k, target, targetPath, contentType, checkedMigrationBody(verified, checksum), expectedSHA256)
+	if sized != nil && sized.blocker != nil {
+		return migrationImportResult{err: *sized.blocker}
+	}
 	if err != nil {
 		return migrationImportResult{err: fmt.Errorf("import %s: %w", remote.Path, err), sourceReadFailed: sourceBody.failed}
 	}

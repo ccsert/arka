@@ -194,8 +194,18 @@ func (k *Kernel) reconcileCutoverAsset(ctx context.Context, src domain.Migration
 	}
 	// Keep the original download metadata so source-driver transformations
 	// are identical to those used while gathering the live evidence.
-	result := k.importMigrationAssetWithChecksum(ctx, driver, format, src, target, remote, targetPath, remoteChecksumKey(evidence))
+	var expectedSize *int64
+	if evidence.SizeKnown || evidence.SizeBytes > 0 {
+		expectedSize = &evidence.SizeBytes
+	}
+	result := k.importMigrationAssetWithChecksum(ctx, driver, format, src, target, remote, targetPath, remoteChecksumKey(evidence), expectedSize)
 	if result.err != nil {
+		if blocker, ok := errors.AsType[MigrationParityBlocker](result.err); ok {
+			if !digestless {
+				blocker.Detail = fmt.Sprintf("%s evidence rejected: %s", digest.algorithm, blocker.Detail)
+			}
+			return nil, false, blocker
+		}
 		if digestless && result.sourceReadFailed {
 			return nil, false, MigrationParityBlocker{
 				Code: parityByteReadFailed, Count: 1, Path: remote.Path, Detail: "could not read the source stream during import",

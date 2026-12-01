@@ -214,3 +214,65 @@ func TestCutoverReplacesLargeTargetWithSmallDigestlessAsset(t *testing.T) {
 		})
 	}
 }
+
+func TestCutoverLengthMismatchLeavesExistingAssetIntact(t *testing.T) {
+	const path = "artifact.bin"
+	const original = "original contents"
+	const response = "replacement"
+	for _, tc := range []struct {
+		name     string
+		declared int64
+	}{
+		{"explicit zero", 0},
+		{"longer than declared", int64(len(response) - 1)},
+		{"shorter than declared", int64(len(response) + 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			driver := &stubMigrationDriver{
+				repos: []spi.RemoteRepository{{Name: "legacy", Format: "raw", Type: "hosted"}},
+				pagesByToken: map[string]spi.RemoteAssetPage{"": {Items: []spi.RemoteAsset{{
+					Path: path, SizeKnown: true, SizeBytes: tc.declared, SHA256: sha256Hex([]byte(response)),
+				}}}},
+				payloads: map[string][]byte{path: []byte(response)},
+			}
+			k, db, admin, source := newWorkflowTestEnv(t, nil)
+			k.migrationDrivers.MustRegister(cutoverEvidenceDriver{driver})
+			target, err := k.CreateRepository(ctx, admin, CreateRepositoryInput{Name: "target", Format: "raw", Type: domain.RepoTypeHosted})
+			if err != nil {
+				t.Fatal(err)
+			}
+			previous, err := k.PutAsset(ctx, spi.PutAssetRequest{Repository: target, RelPath: path, Body: strings.NewReader(original)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			job, err := db.CreateMigrationJob(ctx, domain.MigrationJob{
+				ID: domain.NewMigrationJobID(), SourceRepoName: "legacy", SourceID: source.ID, TargetRepoID: target.ID,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			store := &cutoverEvidenceStore{items: make(map[string]spi.MigrationItem)}
+			if err := k.runCutover(ctx, admin, source, target, job, store, spi.MigrationCutoverState{Mode: "sync"}); err != nil {
+				t.Fatal(err)
+			}
+			item := store.items[path]
+			var reason struct{ Blockers []MigrationParityBlocker }
+			if err := json.Unmarshal([]byte(item.Reason), &reason); err != nil || len(reason.Blockers) != 1 ||
+				reason.Blockers[0].Code != parityByteReadFailed || !strings.Contains(reason.Blockers[0].Detail, "sha256 evidence rejected") ||
+				item.Status != spi.MigrationFailed || store.evidence != nil {
+				t.Fatalf("expected a length blocker: %+v, %v", item, err)
+			}
+
+			current, body, err := k.GetAsset(ctx, target, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer body.Close()
+			data, err := io.ReadAll(body)
+			if err != nil || string(data) != original || current.ID != previous.ID || current.SHA256 != previous.SHA256 {
+				t.Fatalf("original asset changed: body=%q current=%+v err=%v", data, current, err)
+			}
+		})
+	}
+}

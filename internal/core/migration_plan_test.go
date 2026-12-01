@@ -25,3 +25,11 @@ func TestMigrationFallbackChecksumValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestMigrationSizedReaderWithholdsLastChunkOnLengthConflict(t *testing.T) {
+	body := &migrationSizedReader{body: strings.NewReader("data extra"), expected: 4, remaining: 4, path: "artifact"}
+	buf := make([]byte, 4)
+	if n, err := io.ReadFull(body, buf); n != 0 || err == nil || body.blocker == nil || body.blocker.Code != parityByteReadFailed {
+		t.Fatalf("partial verification exposed bytes: read=%d err=%v blocker=%+v", n, err, body.blocker)
+	}
+}

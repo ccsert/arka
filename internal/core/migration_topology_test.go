@@ -220,18 +220,28 @@ func TestProvisionNestedTopologyDetectsConcurrentReorderAndRetries(t *testing.T)
 	}
 
 	reorder("inner")
-	checkingOuter := false
-	wrapped.afterLookup = func(name string) { checkingOuter = name == "outer" }
-	wrapped.afterRead = func(repo domain.Repository) {
-		if checkingOuter && repo.Name == "inner" {
-			checkingOuter = false
-			reorder("outer")
-		}
-	}
-	got = run()
-	last = got.Items[len(got.Items)-1]
-	if got.Failed != 1 || last.SourceRepoName != "outer" || last.Outcome != "failed" ||
-		!strings.Contains(last.Reason, "existing group \"outer\" membership or member order differs") {
-		t.Fatalf("reorder of outer during the descendant snapshot should block reuse: %+v", got)
+	for _, tc := range []struct {
+		name, reason string
+	}{
+		{"outer", "existing group \"outer\" membership or member order differs"},
+		{"inner", "group member \"inner\" membership or member order differs"},
+	} {
+		t.Run(tc.name+" reordered during outer snapshot", func(t *testing.T) {
+			checkingOuter := false
+			wrapped.afterLookup = func(name string) { checkingOuter = name == "outer" }
+			wrapped.afterRead = func(repo domain.Repository) {
+				if checkingOuter && repo.Name == "inner" {
+					checkingOuter = false
+					reorder(tc.name)
+				}
+			}
+			got := run()
+			last := got.Items[len(got.Items)-1]
+			if got.Failed != 1 || last.SourceRepoName != "outer" || last.Outcome != "failed" ||
+				!strings.Contains(last.Reason, tc.reason) {
+				t.Fatalf("reorder of %s during the descendant snapshot should block reuse: %+v", tc.name, got)
+			}
+			reorder(tc.name)
+		})
 	}
 }
