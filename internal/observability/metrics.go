@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 )
 
@@ -463,9 +464,21 @@ type instrumentedBlobStore struct {
 func (b *instrumentedBlobStore) Driver() string { return b.inner.Driver() }
 
 func (b *instrumentedBlobStore) Put(ctx context.Context, r io.Reader) (spi.BlobDigest, error) {
+	return b.observePut(ctx, func(ctx context.Context) (spi.BlobDigest, error) { return b.inner.Put(ctx, r) })
+}
+
+func (b *instrumentedBlobStore) PutWithKey(ctx context.Context, r io.Reader, prepare func(spi.BlobDigest) (string, error)) (spi.BlobDigest, error) {
+	keyed, ok := b.inner.(spi.KeyedBlobStore)
+	if !ok {
+		return spi.BlobDigest{}, domain.InvalidState("blob storage does not support immutable object keys")
+	}
+	return b.observePut(ctx, func(ctx context.Context) (spi.BlobDigest, error) { return keyed.PutWithKey(ctx, r, prepare) })
+}
+
+func (b *instrumentedBlobStore) observePut(ctx context.Context, put func(context.Context) (spi.BlobDigest, error)) (spi.BlobDigest, error) {
 	ctx, end := b.tracer.StartSpan(ctx, "blobstore.put", SpanAttr{Key: "storage.driver", Value: b.Driver()})
 	start := time.Now()
-	d, err := b.inner.Put(ctx, r)
+	d, err := put(ctx)
 	b.metrics.ObserveBlobOp(b.Driver(), "put", err, time.Since(start))
 	end(err)
 	return d, err

@@ -86,11 +86,7 @@ func (s *Service) verifyAssetPGP(ctx context.Context, v domain.AssetSignature) (
 	if err != nil {
 		return "", err
 	}
-	bs, err := s.resolve(ctx, repo.PoolID)
-	if err != nil {
-		return "", err
-	}
-	body, err := bs.Open(ctx, v.SHA256)
+	body, err := s.openBlob(ctx, repo.PoolID, v.SHA256)
 	if err != nil {
 		return "", domain.StorageError("open asset for signature verification", err)
 	}

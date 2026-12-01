@@ -114,7 +114,7 @@ func (f *fakeRetentionStore) ListUnreferencedBlobs(_ context.Context, limit int)
 	return candidates[:min(limit, len(candidates))], nil
 }
 
-func (f *fakeRetentionStore) CollectBlob(ctx context.Context, b domain.Blob, remove func(context.Context) error) (bool, error) {
+func (f *fakeRetentionStore) CollectBlob(ctx context.Context, b domain.Blob, _ func(context.Context, string) (bool, error), remove func(context.Context, string) error) (bool, error) {
 	f.opLog = append(f.opLog, "db-claim:"+b.ID.String())
 	if f.referencedIDs[b.ID] {
 		return false, nil
@@ -126,7 +126,7 @@ func (f *fakeRetentionStore) CollectBlob(ctx context.Context, b domain.Blob, rem
 			break
 		}
 	}
-	if err := remove(ctx); err != nil {
+	if err := remove(ctx, b.ObjectKey()); err != nil {
 		return false, err
 	}
 	f.opLog = append(f.opLog, "db-finish:"+b.ID.String())
@@ -145,6 +145,7 @@ type fakeBlobStore struct {
 	deletedSHA   []string
 	blobIDByHash map[string]domain.BlobID
 	deleteErr    error
+	failKey      string
 }
 
 func (b *fakeBlobStore) Driver() string { return "mem" }
@@ -162,7 +163,10 @@ func (b *fakeBlobStore) Delete(_ context.Context, sha256Hex string) error {
 		id := b.blobIDByHash[sha256Hex]
 		*b.opLog = append(*b.opLog, "blob-delete:"+id.String())
 	}
-	return b.deleteErr
+	if b.failKey == "" || b.failKey == sha256Hex {
+		return b.deleteErr
+	}
+	return nil
 }
 
 func adminPrincipal() domain.Principal {
@@ -433,5 +437,19 @@ func TestRetentionKeepsNewestEligibleAssetAndProtectsExcludedPaths(t *testing.T)
 		if err := ValidatePolicyPatterns(invalid); !domain.IsCode(err, domain.ErrCodeInvalidInput) {
 			t.Errorf("policy validation returned %v", err)
 		}
+	}
+}
+
+func TestBlobGCContinuesAfterFailedDelete(t *testing.T) {
+	pool := domain.NewPoolID()
+	fail := domain.Blob{ID: domain.NewBlobID(), PoolID: pool, SHA256: "bad"}
+	healthy := domain.Blob{ID: domain.NewBlobID(), PoolID: pool, SHA256: "healthy", SizeBytes: 21}
+	store := &fakeRetentionStore{orphans: []domain.Blob{fail, healthy}}
+	unavailable := errors.New("object store unavailable")
+	backend := &fakeBlobStore{failKey: fail.SHA256, deleteErr: unavailable}
+	service := NewService(nil, nil, store, func(context.Context, domain.PoolID) (spi.BlobStore, error) { return backend, nil }, nil)
+	got, err := service.RunBlobGC(t.Context(), adminPrincipal(), false, 10)
+	if !errors.Is(err, unavailable) || got.DeletedBlobs != 1 || got.ReclaimedBytes != 21 || len(store.pending) != 1 || store.pending[0].ID != fail.ID {
+		t.Fatalf("batch did not isolate the failed object: %+v, pending=%+v, err=%v", got, store.pending, err)
 	}
 }

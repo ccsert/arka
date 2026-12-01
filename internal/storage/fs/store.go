@@ -13,13 +13,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 )
-
-var hexSHA256Re = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 // Config configures the local content-addressed filesystem BlobStore.
 type Config struct {
@@ -72,13 +69,17 @@ func New(rootDir string) (*Store, error) {
 func (s *Store) Driver() string { return "fs" }
 
 func (s *Store) blobPath(sha256Hex string) (string, error) {
-	if !hexSHA256Re.MatchString(sha256Hex) {
+	if !spi.ValidBlobKey(sha256Hex) {
 		return "", fmt.Errorf("invalid sha256 digest %q", sha256Hex)
 	}
 	return filepath.Join(s.root, sha256Hex[:2], sha256Hex[2:4], sha256Hex), nil
 }
 
 func (s *Store) Put(ctx context.Context, r io.Reader) (spi.BlobDigest, error) {
+	return s.PutWithKey(ctx, r, nil)
+}
+
+func (s *Store) PutWithKey(ctx context.Context, r io.Reader, prepare func(spi.BlobDigest) (string, error)) (spi.BlobDigest, error) {
 	if err := ctx.Err(); err != nil {
 		return spi.BlobDigest{}, err
 	}
@@ -120,7 +121,14 @@ func (s *Store) Put(ctx context.Context, r io.Reader) (spi.BlobDigest, error) {
 		SizeBytes: n,
 	}
 
-	dst, err := s.blobPath(digest.SHA256)
+	objectKey := digest.SHA256
+	if prepare != nil {
+		objectKey, err = prepare(digest)
+		if err != nil || objectKey == "" {
+			return digest, err
+		}
+	}
+	dst, err := s.blobPath(objectKey)
 	if err != nil {
 		return spi.BlobDigest{}, err
 	}

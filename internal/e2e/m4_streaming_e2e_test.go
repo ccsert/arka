@@ -166,7 +166,7 @@ func TestLiveM4StreamingProxy(t *testing.T) {
 				if asset.SHA256 != sha256Hex([]byte(payload)) || asset.SizeBytes != int64(len(payload)) || asset.CachedAt == nil {
 					t.Fatalf("cache metadata: %+v", asset)
 				}
-				body, err := blob.Open(ctx, asset.SHA256)
+				body, err := blob.Open(ctx, asset.ObjectKey())
 				mustV10(t, err)
 				defer body.Close()
 				data, err := io.ReadAll(body)

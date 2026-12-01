@@ -39,7 +39,7 @@ func (cfg *Config) validateRedirect() error {
 }
 
 func (s *Store) InternalRedirect(digest string) (string, string, bool) {
-	if s.redirectHeader == "" || !hexSHA256Re.MatchString(digest) {
+	if s.redirectHeader == "" || !spi.ValidBlobKey(digest) {
 		return "", "", false
 	}
 	shard := filepath.Join(digest[:2], digest[2:4], digest)

@@ -103,6 +103,11 @@ func (w *Worker) Start() {
 	}
 	if w.opts.GCInterval > 0 {
 		w.wg.Go(func() { w.schedule("schedule:blob_gc", w.opts.GCInterval, w.enqueueGC) })
+		if retries, ok := w.opts.Store.(interface{ EnqueueDueBlobGC(context.Context) error }); ok {
+			w.wg.Go(func() {
+				w.schedule("schedule:blob_gc_retry", min(30*time.Second, w.opts.GCInterval), retries.EnqueueDueBlobGC)
+			})
+		}
 	}
 	go w.wait()
 }

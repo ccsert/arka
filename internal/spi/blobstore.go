@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/ccsert/arka/internal/domain"
 	"io"
+	"regexp"
 	"sync"
 	"time"
 )
@@ -24,32 +26,55 @@ type BlobStore interface {
 	// Put streams data into content-addressed storage, returning verified digests.
 	// Implementations MUST guarantee atomic visibility (no partial reads).
 	Put(ctx context.Context, r io.Reader) (BlobDigest, error)
-	// Open returns a reader for the blob identified by its hex SHA-256 digest.
-	Open(ctx context.Context, sha256Hex string) (io.ReadCloser, error)
+	// Open returns a reader for the blob at its physical object key.
+	Open(ctx context.Context, objectKey string) (io.ReadCloser, error)
 	// Exists checks whether the blob is physically present.
-	Exists(ctx context.Context, sha256Hex string) (bool, error)
+	Exists(ctx context.Context, objectKey string) (bool, error)
 	// Delete removes a blob when no longer referenced.
-	Delete(ctx context.Context, sha256Hex string) error
+	Delete(ctx context.Context, objectKey string) error
 	// Health verifies backend connectivity/writability.
 	Health(ctx context.Context) error
 }
 
+// KeyedBlobStore stages and hashes the entire body before calling prepare once.
+// An empty key skips the physical write. A nonempty key belongs to this write only.
+type KeyedBlobStore interface {
+	PutWithKey(context.Context, io.Reader, func(BlobDigest) (string, error)) (BlobDigest, error)
+}
+
+// BlobWriteStore commits an immutable generation or reuses a live digest. The
+// intent persists before the physical write and remains discoverable on failure.
+type BlobWriteStore interface {
+	PrepareBlobWrite(context.Context, domain.Blob) (domain.Blob, error)
+	CommitBlobWrite(context.Context, domain.Blob) (domain.Blob, error)
+	ConfirmUnpublishedBlobWrite(context.Context, domain.BlobID) error
+}
+
+type BlobObjectKeyLookup interface {
+	LookupBlobObjectKey(context.Context, domain.PoolID, string) (string, error)
+}
+
+var blobKeyPattern = regexp.MustCompile(`^[a-f0-9]{64}([a-f0-9]{32})?$`)
+
+// ValidBlobKey accepts legacy digest keys and digest-prefixed generation keys.
+func ValidBlobKey(key string) bool { return blobKeyPattern.MatchString(key) }
+
 // PresignableBlobStore is an optional BlobStore capability for generating
 // time-limited direct download URLs (e.g. RustFS / S3 SigV4 presigned GET).
 type PresignableBlobStore interface {
-	PresignGet(ctx context.Context, sha256Hex string, ttl time.Duration) (string, error)
+	PresignGet(ctx context.Context, objectKey string, ttl time.Duration) (string, error)
 }
 
 // RangeBlobStore is an optional BlobStore capability for reading an inclusive
 // byte range [start, end] directly from storage without fetching the entire blob.
 type RangeBlobStore interface {
-	OpenRange(ctx context.Context, sha256Hex string, start, end int64) (io.ReadCloser, error)
+	OpenRange(ctx context.Context, objectKey string, start, end int64) (io.ReadCloser, error)
 }
 
 // InternalRedirectBlobStore supplies a reverse-proxy target for an authorized
 // blob download. A false result requests normal streaming.
 type InternalRedirectBlobStore interface {
-	InternalRedirect(sha256Hex string) (header, value string, ok bool)
+	InternalRedirect(objectKey string) (header, value string, ok bool)
 }
 
 // BlobStoreFactory constructs a BlobStore from pool JSON configuration.

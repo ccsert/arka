@@ -47,7 +47,7 @@ func (s *Service) runSemanticRetention(ctx context.Context, actor domain.Princip
 						return nil, err
 					}
 				}
-				return bs.Open(ctx, asset.SHA256)
+				return bs.Open(ctx, asset.ObjectKey())
 			},
 		})
 		if err != nil {

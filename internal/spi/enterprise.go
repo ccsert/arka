@@ -25,8 +25,9 @@ type RetentionStore interface {
 	DeleteRetentionPolicy(ctx context.Context, repoID domain.RepoID) error
 	ListUnreferencedBlobs(ctx context.Context, limit int) ([]domain.Blob, error)
 	// CollectBlob durably claims an unreferenced blob before invoking remove
-	// outside the database transaction. A false result leaves reclamation uncounted.
-	CollectBlob(ctx context.Context, blob domain.Blob, remove func(context.Context) error) (bool, error)
+	// outside the database transaction. For an uncertain write it checks exists
+	// first. Both callbacks receive the address of the claimed generation.
+	CollectBlob(ctx context.Context, blob domain.Blob, exists func(context.Context, string) (bool, error), remove func(context.Context, string) error) (bool, error)
 }
 
 type OIDCStore interface {

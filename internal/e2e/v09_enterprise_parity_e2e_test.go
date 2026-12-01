@@ -21,6 +21,8 @@ import (
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/httpapi"
 	"github.com/ccsert/arka/internal/retention"
+	"github.com/ccsert/arka/internal/spi"
+	s3store "github.com/ccsert/arka/internal/storage/s3"
 	"github.com/ccsert/arka/pkg/api"
 	"github.com/ccsert/arka/pkg/client"
 )
@@ -40,9 +42,11 @@ func TestLivePostgresRustFSV09EnterpriseParity(t *testing.T) {
 	defer plain.Close()
 	tlsOrigin := httptest.NewTLSServer(originHandler)
 	defer tlsOrigin.Close()
+	blobs := spi.NewBlobStoreRegistry()
+	blobs.MustRegister("s3", s3store.Factory)
 	kernel := core.NewKernel(core.KernelOptions{
 		Store: f.store, Auth: f.auth, Formats: f.kernel.Formats(), DefaultPoolID: f.pool.ID,
-		DefaultBlobStore: f.blob, UpstreamHTTPClient: tlsOrigin.Client(),
+		DefaultBlobStore: f.blob, BlobStores: blobs, UpstreamHTTPClient: tlsOrigin.Client(),
 	})
 	t.Cleanup(func() { mustV10(t, kernel.Shutdown(context.Background())) })
 	ret := retention.NewService(f.store, f.store, f.store, kernel.ResolveBlobStore, nil)
@@ -224,6 +228,8 @@ func TestLivePostgresRustFSV09EnterpriseParity(t *testing.T) {
 		for path, body := range payloads {
 			mustV10(t, admin.UploadAsset(f.ctx, repo.Name, path, bytes.NewReader(body), "application/octet-stream"))
 		}
+		targetKey, err := f.store.LookupBlobObjectKey(f.ctx, f.pool.ID, sha256Hex(target))
+		mustV10(t, err)
 		f.cleanupBlobs(t, payloads["keep-important.bin"], payloads["keep.txt"], payloads["tiny.bin"], target)
 		_, err = admin.UpsertRepositoryRetention(f.ctx, repo.ID, api.UpsertRetentionPolicyRequest{Enabled: true, IncludeRegex: "["})
 		if err == nil || !strings.Contains(err.Error(), "includeRegex is invalid") {
@@ -250,7 +256,7 @@ func TestLivePostgresRustFSV09EnterpriseParity(t *testing.T) {
 				t.Fatalf("retention left %d assets, want %d", visible.Total, total)
 			}
 		}
-		exists, err := f.blob.Exists(f.ctx, sha256Hex(target))
+		exists, err := f.blob.Exists(f.ctx, targetKey)
 		mustV10(t, err)
 		if !exists {
 			t.Fatal("retention removed physical bytes before Blob GC")
@@ -261,7 +267,7 @@ func TestLivePostgresRustFSV09EnterpriseParity(t *testing.T) {
 			if got.OrphanedBlobs != 1 || got.ReclaimedBytes != int64(len(target)) || !dry && got.DeletedBlobs != 1 {
 				t.Fatalf("Blob GC result: %+v", got)
 			}
-			exists, err := f.blob.Exists(f.ctx, sha256Hex(target))
+			exists, err := f.blob.Exists(f.ctx, targetKey)
 			mustV10(t, err)
 			if exists != dry {
 				t.Fatalf("Blob GC dry-run=%t: physical blob exists=%t", dry, exists)

@@ -182,11 +182,7 @@ func (s *Service) scan(ctx context.Context, p spi.ScanJobPayload) ([]domain.Vuln
 	if err != nil {
 		return nil, err
 	}
-	blob, err := s.resolve(ctx, repo.PoolID)
-	if err != nil {
-		return nil, err
-	}
-	stream, err := blob.Open(ctx, p.SHA256)
+	stream, err := s.openBlob(ctx, repo.PoolID, p.SHA256)
 	if err != nil {
 		return nil, domain.StorageError("open artifact for scanning", err)
 	}
@@ -271,4 +267,20 @@ func (s *Service) emit(ctx context.Context, action, resource, id, outcome string
 	}
 	raw, _ := json.Marshal(detail)
 	s.events.Publish(ctx, spi.Event{Action: action, ResourceType: resource, ResourceID: id, Outcome: outcome, Actor: auth.PrincipalFrom(ctx).Username, RequestID: auth.RequestIDFrom(ctx), Detail: raw})
+}
+
+// openBlob resolves persisted job digests using the current address in the pool.
+func (s *Service) openBlob(ctx context.Context, pool domain.PoolID, key string) (io.ReadCloser, error) {
+	if lookup, ok := s.store.(spi.BlobObjectKeyLookup); ok {
+		var err error
+		key, err = lookup.LookupBlobObjectKey(ctx, pool, key)
+		if err != nil {
+			return nil, err
+		}
+	}
+	blob, err := s.resolve(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
+	return blob.Open(ctx, key)
 }

@@ -81,12 +81,13 @@ const assetConflictReturning = `
 		RETURNING ` + assetColumns
 
 const assetColumns = "id, repo_id, artifact_id, blob_id, path, content_type, size_bytes, sha256, sha1, md5, upstream_etag, cached_at, created_at, updated_at" +
-	", sha512, uploader, uploader_ip, origin, download_count, last_downloaded_at"
+	", sha512, uploader, uploader_ip, origin, download_count, last_downloaded_at" +
+	", COALESCE((SELECT storage_key FROM blobs WHERE blobs.id = assets.blob_id), '')"
 
 func scanAsset(row pgx.Row) (a domain.Asset, err error) {
 	err = row.Scan(&a.ID, &a.RepoID, &a.ArtifactID, &a.BlobID, &a.Path, &a.ContentType,
 		&a.SizeBytes, &a.SHA256, &a.SHA1, &a.MD5, &a.UpstreamETag, &a.CachedAt, &a.CreatedAt, &a.UpdatedAt,
-		&a.SHA512, &a.Uploader, &a.UploaderIP, &a.Origin, &a.DownloadCount, &a.LastDownloadedAt)
+		&a.SHA512, &a.Uploader, &a.UploaderIP, &a.Origin, &a.DownloadCount, &a.LastDownloadedAt, &a.StorageKey)
 	return a, err
 }
 

@@ -98,14 +98,26 @@ type Repository struct {
 
 // Blob is a deduplicated, content-addressed binary object stored in a StoragePool.
 type Blob struct {
-	ID        BlobID
-	PoolID    PoolID
-	SHA256    string
-	SHA512    string
-	SHA1      string
-	MD5       string
-	SizeBytes int64
-	CreatedAt time.Time
+	StorageKey string
+	ID         BlobID
+	PoolID     PoolID
+	SHA256     string
+	SHA512     string
+	SHA1       string
+	MD5        string
+	SizeBytes  int64
+	CreatedAt  time.Time
+}
+
+// ObjectKey returns the physical address, including for records written before generations.
+func (b Blob) ObjectKey() string  { return BlobObjectKey(b.StorageKey, b.SHA256) }
+func (a Asset) ObjectKey() string { return BlobObjectKey(a.StorageKey, a.SHA256) }
+
+func BlobObjectKey(storageKey, digest string) string {
+	if storageKey != "" {
+		return storageKey
+	}
+	return digest
 }
 
 // Artifact is a logical package/component version within a Repository.
@@ -122,6 +134,7 @@ type Artifact struct {
 
 // Asset is a concrete addressable file path inside /repository/{repo}/{path}.
 type Asset struct {
+	StorageKey       string
 	ID               AssetID
 	RepoID           RepoID
 	ArtifactID       *ArtifactID
