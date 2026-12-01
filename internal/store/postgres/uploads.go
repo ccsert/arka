@@ -11,7 +11,10 @@ import (
 
 // Allow a storage request that outlived its client to settle before we
 // permanently close cleanup. A terminal session can still be cleaned eagerly.
-const uploadCleanupQuietMinutes = 5
+const (
+	uploadCleanupQuietMinutes = 5
+	uploadCleanupDBTimeout    = 3 * time.Second
+)
 
 const uploadColumns = "id,repo_id,pool_id,target_key,offset_bytes,parts_json,sha256_state,digest,cancelled,cleaned,expires_at"
 
@@ -79,7 +82,7 @@ func (s *Store) MutateUpload(ctx context.Context, id domain.UploadID, fn func(*d
 func (s *Store) PendingUploadCleanup(ctx context.Context) ([]domain.UploadSession, error) {
 	rows, err := s.pool.Query(ctx, `SELECT id,pool_id,cleaned FROM upload_sessions WHERE (expires_at<=now() AND (updated_at<expires_at OR updated_at<=now()-make_interval(mins=>$1)))
 		OR (expires_at>now() AND NOT cleaned AND (cancelled OR digest<>'') AND updated_at<=now()-make_interval(mins=>$1))
-		ORDER BY expires_at LIMIT 100`, uploadCleanupQuietMinutes)
+		ORDER BY updated_at, id LIMIT 100`, uploadCleanupQuietMinutes)
 	if err != nil {
 		return nil, err
 	}
@@ -89,37 +92,60 @@ func (s *Store) PendingUploadCleanup(ctx context.Context) ([]domain.UploadSessio
 	})
 }
 func (s *Store) CleanUpload(ctx context.Context, id domain.UploadID, clear func(domain.UploadSession) error) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		u, err := scanUpload(tx.QueryRow(ctx, `SELECT `+uploadColumns+` FROM upload_sessions WHERE id=$1
-			AND (expires_at<=now() OR (NOT cleaned AND (cancelled OR digest<>'')))
-			FOR UPDATE`, id))
-		if domain.IsCode(err, domain.ErrCodeNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		// Even an already-cleaned expired session gets a final sweep. An eager
-		// cleanup might have missed a PUT that was still committing remotely.
-		if err = clear(u); err != nil {
-			return err
-		}
-		// A write that acquired the row before expiry may have held it long
-		// past expires_at. Start the expiry quiet period under the lock,
-		// after the first sweep and after every earlier writer has left.
-		tag, err := tx.Exec(ctx, `UPDATE upload_sessions SET updated_at=clock_timestamp()
-			WHERE id=$1 AND expires_at<=now() AND updated_at<expires_at`, id)
-		if err != nil || tag.RowsAffected() != 0 {
-			return err
-		}
-		// Use the transaction start time so a sweep started inside the
-		// quiet period cannot become final while its storage I/O is in flight.
-		_, err = tx.Exec(ctx, `UPDATE upload_sessions SET cleaned=true,parts_json='[]',sha256_state=NULL
-			WHERE id=$1 AND updated_at<=now()-make_interval(mins=>$2)`, id, uploadCleanupQuietMinutes)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, "DELETE FROM upload_sessions WHERE id=$1 AND expires_at<=now() AND updated_at<=now()-make_interval(mins=>$2)", id, uploadCleanupQuietMinutes)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
 		return err
-	})
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), uploadCleanupDBTimeout)
+		defer cancel()
+		_ = tx.Rollback(cleanup)
+	}()
+
+	u, err := scanUpload(tx.QueryRow(ctx, `SELECT `+uploadColumns+` FROM upload_sessions WHERE id=$1
+		AND (expires_at<=now() OR (NOT cleaned AND (cancelled OR digest<>'')))
+		FOR UPDATE`, id))
+	if domain.IsCode(err, domain.ErrCodeNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// Even an already-cleaned expired session gets a final sweep. An eager
+	// cleanup might have missed a PUT that was still committing remotely.
+	if clearErr := clear(u); clearErr != nil {
+		// Keep the lock and record the failed attempt even if storage I/O used
+		// up the caller's deadline. This leaves the session eligible after the
+		// quiet period, behind sessions that have waited longer.
+		retry, cancel := context.WithTimeout(context.WithoutCancel(ctx), uploadCleanupDBTimeout)
+		defer cancel()
+		if _, err = tx.Exec(retry, "UPDATE upload_sessions SET updated_at=clock_timestamp() WHERE id=$1", id); err != nil {
+			return errors.Join(clearErr, err)
+		}
+		return errors.Join(clearErr, tx.Commit(retry))
+	}
+
+	// A write that acquired the row before expiry may have held it long
+	// past expires_at. Start the expiry quiet period under the lock,
+	// after the first sweep and after every earlier writer has left.
+	tag, err := tx.Exec(ctx, `UPDATE upload_sessions SET updated_at=clock_timestamp()
+		WHERE id=$1 AND expires_at<=now() AND updated_at<expires_at`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 0 {
+		return tx.Commit(ctx)
+	}
+	// Use the transaction start time so a sweep started inside the
+	// quiet period cannot become final while its storage I/O is in flight.
+	_, err = tx.Exec(ctx, `UPDATE upload_sessions SET cleaned=true,parts_json='[]',sha256_state=NULL
+		WHERE id=$1 AND updated_at<=now()-make_interval(mins=>$2)`, id, uploadCleanupQuietMinutes)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, "DELETE FROM upload_sessions WHERE id=$1 AND expires_at<=now() AND updated_at<=now()-make_interval(mins=>$2)", id, uploadCleanupQuietMinutes)
+	if err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }

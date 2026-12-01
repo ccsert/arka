@@ -180,4 +180,55 @@ func TestAzuriteOCIUploadAcrossReplicas(t *testing.T) {
 	if strings.Contains(rec.Body.String(), testKey) {
 		t.Fatal("pool response exposed the account key")
 	}
+	t.Run("deleted container allows pool deletion", func(t *testing.T) {
+		testAzuriteDeletedContainerCleanup(t, ctx, db, a, cfg, admin)
+	})
+}
+
+func testAzuriteDeletedContainerCleanup(t *testing.T, ctx context.Context, db *postgres.Store, k *core.Kernel, cfg Config, admin domain.Principal) {
+	t.Helper()
+	cfg.Container = "test-" + domain.NewPoolID().String()
+	rawBackend, err := New(cfg)
+	requireNoError(t, err)
+	backend := rawBackend.(*sharedKeyStore)
+	_, err = backend.container.Create(ctx, nil)
+	requireNoError(t, err)
+	deleted := false
+	t.Cleanup(func() {
+		if !deleted {
+			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, err := backend.container.Delete(cleanup, nil)
+			requireNoError(t, err)
+		}
+	})
+	config, err := json.Marshal(cfg)
+	requireNoError(t, err)
+	pool, err := db.CreatePool(ctx, domain.StoragePool{Name: cfg.Container, Driver: "azure_blob", Config: config})
+	requireNoError(t, err)
+	repo, err := db.CreateRepository(ctx, domain.Repository{Name: cfg.Container, PoolID: pool.ID, Format: "oci",
+		Type: domain.RepoTypeHosted, Online: true, WritePolicy: domain.WriteOnce})
+	requireNoError(t, err)
+	session, err := k.StartUpload(ctx, repo, "org/deleted")
+	requireNoError(t, err)
+	_, err = k.WriteUpload(ctx, repo, session.Target, session.ID, 0, 4, strings.NewReader("part"), "", "")
+	requireNoError(t, err)
+	_, err = backend.container.Delete(ctx, nil)
+	requireNoError(t, err)
+	deleted = true
+	requireNoError(t, db.DeleteRepository(ctx, repo.ID))
+	if err := k.DeleteStoragePool(ctx, admin, pool.ID); !domain.IsCode(err, domain.ErrCodeConflict) {
+		t.Fatalf("pool deletion with pending upload = %v, want conflict", err)
+	}
+
+	_, err = db.Pool().Exec(ctx, "UPDATE upload_sessions SET expires_at=clock_timestamp() WHERE id=$1", session.ID)
+	requireNoError(t, err)
+	clear := func(u domain.UploadSession) error { return backend.ClearParts(ctx, u.ID) }
+	requireNoError(t, db.CleanUpload(ctx, session.ID, clear))
+	// The first successful sweep retains the row for the expiry quiet period.
+	_, err = db.Pool().Exec(ctx, `UPDATE upload_sessions SET expires_at=now()-interval '1 hour',
+		updated_at=now()-interval '10 minutes' WHERE id=$1`, session.ID)
+	requireNoError(t, err)
+	requireNoError(t, db.CleanUpload(ctx, session.ID, clear))
+	requireNoError(t, k.DeleteStoragePool(ctx, admin, pool.ID))
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -68,7 +69,10 @@ func (s *Store) ClearParts(ctx context.Context, id domain.UploadID) error {
 	for range maxListingPages {
 		page, err := s.listPage(ctx, prefix, cursor.marker)
 		if err != nil {
-			return err
+			if statusIs(err, http.StatusNotFound, 0, "") && bloberror.HasCode(err, bloberror.ContainerNotFound) {
+				return nil
+			}
+			return backendError("list blobs", err)
 		}
 		removed := false
 		if page.Segment != nil {
@@ -108,8 +112,7 @@ func (s *Store) listPage(ctx context.Context, prefix, marker string) (container.
 	if marker != "" {
 		opts.Marker = &marker
 	}
-	page, err := s.container.NewListBlobsFlatPager(opts).NextPage(ctx)
-	return page, backendError("list blobs", err)
+	return s.container.NewListBlobsFlatPager(opts).NextPage(ctx)
 }
 
 var errListingPageLimit = domain.StorageError("Azure Blob listing exceeded the page limit", nil)

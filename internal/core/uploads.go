@@ -288,12 +288,13 @@ func (k *Kernel) CancelUpload(ctx context.Context, r domain.Repository, target s
 func (k *Kernel) tryCleanUpload(ctx context.Context, s uploadStore, u domain.UploadSession) {
 	cleanupCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	stage, err := k.stagingFor(cleanupCtx, u.PoolID)
-	if err == nil {
-		err = s.CleanUpload(cleanupCtx, u.ID, func(current domain.UploadSession) error {
-			return stage.ClearParts(cleanupCtx, current.ID)
-		})
-	}
+	stage, stageErr := k.stagingFor(cleanupCtx, u.PoolID)
+	err := s.CleanUpload(cleanupCtx, u.ID, func(current domain.UploadSession) error {
+		if stageErr != nil {
+			return stageErr
+		}
+		return stage.ClearParts(cleanupCtx, current.ID)
+	})
 	if err != nil && ctx.Err() == nil {
 		slog.Warn("upload staging cleanup will retry", "upload", u.ID.String())
 	}

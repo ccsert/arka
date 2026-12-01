@@ -114,6 +114,13 @@ func TestAzureLateStagedWriteIsReaped(t *testing.T) {
 		t.Fatal("reaper must respect the quiet period")
 	}
 
+	mock.mu.Lock()
+	firstListings := slices.Clone(mock.listResults)
+	mock.mu.Unlock()
+	if want := []mockListResult{{prefix: testPrefix + "/staging/" + session.ID.String() + "/"}}; !slices.Equal(firstListings, want) {
+		t.Fatalf("list responses before releasing the PUT = %+v, want one complete empty response for the session: %+v", firstListings, want)
+	}
+
 	release()
 	select {
 	case <-committed:

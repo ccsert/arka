@@ -17,7 +17,7 @@ func (s *Store) WalkGenerationObjects(ctx context.Context, before time.Time, vis
 		page, err := s.listPage(pageCtx, prefix, cursor.marker)
 		cancel()
 		if err != nil {
-			return err
+			return backendError("list blobs", err)
 		}
 		if page.Segment != nil {
 			for _, object := range page.Segment.BlobItems {

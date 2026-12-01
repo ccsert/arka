@@ -44,10 +44,11 @@ type mockBlob struct {
 }
 
 type mockAzure struct {
-	mu       sync.Mutex
-	objects  map[string]mockBlob
-	requests []string
-	now      time.Time
+	mu          sync.Mutex
+	objects     map[string]mockBlob
+	requests    []string
+	listResults []mockListResult
+	now         time.Time
 }
 
 func (m *mockAzure) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -97,6 +98,11 @@ type mockListEntry struct {
 	Size         int    `xml:"Properties>Content-Length"`
 }
 
+type mockListResult struct {
+	prefix, marker, next string
+	entries              int
+}
+
 func (m *mockAzure) list(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	// Use index-based pagination to detect cleanup that reuses invalidated markers.
@@ -128,7 +134,11 @@ func (m *mockAzure) list(w http.ResponseWriter, r *http.Request) {
 		page.Next = strconv.Itoa(offset + 2)
 	}
 	w.Header().Set("Content-Type", "application/xml")
-	_ = xml.NewEncoder(w).Encode(page)
+	if err := xml.NewEncoder(w).Encode(page); err == nil {
+		m.listResults = append(m.listResults, mockListResult{
+			prefix: query.Get("prefix"), marker: query.Get("marker"), next: page.Next, entries: len(page.Items),
+		})
+	}
 }
 
 func TestAzureSharedStagingAndGenerationInventory(t *testing.T) {
@@ -300,5 +310,39 @@ func TestAzureInventorySkipsDirectoriesAndKeepsEmptyBlobs(t *testing.T) {
 	}))
 	if want := []spi.GenerationObject{{Key: emptyKey, SizeBytes: 0}}; !slices.Equal(visited, want) {
 		t.Fatalf("inventory = %v, want %v", visited, want)
+	}
+}
+
+func TestAzureClearPartsOnlyIgnoresContainerNotFound(t *testing.T) {
+	for _, tt := range []struct {
+		name, code string
+		status     int
+		wantError  bool
+	}{
+		{"missing container", "ContainerNotFound", http.StatusNotFound, false},
+		{"other 404", "BlobNotFound", http.StatusNotFound, true},
+		{"container error with another status", "ContainerNotFound", http.StatusForbidden, true},
+		{"authorization failure", "AuthorizationFailure", http.StatusForbidden, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("x-ms-error-code", tt.code)
+				w.WriteHeader(tt.status)
+			}))
+			defer server.Close()
+			backend, err := New(testConfig(server.URL + "/arkatest"))
+			requireNoError(t, err)
+			err = backend.(spi.StagingStore).ClearParts(t.Context(), domain.NewUploadID())
+			if (err != nil) != tt.wantError {
+				t.Fatalf("clear error = %v, want error = %v", err, tt.wantError)
+			}
+			err = backend.(spi.GenerationObjectInventory).WalkGenerationObjects(t.Context(), time.Now(), func(spi.GenerationObject) error {
+				t.Fatal("unexpected generation from failed listing")
+				return nil
+			})
+			if err == nil {
+				t.Fatal("generation inventory swallowed the failed listing")
+			}
+		})
 	}
 }
