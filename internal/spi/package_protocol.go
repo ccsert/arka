@@ -244,3 +244,13 @@ func ProtocolDiscoveryContext(ctx context.Context, rt Runtime) context.Context {
 	}
 	return ctx
 }
+
+// WithoutRoutingQuery makes an independently addressed asset use its own routing path.
+func WithoutRoutingQuery(ctx context.Context, rt Runtime) context.Context {
+	if router, ok := rt.(interface {
+		WithoutRoutingQuery(context.Context) context.Context
+	}); ok {
+		return router.WithoutRoutingQuery(ctx)
+	}
+	return ctx
+}

@@ -132,6 +132,7 @@ func PackageMemberMiss(err error, req ProtocolRequest) bool {
 // concrete member resource. Uncached proxy entries can be advertised after
 // authorization. Quarantine is returned so the caller can suppress shadowed entries.
 func PackageEntryVisible(ctx context.Context, rt Runtime, req ProtocolRequest, member domain.Repository, path string) (bool, error) {
+	ctx = WithoutRoutingQuery(ctx, rt)
 	if req.Repository.Type == domain.RepoTypeGroup {
 		groupCtx := ProtocolAssetContext(ctx, rt, req.Repository, path)
 		if err := rt.Authorize(groupCtx, req.Principal, req.Repository, domain.PermRead); err != nil {

@@ -161,6 +161,7 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 // this member. It does not fetch a new packument from an upstream registry.
 func (d *Driver) searchPackument(ctx context.Context, req spi.ProtocolRequest, rt spi.Runtime, member spi.MetadataMember, pkg string, asset domain.Asset) ([]byte, error) {
 	repo := member.Repository
+	ctx = spi.WithoutRoutingQuery(ctx, rt)
 	ctx = spi.ProtocolAssetContext(ctx, rt, repo, asset.Path)
 	ctx = core.WithProxyResourcePath(ctx, asset.Path, pkg)
 	if err := rt.Authorize(ctx, req.Principal, repo, domain.PermRead); err != nil {

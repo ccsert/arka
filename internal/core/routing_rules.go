@@ -186,6 +186,14 @@ func WithRoutingQuery(ctx context.Context, query string) context.Context {
 	return context.WithValue(ctx, routingQueryKey{}, query)
 }
 
+// WithoutRoutingQuery detaches the parent's query from a derived asset check.
+func (*Kernel) WithoutRoutingQuery(ctx context.Context) context.Context {
+	if ctx.Value(routingQueryKey{}) == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, routingQueryKey{}, nil)
+}
+
 type proxyResourcePathKey struct{}
 type proxyResourcePath struct{ cache, canonical string }
 

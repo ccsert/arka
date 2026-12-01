@@ -305,7 +305,7 @@ func (s routedSearchStore) ListRoutingRules(context.Context) ([]domain.RoutingRu
 
 func TestNpmProxySearchAppliesRoutingRulesToRepositoryReaders(t *testing.T) {
 	rule := domain.RoutingRule{ID: domain.NewRoutingRuleID(), Name: "deny-versions", Mode: "block",
-		Matchers: []string{`/demo/-/demo-2\.0\.0\.tgz`, `/hidden/-/hidden-1\.0\.0\.tgz`}}
+		Matchers: []string{`/demo/-/demo-2\.0\.0\.tgz`, `/hidden/-/hidden-1\.0\.0\.tgz`, `/demo/-/demo-1\.0\.0\.tgz\?denied=1`, `/private`}}
 	repo := domain.Repository{ID: domain.NewRepoID(), PoolID: domain.NewPoolID(), Name: "npm-proxy", Format: "npm",
 		Type: domain.RepoTypeProxy, Online: true, Upstream: &domain.UpstreamConfig{URL: "https://registry.example"},
 		ProxyPolicy: domain.ProxyPolicy{MinimumReleaseAgeMinutes: 60}, RoutingRuleID: &rule.ID}
@@ -316,12 +316,16 @@ func TestNpmProxySearchAppliesRoutingRulesToRepositoryReaders(t *testing.T) {
 			"time":{"1.0.0":"2000-01-01T00:00:00Z","2.0.0":"2000-01-01T00:00:00Z"}
 		}`,
 		core.ReleaseEvidencePath(repo, "hidden/packument.json"): `{
-			"name":"hidden","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{}},
+			"name":"hidden","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{"description":"demo hidden release"}},
 			"time":{"1.0.0":"2000-01-01T00:00:00Z"}
 		}`,
 		core.ReleaseEvidencePath(repo, "public/packument.json"): `{
 			"name":"public","description":"public package description","dist-tags":{"latest":"1.0.0"},
 			"versions":{"1.0.0":{}},"time":{"1.0.0":"2000-01-01T00:00:00Z"}
+		}`,
+		core.ReleaseEvidencePath(repo, "private/packument.json"): `{
+			"name":"private","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{"description":"demo private release"}},
+			"time":{"1.0.0":"2000-01-01T00:00:00Z"}
 		}`,
 		"demo/-/demo-2.0.0.tgz": "cached archive",
 	}
@@ -348,23 +352,55 @@ func TestNpmProxySearchAppliesRoutingRulesToRepositoryReaders(t *testing.T) {
 	router := protocol.NewRouter(kernel, nil)
 	principal := domain.Principal{UserID: domain.NewUserID(), Role: domain.RoleMember, Authenticated: true}
 	ctx := auth.WithPrincipal(t.Context(), principal)
+	req := spi.ProtocolRequest{Repository: repo, Principal: principal}
+	members, err := spi.MetadataMembers(ctx, kernel, req)
+	if err != nil || len(members) != 1 || !members[0].Full {
+		t.Fatalf("expected a full repository reader, got %+v (%v)", members, err)
+	}
+	searchCtx := core.WithRoutingQuery(ctx, "text=demo")
+	if visible, err := members[0].ProxyEntryVisible(searchCtx, kernel, "demo/-/demo-2.0.0.tgz"); visible || err != nil {
+		t.Fatalf("derived tarball check ignored the routing rule: visible=%t, err=%v", visible, err)
+	}
+
 	get := func(path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		router.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/repository/"+repo.Name+"/"+path, nil))
+		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/repository/"+repo.Name+"/"+path, nil)
+		// Match the production HTTP middleware's request routing context.
+		router.ServeHTTP(w, r.WithContext(core.WithRoutingQuery(r.Context(), r.URL.RawQuery)))
 		return w
 	}
-	if w := get("demo/-/demo-2.0.0.tgz"); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), rule.Name) {
-		t.Fatalf("blocked tarball download returned %d: %s", w.Code, w.Body.String())
+	for _, path := range []string{"demo/-/demo-2.0.0.tgz", "demo/-/demo-1.0.0.tgz?denied=1"} {
+		if w := get(path); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), rule.Name) {
+			t.Fatalf("download %s returned %d: %s", path, w.Code, w.Body.String())
+		}
 	}
-	w := get("-/v1/search")
-	var result npmSearchResponse
-	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil {
-		t.Fatalf("search returned %d: %s", w.Code, w.Body.String())
+	search := func(query string) npmSearchResponse {
+		t.Helper()
+		w := get("-/v1/search" + query)
+		var result npmSearchResponse
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+			t.Fatalf("search %q returned %d: %s", query, w.Code, w.Body.String())
+		}
+		return result
 	}
-	if result.Total != 2 || len(result.Objects) != 2 ||
-		result.Objects[0].Package.Name != "demo" || result.Objects[0].Package.Version != "1.0.0" ||
-		result.Objects[0].Package.Description != "visible release" ||
-		result.Objects[1].Package.Name != "public" || result.Objects[1].Package.Description != "public package description" {
-		t.Fatalf("search did not apply route visibility to every release: %s", w.Body.String())
+	for _, query := range []string{"", "?text=demo"} {
+		want := 2
+		if query != "" {
+			want = 1
+		}
+		result := search(query)
+		if result.Total != want || len(result.Objects) != want ||
+			result.Objects[0].Package.Name != "demo" || result.Objects[0].Package.Version != "1.0.0" ||
+			result.Objects[0].Package.Description != "visible release" {
+			t.Fatalf("search %q did not apply route visibility to every release: %+v", query, result)
+		}
+		if want == 2 && (result.Objects[1].Package.Name != "public" || result.Objects[1].Package.Description != "public package description") {
+			t.Fatalf("search %q did not retain visible package metadata: %+v", query, result)
+		}
+	}
+	for _, query := range []string{"?text=hidden", "?text=private"} {
+		if result := search(query); result.Total != 0 || len(result.Objects) != 0 {
+			t.Fatalf("search %q advertised a blocked package: %+v", query, result)
+		}
 	}
 }
