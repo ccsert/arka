@@ -78,6 +78,27 @@ if [[ $has_helm == true ]]; then
     render_helm shared-metrics "${managed_secret[@]}" --set metrics.dedicatedPort=false \
         --set metrics.serviceMonitor.enabled=true --set metrics.serviceMonitor.useAuthToken=true \
         --set-string secret.metricsAuthToken=fixture-scrape-token
+    render_helm dedicated-metrics "${managed_secret[@]}" \
+        --set metrics.serviceMonitor.enabled=true --set metrics.serviceMonitor.useAuthToken=true \
+        --set-string secret.metricsAuthToken=fixture-scrape-token
+    render_helm dedicated-metrics-existing-secret \
+        --set metrics.serviceMonitor.enabled=true --set metrics.serviceMonitor.useAuthToken=true
+    render_helm metrics-auth-without-monitor --set metrics.serviceMonitor.useAuthToken=true
+    expect_helm_failure() {
+        local expected=$1 output
+        shift
+        if output=$(helm template verify-arka "$chart" "$@" 2>&1) || [[ $output != *"$expected"* ]]; then
+            echo "Expected chart validation error: $expected" >&2
+            echo "$output" >&2
+            return 1
+        fi
+    }
+    for dedicated in true false; do
+        monitor=("${managed_secret[@]}" --set "metrics.dedicatedPort=$dedicated" --set metrics.serviceMonitor.enabled=true)
+        expect_helm_failure 'requires secret.metricsAuthToken' "${monitor[@]}" --set metrics.serviceMonitor.useAuthToken=true
+        expect_helm_failure 'must be true when secret.metricsAuthToken is set' "${monitor[@]}" --set-string secret.metricsAuthToken=fixture-scrape-token
+    done
+    expect_helm_failure 'requires secret.metricsAuthToken' "${managed_secret[@]}" --set metrics.serviceMonitor.useAuthToken=true
     render_helm filesystem --set storage.driver=fs --set replicaCount=1 --set storage.fs.existingClaim=arka-blobs
     render_helm scanner "${scanner[@]}"
     digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
@@ -365,7 +386,8 @@ def check_runtime(documents, variant, chart):
         check_scanner(documents, f"{name}-scanner", env, variant, scanner_image)
     assert server["args"] == ["serve"]
     check_security(pod, server)
-    for probe, expected in (("startupProbe", "health"), ("livenessProbe", "health"),
+    assert pod["terminationGracePeriodSeconds"] == 45
+    for probe, expected in (("startupProbe", "health"), ("livenessProbe", "health/live"),
                             ("readinessProbe", "ready")):
         assert server[probe]["httpGet"] == {"path": f"/api/v1/{expected}", "port": "http"}
     assert named(env, "ARKA_REPLICA_ID")["valueFrom"]["fieldRef"]["fieldPath"] == "metadata.name"
@@ -380,7 +402,12 @@ def check_runtime(documents, variant, chart):
     for key in secret_keys:
         assert named(env, key)["valueFrom"]["secretKeyRef"] == {"name": secret_name, "key": key}
     token_ref = named(env, "ARKA_METRICS_AUTH_TOKEN")["valueFrom"]["secretKeyRef"]
-    assert token_ref == {"name": secret_name, "key": "ARKA_METRICS_AUTH_TOKEN", "optional": True}
+    assert token_ref["name"] == secret_name and token_ref["key"] == "ARKA_METRICS_AUTH_TOKEN"
+    token_required = variant in {"helm-shared-metrics", "helm-dedicated-metrics", "helm-dedicated-metrics-existing-secret",
+                                 "helm-metrics-auth-without-monitor"}
+    if variant.startswith("helm-"):
+        assert config_data["ARKA_METRICS_REQUIRE_AUTH"] == ("true" if token_required else "false")
+    assert token_ref.get("optional", False) is not token_required
 
     labels = template["metadata"]["labels"]
     assert app["spec"]["selector"]["matchLabels"].items() <= labels.items()
@@ -401,6 +428,12 @@ def check_runtime(documents, variant, chart):
         assert monitor["spec"]["selector"]["matchLabels"].items() <= service["metadata"]["labels"].items()
         endpoint = monitor["spec"]["endpoints"][0]
         assert endpoint["path"] == "/metrics" and endpoint["port"] == ("metrics" if dedicated else "http")
+        if token_required:
+            assert endpoint["authorization"] == {
+                "type": "Bearer", "credentials": {"name": secret_name, "key": token_ref["key"]}
+            }
+        else:
+            assert "authorization" not in endpoint
     if pdb:
         assert pdb["apiVersion"] == "policy/v1"
         assert pdb["spec"]["selector"]["matchLabels"].items() <= labels.items()
@@ -460,10 +493,7 @@ def check_runtime(documents, variant, chart):
         assert ingress and monitor and hpa and dedicated
         assert ingress["spec"]["tls"][0]["secretName"] == "arka-tls"
         assert "replicas" not in app["spec"]
-    if variant == "helm-shared-metrics":
-        assert monitor["spec"]["endpoints"][0]["authorization"] == {
-            "type": "Bearer", "credentials": {"name": secret_name, "key": token_ref["key"]}
-        }
+    if variant in {"helm-shared-metrics", "helm-dedicated-metrics"}:
         assert token_ref["key"] in secrets[secret_name]["stringData"]
     if variant == "helm-filesystem":
         assert app["spec"]["replicas"] == 1 and not hpa

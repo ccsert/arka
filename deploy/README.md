@@ -25,7 +25,7 @@ kubectl -n arka create secret generic arka-runtime \
   --from-literal=ARKA_S3_SECRET_KEY='<s3-secret-key>'
 ```
 
-> **Optional metrics token**: Add `--from-literal=ARKA_METRICS_AUTH_TOKEN='<token>'` only if you disable `metrics.dedicatedPort` and expose `/metrics` on the main HTTP listener.
+> To require a static bearer token for metrics on either listener, add `--from-literal=ARKA_METRICS_AUTH_TOKEN='<token>'` to the runtime Secret.
 
 ---
 
@@ -165,10 +165,13 @@ curl -fsS https://registry.example.com/api/v1/ready
 
 > **Deploying from a local checkout or air-gapped `.tgz`**: Replace `oci://ghcr.io/ccsert/charts/arka --version 1.0.0-rc.1` with `./deploy/helm/arka` or the verified `./arka-1.0.0-rc.1.tgz` chart archive from GitHub Releases.
 
+> The manifests in this checkout require an Arka server image that implements `/api/v1/health/live` and `ARKA_METRICS_REQUIRE_AUTH`. Pin a compatible published tag or digest, or build the image from this checkout. Verify that a request to the liveness path returns the JSON health response. When the Console is enabled, older images can return HTTP 200 with `index.html` for the unknown path.
+
 ### Migration Modes, Scaling & Secret Rotation
 
 - **Migrations (`hook` vs. `initContainer`)**: The chart default `migration.mode: hook` runs a pre-install/pre-upgrade Job (inspect failures with `kubectl -n arka logs job/arka-migrate`). Setting `migration.mode: initContainer` runs `arka migrate` inside each Pod before `arka serve` (inspect with `kubectl -n arka logs <pod> -c migrate`) and lets a single Deployment patch inject `ARKA_CREDENTIAL_KEY` cleanly. PostgreSQL advisory locks serialize concurrent attempts.
 - **Scaling & HA**: Helm deploys 2 replicas with `PodDisruptionBudget` (`maxUnavailable: 1`) and `topologySpreadConstraints` by default. Enable `autoscaling.enabled: true` when the Resource Metrics API is available, and size PostgreSQL `max_connections` for `maxReplicas` (you can bound per-replica connections with `pool_max_conns=25` in `ARKA_DATABASE_URL`).
+- **Probes and shutdown** use the same defaults in Helm and Kustomize. Liveness checks `/api/v1/health/live` independently of PostgreSQL and blob storage. Startup checks PostgreSQL at `/api/v1/health`. Readiness checks PostgreSQL and the default blob store at `/api/v1/ready`. The Pod has 45 seconds to terminate. From the start of shutdown, HTTP handlers and background services have up to 39 seconds to finish work that uses PostgreSQL. Trace flushing and pool closure have separate budgets of 2 and 3 seconds.
 - **Secret updates**: Editing an external `existingSecret` does not automatically restart Pods—run `kubectl -n arka rollout restart deployment/arka` after updating it. To rotate `ARKA_CREDENTIAL_KEY` without downtime, follow [Credential Encryption & Rotation](security-and-governance.md#credential-rotation).
 
 ---
@@ -327,9 +330,16 @@ Filesystem storage (`storage.driver: fs`) requires `replicaCount: 1`, `autoscali
 ## 7. Ingress, Large Uploads, Prometheus & OTLP Tracing
 
 - **Large Uploads**: Keep `Prefix /` so `/repository/*`, `/v2/*`, and `/api/v1/*` reach Arka unmodified. For ingress-nginx, the default annotations set `proxy-body-size: "0"`, `proxy-request-buffering: "off"`, and 600s read/send timeouts. For Traefik, omit Buffering middleware and raise entrypoint timeouts. For Gateway API, attach an `HTTPRoute` to Service port `80` and verify limits on any outer CDN/WAF.
-- **Arka Server Prometheus Metrics**: With Prometheus Operator installed, set `metrics.serviceMonitor.enabled: true` and match `metrics.serviceMonitor.labels`. By default, `/metrics` is served on dedicated internal port `9090`. To expose `/metrics` on `:8080` with a static bearer token instead, set `metrics.dedicatedPort: false`, `metrics.serviceMonitor.useAuthToken: true`, and supply `ARKA_METRICS_AUTH_TOKEN` in the Secret. Import `deploy/grafana/arka-dashboard.json` into Grafana.
 - **OTLP Tracing**: Set `observability.otlpEndpoint` (`OTEL_EXPORTER_OTLP_ENDPOINT`) to your OTLP/HTTP collector base URL; Arka appends `/v1/traces` and uses `OTEL_SERVICE_NAME` (default `arka`).
 - **Private Upstream CA**: Mount a PEM bundle read-only and set `ARKA_TLS_CA_CERTIFICATES` to its file path to trust private HTTPS package upstreams.
+
+### Arka Server Prometheus Metrics
+
+`/metrics` defaults to the dedicated internal port `9090` in Helm and in the production Kustomize overlay. In Helm, set `metrics.dedicatedPort: false` to serve it on the main HTTP listener (`8080` in the Pod, `80` on the Service). For a standalone server, set `ARKA_METRICS_LISTEN_ADDR` for a dedicated listener or leave it empty for the main listener. `metrics.enabled: false` in Helm or `ARKA_METRICS_ENABLED=false` for the server disables scraping.
+
+With Prometheus Operator installed, set `metrics.serviceMonitor.enabled: true` and match `metrics.serviceMonitor.labels`. For either port, set `metrics.serviceMonitor.useAuthToken: true` and provide a non-empty `ARKA_METRICS_AUTH_TOKEN` in `existingSecret` or through `secret.metricsAuthToken` when the chart manages the Secret. The chart sets `ARKA_METRICS_REQUIRE_AUTH=true` and the server rejects an empty or whitespace-only token at startup. Standalone Arka deployments can set the same environment variable. For anonymous scraping, omit the token and leave `useAuthToken: false`. Import `deploy/grafana/arka-dashboard.json` into Grafana.
+
+Administrators can confirm the configuration at `/api/v1/observability/status`. `metricsMode` is `main`, `dedicated`, or `disabled`, and `metricsPath` is `/metrics` when enabled. `metricsAuthMode` is `none` for an unauthenticated or disabled endpoint, `bearer` for a token-protected dedicated listener, or `bearer_or_admin` for a protected main listener that also accepts platform administrators.
 
 From a repository checkout, validate all Helm and Kustomize renders locally:
 

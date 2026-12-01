@@ -1,10 +1,17 @@
 {{- if and .Values.metrics.enabled .Values.metrics.serviceMonitor.enabled }}
+{{- $monitor := .Values.metrics.serviceMonitor }}
+{{- if not .Values.existingSecret }}
+  {{- $hasToken := not (empty (trim .Values.secret.metricsAuthToken)) }}
+  {{- if and $hasToken (not $monitor.useAuthToken) }}
+    {{- fail "metrics.serviceMonitor.useAuthToken must be true when secret.metricsAuthToken is set" }}
+  {{- end }}
+{{- end }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
   name: {{ include "arka.fullname" . }}
   labels:
-    {{- merge (include "arka.labels" . | fromYaml) .Values.metrics.serviceMonitor.labels | toYaml | nindent 4 }}
+    {{- merge (include "arka.labels" . | fromYaml) $monitor.labels | toYaml | nindent 4 }}
 spec:
   selector:
     matchLabels:
@@ -12,8 +19,8 @@ spec:
   endpoints:
     - port: {{ include "arka.metricsPortName" . }}
       path: /metrics
-      interval: {{ .Values.metrics.serviceMonitor.interval | quote }}
-      {{- if .Values.metrics.serviceMonitor.useAuthToken }}
+      interval: {{ $monitor.interval | quote }}
+      {{- if $monitor.useAuthToken }}
       authorization:
         type: Bearer
         credentials:

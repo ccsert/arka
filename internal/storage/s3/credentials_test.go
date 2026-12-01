@@ -24,13 +24,13 @@ func TestCachedSessionRotation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var calls int
 		var fail bool
-		source := &signingCredentials{cache: aws.NewCredentialsCache(aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+		source := newSigningCredentials(aws.NewCredentialsCache(aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
 			calls++
 			if fail {
 				return aws.Credentials{}, errors.New("unavailable")
 			}
 			return aws.Credentials{AccessKeyID: strconv.Itoa(calls), SecretAccessKey: "secret", SessionToken: "token", CanExpire: true, Expires: time.Now().Add(2 * time.Minute)}, nil
-		}))}
+		})))
 		s := &Store{credentials: source, baseURL: &url.URL{Scheme: "https", Host: "bucket.test"}, cfg: Config{Region: "us-east-1", Bucket: "test"}}
 		digest := strings.Repeat("a", 64)
 		check := func(key string, ttl int) {
@@ -55,6 +55,51 @@ func TestCachedSessionRotation(t *testing.T) {
 			t.Fatal("expected a failed refresh before signing")
 		}
 	})
+}
+
+func TestCredentialRefreshWaitHonorsDeadline(t *testing.T) {
+	refreshing := make(chan struct{})
+	release, finish := context.WithCancel(t.Context())
+	defer finish()
+	source := newSigningCredentials(aws.NewCredentialsCache(aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+		close(refreshing)
+		<-release.Done()
+		return aws.Credentials{AccessKeyID: "key", SecretAccessKey: "secret"}, nil
+	})))
+	refreshed := make(chan error, 1)
+	go func() {
+		_, err := source.snapshot(t.Context())
+		refreshed <- err
+	}()
+	select {
+	case <-refreshing:
+	case <-time.After(3 * time.Second):
+		t.Fatal("credential refresh did not start")
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	waited := make(chan error, 1)
+	go func() {
+		_, err := source.snapshot(ctx)
+		waited <- err
+	}()
+	select {
+	case err := <-waited:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("credential wait returned %v, want deadline exceeded", err)
+		}
+	case <-time.After(time.Second):
+		t.Error("credential wait remained blocked on the active refresh past the deadline")
+	}
+
+	finish()
+	if err := <-refreshed; err != nil {
+		t.Fatalf("in-flight refresh failed: %v", err)
+	}
+	if _, err := source.snapshot(t.Context()); err != nil {
+		t.Fatalf("credential snapshot after refresh failed: %v", err)
+	}
 }
 
 func mockWebIdentitySTS(t *testing.T) *atomic.Int32 {

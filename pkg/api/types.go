@@ -106,7 +106,9 @@ type UpstreamConfigView struct {
 
 type ObservabilityStatus struct {
 	MetricsEnabled         bool   `json:"metricsEnabled"`
-	MetricsPath            string `json:"metricsPath"`
+	MetricsPath            string `json:"metricsPath" doc:"Scrape path on the selected listener, or empty when disabled"`
+	MetricsMode            string `json:"metricsMode" enum:"disabled,main,dedicated" doc:"Listener serving Prometheus metrics"`
+	MetricsAuthMode        string `json:"metricsAuthMode" enum:"none,bearer,bearer_or_admin" doc:"Scrape authentication: public, static bearer token, or static token or platform administrator"`
 	TracingEnabled         bool   `json:"tracingEnabled"`
 	PresignRedirectEnabled bool   `json:"presignRedirectEnabled"`
 	PresignTTLSeconds      int64  `json:"presignTtlSeconds"`

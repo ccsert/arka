@@ -23,7 +23,7 @@ spec:
     spec:
       serviceAccountName: arka
       automountServiceAccountToken: false
-      terminationGracePeriodSeconds: 30
+      terminationGracePeriodSeconds: 45
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -132,7 +132,7 @@ spec:
             failureThreshold: 60
           livenessProbe:
             httpGet:
-              path: /api/v1/health
+              path: /api/v1/health/live
               port: http
             periodSeconds: 10
             timeoutSeconds: 3

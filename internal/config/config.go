@@ -117,6 +117,14 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("ARKA_NEXUS3_COMPAT_ENABLED must be true or false")
 		}
 	}
+	metricsRequireAuth, err := strconv.ParseBool(envOr("ARKA_METRICS_REQUIRE_AUTH", "false"))
+	if err != nil {
+		return Config{}, fmt.Errorf("invalid ARKA_METRICS_REQUIRE_AUTH: expected a boolean")
+	}
+	metricsToken := strings.TrimSpace(os.Getenv("ARKA_METRICS_AUTH_TOKEN"))
+	if metricsRequireAuth && metricsToken == "" {
+		return Config{}, fmt.Errorf("ARKA_METRICS_AUTH_TOKEN must be non-empty when ARKA_METRICS_REQUIRE_AUTH is enabled")
+	}
 	cfg := Config{
 		Nexus3CompatEnabled:       compat,
 		Hardening:                 hardening,
@@ -147,7 +155,7 @@ func Load() (Config, error) {
 		StoragePresignMinBytes:    presignMinBytes,
 		MetricsEnabled:            envOr("ARKA_METRICS_ENABLED", "true") == "true",
 		MetricsListenAddr:         strings.TrimSpace(os.Getenv("ARKA_METRICS_LISTEN_ADDR")),
-		MetricsAuthToken:          strings.TrimSpace(os.Getenv("ARKA_METRICS_AUTH_TOKEN")),
+		MetricsAuthToken:          metricsToken,
 		OTLPEndpoint:              strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")),
 		OTELServiceName:           envOr("OTEL_SERVICE_NAME", "arka"),
 		AuthSigningKey:            envOr("ARKA_AUTH_SIGNING_KEY", "arka-dev-signing-key-change-me-in-production"),

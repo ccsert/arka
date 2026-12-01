@@ -193,10 +193,13 @@ func NewKernel(opts KernelOptions) *Kernel {
 
 // Shutdown cancels background jobs (e.g. running migrations) and waits cleanly before DB pools close.
 func (k *Kernel) Shutdown(ctx context.Context) error {
-	k.outboundProxies.close()
 	k.bgMu.Lock()
 	k.bgCancel()
 	k.bgMu.Unlock()
+	k.outboundProxies.close()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	done := make(chan struct{})
 	go func() {
 		k.bgWG.Wait()
