@@ -597,15 +597,11 @@ func (d *Driver) collectRevisions(ctx context.Context, req spi.ProtocolRequest, 
 	}
 
 	collectLocal := func(repo domain.Repository) error {
-		assets, err := rt.ListAssets(ctx, repo.ID, prefix, 10000)
-		if err != nil {
-			return err
-		}
-		for _, a := range assets {
+		return walkVisibleAssets(ctx, rt, repo, prefix, func(a domain.Asset) error {
 			rest := strings.TrimPrefix(a.Path, prefix)
 			idx := strings.IndexByte(rest, '/')
 			if idx <= 0 {
-				continue
+				return nil
 			}
 			rev := rest[:idx]
 			ts := a.UpdatedAt
@@ -616,8 +612,8 @@ func (d *Driver) collectRevisions(ctx context.Context, req spi.ProtocolRequest, 
 				ts = time.Now().UTC()
 			}
 			addRev(rev, ts, "")
-		}
-		return nil
+			return nil
+		})
 	}
 
 	collectProxy := func(repo domain.Repository) {
@@ -692,17 +688,13 @@ func (d *Driver) serveFilesList(w http.ResponseWriter, r *http.Request, req spi.
 
 	files := make(map[string]struct{})
 	collectLocal := func(repo domain.Repository) error {
-		assets, err := rt.ListAssets(ctx, repo.ID, prefix, 10000)
-		if err != nil {
-			return err
-		}
-		for _, a := range assets {
+		return walkVisibleAssets(ctx, rt, repo, prefix, func(a domain.Asset) error {
 			rel := strings.TrimPrefix(a.Path, prefix)
 			if rel != "" && !strings.HasPrefix(rel, "/") {
 				files[rel] = struct{}{}
 			}
-		}
-		return nil
+			return nil
+		})
 	}
 
 	collectProxy := func(repo domain.Repository) {
@@ -759,16 +751,12 @@ func (d *Driver) serveSearch(w http.ResponseWriter, r *http.Request, req spi.Pro
 	refSet := make(map[string]struct{})
 
 	collectLocal := func(repo domain.Repository) error {
-		assets, err := rt.ListAssets(ctx, repo.ID, "conans/", 10000)
-		if err != nil {
-			return err
-		}
-		for _, a := range assets {
+		return walkVisibleAssets(ctx, rt, repo, "conans/", func(a domain.Asset) error {
 			if ref, ok := extractRefFromAssetPath(a.Path); ok && matchConanQuery(ref, query) {
 				refSet[ref] = struct{}{}
 			}
-		}
-		return nil
+			return nil
+		})
 	}
 
 	collectProxy := func(repo domain.Repository) {

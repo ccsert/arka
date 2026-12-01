@@ -120,6 +120,19 @@ func (m *mockRuntime) ListAssets(_ context.Context, repoID domain.RepoID, prefix
 	return out, nil
 }
 
+func (m *mockRuntime) WalkRepositoryAssets(ctx context.Context, repoID domain.RepoID, prefix string, visit func(domain.Asset) error) error {
+	assets, err := m.ListAssets(ctx, repoID, prefix, 0)
+	if err != nil {
+		return err
+	}
+	for _, a := range assets {
+		if err := visit(a); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (m *mockRuntime) ResolveGroupMembers(_ context.Context, group domain.Repository, _ domain.Principal) ([]domain.Repository, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

@@ -318,11 +318,12 @@ func (d *Driver) resolveHostedMetadata(ctx context.Context, repo domain.Reposito
 
 	var genMeta *MavenMetadata
 	if hasGAV {
-		if assets, err := rt.ListAssets(ctx, repo.ID, prefix, 2000); err == nil && len(assets) > 0 {
-			gen := GenerateMavenMetadata(groupID, artifactID, assets)
-			if len(gen.Versioning.Versions) > 0 {
-				genMeta = gen
-			}
+		inventory := newMetadataInventory(groupID, artifactID)
+		if err := walkVisibleAssets(ctx, rt, repo, prefix, func(a domain.Asset) error {
+			inventory.add(a)
+			return nil
+		}); err == nil && len(inventory.versions) > 0 {
+			genMeta = inventory.metadata(groupID, artifactID)
 		}
 	}
 

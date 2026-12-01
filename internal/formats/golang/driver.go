@@ -537,15 +537,14 @@ func (d *Driver) serveVersionFile(w http.ResponseWriter, r *http.Request, req sp
 
 func (d *Driver) collectHostedVersions(ctx context.Context, repo domain.Repository, escapedModule string, rt spi.Runtime) ([]string, error) {
 	prefix := escapedModule + "/@v/"
-	assets, err := rt.ListAssets(ctx, repo.ID, prefix, 10000)
-	if err != nil {
-		return nil, err
-	}
 	set := make(map[string]struct{})
-	for _, a := range assets {
+	if err := walkVisibleAssets(ctx, rt, repo, prefix, func(a domain.Asset) error {
 		if v, ok := extractVersionFromAssetPath(prefix, a.Path); ok {
 			set[v] = struct{}{}
 		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	versions := make([]string, 0, len(set))
 	for v := range set {
@@ -603,27 +602,23 @@ func (d *Driver) readProxyVersions(ctx context.Context, repo domain.Repository, 
 
 func (d *Driver) synthesizeHostedLatest(ctx context.Context, repo domain.Repository, escapedModule string, rt spi.Runtime) ([]byte, bool, error) {
 	prefix := escapedModule + "/@v/"
-	assets, err := rt.ListAssets(ctx, repo.ID, prefix, 10000)
-	if err != nil {
-		return nil, false, err
-	}
-	versionTime := make(map[string]time.Time)
-	for _, a := range assets {
+	var best string
+	var ts time.Time
+	if err := walkVisibleAssets(ctx, rt, repo, prefix, func(a domain.Asset) error {
 		if v, ok := extractVersionFromAssetPath(prefix, a.Path); ok {
-			if existing, exists := versionTime[v]; !exists || a.CreatedAt.After(existing) {
-				versionTime[v] = a.CreatedAt
+			switch {
+			case best == "" || compareLatestPreference(v, best) > 0:
+				best, ts = v, a.CreatedAt
+			case v == best && a.CreatedAt.After(ts):
+				ts = a.CreatedAt
 			}
 		}
+		return nil
+	}); err != nil {
+		return nil, false, err
 	}
-	if len(versionTime) == 0 {
+	if best == "" {
 		return nil, false, nil
-	}
-
-	var best string
-	for v := range versionTime {
-		if best == "" || compareLatestPreference(v, best) > 0 {
-			best = v
-		}
 	}
 
 	// Prefer stored .info JSON for the newest version.
@@ -637,7 +632,6 @@ func (d *Driver) synthesizeHostedLatest(ctx context.Context, repo domain.Reposit
 	}
 
 	// Synthesize .info JSON from asset timestamp if only .mod/.zip exist.
-	ts := versionTime[best]
 	if ts.IsZero() {
 		ts = time.Now().UTC()
 	}
