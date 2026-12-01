@@ -70,8 +70,33 @@ func MetadataCatalogCacheKey(ctx context.Context, revision *MetadataRevision) (s
 	if catalog == nil {
 		return "", time.Time{}, false
 	}
-	revision.Add(catalog.revision.Value, catalog.actor, catalog.repo.String())
+	revision.Add(catalog.revision.Value, catalog.actor, catalog.repo.String(), catalog.runtime.MetadataCatalogScope(ctx))
 	return revision.Key(), catalog.revision.Expires, true
+}
+
+type metadataProxyFreshnessKey struct{}
+
+// TrackMetadataProxyFreshness bounds an aggregate by every proxy lookup made
+// during its synchronous build, including the preferred paths that were absent.
+func TrackMetadataProxyFreshness(ctx context.Context, until time.Time) (context.Context, func() time.Time) {
+	return context.WithValue(ctx, metadataProxyFreshnessKey{}, &until), func() time.Time { return until }
+}
+
+func observeMetadataProxyFreshness(ctx context.Context, rt MetadataCatalogRuntime, repo domain.Repository, path string, opts ProxyCacheOptions, asset domain.Asset, err error) {
+	until, _ := ctx.Value(metadataProxyFreshnessKey{}).(*time.Time)
+	if until == nil {
+		return
+	}
+	fresh := rt.MetadataProxyExpiry(repo, asset, opts)
+	if domain.IsCode(err, domain.ErrCodeNotFound) {
+		fresh = rt.MetadataProxyMissExpiry(ctx, repo, path)
+		if fresh.IsZero() {
+			fresh = time.Now() // Reprobe misses without an upstream negative TTL.
+		}
+	}
+	if !fresh.IsZero() && (until.IsZero() || fresh.Before(*until)) {
+		*until = fresh
+	}
 }
 
 // CheckMetadataCatalog rejects a view assembled across a mutation or expiry.

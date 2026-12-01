@@ -212,7 +212,7 @@ func MetadataMembers(ctx context.Context, rt Runtime, req ProtocolRequest) ([]Me
 		return resolveMetadataMembers(ctx, rt, req)
 	}
 	key := NewMetadataRevision(req.Repository, "metadata-members")
-	key.Add(req.RelPath, catalog.runtime.MetadataCatalogScope(ctx))
+	key.Add(req.RelPath)
 	cacheKey, expiry, _ := MetadataCatalogCacheKey(ctx, key)
 	return catalog.runtime.CacheMetadataMembers(ctx, cacheKey, expiry, func() ([]MetadataMember, int, error) {
 		members, err := resolveMetadataMembers(ctx, rt, req)
@@ -362,7 +362,7 @@ func (m MetadataMember) Lookup(ctx context.Context, rt Runtime, path string, opt
 		return m.lookup(ctx, rt, path, opts)
 	}
 	key := NewMetadataRevision(m.Repository, "metadata-lookup")
-	key.Add(path, opts.ContentType, strconv.FormatBool(opts.Mutable), strconv.FormatInt(opts.MaxBytes, 10), catalog.runtime.MetadataCatalogScope(ctx))
+	key.Add(path, opts.ContentType, strconv.FormatBool(opts.Mutable), strconv.FormatInt(opts.MaxBytes, 10))
 	key.Add(opts.UpstreamPaths...)
 	headers, _ := json.Marshal(opts.Headers)
 	key.Add(opts.ExpectedSHA256, string(headers))
@@ -385,8 +385,9 @@ func (m MetadataMember) Lookup(ctx context.Context, rt Runtime, path string, opt
 		return a, 512 + len(a.Path) + len(a.UpstreamETag) + len(a.ContentType), deadline, nil
 	})
 	if err == nil && asset.ID.IsZero() {
-		return domain.Asset{}, domain.NotFound("upstream metadata not found")
+		err = domain.NotFound("upstream metadata not found")
 	}
+	observeMetadataProxyFreshness(ctx, catalog.runtime, m.Repository, path, opts, asset, err)
 	return asset, err
 }
 
@@ -462,6 +463,9 @@ func (c *MetadataFileCache) ServeStored(w http.ResponseWriter, r *http.Request, 
 	}
 	etag := fmt.Sprintf(`"%s"`, a.SHA256)
 	if a.SHA256 != "" && ETagMatches(strings.Join(r.Header.Values("If-None-Match"), ","), etag) && r.Header.Get("If-Match") == "" && r.Header.Get("If-Unmodified-Since") == "" {
+		if err := CheckMetadataCatalog(r.Context()); err != nil {
+			return err
+		}
 		w.Header().Set("Cache-Control", "private, no-cache")
 		w.Header().Set("ETag", etag)
 		w.WriteHeader(http.StatusNotModified)
@@ -470,6 +474,9 @@ func (c *MetadataFileCache) ServeStored(w http.ResponseWriter, r *http.Request, 
 	rev := NewMetadataRevision(repo, "stored-file")
 	rev.Asset(a)
 	file, err := c.File(r.Context(), rev.Key(), func() ([]byte, error) { return ReadMetadataInput(r.Context(), rt, repo, a, limit) })
+	if err == nil {
+		err = CheckMetadataCatalog(r.Context())
+	}
 	if err == nil {
 		file.Serve(w, r, media)
 	}

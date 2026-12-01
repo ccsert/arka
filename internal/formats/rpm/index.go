@@ -119,9 +119,6 @@ func (d *Driver) serveMetadata(w http.ResponseWriter, r *http.Request, req spi.P
 		}
 		if ok {
 			if !signed {
-				if err := spi.CheckMetadataCatalog(ctx); err != nil {
-					return err
-				}
 				return d.cache.ServeStored(w, r, rt, req.Repository, a, media, 0)
 			}
 			return d.serveSignature(w, r, req, signer, key, publicKey, func() ([]byte, error) { return spi.ReadMetadataInput(ctx, rt, req.Repository, a, 0) })
@@ -245,9 +242,6 @@ func (d *Driver) serveProxyFile(w http.ResponseWriter, r *http.Request, rt spi.R
 	return d.writeProxyFile(w, r, rt, m.Repository, a)
 }
 func (d *Driver) writeProxyFile(w http.ResponseWriter, r *http.Request, rt spi.Runtime, repo domain.Repository, a domain.Asset) error {
-	if err := spi.CheckMetadataCatalog(r.Context()); err != nil {
-		return err
-	}
 	return d.cache.ServeStored(w, r, rt, repo, a, metadataContentType(a.Path), maxMetadata)
 }
 func lookupRPM(ctx context.Context, rt spi.Runtime, m spi.MetadataMember, p string) (domain.Asset, error) {
