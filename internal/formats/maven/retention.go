@@ -66,18 +66,7 @@ func (d *Driver) PlanRetention(_ context.Context, input spi.RetentionInput) (spi
 		for key := range state.builds {
 			keys = append(keys, key)
 		}
-		slices.SortFunc(keys, func(a, b snapshotBuildKey) int {
-			if a.timestamp != b.timestamp {
-				return strings.Compare(b.timestamp, a.timestamp)
-			}
-			if a.number > b.number {
-				return -1
-			}
-			if a.number < b.number {
-				return 1
-			}
-			return 0
-		})
+		slices.SortFunc(keys, func(a, b snapshotBuildKey) int { return compareSnapshotBuilds(b, a) })
 		var retained []snapshotBuildKey
 		changed := false
 		for i, key := range keys {

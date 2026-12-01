@@ -149,6 +149,10 @@ func (m *mockRuntime) FetchUpstream(_ context.Context, _ domain.Repository, relP
 	return fn()
 }
 
+func (m *mockRuntime) FetchUpstreamWithOptions(ctx context.Context, repo domain.Repository, relPath string, _ spi.UpstreamFetchOptions) (*spi.UpstreamResponse, error) {
+	return m.FetchUpstream(ctx, repo, relPath)
+}
+
 func (m *mockRuntime) Authorize(_ context.Context, _ domain.Principal, _ domain.Repository, _ domain.Permission) error {
 	return nil
 }

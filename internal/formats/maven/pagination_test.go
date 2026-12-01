@@ -2,12 +2,17 @@ package maven
 
 import (
 	"context"
+	"crypto/md5"
+	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/sha512"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -193,5 +198,97 @@ func TestMetadataEndpointsRejectSecondPageFailures(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestScopedSnapshotMetadataAndChecksums(t *testing.T) {
+	const dir = "com/acme/demo/1.1-SNAPSHOT/"
+	const metaPath = dir + "maven-metadata.xml"
+	const older = "1.1-20260101.120000-2"
+	const latest = "1.1-20260101.120000-10"
+	const restricted = "1.1-20260102.120000-1"
+	repo := domain.Repository{ID: domain.NewRepoID(), Format: "maven", Type: domain.RepoTypeHosted, Online: true}
+	for _, tc := range []struct {
+		name, newest string
+		grants       []string
+		build        uint64
+	}{
+		{"version prefix", restricted, []string{dir}, 1},
+		{"individual files", latest, []string{metaPath + "*", dir + "demo-" + older + "*", dir + "demo-" + latest + "*"}, 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &paginationStore{repo: repo, paths: []string{
+				dir + "demo-" + older + ".jar", dir + "demo-" + older + ".pom",
+				dir + "demo-" + latest + ".jar", dir + "demo-" + latest + "-sources.jar",
+				dir + "demo-" + restricted + "-tests.jar",
+				dir + "demo-1.1-20270101.120000-1.jar.sha1",
+				dir + "nested/demo-1.1-20280101.120000-1.jar",
+				"com/acme/demo/2.0-SNAPSHOT/demo-2.0-20290101.120000-1.jar",
+			}}
+			slices.Sort(store.paths)
+			for _, p := range tc.grants {
+				store.grants = append(store.grants, domain.Grant{Permission: domain.PermRead, PathPrefix: p})
+			}
+			d := New()
+			reg := spi.NewFormatRegistry()
+			reg.MustRegister(d)
+			rt := reindexRuntime{
+				Kernel: core.NewKernel(core.KernelOptions{Store: store, Formats: reg, Auth: auth.NewService(store, "", 0)}),
+				blobs:  newMockMavenRuntime(),
+			}
+			t.Cleanup(func() { _ = rt.Shutdown(context.Background()) })
+			rt.blobs.putWithTime(repo, metaPath, "application/xml", []byte(
+				"<metadata><version>1.1-SNAPSHOT</version><versioning><versions><version>2.0-SNAPSHOT</version></versions></versioning></metadata>"), time.Unix(1, 0))
+			principal := domain.Principal{UserID: domain.NewUserID(), Authenticated: true}
+			request := func(method, p string) *httptest.ResponseRecorder {
+				t.Helper()
+				ctx := rt.ProtocolAssetContext(auth.WithPrincipal(t.Context(), principal), repo, p)
+				rec := httptest.NewRecorder()
+				d.Serve(rec, httptest.NewRequestWithContext(ctx, method, "/"+p, nil),
+					spi.ProtocolRequest{Repository: repo, Principal: principal, RelPath: p}, rt)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("%s %s: %d %s", method, p, rec.Code, rec.Body.String())
+				}
+				return rec
+			}
+
+			raw := request(http.MethodGet, metaPath).Body.Bytes()
+			meta, err := ParseMavenMetadata(raw)
+			if err != nil || meta.GroupID != "com.acme" || meta.ArtifactID != "demo" || meta.Version != "1.1-SNAPSHOT" {
+				t.Fatalf("unexpected snapshot metadata: %s (%v)", raw, err)
+			}
+			v := meta.Versioning
+			stamp := strings.TrimSuffix(strings.TrimPrefix(tc.newest, "1.1-"), fmt.Sprintf("-%d", tc.build))
+			if v.Snapshot == nil || v.Snapshot.Timestamp != stamp || v.Snapshot.BuildNumber != tc.build ||
+				v.LastUpdated != strings.ReplaceAll(stamp, ".", "") || len(v.Versions) != 0 || v.Latest != "" || v.Release != "" {
+				t.Fatalf("unexpected versioning: %+v", v)
+			}
+			want := map[[2]string]string{{"jar", ""}: latest, {"pom", ""}: older, {"jar", "sources"}: latest}
+			if tc.name == "version prefix" {
+				want[[2]string{"jar", "tests"}] = restricted
+			}
+			for _, entry := range v.SnapshotVersions {
+				key := [2]string{entry.Extension, entry.Classifier}
+				if value := want[key]; value == "" || entry.Value != value {
+					t.Fatalf("unexpected snapshot entry: %+v", entry)
+				}
+				delete(want, key)
+			}
+			if len(want) != 0 {
+				t.Fatalf("missing snapshot entries: %v", want)
+			}
+			for suffix, expected := range map[string]string{
+				"": string(raw), ".md5": fmt.Sprintf("%x", md5.Sum(raw)), ".sha1": fmt.Sprintf("%x", sha1.Sum(raw)),
+				".sha256": fmt.Sprintf("%x", sha256.Sum256(raw)), ".sha512": fmt.Sprintf("%x", sha512.Sum512(raw)),
+			} {
+				p := metaPath + suffix
+				if body := request(http.MethodGet, p).Body.String(); body != expected {
+					t.Fatalf("GET %s returned %q", p, body)
+				}
+				if head := request(http.MethodHead, p); head.Body.Len() != 0 || head.Header().Get("Content-Length") != strconv.Itoa(len(expected)) {
+					t.Fatalf("HEAD %s returned headers %v and %d body bytes", p, head.Header(), head.Body.Len())
+				}
+			}
+		})
 	}
 }

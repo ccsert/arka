@@ -732,11 +732,12 @@ func (d *Driver) serveSearch(w http.ResponseWriter, r *http.Request, req spi.Pro
 		if err := collectLocal(repo); err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
 			return err
 		}
-		upPath := "v2/conans/search"
+		const resourcePath = "v2/conans/search"
+		upPath := resourcePath
 		if query != "" {
 			upPath += "?q=" + url.QueryEscape(query)
 		}
-		up, err := rt.FetchUpstream(ctx, repo, upPath)
+		up, err := spi.FetchPackageUpstream(ctx, rt, repo, upPath, spi.UpstreamFetchOptions{ResourcePath: resourcePath})
 		if err != nil {
 			return err
 		}

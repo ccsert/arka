@@ -175,3 +175,69 @@ func TestMetadataEndpointsRejectSecondPageFailures(t *testing.T) {
 		}
 	}
 }
+
+type scopedProxySearchStore struct {
+	*paginationStore
+	group domain.Repository
+}
+
+func (s scopedProxySearchStore) GetRepository(ctx context.Context, id domain.RepoID) (domain.Repository, error) {
+	if id == s.group.ID {
+		return s.group, nil
+	}
+	return s.paginationStore.GetRepository(ctx, id)
+}
+
+func (scopedProxySearchStore) RoutingBinding(context.Context, domain.RepoID) (*domain.RoutingRuleID, int64, error) {
+	return nil, 0, nil
+}
+
+func (scopedProxySearchStore) ListRoutingRules(context.Context) ([]domain.RoutingRule, error) {
+	return nil, nil
+}
+
+func TestSearchQueryUsesExactResourceGrant(t *testing.T) {
+	const search = "v2/conans/search"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/"+search || r.URL.RawQuery != "q=demo" {
+			http.Error(w, "unexpected upstream search path or query", http.StatusBadRequest)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"results":["demo-remote/1.0@_/_"]}`)
+	}))
+	t.Cleanup(upstream.Close)
+
+	proxy := domain.Repository{ID: domain.NewRepoID(), Format: "conan", Type: domain.RepoTypeProxy, Online: true, Upstream: &domain.UpstreamConfig{URL: upstream.URL}}
+	group := domain.Repository{ID: domain.NewRepoID(), Format: "conan", Type: domain.RepoTypeGroup, Online: true, MemberIDs: []domain.RepoID{proxy.ID}}
+	for _, repo := range []domain.Repository{proxy, group} {
+		t.Run(string(repo.Type), func(t *testing.T) {
+			exact, local := domain.NewSelectorID(), domain.NewSelectorID()
+			store := scopedProxySearchStore{group: group, paginationStore: &paginationStore{
+				repo: proxy,
+				paths: []string{
+					"conans/demo-local/1.0/_/_/revisions/r1/files/conanfile.py",
+					"conans/demo-private/1.0/_/_/revisions/r1/files/conanfile.py",
+				},
+				grants: []domain.Grant{
+					{Permission: domain.PermRead, SelectorID: &exact, SelectorExpression: `path == "/v2/conans/search"`},
+					{Permission: domain.PermRead, SelectorID: &local, SelectorExpression: `path =^ "/conans/demo-local/"`},
+				},
+			}}
+			d := New()
+			reg := spi.NewFormatRegistry()
+			reg.MustRegister(d)
+			k := core.NewKernel(core.KernelOptions{Store: store, Formats: reg, Auth: auth.NewService(store, "", 0), UpstreamHTTPClient: upstream.Client()})
+			t.Cleanup(func() { _ = k.Shutdown(context.Background()) })
+			principal := domain.Principal{UserID: domain.NewUserID(), Authenticated: true}
+			ctx := core.WithRoutingQuery(k.ProtocolAssetContext(auth.WithPrincipal(t.Context(), principal), repo, search), "q=demo")
+			rec := httptest.NewRecorder()
+			d.Serve(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/"+search+"?q=demo", nil),
+				spi.ProtocolRequest{Repository: repo, Principal: principal, RelPath: search}, k)
+			var result searchResponse
+			err := json.Unmarshal(rec.Body.Bytes(), &result)
+			if rec.Code != http.StatusOK || err != nil || !slices.Equal(result.Results, []string{"demo-local/1.0@_/_", "demo-remote/1.0@_/_"}) {
+				t.Fatalf("GET %s: status %d, body %s (%v)", search, rec.Code, rec.Body.String(), err)
+			}
+		})
+	}
+}

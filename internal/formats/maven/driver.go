@@ -317,12 +317,27 @@ func (d *Driver) resolveHostedMetadata(ctx context.Context, repo domain.Reposito
 	var generated *MavenMetadata
 	if hasGAV {
 		inventory := newMetadataInventory(groupID, artifactID)
+		var snapshots *snapshotMetadataInventory
+		dir := path.Dir(metaPath)
+		if strings.HasSuffix(path.Base(dir), "-SNAPSHOT") && (allowed != nil || len(explicitBytes) == 0) {
+			snapshots = &snapshotMetadataInventory{dir: dir, parts: make(map[snapshotPartKey]snapshotMetadataEntry)}
+		}
 		err := walkVisibleAssets(ctx, rt, repo, prefix, allowed, func(a domain.Asset) error {
 			inventory.add(a)
+			if snapshots != nil {
+				snapshots.add(a)
+			}
 			return nil
 		})
 		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
 			return nil, nil, err
+		}
+		// Timestamped artifacts directly inside the requested directory identify
+		// version-level metadata. Child directories are artifact-level evidence.
+		if snapshots != nil && len(snapshots.parts) > 0 {
+			meta := snapshots.metadata()
+			raw, err := MarshalMavenMetadata(meta)
+			return raw, meta, err
 		}
 		if len(inventory.versions) > 0 {
 			generated = inventory.metadata(groupID, artifactID)
