@@ -136,6 +136,14 @@ func claimBlobDeletion(ctx context.Context, conn *pgx.Conn, blob domain.Blob) (k
 					     AND b2.storage_key IS NULL
 					     AND b2.sha256 = o.sha256
 					     AND p1.driver = p2.driver
+					     AND (
+					       (NULLIF(p1.config->>'rootDir', '') IS NOT NULL AND p1.config->>'rootDir' = p2.config->>'rootDir')
+					       OR (NULLIF(p1.config->>'bucket', '') IS NOT NULL AND p1.config->>'bucket' = p2.config->>'bucket'
+					           AND COALESCE(p1.config->>'endpoint', '') = COALESCE(p2.config->>'endpoint', ''))
+					       OR (NULLIF(p1.config->>'container', '') IS NOT NULL AND p1.config->>'container' = p2.config->>'container'
+					           AND COALESCE(p1.config->>'accountName', '') = COALESCE(p2.config->>'accountName', '')
+					           AND COALESCE(p1.config->>'prefix', '') = COALESCE(p2.config->>'prefix', ''))
+					     )
 				   )
 				RETURNING COALESCE(storage_key, sha256) AS key
 			)
