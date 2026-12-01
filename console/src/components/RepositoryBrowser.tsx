@@ -1,7 +1,7 @@
 import { repositoryAssetPage } from '../lib/repositoryQueries';
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
   Check,
   ChevronDown,
@@ -36,10 +36,12 @@ import {
 import type {
   Asset,
   AssetDetailResponse,
+  AssetEvidenceStatus,
+  AssetEvidenceStatusList,
   AssetTreeDirectory,
+  AssetTreeResponse,
   DirectoryDeleteResponse,
   Repository,
-  VulnerabilityScan,
 } from '../client/types.gen';
 import { AssetSbomSection } from './AssetSbomSection';
 import { LicenseOutcomeBadge, LicenseTerms } from './licenses/LicenseControls';
@@ -76,8 +78,7 @@ export function RepositoryBrowser({
   canWrite,
   canDirectoryDelete = false,
   initialUploadOpen = false,
-  latestScanByPath,
-  verifiedPaths,
+  showAssetEvidence,
   onDeleteAsset,
   deletingAsset,
 }: {
@@ -86,8 +87,7 @@ export function RepositoryBrowser({
   canWrite: boolean;
   canDirectoryDelete?: boolean;
   initialUploadOpen?: boolean;
-  latestScanByPath: Map<string, VulnerabilityScan>;
-  verifiedPaths: Set<string>;
+  showAssetEvidence: boolean;
   onDeleteAsset: (path: string) => void;
   deletingAsset: boolean;
 }) {
@@ -151,8 +151,18 @@ export function RepositoryBrowser({
 
   // Server-side paginated assets query (used in List mode AND when prefix filter is typed in Tree mode).
   const isFiltered = filter.trim().length > 0;
+  const showFilteredEvidence = showAssetEvidence && viewMode === 'tree' && isFiltered;
+  const { queryKey: assetPageKey, staleTime } = repositoryAssetPage(repo.id, filter.trim(), listOffset);
   const pagedAssetsQuery = useQuery({
-    ...repositoryAssetPage(repo.id, filter.trim(), listOffset),
+    queryKey: showFilteredEvidence ? [...assetPageKey, 'with-evidence'] : assetPageKey,
+    staleTime,
+    queryFn: ({ signal }) => loadAssetPage(showFilteredEvidence, signal, async (includeEvidence) =>
+      unwrap(await listRepositoryAssets({
+        path: { id: repo.id },
+        query: { prefix: filter.trim() || undefined, limit: LIST_PAGE_SIZE, offset: listOffset, includeEvidence },
+        signal,
+      })),
+    ),
     enabled: Boolean(repo.id) && (viewMode === 'list' || isFiltered || !selectedPath),
   });
 
@@ -194,6 +204,7 @@ export function RepositoryBrowser({
   });
 
   const pagedAssets = pagedAssetsQuery.data?.items ?? [];
+  const filteredEvidence = useAssetEvidenceByKey(pagedAssetsQuery.data?.evidence);
   const pagedAssetsTotal = pagedAssetsQuery.data?.total ?? 0;
   const pagedArtifacts = pagedArtifactsQuery.data?.items ?? [];
   const pagedArtifactsTotal = pagedArtifactsQuery.data?.total ?? 0;
@@ -344,8 +355,7 @@ export function RepositoryBrowser({
                     onRequestDeleteDir={setPendingDeleteDir}
                     selectedPath={selectedPath}
                     onSelectPath={selectAssetPath}
-                    latestScanByPath={latestScanByPath}
-                    verifiedPaths={verifiedPaths}
+                    showAssetEvidence={showAssetEvidence}
                   />
                 </div>
               ) : viewMode === 'packages' ? (
@@ -410,6 +420,12 @@ export function RepositoryBrowser({
                               <span className="tabular-nums">{a.downloadCount} ↓</span>
                             </div>
                           </div>
+                          {showFilteredEvidence && (
+                            <AssetEvidenceBadges
+                              status={filteredEvidence.get(assetEvidenceKey(a))}
+                              lookupFailed={pagedAssetsQuery.data?.evidenceLookupFailed}
+                            />
+                          )}
                           <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-50" />
                         </button>
                       );
@@ -483,8 +499,7 @@ function LazyTreeLevel({
   onRequestDeleteDir,
   selectedPath,
   onSelectPath,
-  latestScanByPath,
-  verifiedPaths,
+  showAssetEvidence,
 }: {
   repoId: string;
   prefix: string;
@@ -494,33 +509,23 @@ function LazyTreeLevel({
   onRequestDeleteDir: (dir: AssetTreeDirectory) => void;
   selectedPath: string;
   onSelectPath: (path: string) => void;
-  latestScanByPath: Map<string, VulnerabilityScan>;
-  verifiedPaths: Set<string>;
+  showAssetEvidence: boolean;
 }) {
   const { t } = useI18n();
-  const [extraDirs, setExtraDirs] = useState<AssetTreeDirectory[]>([]);
-  const [extraFiles, setExtraFiles] = useState<Asset[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [hasMoreOverride, setHasMoreOverride] = useState<boolean | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
-
-  const treeQuery = useQuery({
-    queryKey: ['repository', repoId, 'tree', prefix],
-    queryFn: async () =>
+  const treeQuery = useInfiniteQuery({
+    queryKey: ['repository', repoId, 'tree', prefix, treeGeneration, showAssetEvidence],
+    initialPageParam: '',
+    queryFn: ({ pageParam, signal }) => loadAssetPage(showAssetEvidence, signal, async (includeEvidence) =>
       unwrap(
         await browseRepositoryTree({
           path: { id: repoId },
-          query: { prefix: prefix || undefined, limit: TREE_PAGE_SIZE },
+          query: { prefix: prefix || undefined, limit: TREE_PAGE_SIZE, cursor: pageParam || undefined, includeEvidence },
+          signal,
         }),
       ),
+    ),
+    getNextPageParam: (page: AssetTreeResponse) => (page.hasMore ? page.nextCursor || undefined : undefined),
   });
-
-  useEffect(() => {
-    setExtraDirs([]);
-    setExtraFiles([]);
-    setNextCursor(null);
-    setHasMoreOverride(null);
-  }, [repoId, prefix, treeGeneration]);
 
   if (treeQuery.isLoading) {
     return (
@@ -534,7 +539,7 @@ function LazyTreeLevel({
     );
   }
 
-  if (treeQuery.isError) {
+  if (treeQuery.isError && !treeQuery.data) {
     return (
       <div className="px-3 py-1.5 text-xs" style={{ color: 'var(--status-danger-text)' }}>
         {treeQuery.error.message}
@@ -542,29 +547,8 @@ function LazyTreeLevel({
     );
   }
 
-  const dirs = [...(treeQuery.data?.directories ?? []), ...extraDirs];
-  const files = [...(treeQuery.data?.files ?? []), ...extraFiles];
-  const hasMore = hasMoreOverride ?? Boolean(treeQuery.data?.hasMore);
-  const cursor = nextCursor ?? treeQuery.data?.nextCursor ?? '';
-
-  const loadMore = async () => {
-    if (!cursor || loadingMore) return;
-    setLoadingMore(true);
-    try {
-      const page = unwrap(
-        await browseRepositoryTree({
-          path: { id: repoId },
-          query: { prefix: prefix || undefined, limit: TREE_PAGE_SIZE, cursor },
-        }),
-      );
-      setExtraDirs((prev) => [...prev, ...(page.directories ?? [])]);
-      setExtraFiles((prev) => [...prev, ...(page.files ?? [])]);
-      setNextCursor(page.nextCursor);
-      setHasMoreOverride(page.hasMore);
-    } finally {
-      setLoadingMore(false);
-    }
-  };
+  const pages = treeQuery.data?.pages ?? [];
+  const dirs = pages.flatMap((page) => page.directories ?? []);
 
   return (
     <div>
@@ -579,60 +563,165 @@ function LazyTreeLevel({
           onRequestDeleteDir={onRequestDeleteDir}
           selectedPath={selectedPath}
           onSelectPath={onSelectPath}
-          latestScanByPath={latestScanByPath}
-          verifiedPaths={verifiedPaths}
+          showAssetEvidence={showAssetEvidence}
         />
       ))}
 
-      {files.map((asset) => {
-        const active = selectedPath === asset.path;
-        const shortName = asset.path.split('/').pop() ?? asset.path;
-        const scan = latestScanByPath.get(asset.path);
-        const isVerified = verifiedPaths.has(asset.path);
-        const hasRisk = Boolean(scan && (scan.criticalCount > 0 || scan.highCount > 0));
-        return (
-          <button
-            key={asset.id}
-            type="button"
-            onClick={() => onSelectPath(asset.path)}
-            className="flex w-full cursor-pointer items-center gap-2 rounded-md py-1.5 pr-2.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
-            style={{
-              paddingLeft: `${depth * 14 + 26}px`,
-              backgroundColor: active ? 'var(--bg-active)' : 'transparent',
-              color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-            }}
-          >
-            <FileCode2
-              className="h-3.5 w-3.5 shrink-0"
-              style={{ color: active ? 'var(--accent)' : 'var(--text-muted)' }}
-            />
-            <span className="min-w-0 flex-1 truncate font-mono" title={asset.path}>
-              {shortName}
-            </span>
-            <span className="flex shrink-0 items-center gap-1.5">
-              {isVerified && <ShieldCheck className="h-3 w-3" style={{ color: 'var(--status-success-base)' }} />}
-              {hasRisk && <ShieldAlert className="h-3 w-3" style={{ color: 'var(--status-danger-base)' }} />}
-              <span className="tabular-nums text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                {formatBytes(asset.sizeBytes)}
-              </span>
-            </span>
-          </button>
-        );
-      })}
+      {pages.map((page, index) => (
+        <TreeFileRows
+          key={pages[index - 1]?.nextCursor ?? ''}
+          page={page}
+          depth={depth}
+          selectedPath={selectedPath}
+          onSelectPath={onSelectPath}
+          showAssetEvidence={showAssetEvidence}
+        />
+      ))}
 
-      {hasMore && (
+      {treeQuery.hasNextPage && (
         <button
           type="button"
-          onClick={() => void loadMore()}
-          disabled={loadingMore}
-          className="mt-1 flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
+          onClick={() => void treeQuery.fetchNextPage()}
+          disabled={treeQuery.isFetching}
+          className="mt-1 flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1.5 text-left text-xs font-medium hover:bg-[var(--bg-hover)]"
           style={{ paddingLeft: `${depth * 14 + 26}px`, color: 'var(--accent-text)' }}
         >
-          {loadingMore && <Loader2 className="h-3 w-3 animate-spin" />}
-          <span>{t('browser.loadMore')}</span>
+          {treeQuery.isFetchingNextPage && <Loader2 className="h-3 w-3 animate-spin" />}
+          <span>{t(treeQuery.isFetchNextPageError ? 'common.retry' : 'browser.loadMore')}</span>
         </button>
       )}
     </div>
+  );
+}
+
+function TreeFileRows({
+  page,
+  depth,
+  selectedPath,
+  onSelectPath,
+  showAssetEvidence,
+}: {
+  page: AssetPageWithEvidence<AssetTreeResponse>;
+  depth: number;
+  selectedPath: string;
+  onSelectPath: (path: string) => void;
+  showAssetEvidence: boolean;
+}) {
+  const evidence = useAssetEvidenceByKey(page.evidence);
+  return (page.files ?? []).map((asset) => {
+    const active = selectedPath === asset.path;
+    const shortName = asset.path.split('/').pop() ?? asset.path;
+    return (
+      <button
+        key={asset.id}
+        type="button"
+        onClick={() => onSelectPath(asset.path)}
+        className="flex w-full cursor-pointer items-center gap-2 rounded-md py-1.5 pr-2.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+        style={{
+          paddingLeft: `${depth * 14 + 26}px`,
+          backgroundColor: active ? 'var(--bg-active)' : 'transparent',
+          color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+        }}
+      >
+        <FileCode2
+          className="h-3.5 w-3.5 shrink-0"
+          style={{ color: active ? 'var(--accent)' : 'var(--text-muted)' }}
+        />
+        <span className="min-w-0 flex-1 truncate font-mono" title={asset.path}>
+          {shortName}
+        </span>
+        {showAssetEvidence && (
+          <AssetEvidenceBadges
+            status={evidence.get(assetEvidenceKey(asset))}
+            lookupFailed={page.evidenceLookupFailed}
+          />
+        )}
+        <span className="shrink-0 tabular-nums text-[10px]" style={{ color: 'var(--text-muted)' }}>
+          {formatBytes(asset.sizeBytes)}
+        </span>
+      </button>
+    );
+  });
+}
+
+function assetEvidenceKey({ path, sha256 }: Pick<Asset, 'path' | 'sha256'>) {
+  return JSON.stringify([path, sha256]);
+}
+
+type AssetPageWithEvidence<T> = T & { evidenceLookupFailed?: boolean };
+
+async function loadAssetPage<T extends object>(
+  withEvidence: boolean,
+  signal: AbortSignal,
+  requestPage: (includeEvidence?: true) => Promise<T>,
+): Promise<AssetPageWithEvidence<T>> {
+  if (!withEvidence) return { ...await requestPage(), evidenceLookupFailed: false };
+
+  try {
+    return { ...await requestPage(true), evidenceLookupFailed: false };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return { ...await requestPage(), evidenceLookupFailed: true };
+  }
+}
+
+function useAssetEvidenceByKey(evidence: AssetEvidenceStatusList | undefined) {
+  return useMemo(
+    () => new Map(evidence?.items?.map((status) => [assetEvidenceKey(status), status])),
+    [evidence],
+  );
+}
+
+const scanStatusLabels = {
+  unscanned: 'sec.status.unscanned',
+  pending: 'sec.status.pending',
+  running: 'sec.status.running',
+  completed: 'browser.scanCompleted',
+  failed: 'browser.scanFailed',
+} as const satisfies Record<AssetEvidenceStatus['scanStatus'], string>;
+
+function AssetEvidenceBadges({
+  status,
+  lookupFailed,
+}: {
+  status?: AssetEvidenceStatus;
+  lookupFailed?: boolean;
+}) {
+  const { t } = useI18n();
+  if (lookupFailed) {
+    return (
+      <span className="shrink-0 text-[10px]" style={{ color: 'var(--status-danger-text)' }}>
+        {t('browser.evidenceQueryFailed')}
+      </span>
+    );
+  }
+
+  if (!status) {
+    return (
+      <span className="shrink-0 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+        {t('browser.evidenceUnavailable')}
+      </span>
+    );
+  }
+
+  const hasRisk = status.scanStatus === 'completed' && (status.criticalCount > 0 || status.highCount > 0);
+  const scanLabel = t(hasRisk ? 'browser.scanHighRisk' : scanStatusLabels[status.scanStatus]);
+  return (
+    <span className="flex shrink-0 items-center gap-1.5 text-[10px]">
+      {status.verifiedSignature && (
+        <span className="inline-flex items-center gap-0.5" style={{ color: 'var(--status-success-text)' }}>
+          <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+          {t('browser.signatureVerified')}
+        </span>
+      )}
+      <span
+        className="inline-flex items-center gap-0.5"
+        style={{ color: hasRisk || status.scanStatus === 'failed' ? 'var(--status-danger-text)' : 'var(--text-muted)' }}
+      >
+        {hasRisk && <ShieldAlert className="h-3 w-3" aria-hidden="true" />}
+        {scanLabel}
+      </span>
+    </span>
   );
 }
 
@@ -645,8 +734,7 @@ function LazyTreeDirNode({
   onRequestDeleteDir,
   selectedPath,
   onSelectPath,
-  latestScanByPath,
-  verifiedPaths,
+  showAssetEvidence,
 }: {
   repoId: string;
   dir: AssetTreeDirectory;
@@ -656,8 +744,7 @@ function LazyTreeDirNode({
   onRequestDeleteDir: (dir: AssetTreeDirectory) => void;
   selectedPath: string;
   onSelectPath: (path: string) => void;
-  latestScanByPath: Map<string, VulnerabilityScan>;
-  verifiedPaths: Set<string>;
+  showAssetEvidence: boolean;
 }) {
   const { t } = useI18n();
   const toast = useToast();
@@ -789,8 +876,7 @@ function LazyTreeDirNode({
           onRequestDeleteDir={onRequestDeleteDir}
           selectedPath={selectedPath}
           onSelectPath={onSelectPath}
-          latestScanByPath={latestScanByPath}
-          verifiedPaths={verifiedPaths}
+          showAssetEvidence={showAssetEvidence}
         />
       )}
     </div>

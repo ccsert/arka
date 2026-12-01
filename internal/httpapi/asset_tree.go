@@ -33,5 +33,11 @@ func (s *Server) browseRepositoryTree(ctx context.Context, input *api.BrowseRepo
 			response.Files = append(response.Files, mapAsset(s.kernel.BaseURL(), tree.Repository, entry.Asset))
 		}
 	}
+	if input.IncludeEvidence {
+		response.Evidence, err = s.assetEvidenceForPage(ctx, id, response.Files)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+	}
 	return &struct{ Body api.AssetTreeResponse }{Body: response}, nil
 }

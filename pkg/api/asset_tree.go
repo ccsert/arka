@@ -1,10 +1,20 @@
 package api
 
+type ListRepositoryAssetsInput struct {
+	ID              string `path:"id" format:"uuid"`
+	Prefix          string `query:"prefix"`
+	ArtifactID      string `query:"artifactId" format:"uuid" doc:"Filter assets belonging to a specific logical artifact"`
+	Limit           int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
+	Offset          int    `query:"offset" default:"0" minimum:"0"`
+	IncludeEvidence bool   `query:"includeEvidence" doc:"Include current scan and trusted signature statuses for this page. Requires authentication"`
+}
+
 type BrowseRepositoryTreeInput struct {
-	ID     string `path:"id" format:"uuid"`
-	Prefix string `query:"prefix" doc:"Repository-relative directory prefix"`
-	Limit  int    `query:"limit" default:"200" minimum:"1" maximum:"500"`
-	Cursor string `query:"cursor" doc:"Next cursor returned by the previous page"`
+	ID              string `path:"id" format:"uuid"`
+	Prefix          string `query:"prefix" doc:"Repository-relative directory prefix"`
+	Limit           int    `query:"limit" default:"200" minimum:"1" maximum:"500"`
+	Cursor          string `query:"cursor" doc:"Next cursor returned by the previous page"`
+	IncludeEvidence bool   `query:"includeEvidence" doc:"Include current scan and trusted signature statuses for this page. Requires authentication"`
 }
 
 type AssetTreeDirectory struct {
@@ -14,10 +24,11 @@ type AssetTreeDirectory struct {
 }
 
 type AssetTreeResponse struct {
-	Prefix       string               `json:"prefix"`
-	Directories  []AssetTreeDirectory `json:"directories"`
-	Files        []Asset              `json:"files"`
-	TotalEntries int64                `json:"totalEntries"`
-	HasMore      bool                 `json:"hasMore"`
-	NextCursor   string               `json:"nextCursor"`
+	Prefix       string                   `json:"prefix"`
+	Directories  []AssetTreeDirectory     `json:"directories"`
+	Files        []Asset                  `json:"files"`
+	TotalEntries int64                    `json:"totalEntries"`
+	HasMore      bool                     `json:"hasMore"`
+	NextCursor   string                   `json:"nextCursor"`
+	Evidence     *AssetEvidenceStatusList `json:"evidence,omitempty"`
 }

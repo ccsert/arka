@@ -273,8 +273,9 @@ type AssetDetailResponse struct {
 }
 
 type AssetList struct {
-	Items []Asset `json:"items"`
-	Total int64   `json:"total"`
+	Items    []Asset                  `json:"items"`
+	Total    int64                    `json:"total"`
+	Evidence *AssetEvidenceStatusList `json:"evidence,omitempty"`
 }
 
 type LoginRequest struct {

@@ -143,3 +143,31 @@ func (s *Server) registerSecurityEvidenceRoutes() {
 			return deleteSecurityEvidence(ctx, s, in.ID, in.SignatureID, domain.ParseAssetSignatureID, spi.SecurityStore.DeleteAssetSignature)
 		})
 }
+
+// Page handlers call this only with assets already filtered by repository read scope.
+func (s *Server) assetEvidenceForPage(ctx context.Context, repoID domain.RepoID, assets []api.Asset) (*api.AssetEvidenceStatusList, error) {
+	if !auth.PrincipalFrom(ctx).Authenticated {
+		return nil, domain.Unauthorized("authentication required")
+	}
+	if err := s.securityAvailable(); err != nil {
+		return nil, err
+	}
+	if len(assets) == 0 {
+		return &api.AssetEvidenceStatusList{Items: []api.AssetEvidenceStatus{}}, nil
+	}
+	keys := make([]spi.AssetEvidenceKey, 0, len(assets))
+	for _, asset := range assets {
+		keys = append(keys, spi.AssetEvidenceKey{Path: asset.Path, SHA256: asset.SHA256})
+	}
+	rows, err := s.security.ListAssetEvidenceStatuses(ctx, repoID, keys)
+	if err != nil {
+		return nil, err
+	}
+	items := mapSecurityItems(rows, func(status spi.AssetEvidenceStatus) api.AssetEvidenceStatus {
+		return api.AssetEvidenceStatus{
+			Path: status.Path, SHA256: status.SHA256, ScanStatus: status.ScanStatus,
+			CriticalCount: status.CriticalCount, HighCount: status.HighCount, VerifiedSignature: status.VerifiedSignature,
+		}
+	})
+	return &api.AssetEvidenceStatusList{Items: items, Total: int64(len(items))}, nil
+}

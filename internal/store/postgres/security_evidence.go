@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -112,12 +113,41 @@ func (s *Store) DeleteAssetSignature(ctx context.Context, id domain.RepoID, entr
 	return securityDelete(s.pool.Exec(ctx, "DELETE FROM asset_signatures WHERE repo_id=$1 AND id=$2", id, entry))
 }
 
+const trustedSignaturesFrom = `FROM asset_signatures sig LEFT JOIN signing_keys key
+ ON key.fingerprint=sig.key_id AND key.enabled AND (key.repo_id=sig.repo_id OR key.repo_id IS NULL)
+ WHERE sig.verified AND (key.id IS NOT NULL OR sig.trusted_by<>'')`
+
 func (s *Store) HasVerifiedSignature(ctx context.Context, id domain.RepoID, path, sha string) (bool, error) {
 	var verified bool
-	err := s.readQueries(ctx).QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM asset_signatures sig LEFT JOIN signing_keys key
- ON key.fingerprint=sig.key_id AND key.enabled AND (key.repo_id=sig.repo_id OR key.repo_id IS NULL)
- WHERE sig.repo_id=$1 AND sig.asset_path=$2 AND sig.sha256=$3 AND sig.verified AND (key.id IS NOT NULL OR sig.trusted_by<>''))`, id, path, sha).Scan(&verified)
+	err := s.readQueries(ctx).QueryRow(ctx, `SELECT EXISTS (SELECT 1 `+trustedSignaturesFrom+`
+ AND sig.repo_id=$1 AND sig.asset_path=$2 AND sig.sha256=$3)`, id, path, sha).Scan(&verified)
 	return verified, securityRowError("check trusted signature", err)
+}
+
+func (s *Store) ListAssetEvidenceStatuses(ctx context.Context, id domain.RepoID, assets []spi.AssetEvidenceKey) ([]spi.AssetEvidenceStatus, error) {
+	paths := make([]string, len(assets))
+	digests := make([]string, len(assets))
+	for i, asset := range assets {
+		paths[i], digests[i] = asset.Path, asset.SHA256
+	}
+
+	rows, err := s.readQueries(ctx).Query(ctx, `
+ SELECT asset.path, asset.sha256, COALESCE(scan.status, 'unscanned'),
+   COALESCE(scan.critical_count, 0), COALESCE(scan.high_count, 0),
+   EXISTS (SELECT 1 `+trustedSignaturesFrom+`
+     AND sig.repo_id=asset.repo_id AND sig.asset_path=asset.path AND sig.sha256=asset.sha256)
+ FROM unnest($2::text[], $3::text[]) WITH ORDINALITY AS requested(path, sha256, position)
+ JOIN assets asset ON asset.repo_id=$1 AND asset.path=requested.path AND asset.sha256=requested.sha256
+ LEFT JOIN LATERAL (
+   SELECT status, critical_count, high_count FROM vulnerability_scans
+   WHERE repo_id=asset.repo_id AND asset_path=asset.path AND sha256=asset.sha256
+   ORDER BY created_at DESC, id DESC LIMIT 1
+ ) scan ON TRUE
+ ORDER BY requested.position`, id, paths, digests)
+	return securityRows(rows, err, func(row pgx.Row) (status spi.AssetEvidenceStatus, err error) {
+		err = row.Scan(&status.Path, &status.SHA256, &status.ScanStatus, &status.CriticalCount, &status.HighCount, &status.VerifiedSignature)
+		return status, err
+	})
 }
 
 const keyColumns = "id, name, repo_id, algorithm, fingerprint, key_id, public_key_armored, private_key_pem, enabled, created_at, updated_at"
