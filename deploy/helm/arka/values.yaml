@@ -117,7 +117,7 @@ metrics:
     enabled: false
     labels: {}
     interval: 30s
-    # For a token-protected /metrics on the main HTTP listener.
+    # Use the configured ARKA_METRICS_AUTH_TOKEN on either listener.
     useAuthToken: false
 
 observability:

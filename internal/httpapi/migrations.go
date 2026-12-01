@@ -13,6 +13,18 @@ import (
 
 func (s *Server) registerSystemRoutes() {
 	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "getLiveness",
+		Method:      http.MethodGet,
+		Path:        livenessPath,
+		Summary:     "Check process liveness without consulting dependencies",
+		Tags:        []string{"System"},
+	}, func(_ context.Context, _ *struct{}) (*struct{ Body api.HealthResponse }, error) {
+		return &struct{ Body api.HealthResponse }{
+			Body: api.HealthResponse{Status: "ok", Version: s.version},
+		}, nil
+	})
+
+	huma.Register(s.humaAPI, huma.Operation{
 		OperationID: "getHealth",
 		Method:      http.MethodGet,
 		Path:        "/api/v1/health",
@@ -68,14 +80,23 @@ func (s *Server) registerSystemRoutes() {
 		summary := s.kernel.Metrics().Summary()
 		presignCfg := s.kernel.PresignConfig()
 		tracingEnabled := s.kernel.Tracer() != nil && s.kernel.Tracer().Enabled()
-		metricsPath := ""
-		if s.metricsEnabled {
-			metricsPath = "/metrics"
+		var path string
+		authMode := "none"
+		if s.metricsMode != metricsModeDisabled {
+			path = metricsPath
+			if s.metricsAuthToken != "" {
+				authMode = "bearer"
+				if s.metricsMode == metricsModeMain {
+					authMode = "bearer_or_admin"
+				}
+			}
 		}
 		return &struct{ Body api.ObservabilityStatus }{
 			Body: api.ObservabilityStatus{
-				MetricsEnabled:         s.metricsEnabled,
-				MetricsPath:            metricsPath,
+				MetricsEnabled:         s.metricsMode != metricsModeDisabled,
+				MetricsPath:            path,
+				MetricsMode:            s.metricsMode,
+				MetricsAuthMode:        authMode,
 				TracingEnabled:         tracingEnabled,
 				PresignRedirectEnabled: presignCfg.Enabled,
 				PresignTTLSeconds:      int64(presignCfg.TTL.Seconds()),

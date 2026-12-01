@@ -100,7 +100,7 @@ ARKA_BOOTSTRAP_ADMIN_PASSWORD: {{ required "secret.bootstrapAdminPassword is req
 ARKA_S3_ACCESS_KEY: {{ required "secret.s3AccessKey is required for managed S3 credentials" (trim .Values.secret.s3AccessKey) | quote }}
 ARKA_S3_SECRET_KEY: {{ required "secret.s3SecretKey is required for managed S3 credentials" (trim .Values.secret.s3SecretKey) | quote }}
 {{- end }}
-{{- with .Values.secret.metricsAuthToken }}
+{{- with trim .Values.secret.metricsAuthToken }}
 ARKA_METRICS_AUTH_TOKEN: {{ . | quote }}
 {{- end }}
 {{- end }}
@@ -129,9 +129,6 @@ ARKA_METRICS_AUTH_TOKEN: {{ . | quote }}
 {{- end -}}
 {{- if and .Values.metrics.serviceMonitor.enabled (not .Values.metrics.enabled) -}}
 {{- fail "metrics.serviceMonitor.enabled requires metrics.enabled" -}}
-{{- end -}}
-{{- if and .Values.metrics.serviceMonitor.enabled .Values.metrics.serviceMonitor.useAuthToken (not .Values.existingSecret) (empty (trim .Values.secret.metricsAuthToken)) -}}
-{{- fail "metrics.serviceMonitor.useAuthToken requires secret.metricsAuthToken or an existing Secret with the token key" -}}
 {{- end -}}
 {{- end }}
 
@@ -174,7 +171,7 @@ ARKA_GC_SCHEDULE_INTERVAL: {{ .Values.jobs.gcScheduleInterval | quote }}
     secretKeyRef:
       name: {{ include "arka.secretName" $ }}
       key: {{ . }}
-      {{- if eq . "ARKA_METRICS_AUTH_TOKEN" }}
+      {{- if and (eq . "ARKA_METRICS_AUTH_TOKEN") (not (and $.Values.metrics.serviceMonitor.enabled $.Values.metrics.serviceMonitor.useAuthToken)) }}
       optional: true
       {{- end }}
 {{- end -}}

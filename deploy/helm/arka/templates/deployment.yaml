@@ -34,7 +34,7 @@ spec:
     spec:
       serviceAccountName: {{ include "arka.serviceAccountName" . }}
       automountServiceAccountToken: false
-      terminationGracePeriodSeconds: 30
+      terminationGracePeriodSeconds: 45
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       {{- with .Values.imagePullSecrets }}
@@ -94,13 +94,13 @@ spec:
             failureThreshold: 60
           livenessProbe:
             httpGet:
-              path: /api/v1/health
+              path: /api/v1/health/live
               port: http
             periodSeconds: 10
             timeoutSeconds: 3
           readinessProbe:
             httpGet:
-              path: /api/v1/ready
+              path: /api/v1/health
               port: http
             periodSeconds: 5
             timeoutSeconds: 3

@@ -115,6 +115,14 @@ func toAPIError(ctx context.Context, err error) error {
 	}
 }
 
+const (
+	livenessPath         = "/api/v1/health/live"
+	metricsPath          = "/metrics"
+	metricsModeDisabled  = "disabled"
+	metricsModeMain      = "main"
+	metricsModeDedicated = "dedicated"
+)
+
 // Server wraps the standard net/http handler and the Huma OpenAPI 3.1 API registry.
 type Server struct {
 	version          string
@@ -129,8 +137,9 @@ type Server struct {
 	retention        *retention.Service
 	oidc             *auth.OIDCService
 	ldap             *auth.LDAPService
-	metricsEnabled   bool
+	metricsMode      string
 	metricsAuthToken string
+	dedicatedMetrics http.Handler
 	mux              *http.ServeMux
 	humaAPI          huma.API
 	handler          http.Handler
@@ -155,6 +164,7 @@ type ServerOptions struct {
 	LDAP                 *auth.LDAPService
 	ConsoleDistDir       string
 	DisableMetrics       bool
+	DedicatedMetrics     bool
 	MetricsAuthToken     string
 }
 
@@ -191,7 +201,7 @@ func NewServer(opts ServerOptions) *Server {
 		retention:        opts.Retention,
 		oidc:             opts.OIDC,
 		ldap:             opts.LDAP,
-		metricsEnabled:   !opts.DisableMetrics,
+		metricsMode:      metricsModeDisabled,
 		metricsAuthToken: strings.TrimSpace(opts.MetricsAuthToken),
 		mux:              mux,
 		humaAPI:          humaAPI,
@@ -211,6 +221,8 @@ func NewServer(opts ServerOptions) *Server {
 	s.registerMigrationRoutes()
 	s.registerEnterpriseRoutes()
 
+	// Reserve /metrics on the main listener even when the Console SPA is mounted.
+	mainMetrics := http.NotFoundHandler()
 	// Mount unified Nexus-compatible data plane (/repository/{repo}/{path...}) and OCI Distribution v2 (/v2/).
 	if opts.Kernel != nil {
 		protoRouter := protocol.NewRouter(opts.Kernel, opts.DistributionHosts)
@@ -219,9 +231,19 @@ func NewServer(opts ServerOptions) *Server {
 		mux.HandleFunc("/v2/", protoRouter.ServeV2)
 
 		if !opts.DisableMetrics {
-			mux.Handle("/metrics", s.wrapMetricsHandler(opts.Kernel.Metrics().Handler()))
+			metrics := opts.Kernel.Metrics().Handler()
+			if opts.DedicatedMetrics {
+				s.metricsMode = metricsModeDedicated
+				metricsMux := http.NewServeMux()
+				metricsMux.Handle(metricsPath, s.wrapMetricsHandler(metrics, false))
+				s.dedicatedMetrics = metricsMux
+			} else {
+				s.metricsMode = metricsModeMain
+				mainMetrics = s.wrapMetricsHandler(metrics, true)
+			}
 		}
 	}
+	mux.Handle(metricsPath, mainMetrics)
 
 	// Optional static Console SPA hosting when built dist directory is provided.
 	if opts.ConsoleDistDir != "" {
@@ -241,24 +263,28 @@ func NewServer(opts ServerOptions) *Server {
 	return s
 }
 
-func (s *Server) wrapMetricsHandler(next http.Handler) http.Handler {
+func (s *Server) validMetricsToken(r *http.Request) bool {
+	scheme, token, _ := strings.Cut(strings.TrimSpace(r.Header.Get("Authorization")), " ")
+	return s.metricsAuthToken != "" && strings.EqualFold(scheme, "Bearer") &&
+		subtle.ConstantTimeCompare([]byte(strings.TrimSpace(token)), []byte(s.metricsAuthToken)) == 1
+}
+
+func (s *Server) wrapMetricsHandler(next http.Handler, allowAdmin bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.metricsAuthToken != "" {
-			got := strings.TrimPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer ")
-			if subtle.ConstantTimeCompare([]byte(got), []byte(s.metricsAuthToken)) != 1 {
-				// Also allow authenticated platform admins to scrape /metrics.
-				if auth.RequireAdmin(auth.PrincipalFrom(r.Context())) != nil {
-					w.Header().Set("WWW-Authenticate", `Bearer realm="Arka Metrics"`)
-					http.Error(w, "unauthorized", http.StatusUnauthorized)
-					return
-				}
-			}
+		if s.metricsAuthToken != "" && !s.validMetricsToken(r) &&
+			(!allowAdmin || auth.RequireAdmin(auth.PrincipalFrom(r.Context())) != nil) {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="Arka Metrics"`)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
 func (s *Server) Handler() http.Handler { return s.handler }
+
+// DedicatedMetricsHandler returns the metrics-only handler when it needs its own listener.
+func (s *Server) DedicatedMetricsHandler() http.Handler { return s.dedicatedMetrics }
 
 // OpenAPIJSON renders the exact Code-First OpenAPI 3.1 specification.
 func (s *Server) OpenAPIJSON() ([]byte, error) {
@@ -323,12 +349,12 @@ func (s *Server) withMiddleware(next http.Handler, protocolAuth bool) http.Handl
 		}()
 
 		// Authenticate once at the boundary for both /api/v1/* and /repository/*.
-		// Skip Arka token validation on /metrics when dedicated static metrics bearer token is used,
-		// and on session-issuing login/OIDC endpoints so an expired Bearer header never locks out re-login.
-		isMetricsStaticAuth := r.URL.Path == "/metrics" && s.metricsAuthToken != "" &&
-			subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer ")), []byte(s.metricsAuthToken)) == 1
+		// Liveness stays independent of authentication and PostgreSQL. A static scrape
+		// token and session-issuing login/OIDC requests also bypass Arka token validation.
+		isLiveness := !protocolAuth && r.URL.Path == livenessPath && (r.Method == http.MethodGet || r.Method == http.MethodHead)
+		skipMetricsAuth := !protocolAuth && r.URL.Path == metricsPath && (s.metricsMode != metricsModeMain || s.validMetricsToken(r))
 		distributionPull := !protocolAuth && protocol.HasDistributionPullBearer(r)
-		if s.kernel != nil && !isMetricsStaticAuth && !loginExchange(r) && !distributionPull {
+		if s.kernel != nil && !isLiveness && !skipMetricsAuth && !loginExchange(r) && !distributionPull {
 			authenticate := s.kernel.Auth().AuthenticateRequest
 			if protocolAuth {
 				authenticate = s.kernel.Auth().AuthenticateArtifactRequest

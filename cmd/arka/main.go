@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -153,7 +155,8 @@ func runServer() error {
 	if err != nil {
 		return err
 	}
-	defer pgStore.Close()
+	lifecycle := serverLifecycle{postgres: pgStore.Close}
+	defer lifecycle.shutdown(cfg.ShutdownTimeout)
 
 	if err := pgStore.Migrate(ctx); err != nil {
 		return fmt.Errorf("apply migrations: %w", err)
@@ -244,6 +247,7 @@ func runServer() error {
 	metrics := observability.NewMetrics()
 	metrics.SetJobQueueScraper(pgStore.AsyncJobQueueDepth)
 	tracer := observability.NewTracer(cfg.OTELServiceName, cfg.OTLPEndpoint)
+	lifecycle.tracer = tracer.Shutdown
 
 	authSvc := auth.NewService(pgStore, cfg.AuthSigningKey, cfg.TokenTTL)
 	oidcSvc := auth.NewOIDCService(authSvc, pgStore, pgStore, nil)
@@ -252,6 +256,7 @@ func runServer() error {
 	bus := events.NewBus()
 
 	webhookDispatcher := webhooks.NewDispatcher(pgStore, nil)
+	lifecycle.webhooks = webhookDispatcher.Shutdown
 	webhookDispatcher.SetEnqueuer(pgStore)
 	webhookDispatcher.Attach(bus)
 
@@ -283,6 +288,7 @@ func runServer() error {
 			MinBytes: cfg.StoragePresignMinBytes,
 		},
 	})
+	lifecycle.kernel = kernel.Shutdown
 	kernel.ConfigureStoredEgress(pgStore)
 
 	securitySvc.Attach(bus)
@@ -307,7 +313,8 @@ func runServer() error {
 		OIDC:             oidcSvc,
 		LDAP:             ldapSvc,
 		ConsoleDistDir:   cfg.ConsoleDistDir,
-		DisableMetrics:   !cfg.MetricsEnabled || cfg.MetricsListenAddr != "",
+		DisableMetrics:   !cfg.MetricsEnabled,
+		DedicatedMetrics: cfg.MetricsListenAddr != "",
 		MetricsAuthToken: cfg.MetricsAuthToken,
 	}
 	configureNexus3Compatibility(cfg, kernel, &apiOptions)
@@ -319,85 +326,122 @@ func runServer() error {
 		ReplicaID: cfg.ReplicaID, Concurrency: cfg.JobConcurrency, PollInterval: cfg.JobPollInterval, LeaseTTL: cfg.JobLeaseTTL,
 		RetentionInterval: cfg.RetentionScheduleInterval, GCInterval: cfg.GCScheduleInterval,
 	})
-	if cfg.JobWorkerEnabled {
-		worker.Start()
-	}
+	lifecycle.worker = worker.Shutdown
 
-	httpSrv := &http.Server{
+	listenConfig := net.ListenConfig{}
+	httpListener, err := listenConfig.Listen(ctx, "tcp", cfg.ListenAddr)
+	if err != nil {
+		return fmt.Errorf("listen on HTTP address %q: %w", cfg.ListenAddr, err)
+	}
+	lifecycle.http = &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           apiServer.Handler(),
 		ReadHeaderTimeout: 15 * time.Second,
 	}
 
-	var metricsSrv *http.Server
-	if cfg.MetricsEnabled && cfg.MetricsListenAddr != "" {
-		mMux := http.NewServeMux()
-		mMux.Handle("/metrics", metrics.Handler())
-		metricsSrv = &http.Server{
+	serveErrors := make(chan error, 2)
+	if metricsHandler := apiServer.DedicatedMetricsHandler(); metricsHandler != nil {
+		metricsListener, err := listenConfig.Listen(ctx, "tcp", cfg.MetricsListenAddr)
+		if err != nil {
+			_ = httpListener.Close()
+			return fmt.Errorf("listen on metrics address %q: %w", cfg.MetricsListenAddr, err)
+		}
+		lifecycle.metrics = &http.Server{
 			Addr:              cfg.MetricsListenAddr,
-			Handler:           mMux,
+			Handler:           metricsHandler,
 			ReadHeaderTimeout: 10 * time.Second,
 		}
-		go func() {
-			slog.Info("arka metrics server listening", "addr", cfg.MetricsListenAddr)
-			if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				slog.Error("metrics server error", "err", err)
-			}
-		}()
+		lifecycle.serve(lifecycle.metrics, metricsListener, serveErrors)
+		slog.Info("arka metrics server listening", "addr", metricsListener.Addr())
 	}
 
-	errCh := make(chan error, 1)
+	if cfg.JobWorkerEnabled {
+		worker.Start()
+	}
 	build := buildinfo.Current()
-	go func() {
-		slog.Info("arka server listening",
-			"addr", cfg.ListenAddr,
-			"version", build.Version,
-			"commit", build.Commit,
-			"buildDate", build.BuildDate,
-			"baseUrl", cfg.BaseURL,
-			"storageDriver", cfg.StorageDriver,
-			"presignRedirect", cfg.StoragePresignRedirect,
-			"metricsEnabled", cfg.MetricsEnabled,
-			"tracingEnabled", tracer.Enabled(),
-			"formats", len(formatRegistry.Descriptors()),
-		)
-		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
-		}
-		close(errCh)
-	}()
+	lifecycle.serve(lifecycle.http, httpListener, serveErrors)
+	slog.Info("arka server listening",
+		"addr", httpListener.Addr(),
+		"version", build.Version,
+		"commit", build.Commit,
+		"buildDate", build.BuildDate,
+		"baseUrl", cfg.BaseURL,
+		"storageDriver", cfg.StorageDriver,
+		"presignRedirect", cfg.StoragePresignRedirect,
+		"metricsEnabled", cfg.MetricsEnabled,
+		"tracingEnabled", tracer.Enabled(),
+		"formats", len(formatRegistry.Descriptors()),
+	)
 
-	var serveErr error
 	select {
-	case serveErr = <-errCh:
+	case err := <-serveErrors:
+		return err
 	case <-ctx.Done():
 		slog.Info("shutting down arka server cleanly")
+		return nil
 	}
+}
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-	defer cancel()
+type serverLifecycle struct {
+	http, metrics                    *http.Server
+	worker, webhooks, kernel, tracer func(context.Context) error
+	postgres                         func()
+	serving                          sync.WaitGroup
+}
 
-	// Stop HTTP before draining workers and other services that use PostgreSQL.
-	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
-		slog.Error("http shutdown error", "err", err)
-	}
-	if metricsSrv != nil {
-		if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
-			slog.Error("metrics server shutdown error", "err", err)
+func (s *serverLifecycle) serve(server *http.Server, listener net.Listener, serveErrors chan<- error) {
+	s.serving.Go(func() {
+		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serveErrors <- fmt.Errorf("serve on %s: %w", listener.Addr(), err)
 		}
+	})
+}
+
+func (s *serverLifecycle) shutdown(httpBudget time.Duration) {
+	shutdownPhase("HTTP", httpBudget, func(ctx context.Context) error { return shutdownHTTP(ctx, s.http) })
+	shutdownPhase("metrics HTTP", 2*time.Second, func(ctx context.Context) error { return shutdownHTTP(ctx, s.metrics) })
+	// Serve exits when its listener closes. Drain both loops before stopping the services below.
+	s.serving.Wait()
+	shutdownPhase("job worker and scheduler", 5*time.Second, s.worker)
+	shutdownPhase("webhooks", 2*time.Second, s.webhooks)
+	shutdownPhase("kernel", 5*time.Second, s.kernel)
+	shutdownPhase("tracer", 2*time.Second, s.tracer)
+	shutdownPhase("PostgreSQL", 5*time.Second, s.closePostgres)
+}
+
+func shutdownPhase(name string, budget time.Duration, shutdown func(context.Context) error) {
+	if shutdown == nil {
+		return
 	}
-	if err := worker.Shutdown(shutdownCtx); err != nil {
-		slog.Error("job worker shutdown error", "err", err)
-		_ = worker.Shutdown(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	if err := shutdown(ctx); err != nil {
+		slog.Error("arka shutdown stage failed", "stage", name, "err", err)
 	}
-	if err := kernel.Shutdown(shutdownCtx); err != nil {
-		slog.Error("kernel background shutdown error", "err", err)
+}
+
+func shutdownHTTP(ctx context.Context, server *http.Server) error {
+	if server == nil {
+		return nil
 	}
-	if err := webhookDispatcher.Shutdown(shutdownCtx); err != nil {
-		slog.Error("webhook dispatcher shutdown error", "err", err)
+	if err := server.Shutdown(ctx); err != nil {
+		return errors.Join(err, server.Close())
 	}
-	if err := tracer.Shutdown(shutdownCtx); err != nil {
-		slog.Error("tracer shutdown error", "err", err)
+	return nil
+}
+
+func (s *serverLifecycle) closePostgres(ctx context.Context) error {
+	// pgxpool.Close waits for checked-out connections and does not accept a context.
+	done := make(chan struct{})
+	s.serving.Go(func() {
+		s.postgres()
+		close(done)
+	})
+	select {
+	case <-done:
+		s.serving.Wait()
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	return serveErr
 }
