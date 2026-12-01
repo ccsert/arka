@@ -17,24 +17,6 @@ import (
 
 const modulePrefix = "github.com/ccsert/arka/"
 
-var knownFormatLiterals = map[string]bool{
-	`"raw"`:      true,
-	`"maven"`:    true,
-	`"npm"`:      true,
-	`"pypi"`:     true,
-	`"oci"`:      true,
-	`"go"`:       true,
-	`"cargo"`:    true,
-	`"helm"`:     true,
-	`"conan"`:    true,
-	`"nuget"`:       true,
-	`"apt"`:         true,
-	`"rpm"`:         true,
-	`"composer"`:    true,
-	`"rubygems"`:    true,
-	`"huggingface"`: true,
-}
-
 // TestArchitecturalBoundaries enforces Arka's micro-kernel, type discipline, and extensibility invariants.
 func TestArchitecturalBoundaries(t *testing.T) {
 	repoRoot, err := filepath.Abs("../..")
@@ -44,7 +26,12 @@ func TestArchitecturalBoundaries(t *testing.T) {
 
 	internalDir := filepath.Join(repoRoot, "internal")
 	fset := token.NewFileSet()
+	formatNames, err := discoverFormatNames(os.DirFS(filepath.Join(internalDir, "formats")))
+	if err != nil {
+		t.Fatalf("discover format names: %v", err)
+	}
 
+	formatPackages := make(map[string][]*ast.File)
 	err = filepath.WalkDir(internalDir, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -144,22 +131,8 @@ func TestArchitecturalBoundaries(t *testing.T) {
 			})
 		}
 
-		// Rule 5: Zero hardcoded format-name switches inside core, protocol, httpapi, or postgres store.
-		if pkgRel == "internal/core" || pkgRel == "internal/protocol" || pkgRel == "internal/httpapi" || pkgRel == "internal/store/postgres" {
-			ast.Inspect(file, func(n ast.Node) bool {
-				cc, ok := n.(*ast.CaseClause)
-				if !ok {
-					return true
-				}
-				for _, expr := range cc.List {
-					lit, ok := expr.(*ast.BasicLit)
-					if ok && lit.Kind == token.STRING && knownFormatLiterals[lit.Value] {
-						pos := fset.Position(lit.Pos())
-						t.Errorf("EXTENSIBILITY VIOLATION in %s:%d: hardcoded format switch case %s is forbidden in %s; dispatch via spi.FormatRegistry", relSlash, pos.Line, lit.Value, pkgRel)
-					}
-				}
-				return true
-			})
+		if isFormatAgnosticPackage(pkgRel) {
+			formatPackages[pkgRel] = append(formatPackages[pkgRel], file)
 		}
 
 		// Rule 7a: Domain entity structs MUST NOT carry HTTP json: tags (use pkg/api DTOs).
@@ -181,6 +154,14 @@ func TestArchitecturalBoundaries(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("walk internal/: %v", err)
+	}
+	// Rule 5: Dispatch through the registry in format-agnostic layers.
+	for _, files := range formatPackages {
+		for _, violation := range formatBranches(files, formatNames) {
+			pos := fset.Position(violation.pos)
+			rel, _ := filepath.Rel(repoRoot, pos.Filename)
+			t.Errorf("EXTENSIBILITY VIOLATION in %s:%d:%d: %s; dispatch via spi.FormatRegistry", filepath.ToSlash(rel), pos.Line, pos.Column, violation.message)
+		}
 	}
 }
 

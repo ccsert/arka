@@ -67,6 +67,9 @@ jobs:
       - name: Install dependencies
         run: pnpm --dir console install --frozen-lockfile
 
+      - name: Check Console translation keys and SDK usage
+        run: node --test internal/archtest/console_source.test.cjs
+
       - name: Verify OpenAPI and both generated clients have no drift
         run: |
           make console-gen
