@@ -96,7 +96,13 @@ func (s *Store) legacyBlobDeletionProtection(ctx context.Context, tx pgx.Tx, blo
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", "legacy-blob-gc:"+blob.SHA256); err != nil {
 		return "", false, false, err
 	}
-	rows, err := tx.Query(ctx, `
+	return s.checkLegacyBlobBackends(ctx, tx, blob)
+}
+
+func (s *Store) checkLegacyBlobBackends(ctx context.Context, q interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, blob domain.Blob) (identity string, shared, unknown bool, err error) {
+	rows, err := q.Query(ctx, `
 		SELECT id, driver, config, backend_identity FROM storage_pools WHERE id = $1
 		UNION ALL
 		SELECT p.id, p.driver, p.config, p.backend_identity
@@ -109,30 +115,62 @@ func (s *Store) legacyBlobDeletionProtection(ctx context.Context, tx pgx.Tx, blo
 	if err != nil {
 		return "", false, false, err
 	}
+	var sourceLocations []string
+	peerLocations := make(map[string]struct{})
 	for _, pool := range pools {
-		if pool.ID == blob.PoolID {
-			identity = pool.Identity
-		}
 		if string(pool.Config) == "{}" {
 			continue
 		}
 		if pool.Identity == "" || s.blobStores == nil {
 			return "", false, true, nil
 		}
-		current, err := s.resolvePoolIdentity(pool)
+		config, err := s.revealJSON(poolConfig, pool.ID.String(), pool.Config)
 		if err != nil {
 			return "", false, false, err
 		}
-		if current != pool.Identity {
+		if s.blobStores.BackendIdentity(pool.Driver, config) != pool.Identity {
 			return "", false, true, nil
 		}
+		locations := append([]string{pool.Identity}, s.blobStores.BackendAliases(pool.Driver, config)...)
+		if pool.ID == blob.PoolID {
+			identity = pool.Identity
+			sourceLocations = locations
+			continue
+		}
+		for _, location := range locations {
+			peerLocations[location] = struct{}{}
+		}
 	}
-	for _, pool := range pools {
-		if pool.ID != blob.PoolID && identity != "" && pool.Identity == identity {
+	for _, location := range sourceLocations {
+		if _, match := peerLocations[location]; match {
 			return identity, true, false, nil
 		}
 	}
 	return identity, false, false, nil
+}
+
+// The guard runs inside the driver, after client resolution and FS directory
+// opening. Pool writes take the exclusive side of the lock. Taking the shared
+// side without waiting avoids lock cycles with the pool management path.
+func (s *Store) guardLegacyBlobDeletion(ctx context.Context, conn *pgx.Conn, blob domain.Blob, expected string, held, uncertain *bool) error {
+	if !*held {
+		*uncertain = true
+		if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock_shared(hashtextextended($1, 0))", poolDeleteGuardLock).Scan(held); err != nil {
+			return err
+		}
+		*uncertain = false
+		if !*held {
+			return domain.InvalidState("storage pool configuration is changing")
+		}
+	}
+	identity, shared, unknown, err := s.checkLegacyBlobBackends(ctx, conn, blob)
+	if err != nil {
+		return err
+	}
+	if unknown || shared || expected != identity {
+		return domain.InvalidState("legacy blob deletion needs another backend check")
+	}
+	return nil
 }
 
 func queueOrphanForDeletion(ctx context.Context, tx pgx.Tx, blob domain.Blob) (string, error) {
@@ -240,7 +278,35 @@ func (s *Store) CollectBlob(ctx context.Context, blob domain.Blob, remove func(c
 		return collectedWithoutIO, nil
 	}
 
-	removeErr := remove(spi.WithBlobDeletionIdentity(ctx, identity), key)
+	removeCtx := spi.WithBlobDeletionIdentity(ctx, identity)
+	boundLegacy := key == blob.SHA256 && identity != ""
+	verified := false
+	if boundLegacy {
+		var guardHeld, guardUncertain bool
+		defer func() {
+			if guardUncertain {
+				sessionMayOwn = true
+			}
+			if guardHeld {
+				unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+				defer cancel()
+				var unlocked bool
+				err := conn.QueryRow(unlockCtx, "SELECT pg_advisory_unlock_shared(hashtextextended($1, 0))", poolDeleteGuardLock).Scan(&unlocked)
+				if err != nil || !unlocked {
+					sessionMayOwn = true
+				}
+			}
+		}()
+		removeCtx = spi.WithBlobDeletionGuard(removeCtx, func(ctx context.Context) error {
+			err := s.guardLegacyBlobDeletion(ctx, conn.Conn(), blob, identity, &guardHeld, &guardUncertain)
+			verified = err == nil
+			return err
+		})
+	}
+	removeErr := remove(removeCtx, key)
+	if removeErr == nil && boundLegacy && !verified {
+		removeErr = domain.InvalidState("legacy blob deletion did not verify its backend")
+	}
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	deleted, err := finishBlobDeletion(finishCtx, conn.Conn(), blob.ID, removeErr)

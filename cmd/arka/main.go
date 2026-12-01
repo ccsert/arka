@@ -99,7 +99,7 @@ func openapiCmd() *cobra.Command {
 func blobStoreRegistry() *spi.BlobStoreRegistry {
 	registry := spi.NewBlobStoreRegistry()
 	registry.MustRegisterWithIdentity("fs", fsstore.Factory, fsstore.BackendIdentity)
-	registry.MustRegisterWithIdentity("s3", s3store.Factory, s3store.BackendIdentity)
+	registry.MustRegisterWithBackendAliases("s3", s3store.Factory, s3store.BackendIdentity, s3store.BackendAliases)
 	registry.MustRegisterWithIdentity("azure_blob", azurestore.Factory, azurestore.BackendIdentity)
 	return registry
 }

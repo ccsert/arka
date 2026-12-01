@@ -97,7 +97,7 @@ func TestLiveBlobGCRejectsCachedBackendAfterPoolUpdate(t *testing.T) {
 	}
 	release.Do(func() { close(updated) })
 	got := <-done
-	if got.value.DeletedBlobs != 1 || got.err == nil || resolutions != 2 {
+	if got.value.DeletedBlobs != 0 || got.err == nil || resolutions != 2 {
 		t.Fatalf("cached client was not rejected: result=%+v resolutions=%d err=%v", got.value, resolutions, got.err)
 	}
 	assertDeletionDeferred(t, s, orphan.ID)
@@ -311,5 +311,117 @@ func assertLegacyDownload(t *testing.T, k *core.Kernel, repo domain.Repository, 
 	got, err := io.ReadAll(body)
 	if err != nil || string(got) != want {
 		t.Fatalf("downloaded %q, expected %q: %v", got, want, err)
+	}
+}
+
+func TestLiveBlobGCPeerSwitchAfterClaim(t *testing.T) {
+	for _, mode := range []string{"pool_update", "filesystem_alias", "update_during_physical_guard"} {
+		t.Run(mode, func(t *testing.T) {
+			s := openIdentityTestStore(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			rootX, rootY := t.TempDir(), t.TempDir()
+			poolA, repoA := sharedBackendRepository(t, s, "fs", fs.Config{RootDir: rootX})
+			peerRoot := rootY
+			if mode == "filesystem_alias" {
+				peerRoot = filepath.Join(t.TempDir(), "peer")
+				if err := os.Symlink(rootY, peerRoot); err != nil {
+					t.Fatal(err)
+				}
+			}
+			poolB, repoB := sharedBackendRepository(t, s, "fs", fs.Config{RootDir: peerRoot})
+			kernel := newBlobTestKernel(t, core.KernelOptions{Store: s, BlobStores: s.blobStores})
+			backend, err := kernel.ResolveBlobStore(ctx, poolA.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const payload = "the peer begins referencing the claimed physical key"
+			digest := putLegacyPayload(t, backend, payload)
+			orphan := orphanLegacyAsset(t, s, repoA, digest)
+			attachLegacyAsset(t, s, repoB, digest)
+			poolB.Config, err = json.Marshal(fs.Config{RootDir: rootX})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			ready, proceed := make(chan struct{}), make(chan struct{})
+			type result struct {
+				collected bool
+				err       error
+			}
+			results := make(chan result, 1)
+			var workers sync.WaitGroup
+			t.Cleanup(workers.Wait)
+			workers.Go(func() {
+				collected, err := s.CollectBlob(ctx, orphan, func(ctx context.Context, key string) error {
+					if mode == "update_during_physical_guard" {
+						if err := spi.CheckBlobDeletionIdentity(ctx, spi.BlobDeletionIdentity(ctx)); err != nil {
+							return err
+						}
+					}
+					close(ready)
+					select {
+					case <-proceed:
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+					if mode == "update_during_physical_guard" {
+						return context.Canceled
+					}
+					return backend.Delete(ctx, key)
+				})
+				results <- result{collected, err}
+			})
+			select {
+			case <-ready:
+			case early := <-results:
+				t.Fatalf("GC stopped before the deletion barrier: %+v", early)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			switch mode {
+			case "filesystem_alias":
+				replacement := peerRoot + ".new"
+				if err := os.Symlink(rootX, replacement); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(replacement, peerRoot); err != nil {
+					t.Fatal(err)
+				}
+			case "update_during_physical_guard":
+				if _, err := s.UpdatePool(ctx, poolB); !domain.IsCode(err, domain.ErrCodeConflict) {
+					t.Fatalf("a pool update must retry while physical deletion is guarded: %v", err)
+				}
+			default:
+				if _, err := s.UpdatePool(ctx, poolB); err != nil {
+					t.Fatal(err)
+				}
+			}
+			close(proceed)
+			got := <-results
+			if got.collected || got.err == nil {
+				t.Fatalf("physical deletion should be deferred: %+v", got)
+			}
+			assertDeletionDeferred(t, s, orphan.ID)
+			switch mode {
+			case "update_during_physical_guard":
+				if _, err := s.UpdatePool(ctx, poolB); err != nil {
+					t.Fatal(err)
+				}
+			case "filesystem_alias":
+				if err := s.Migrate(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			assertLegacyDownload(t, kernel, repoB, digest, payload)
+			makeBlobDue(t, s, orphan.ID)
+			if collected, err := s.CollectBlob(ctx, orphan, func(context.Context, string) error {
+				t.Error("the retry must only remove the obsolete pool record")
+				return nil
+			}); !collected || err != nil {
+				t.Fatalf("retry after the backends are shared: %t %v", collected, err)
+			}
+			assertLegacyDownload(t, kernel, repoB, digest, payload)
+		})
 	}
 }

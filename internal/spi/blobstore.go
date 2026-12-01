@@ -145,6 +145,7 @@ func BlobEndpointIdentity(u *url.URL) string {
 }
 
 type blobDeletionIdentityKey struct{}
+type blobDeletionGuardKey struct{}
 
 // WithBlobDeletionIdentity carries the claim through the usual BlobStore
 // wrappers to the driver that owns the physical destination.
@@ -160,18 +161,30 @@ func BlobDeletionIdentity(ctx context.Context) string {
 	return identity
 }
 
+// WithBlobDeletionGuard attaches a final check to the driver's physical
+// deletion boundary. Its owner retains any coordination it acquires until
+// the storage call returns.
+func WithBlobDeletionGuard(ctx context.Context, guard func(context.Context) error) context.Context {
+	return context.WithValue(ctx, blobDeletionGuardKey{}, guard)
+}
+
 func CheckBlobDeletionIdentity(ctx context.Context, actual string) error {
 	if expected := BlobDeletionIdentity(ctx); expected != "" && expected != actual {
 		return domain.InvalidState("blob deletion backend no longer matches the claimed location")
+	}
+	if guard, ok := ctx.Value(blobDeletionGuardKey{}).(func(context.Context) error); ok {
+		return guard(ctx)
 	}
 	return nil
 }
 
 type BlobBackendIdentityResolver func(json.RawMessage) string
+type BlobBackendAliasResolver func(json.RawMessage) []string
 
 type blobStoreDriver struct {
 	factory  BlobStoreFactory
 	identity BlobBackendIdentityResolver
+	aliases  BlobBackendAliasResolver
 }
 
 // BlobStoreRegistry maps storage driver names ("fs", "s3") to factories.
@@ -189,12 +202,22 @@ func (r *BlobStoreRegistry) MustRegister(driver string, factory BlobStoreFactory
 }
 
 func (r *BlobStoreRegistry) MustRegisterWithIdentity(driver string, factory BlobStoreFactory, identity BlobBackendIdentityResolver) {
+	r.register(driver, blobStoreDriver{factory: factory, identity: identity})
+}
+
+// MustRegisterWithBackendAliases registers extra address forms that can
+// overlap for deletion purposes while retaining the client's own fingerprint.
+func (r *BlobStoreRegistry) MustRegisterWithBackendAliases(driver string, factory BlobStoreFactory, identity BlobBackendIdentityResolver, aliases BlobBackendAliasResolver) {
+	r.register(driver, blobStoreDriver{factory: factory, identity: identity, aliases: aliases})
+}
+
+func (r *BlobStoreRegistry) register(driver string, entry blobStoreDriver) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, exists := r.drivers[driver]; exists {
 		panic(fmt.Sprintf("blob store driver %q already registered", driver))
 	}
-	r.drivers[driver] = blobStoreDriver{factory: factory, identity: identity}
+	r.drivers[driver] = entry
 }
 
 func (r *BlobStoreRegistry) BackendIdentity(driver string, config json.RawMessage) string {
@@ -206,6 +229,16 @@ func (r *BlobStoreRegistry) BackendIdentity(driver string, config json.RawMessag
 	r.mu.RUnlock()
 	if resolve == nil {
 		return ""
+	}
+	return resolve(config)
+}
+
+func (r *BlobStoreRegistry) BackendAliases(driver string, config json.RawMessage) []string {
+	r.mu.RLock()
+	resolve := r.drivers[driver].aliases
+	r.mu.RUnlock()
+	if resolve == nil {
+		return nil
 	}
 	return resolve(config)
 }

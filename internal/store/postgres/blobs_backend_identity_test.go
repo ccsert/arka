@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +25,7 @@ import (
 func identityTestRegistry() *spi.BlobStoreRegistry {
 	registry := spi.NewBlobStoreRegistry()
 	registry.MustRegisterWithIdentity("fs", fs.Factory, fs.BackendIdentity)
-	registry.MustRegisterWithIdentity("s3", s3.Factory, s3.BackendIdentity)
+	registry.MustRegisterWithBackendAliases("s3", s3.Factory, s3.BackendIdentity, s3.BackendAliases)
 	registry.MustRegisterWithIdentity("azure_blob", azure.Factory, azure.BackendIdentity)
 	return registry
 }
@@ -44,6 +45,73 @@ func openIdentityTestStore(t *testing.T) *Store {
 		t.Fatal(err)
 	}
 	return store
+}
+
+func TestLiveBlobGCS3AddressingAliases(t *testing.T) {
+	for _, tc := range []struct {
+		name, endpoint, pathHost, virtualHost, prefix string
+	}{
+		{"AWS", "https://s3.us-west-2.amazonaws.com", "s3.us-west-2.amazonaws.com", "assets.s3.us-west-2.amazonaws.com", ""},
+		{"custom", "http://example.test:9000/data", "example.test:9000", "assets.example.test:9000", "/data"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s := openIdentityTestStore(t)
+			path := s3.Config{Endpoint: tc.endpoint, Bucket: "assets", Region: "us-west-2",
+				PathStyle: true, AccessKey: "fixture", SecretKey: "fixture-password"}
+			virtual := path
+			virtual.PathStyle = false
+			poolA, repoA := sharedBackendRepository(t, s, "s3", path)
+			poolB, repoB := sharedBackendRepository(t, s, "s3", virtual)
+			a := assertEncryptedBackendIdentity(t, s, poolA.ID)
+			b := assertEncryptedBackendIdentity(t, s, poolB.ID)
+			if tc.name == "AWS" && a != b {
+				t.Fatal("AWS path-style and virtual-hosted style must persist the same fingerprint")
+			}
+
+			// Validate the production client's addresses while routing the
+			// fixture data plane to one isolated physical test directory.
+			backend, err := fs.New(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			const payload = "surviving object shared by S3 addressing styles"
+			digest := putLegacyPayload(t, backend, payload)
+			for _, route := range []struct {
+				config       s3.Config
+				host, prefix string
+			}{
+				{path, tc.pathHost, tc.prefix + "/assets"},
+				{virtual, tc.virtualHost, tc.prefix},
+			} {
+				client, err := s3.New(route.config)
+				if err != nil {
+					t.Fatal(err)
+				}
+				signed, err := client.PresignGet(ctx, digest.SHA256, time.Minute)
+				if err != nil {
+					t.Fatal(err)
+				}
+				u, err := url.Parse(signed)
+				wantPath := route.prefix + "/blobs/" + digest.SHA256[:2] + "/" + digest.SHA256[2:4] + "/" + digest.SHA256
+				if err != nil || u.Host != route.host || u.Path != wantPath {
+					t.Fatalf("unexpected S3 request route for %s: %v", route.host, err)
+				}
+			}
+			orphan := orphanLegacyAsset(t, s, repoA, digest)
+			attachLegacyAsset(t, s, repoB, digest)
+			if collected, err := s.CollectBlob(ctx, orphan, func(ctx context.Context, key string) error {
+				t.Error("the other S3 addressing style still owns the legacy key")
+				return backend.Delete(ctx, key)
+			}); !collected || err != nil {
+				t.Fatalf("expected metadata-only collection: %t %v", collected, err)
+			}
+			registry := spi.NewBlobStoreRegistry()
+			registry.MustRegister("s3", func(context.Context, json.RawMessage) (spi.BlobStore, error) { return backend, nil })
+			kernel := newBlobTestKernel(t, core.KernelOptions{Store: s, BlobStores: registry})
+			assertLegacyDownload(t, kernel, repoB, digest, payload)
+		})
+	}
 }
 
 func TestLiveBlobGCSharedEncryptedBackends(t *testing.T) {

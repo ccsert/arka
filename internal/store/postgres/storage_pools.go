@@ -10,6 +10,8 @@ import (
 )
 
 const poolColumns = "id, name, driver, config, is_default, created_at, updated_at"
+const poolWriteLock = "storage_pools:write"
+const poolDeleteGuardLock = "storage_pools:legacy-delete"
 
 type storagePoolLocation struct {
 	ID       domain.PoolID
@@ -81,8 +83,15 @@ func (s *Store) poolTransaction(ctx context.Context, fn func(pgx.Tx) error) erro
 		return domain.Internal("begin storage pool transaction", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('storage_pools:write', 0))"); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", poolWriteLock); err != nil {
 		return domain.Internal("lock storage pools", err)
+	}
+	var locked bool
+	if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))", poolDeleteGuardLock).Scan(&locked); err != nil {
+		return domain.Internal("coordinate storage pool change with blob deletion", err)
+	}
+	if !locked {
+		return domain.Conflict("legacy blob deletion is in progress, retry the storage pool change")
 	}
 	if err := fn(tx); err != nil {
 		return err
