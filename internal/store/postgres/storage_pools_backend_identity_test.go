@@ -1,10 +1,17 @@
 package postgres
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/storage/fs"
 )
 
 func TestStoragePoolBackendIdentityIgnoresCredentials(t *testing.T) {
@@ -115,5 +122,82 @@ func TestStoragePoolBackendIdentityUnifiesDirectoryAliases(t *testing.T) {
 	identity := registry.BackendIdentity("fs", config(root))
 	if identity == "" || registry.BackendIdentity("fs", config(alias)) != identity {
 		t.Fatal("aliases of the same directory should have one filesystem backend identity")
+	}
+}
+
+func TestLiveBlobBackendIdentityStartupWaitsForGC(t *testing.T) {
+	primary := openIdentityTestStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	pool, _ := sharedBackendRepository(t, primary, "fs", fs.Config{RootDir: t.TempDir()})
+	identity := assertEncryptedBackendIdentity(t, primary, pool.ID)
+	if _, err := primary.pool.Exec(ctx, "UPDATE storage_pools SET backend_identity='' WHERE id=$1", pool.ID); err != nil {
+		t.Fatal(err)
+	}
+	starting, err := OpenWithBlobStoreRegistry(ctx, blobTestDSN(), identityTestRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(starting.Close)
+
+	collector, err := primary.pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer collector.Release()
+	if _, err := collector.Exec(ctx, "SELECT pg_advisory_lock_shared(hashtextextended($1, 0))", poolDeleteGuardLock); err != nil {
+		t.Fatal(err)
+	}
+	held := true
+	defer func() {
+		if held {
+			closeCtx, stop := context.WithTimeout(context.Background(), 3*time.Second)
+			defer stop()
+			_ = collector.Hijack().Close(closeCtx)
+		}
+	}()
+
+	adminCtx, cancelAdmin := context.WithTimeout(ctx, time.Second)
+	_, err = starting.UpdatePool(adminCtx, pool)
+	cancelAdmin()
+	if !domain.IsCode(err, domain.ErrCodeConflict) || !errors.Is(err, errPoolDeleteGuardBusy) {
+		t.Fatalf("management update should immediately report the GC lock conflict: %v", err)
+	}
+
+	expiring, expire := context.WithTimeout(ctx, 125*time.Millisecond)
+	err = starting.RefreshPoolBackendIdentities(expiring)
+	expire()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("startup refresh should respect its context while waiting: %v", err)
+	}
+
+	done := make(chan error, 1)
+	var worker sync.WaitGroup
+	t.Cleanup(worker.Wait)
+	worker.Go(func() { done <- starting.Migrate(ctx) })
+	select {
+	case err := <-done:
+		t.Fatalf("migration returned before the collector released its lock: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	var unlocked bool
+	if err := collector.QueryRow(ctx, "SELECT pg_advisory_unlock_shared(hashtextextended($1, 0))", poolDeleteGuardLock).
+		Scan(&unlocked); err != nil || !unlocked {
+		t.Fatalf("release collector lock: %t %v", unlocked, err)
+	}
+	held = false
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("migration should finish after the collector releases its lock: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if got := assertEncryptedBackendIdentity(t, starting, pool.ID); got != identity {
+		t.Fatal("startup did not backfill the expected backend fingerprint")
 	}
 }

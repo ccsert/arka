@@ -8,25 +8,50 @@ import (
 
 func TestBackendIdentityCanonicalAWS(t *testing.T) {
 	for _, tc := range []struct {
-		name, endpoint, alias, bucket string
+		name     string
+		path     Config
+		virtual  Config
+		wantSame bool
 	}{
-		{"regional", "https://s3.us-west-2.amazonaws.com", "https://s3-us-west-2.amazonaws.com:443/", "assets"},
-		{"dualstack", "https://s3.us-west-2.amazonaws.com/data/", "https://s3.dualstack.us-west-2.amazonaws.com/data", "assets.old"},
-		{"global", "https://s3.amazonaws.com", "https://s3.us-east-1.amazonaws.com", "assets"},
-		{"china", "https://s3.cn-north-1.amazonaws.com.cn", "https://s3.dualstack.cn-north-1.amazonaws.com.cn", "assets.old"},
+		{"regional", Config{Endpoint: "https://s3.us-west-2.amazonaws.com", Bucket: "assets", PathStyle: true},
+			Config{Endpoint: "https://s3-us-west-2.amazonaws.com:443/", Bucket: "assets"}, true},
+		{"dotted dualstack", Config{Endpoint: "https://s3.us-west-2.amazonaws.com", Bucket: "assets.old", PathStyle: true},
+			Config{Endpoint: "https://s3.dualstack.us-west-2.amazonaws.com", Bucket: "assets.old"}, true},
+		{"same actual bucket and prefix", Config{Endpoint: "https://s3.us-west-2.amazonaws.com/assets", Bucket: "archive", PathStyle: true},
+			Config{Endpoint: "https://s3.us-west-2.amazonaws.com/archive", Bucket: "assets"}, true},
+		{"different actual buckets", Config{Endpoint: "https://s3.us-west-2.amazonaws.com/data", Bucket: "assets", PathStyle: true},
+			Config{Endpoint: "https://s3.us-west-2.amazonaws.com/data", Bucket: "assets"}, false},
+		{"global and west region", Config{Endpoint: "https://s3.us-west-2.amazonaws.com", Bucket: "assets", PathStyle: true},
+			Config{Endpoint: "https://s3.amazonaws.com", Bucket: "assets"}, true},
+		{"different prefixes", Config{Endpoint: "https://s3.us-west-2.amazonaws.com/assets", Bucket: "archive", PathStyle: true},
+			Config{Endpoint: "https://s3.us-west-2.amazonaws.com/other", Bucket: "assets"}, false},
+		{"China", Config{Endpoint: "https://s3.cn-north-1.amazonaws.com.cn", Bucket: "assets.old", PathStyle: true},
+			Config{Endpoint: "https://s3.dualstack.cn-north-1.amazonaws.com.cn", Bucket: "assets.old"}, true},
+		{"distinct partitions", Config{Endpoint: "https://s3.us-gov-west-1.amazonaws.com", Bucket: "assets", PathStyle: true},
+			Config{Endpoint: "https://s3.amazonaws.com", Bucket: "assets"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			path := Config{Endpoint: tc.endpoint, Bucket: tc.bucket, PathStyle: true}
-			virtual := Config{Endpoint: tc.alias, Bucket: tc.bucket}
-			identity := BackendIdentity(identityConfig(t, path))
-			if identity == "" || BackendIdentity(identityConfig(t, virtual)) != identity {
-				t.Fatal("equivalent AWS routes must have the same fingerprint")
+			a, b := identityConfig(t, tc.path), identityConfig(t, tc.virtual)
+			first, second := BackendIdentity(a), BackendIdentity(b)
+			if first == "" || second == "" || (first == second) != tc.wantSame {
+				t.Fatalf("AWS routing equivalence: got %t, want %t", first == second, tc.wantSame)
 			}
-			virtual.Endpoint += "/extra"
-			if BackendIdentity(identityConfig(t, virtual)) == identity {
-				t.Fatal("distinct object prefixes must remain distinct")
+			if len(BackendAliases(a)) != 0 || len(BackendAliases(b)) != 0 {
+				t.Fatal("AWS routes must not use aliases derived from configured bucket and prefix")
 			}
 		})
+	}
+}
+
+func TestBackendIdentityUnknownAWSRouteDefers(t *testing.T) {
+	for _, endpoint := range []string{
+		"https://s3.us-west-2.amazonaws.com:9443",
+		"https://example-123456789012.s3-accesspoint.us-west-2.amazonaws.com",
+	} {
+		raw := identityConfig(t, Config{Endpoint: endpoint, Bucket: "assets", PathStyle: true})
+		if BackendIdentity(raw) != "" || len(BackendAliases(raw)) != 0 {
+			t.Fatalf("unknown AWS route %q must remain unidentified", endpoint)
+		}
 	}
 }
 

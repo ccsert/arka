@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/jackc/pgx/v5"
@@ -12,6 +13,8 @@ import (
 const poolColumns = "id, name, driver, config, is_default, created_at, updated_at"
 const poolWriteLock = "storage_pools:write"
 const poolDeleteGuardLock = "storage_pools:legacy-delete"
+
+var errPoolDeleteGuardBusy = errors.New("storage pool GC coordination lock is busy")
 
 type storagePoolLocation struct {
 	ID       domain.PoolID
@@ -34,7 +37,7 @@ func (s *Store) RefreshPoolBackendIdentities(ctx context.Context) error {
 	if s.blobStores == nil {
 		return nil
 	}
-	return s.poolTransaction(ctx, func(tx pgx.Tx) error {
+	return s.startupPoolTransaction(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT id, driver, config, backend_identity FROM storage_pools
 			WHERE backend_identity <> '' OR config <> '{}'::jsonb FOR UPDATE`)
 		if err != nil {
@@ -91,7 +94,9 @@ func (s *Store) poolTransaction(ctx context.Context, fn func(pgx.Tx) error) erro
 		return domain.Internal("coordinate storage pool change with blob deletion", err)
 	}
 	if !locked {
-		return domain.Conflict("legacy blob deletion is in progress, retry the storage pool change")
+		conflict := domain.Conflict("legacy blob deletion is in progress, retry the storage pool change")
+		conflict.Cause = errPoolDeleteGuardBusy
+		return conflict
 	}
 	if err := fn(tx); err != nil {
 		return err
@@ -102,8 +107,34 @@ func (s *Store) poolTransaction(ctx context.Context, fn func(pgx.Tx) error) erro
 	return nil
 }
 
+// Startup can briefly overlap a collector from another replica. Retry only
+// the explicit GC lock conflict after releasing the failed transaction.
+func (s *Store) startupPoolTransaction(ctx context.Context, fn func(pgx.Tx) error) error {
+	deadline := time.Now().Add(5 * time.Second)
+	for delay := 25 * time.Millisecond; ; delay = min(2*delay, 250*time.Millisecond) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := s.poolTransaction(ctx, fn)
+		if !errors.Is(err, errPoolDeleteGuardBusy) {
+			return err
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return err
+		}
+		timer := time.NewTimer(min(delay, remaining))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
 func (s *Store) EnsureDefaultPool(ctx context.Context, pool domain.StoragePool) (out domain.StoragePool, err error) {
-	err = s.poolTransaction(ctx, func(tx pgx.Tx) error {
+	err = s.startupPoolTransaction(ctx, func(tx pgx.Tx) error {
 		out, err = s.scanPool(tx.QueryRow(ctx, "SELECT "+poolColumns+" FROM storage_pools WHERE is_default LIMIT 1"))
 		if !domain.IsCode(err, domain.ErrCodeNotFound) {
 			return err
