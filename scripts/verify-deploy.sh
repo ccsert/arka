@@ -68,6 +68,9 @@ if [[ $has_helm == true ]]; then
     scanner=(--set scanner.enabled=true --set-string scanner.dbExistingClaim=fixture-grype-db)
 
     render_helm default
+    render_helm staging-budget --set-string tmp.sizeLimit=4Gi \
+        --set-string resources.requests.ephemeral-storage=4Gi \
+        --set-string resources.limits.ephemeral-storage=5Gi
     render_helm dev -f "$chart/values-dev.yaml"
     render_helm init --set migration.mode=initContainer
     render_helm ingress-metrics --set ingress.enabled=true --set ingress.tlsSecretName=arka-tls \
@@ -386,6 +389,14 @@ def check_runtime(documents, variant, chart):
         check_scanner(documents, f"{name}-scanner", env, variant, scanner_image)
     assert server["args"] == ["serve"]
     check_security(pod, server)
+    tmp_size, storage_request, storage_limit = (
+        ("4Gi", "4Gi", "5Gi") if variant == "helm-staging-budget" else ("2Gi", "2Gi", "3Gi")
+    )
+    tmp = named(pod["volumes"], "tmp")["emptyDir"]
+    assert tmp == {"sizeLimit": tmp_size}, (variant, tmp)
+    resources = server["resources"]
+    assert resources["requests"]["ephemeral-storage"] == storage_request, variant
+    assert resources["limits"]["ephemeral-storage"] == storage_limit, variant
     assert pod["terminationGracePeriodSeconds"] == 45
     for probe, expected in (("startupProbe", "health"), ("livenessProbe", "health/live"),
                             ("readinessProbe", "ready")):
@@ -505,7 +516,7 @@ def check_runtime(documents, variant, chart):
     if variant == "kustomize-dev":
         assert app["metadata"]["namespace"] == "arka-dev" and app["spec"]["replicas"] == 1
         assert not ingress and not hpa and not pdb and not dedicated and not secrets
-        assert server["resources"]["requests"] == {"cpu": "50m", "memory": "64Mi"}
+        assert resources["requests"] == {"cpu": "50m", "memory": "64Mi", "ephemeral-storage": storage_request}
     if variant == "kustomize-prod":
         assert app["metadata"]["namespace"] == "arka" and "replicas" not in app["spec"]
         assert hpa["spec"]["minReplicas"] == 3 and pdb and dedicated and not secrets

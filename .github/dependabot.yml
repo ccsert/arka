@@ -30,3 +30,9 @@ updates:
         patterns: ['actions/*']
       docker-actions:
         patterns: ['docker/*']
+  - package-ecosystem: docker
+    directories:
+      - /
+      - /deploy/scanner
+    schedule:
+      interval: weekly

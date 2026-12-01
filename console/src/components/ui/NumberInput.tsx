@@ -1,5 +1,6 @@
 import { useId, useState, type KeyboardEvent } from 'react';
 import { Minus, Plus } from 'lucide-react';
+import { useI18n } from '../../lib/i18n';
 
 interface NumberInputProps {
   label?: string;
@@ -25,6 +26,7 @@ export function NumberInput({
   className = '',
 }: NumberInputProps) {
   const id = useId();
+  const { t } = useI18n();
   const [focused, setFocused] = useState(false);
 
   const clamp = (n: number) => Math.max(min, Math.min(max, n));
@@ -68,8 +70,8 @@ export function NumberInput({
           onClick={() => adjust(-step)}
           className="flex h-full w-7 shrink-0 cursor-pointer items-center justify-center border-r transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-35"
           style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
-          aria-label="Decrease"
-          title="Decrease"
+          aria-label={t('input.decrease')}
+          title={t('input.decrease')}
         >
           <Minus className="h-3 w-3" />
         </button>
@@ -78,6 +80,11 @@ export function NumberInput({
           id={id}
           type="text"
           inputMode="numeric"
+          role="spinbutton"
+          aria-label={label ? undefined : t('input.number')}
+          aria-valuenow={value}
+          aria-valuemin={min}
+          aria-valuemax={max}
           value={String(value)}
           disabled={disabled}
           onFocus={() => setFocused(true)}
@@ -103,8 +110,8 @@ export function NumberInput({
           onClick={() => adjust(step)}
           className="flex h-full w-7 shrink-0 cursor-pointer items-center justify-center border-l transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-35"
           style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
-          aria-label="Increase"
-          title="Increase"
+          aria-label={t('input.increase')}
+          title={t('input.increase')}
         >
           <Plus className="h-3 w-3" />
         </button>

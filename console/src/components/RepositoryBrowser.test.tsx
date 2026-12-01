@@ -129,12 +129,59 @@ it('shows the server evidence failure without making a second page request', asy
   expect(attempts).toEqual(['true']);
 });
 
+it('loads all 201 files of an expanded artifact and preserves the first page when the second fails', async () => {
+  const artifactId = 'artifact';
+  const files = Array.from({ length: 201 }, (_, index) => asset(`file-${index + 1}.txt`, first.sha256));
+  const offsets: number[] = [];
+  mockAPI((url) => {
+    if (url.pathname.endsWith('/artifacts')) {
+      return Response.json({ items: [{ id: artifactId, namespace: '', name: 'Package fixture', version: '1.0' }], total: 1 });
+    }
+    if (url.pathname.endsWith('/assets') && url.searchParams.get('artifactId') === artifactId) {
+      const offset = Number(url.searchParams.get('offset'));
+      expect(url.searchParams.get('limit')).toBe('200');
+      offsets.push(offset);
+      if (offset > 0 && offsets.length === 2) {
+        return Response.json({ detail: 'Temporary failure' }, { status: 500 });
+      }
+      return Response.json({ items: files.slice(offset, offset + 200), total: files.length });
+    }
+    return Response.json({}, { status: 404 });
+  });
+  await renderView(browser);
+  await click(control(container, 'button', 'Packages'));
+
+  const artifact = () => container.querySelector<HTMLButtonElement>('button[aria-controls][aria-expanded]');
+  await waitForUI(() => expect(artifact()?.getAttribute('aria-expanded')).toBe('false'));
+  expect(offsets).toEqual([]);
+  await click(artifact() ?? undefined);
+  expect(artifact()?.getAttribute('aria-expanded')).toBe('true');
+  await waitForUI(() => expect(container.textContent).toContain('200 / 201 files loaded'));
+  expect(row('file-200.txt')).toBeDefined();
+  expect(row('file-201.txt')).toBeUndefined();
+
+  await click(control(container, 'button', 'Load more...'));
+  await waitForUI(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('Temporary failure'));
+  expect(row('file-1.txt')).toBeDefined();
+  expect(container.textContent).toContain('200 / 201 files loaded');
+
+  await click(control(container, 'button', 'Retry'));
+  await waitForUI(() => expect(container.textContent).toContain('201 / 201 files loaded'));
+  expect(row('file-201.txt')).toBeDefined();
+  expect(control(container, 'button', 'Load more...')).toBeUndefined();
+  expect(offsets).toEqual([0, 200, 200]);
+
+  await click(artifact() ?? undefined);
+  expect(artifact()?.getAttribute('aria-expanded')).toBe('false');
+  expect(row('file-201.txt')).toBeUndefined();
+});
+
 function control<T extends HTMLElement>(scope: ParentNode, selector: string, label: string) {
   return [...scope.querySelectorAll<T>(selector)].find((element) => element.textContent?.trim() === label);
 }
 
 async function click(button: HTMLElement | undefined) {
-  if (!button) throw new Error('Missing security action');
+  if (!button) throw new Error('Missing button');
   await act(async () => button.click());
 }
 

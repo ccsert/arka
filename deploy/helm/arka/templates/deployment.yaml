@@ -113,7 +113,8 @@ spec:
             {{- end }}
       volumes:
         - name: tmp
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: {{ .Values.tmp.sizeLimit | quote }}
         {{- if eq .Values.storage.driver "fs" }}
         - name: blobs
           persistentVolumeClaim:

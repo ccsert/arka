@@ -1,5 +1,6 @@
 import { useId, useState, type KeyboardEventHandler, type ReactNode } from 'react';
 import { Eye, EyeOff, X } from 'lucide-react';
+import { useI18n } from '../../lib/i18n';
 
 interface TextInputProps {
   label?: string;
@@ -39,10 +40,12 @@ export function TextInput({
   className = '',
 }: TextInputProps) {
   const id = useId();
+  const { t } = useI18n();
   const [focused, setFocused] = useState(false);
   const [reveal, setReveal] = useState(false);
 
   const effectiveType = type === 'password' && reveal ? 'text' : type;
+  const passwordToggleLabel = t(reveal ? 'input.hidePassword' : 'input.showPassword');
 
   return (
     <div className={className}>
@@ -103,8 +106,8 @@ export function TextInput({
             onClick={() => onChange('')}
             className="cursor-pointer rounded p-0.5 hover:opacity-80"
             style={{ color: 'var(--text-muted)' }}
-            aria-label="Clear"
-            title="Clear"
+            aria-label={t('input.clear')}
+            title={t('input.clear')}
           >
             <X className="h-3 w-3" />
           </button>
@@ -115,8 +118,8 @@ export function TextInput({
             onClick={() => setReveal((v) => !v)}
             className="cursor-pointer rounded p-0.5 hover:opacity-80"
             style={{ color: 'var(--text-muted)' }}
-            aria-label={reveal ? 'Hide password' : 'Show password'}
-            title={reveal ? 'Hide password' : 'Show password'}
+            aria-label={passwordToggleLabel}
+            title={passwordToggleLabel}
           >
             {reveal ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
           </button>

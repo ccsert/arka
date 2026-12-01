@@ -40,6 +40,8 @@ The Helm Chart (`deploy/helm/arka/Chart.yaml`, `version: 1.0.0-rc.1`, `appVersio
 - Leaving `tag: ""` **automatically inherits `Chart.AppVersion`** (matching the installed chart version, including the migration container).
 - Setting a non-empty `digest: "sha256:..."` **takes precedence over `tag`** for immutable rollouts.
 
+The server and scanner production images use the supported [Alpine 3.24 stable branch](https://www.alpinelinux.org/releases/). Local Quickstart builds use the same server Dockerfile. Dependabot checks Docker dependencies in the root and scanner directories weekly.
+
 ### Minimal Production `values-prod.yaml`
 
 Save your cluster-specific values as `values-prod.yaml`:
@@ -332,6 +334,14 @@ Filesystem storage (`storage.driver: fs`) requires `replicaCount: 1`, `autoscali
 - **Large Uploads**: Keep `Prefix /` so `/repository/*`, `/v2/*`, and `/api/v1/*` reach Arka unmodified. For ingress-nginx, the default annotations set `proxy-body-size: "0"`, `proxy-request-buffering: "off"`, and 600s read/send timeouts. For Traefik, omit Buffering middleware and raise entrypoint timeouts. For Gateway API, attach an `HTTPRoute` to Service port `80` and verify limits on any outer CDN/WAF.
 - **OTLP Tracing**: Set `observability.otlpEndpoint` (`OTEL_EXPORTER_OTLP_ENDPOINT`) to your OTLP/HTTP collector base URL; Arka appends `/v1/traces` and uses `OTEL_SERVICE_NAME` (default `arka`).
 - **Private Upstream CA**: Mount a PEM bundle read-only and set `ARKA_TLS_CA_CERTIFICATES` to its file path to trust private HTTPS package upstreams.
+
+### Size Temporary Storage for Publishing
+
+Each Arka server Pod gets a disk-backed `/tmp` volume capped at 2 GiB, a 2 GiB ephemeral-storage request for scheduling, and a 3 GiB ephemeral-storage limit. The additional 1 GiB gives container logs and the writable layer room within the Pod's ephemeral-storage budget.
+
+Budget temporary disk per Pod for peak simultaneous publishes multiplied by the largest package accepted by the relevant format. Allow for overlapping copies during storage writes and for other temporary files, such as proxy downloads. Four simultaneous 256 MiB packages can use 1 GiB for a single staging copy or 2 GiB when two copies overlap, before accounting for other temporary files.
+
+Set `tmp.sizeLimit`, `resources.requests.ephemeral-storage`, and `resources.limits.ephemeral-storage` together in Helm. With Kustomize, patch the `tmp` volume and the `arka` container resources in the Deployment. Reserve enough node ephemeral storage for the busiest Pods at the planned replica count, and leave headroom above the volume cap in the container limit for logs and writable layers. Kubernetes can evict a Pod when its ephemeral-storage budget or volume cap is exceeded or when the node is under disk pressure.
 
 ### Arka Server Prometheus Metrics
 

@@ -15,7 +15,7 @@ COPY internal/scanner/ ./internal/scanner/
 RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
     go build -trimpath -ldflags="$GO_LDFLAGS" -o /out/arka-scanner ./cmd/arka-scanner
 
-FROM alpine:3.21
+FROM alpine:3.24
 RUN apk add --no-cache ca-certificates
 COPY --from=build /out/arka-scanner /usr/local/bin/arka-scanner
 COPY --from=syft /syft /usr/local/bin/syft
