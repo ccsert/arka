@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -206,6 +207,32 @@ func metadataFullRead(ctx context.Context, rt Runtime, req ProtocolRequest, repo
 }
 
 func MetadataMembers(ctx context.Context, rt Runtime, req ProtocolRequest) ([]MetadataMember, error) {
+	catalog, _ := ctx.Value(metadataCatalogKey{}).(*metadataCatalog)
+	if catalog == nil || req.Repository.Type != domain.RepoTypeGroup {
+		return resolveMetadataMembers(ctx, rt, req)
+	}
+	key := NewMetadataRevision(req.Repository, "metadata-members")
+	key.Add(req.RelPath, catalog.runtime.MetadataCatalogScope(ctx))
+	cacheKey, expiry, _ := MetadataCatalogCacheKey(ctx, key)
+	return catalog.runtime.CacheMetadataMembers(ctx, cacheKey, expiry, func() ([]MetadataMember, int, error) {
+		members, err := resolveMetadataMembers(ctx, rt, req)
+		size := 0
+		for _, member := range members {
+			size += metadataRepositorySize(member.Repository)
+			for _, group := range member.Repository.GroupAncestors {
+				size += metadataRepositorySize(group)
+			}
+		}
+		return members, size, err
+	})
+}
+
+func metadataRepositorySize(repo domain.Repository) int {
+	upstream, _ := json.Marshal(repo.Upstream)
+	return 512 + len(repo.Name) + len(repo.Description) + len(repo.FormatConfig) + len(upstream) + 16*len(repo.MemberIDs)
+}
+
+func resolveMetadataMembers(ctx context.Context, rt Runtime, req ProtocolRequest) ([]MetadataMember, error) {
 	repos := []domain.Repository{req.Repository}
 	groupFull, err := metadataFullRead(ctx, rt, req, req.Repository)
 	if err != nil {
@@ -327,8 +354,43 @@ func (m MetadataMember) ProxyEntryVisible(ctx context.Context, rt Runtime, path 
 	return err == nil, err
 }
 
-// Lookup resolves mutable upstream state and checks policy before every cache hit.
+// Lookup shares an authorized upstream input only while the catalog revision
+// and the proxy freshness period both remain valid.
 func (m MetadataMember) Lookup(ctx context.Context, rt Runtime, path string, opts ProxyCacheOptions) (domain.Asset, error) {
+	catalog, _ := ctx.Value(metadataCatalogKey{}).(*metadataCatalog)
+	if catalog == nil || m.Repository.Type != domain.RepoTypeProxy {
+		return m.lookup(ctx, rt, path, opts)
+	}
+	key := NewMetadataRevision(m.Repository, "metadata-lookup")
+	key.Add(path, opts.ContentType, strconv.FormatBool(opts.Mutable), strconv.FormatInt(opts.MaxBytes, 10), catalog.runtime.MetadataCatalogScope(ctx))
+	key.Add(opts.UpstreamPaths...)
+	headers, _ := json.Marshal(opts.Headers)
+	key.Add(opts.ExpectedSHA256, string(headers))
+	cacheKey, deadline, _ := MetadataCatalogCacheKey(ctx, key)
+	asset, err := catalog.runtime.CacheMetadataLookup(ctx, cacheKey, func() (domain.Asset, int, time.Time, error) {
+		a, err := m.lookup(ctx, rt, path, opts)
+		proxyExpiry := catalog.runtime.MetadataProxyExpiry(m.Repository, a, opts)
+		if domain.IsCode(err, domain.ErrCodeNotFound) {
+			proxyExpiry = catalog.runtime.MetadataProxyMissExpiry(ctx, m.Repository, path)
+			if !proxyExpiry.IsZero() {
+				err = nil
+			}
+		}
+		if err != nil {
+			return a, 0, time.Time{}, err
+		}
+		if !proxyExpiry.IsZero() && (deadline.IsZero() || proxyExpiry.Before(deadline)) {
+			deadline = proxyExpiry
+		}
+		return a, 512 + len(a.Path) + len(a.UpstreamETag) + len(a.ContentType), deadline, nil
+	})
+	if err == nil && asset.ID.IsZero() {
+		return domain.Asset{}, domain.NotFound("upstream metadata not found")
+	}
+	return asset, err
+}
+
+func (m MetadataMember) lookup(ctx context.Context, rt Runtime, path string, opts ProxyCacheOptions) (domain.Asset, error) {
 	if ok, err := m.visible(ctx, rt, path); err != nil {
 		return domain.Asset{}, err
 	} else if !ok {

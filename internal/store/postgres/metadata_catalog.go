@@ -16,11 +16,18 @@ WITH RECURSIVE graph(id) AS (
     SELECT id FROM repositories WHERE id = $1
     UNION
     SELECT m.member_id FROM group_members m JOIN graph g ON g.id = m.group_id
+), policies AS (
+    SELECT p.*, r.repo_type FROM graph g
+    JOIN security_policies p ON p.repo_id = g.id JOIN repositories r ON r.id = g.id
+), reuse_graph(id) AS (
+    SELECT repo_id FROM policies WHERE repo_type = 'group' AND group_scan_reuse
+    UNION
+    SELECT m.member_id FROM group_members m JOIN reuse_graph g ON g.id = m.group_id
 ), deadlines(expires) AS (
     SELECT a.expires_at FROM graph g JOIN quarantine_allowlists a ON a.repo_id = g.id
     UNION ALL
     SELECT (e->>'ExpiresAt')::timestamptz
-    FROM graph g JOIN security_policies p ON p.repo_id = g.id
+    FROM policies p
     CROSS JOIN LATERAL jsonb_array_elements(p.license_exemptions) e
 ), revision AS (
     SELECT jsonb_build_array(
@@ -34,7 +41,15 @@ WITH RECURSIVE graph(id) AS (
         (SELECT jsonb_agg(jsonb_build_array(m.group_id, m.position, m.member_id) ORDER BY m.group_id, m.position)
          FROM graph g JOIN group_members m ON m.group_id = g.id),
         (SELECT jsonb_agg(jsonb_build_array(scope_key,generation) ORDER BY scope_key)
-         FROM policy_generations WHERE scope_key IN ('rbac','routing_rules','metadata-shared-evidence'))
+         FROM policy_generations WHERE scope_key IN ('rbac','routing_rules','metadata-all-assets')
+             OR scope_key = 'metadata-signing-keys' AND EXISTS (
+                 SELECT 1 FROM policies WHERE quarantine_enabled AND require_signature)
+             OR scope_key = 'metadata-shared-licenses' AND EXISTS (
+                 SELECT 1 FROM policies WHERE license_policy_mode <> 'off')
+             OR scope_key = 'metadata-shared-findings' AND EXISTS (
+                 SELECT 1 FROM policies p JOIN reuse_graph g ON g.id = p.repo_id
+                 WHERE (quarantine_enabled AND scanner_driver NOT IN ('trivy','grype'))
+                    OR (repo_type = 'group' AND license_policy_mode <> 'off')))
     ) AS value, (SELECT min(expires) FROM deadlines WHERE expires > $2::timestamptz) AS deadline
 )
 SELECT encode(sha256(convert_to(jsonb_build_array(value, extract(epoch from deadline))::text, 'UTF8')), 'hex'), deadline

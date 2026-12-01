@@ -247,6 +247,17 @@ func (s *Store) ListRepositoryDirectoryDetails(ctx context.Context, ids []domain
 		JOIN unnest($1::uuid[]) WITH ORDINALITY AS page(repo_id, ordinal) ON id=page.repo_id ORDER BY page.ordinal`, ids)
 }
 
+// ReadRepositoryGraph loads the reachable nodes and their ordered memberships
+// with two set-based reads. The group resolver supplies the read snapshot.
+func (s *Store) ReadRepositoryGraph(ctx context.Context, root domain.RepoID) ([]domain.Repository, error) {
+	return s.listRepositoryDetails(ctx, `
+		WITH RECURSIVE graph(repo_id) AS (
+			SELECT id FROM repositories WHERE id=$1
+			UNION SELECT m.member_id FROM group_members m JOIN graph g ON g.repo_id=m.group_id
+		)
+		SELECT `+repositoryColumns+` FROM repositories JOIN graph ON graph.repo_id=repositories.id`, root)
+}
+
 func (s *Store) listRepositoryDetails(ctx context.Context, query string, args ...any) ([]domain.Repository, error) {
 	rows, err := s.readQueries(ctx).Query(ctx, query, args...)
 	if err != nil {

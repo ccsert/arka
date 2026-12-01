@@ -291,6 +291,7 @@ func (s *Service) RefreshPrincipal(ctx context.Context, actor domain.Principal) 
 	}
 	p, err := s.resolveEffectivePrincipal(ctx, user, actor.AuthMethod)
 	p.APITokenPermission = actor.APITokenPermission
+	p.APITokenID = actor.APITokenID
 	return p, err
 }
 
@@ -384,8 +385,41 @@ func (s *Service) authenticateAPIToken(ctx context.Context, r *http.Request, raw
 			return domain.Principal{}, domain.Unauthorized("invalid stored API token scopes")
 		}
 	}
+	p.APITokenID = tok.ID
 	_ = s.store.TouchAPIToken(ctx, tok.ID)
 	return p, nil
+}
+
+// RecheckAPIToken verifies the same credential and scope without updating
+// last-used time. Session and password principals need no token lookup.
+func (s *Service) RecheckAPIToken(ctx context.Context, p domain.Principal) error {
+	if p.AuthMethod != "token" && p.AuthMethod != "repository_publish" && p.APITokenID.IsZero() {
+		return nil
+	}
+	store, ok := s.store.(interface {
+		GetActiveAPITokenByID(context.Context, domain.TokenID, domain.UserID) (domain.APIToken, error)
+	})
+	if !ok || p.APITokenID.IsZero() {
+		return domain.Unauthorized("API token identity unavailable")
+	}
+	tok, err := store.GetActiveAPITokenByID(ctx, p.APITokenID, p.UserID)
+	if err != nil {
+		return err
+	}
+	if p.AuthMethod == "repository_publish" {
+		if strings.HasPrefix(tok.TokenPrefix, domain.RepositoryPublishTokenPrefix+"_") && len(tok.Scopes) == 1 {
+			id, err := domain.ParseRepoID(tok.Scopes[0])
+			if err == nil && !id.IsZero() && id == p.PublishRepoID {
+				return nil
+			}
+		}
+	} else if !strings.HasPrefix(tok.TokenPrefix, domain.RepositoryPublishTokenPrefix+"_") {
+		scope, err := ParseAPITokenScopes(tok.Scopes)
+		if err == nil && scope == p.APITokenPermission {
+			return nil
+		}
+	}
+	return domain.Unauthorized("API token scope changed")
 }
 
 func permissionSatisfies(held, required domain.Permission) bool {

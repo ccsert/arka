@@ -50,6 +50,11 @@ type catalogLegacyRuntime struct {
 
 func catalogKernel(t *testing.T, writer *Store, repo domain.Repository, dsn string, format spi.FormatDriver) (*core.Kernel, *Store) {
 	t.Helper()
+	return catalogKernelWithEvents(t, writer, repo, dsn, format, nil)
+}
+
+func catalogKernelWithEvents(t *testing.T, writer *Store, repo domain.Repository, dsn string, format spi.FormatDriver, bus spi.EventBus) (*core.Kernel, *Store) {
+	t.Helper()
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +75,7 @@ func catalogKernel(t *testing.T, writer *Store, repo domain.Repository, dsn stri
 	reg := spi.NewFormatRegistry()
 	reg.MustRegister(format)
 	kernel := core.NewKernel(core.KernelOptions{Store: reader, Formats: reg, BlobStores: blobs, DefaultPoolID: repo.PoolID, DefaultBlobStore: bs,
-		Auth: auth.NewService(reader, "catalog-test", time.Hour), DownloadGuard: security.NewService(reader, reader, nil, nil)})
+		Auth: auth.NewService(reader, "catalog-test", time.Hour), DownloadGuard: security.NewService(reader, reader, nil, bus)})
 	kernel.ConfigureStoredEgress(reader)
 	t.Cleanup(func() {
 		if err := kernel.Shutdown(context.Background()); err != nil {

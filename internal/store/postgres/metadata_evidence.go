@@ -40,13 +40,19 @@ func (s *Store) metadataEvidence(ctx context.Context) *metadataEvidence {
 	return nil
 }
 
+// HasMetadataDownloadSnapshot reports that the policy dependencies were loaded
+// in a single snapshot whose connection has already been released.
+func (s *Store) HasMetadataDownloadSnapshot(ctx context.Context) bool {
+	return s.metadataEvidence(ctx) != nil
+}
+
 // WithMetadataDownloadEvidence feeds the ordinary download guard using one
 // read snapshot and set-based evidence queries. It keeps policy decisions and
 // denial order in the same evaluator used for individual downloads.
 func (s *Store) WithMetadataDownloadEvidence(ctx context.Context, repo domain.Repository, assets []domain.Asset, check func(context.Context) error) error {
-	return s.WithReadSnapshot(ctx, func(ctx context.Context) error {
-		e := &metadataEvidence{store: s, repo: repo.ID, policies: make(map[domain.RepoID]domain.SecurityPolicy),
-			allowlists: make(map[domain.RepoID][]domain.QuarantineAllowlist)}
+	e := &metadataEvidence{store: s, repo: repo.ID, policies: make(map[domain.RepoID]domain.SecurityPolicy),
+		allowlists: make(map[domain.RepoID][]domain.QuarantineAllowlist)}
+	err := s.WithReadSnapshot(ctx, func(ctx context.Context) error {
 		needScan, needSignature, reuse := false, false, false
 		var licenses [2]bool
 		chain := append(slices.Clone(repo.GroupAncestors), repo)
@@ -72,11 +78,14 @@ func (s *Store) WithMetadataDownloadEvidence(ctx context.Context, repo domain.Re
 			}
 		}
 		licenses[1] = licenses[0] && reuse
-		if err := e.load(ctx, assets, needScan, needSignature, reuse, licenses); err != nil {
-			return err
-		}
-		return check(context.WithValue(ctx, metadataEvidenceKey{}, e))
+		return e.load(ctx, assets, needScan, needSignature, reuse, licenses)
 	})
+	if err != nil {
+		return err
+	}
+	// CheckDownload publishes audit events synchronously. Give the evaluator
+	// the prefetched evidence on the original context after releasing the pool.
+	return check(context.WithValue(ctx, metadataEvidenceKey{}, e))
 }
 
 func (e *metadataEvidence) load(ctx context.Context, assets []domain.Asset, needScan, needSignature, reuse bool, licenses [2]bool) error {

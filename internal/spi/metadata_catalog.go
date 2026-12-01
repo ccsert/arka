@@ -16,8 +16,13 @@ type MetadataCatalogRevision struct {
 }
 
 type MetadataCatalogRuntime interface {
-	MetadataCatalogRevision(context.Context, domain.RepoID) (MetadataCatalogRevision, error)
+	MetadataCatalogRevision(context.Context, domain.RepoID, domain.Principal) (MetadataCatalogRevision, error)
 	MetadataCatalogRepository(context.Context, domain.Repository, domain.Principal) (domain.Repository, error)
+	MetadataCatalogScope(context.Context) string
+	CacheMetadataMembers(context.Context, string, time.Time, func() ([]MetadataMember, int, error)) ([]MetadataMember, error)
+	CacheMetadataLookup(context.Context, string, func() (domain.Asset, int, time.Time, error)) (domain.Asset, error)
+	MetadataProxyExpiry(domain.Repository, domain.Asset, ProxyCacheOptions) time.Time
+	MetadataProxyMissExpiry(context.Context, domain.Repository, string) time.Time
 	CacheMetadataInventory(context.Context, string, time.Time, func() (MetadataInventory, int, error)) (MetadataInventory, error)
 }
 
@@ -29,10 +34,11 @@ type MetadataInventory struct {
 type metadataCatalogKey struct{}
 
 type metadataCatalog struct {
-	runtime  MetadataCatalogRuntime
-	repo     domain.RepoID
-	actor    string
-	revision MetadataCatalogRevision
+	runtime   MetadataCatalogRuntime
+	repo      domain.RepoID
+	actor     string
+	revision  MetadataCatalogRevision
+	principal domain.Principal
 }
 
 // BeginMetadataCatalog pins a revision before reading the live repository and
@@ -42,7 +48,7 @@ func BeginMetadataCatalog(ctx context.Context, rt Runtime, req ProtocolRequest) 
 	if !ok || IsInternalAssetRead(ctx) {
 		return ctx, req, nil
 	}
-	revision, err := c.MetadataCatalogRevision(ctx, req.Repository.ID)
+	revision, err := c.MetadataCatalogRevision(ctx, req.Repository.ID, req.Principal)
 	if err != nil || revision.Value == "" {
 		return ctx, req, err
 	}
@@ -55,7 +61,7 @@ func BeginMetadataCatalog(ctx context.Context, rt Runtime, req ProtocolRequest) 
 	if err != nil {
 		return ctx, req, err
 	}
-	return context.WithValue(ctx, metadataCatalogKey{}, &metadataCatalog{c, repo.ID, string(actor), revision}), req, nil
+	return context.WithValue(ctx, metadataCatalogKey{}, &metadataCatalog{c, repo.ID, string(actor), revision, req.Principal}), req, nil
 }
 
 // MetadataCatalogCacheKey binds a format-specific subview to its caller and revision.
@@ -74,7 +80,7 @@ func CheckMetadataCatalog(ctx context.Context) error {
 	if catalog == nil {
 		return nil
 	}
-	current, err := catalog.runtime.MetadataCatalogRevision(ctx, catalog.repo)
+	current, err := catalog.runtime.MetadataCatalogRevision(ctx, catalog.repo, catalog.principal)
 	if err != nil {
 		return err
 	}

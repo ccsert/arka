@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/ccsert/arka/internal/auth"
@@ -10,7 +11,7 @@ import (
 	"github.com/ccsert/arka/internal/spi"
 )
 
-func (k *Kernel) MetadataCatalogRevision(ctx context.Context, id domain.RepoID) (spi.MetadataCatalogRevision, error) {
+func (k *Kernel) MetadataCatalogRevision(ctx context.Context, id domain.RepoID, principal domain.Principal) (spi.MetadataCatalogRevision, error) {
 	store, ok := k.store.(interface {
 		ReadMetadataCatalogRevision(context.Context, domain.RepoID) (string, time.Time, error)
 	})
@@ -25,6 +26,9 @@ func (k *Kernel) MetadataCatalogRevision(ctx context.Context, id domain.RepoID) 
 		}
 	}
 	revision, expires, err := store.ReadMetadataCatalogRevision(ctx, id)
+	if err == nil {
+		err = k.auth.RecheckAPIToken(ctx, principal)
+	}
 	return spi.MetadataCatalogRevision{Value: revision, Expires: expires}, err
 }
 
@@ -61,6 +65,40 @@ func (k *Kernel) MetadataCatalogRepository(ctx context.Context, addressed domain
 		}
 	}
 	return repo, k.Authorize(ctx, principal, repo, domain.PermRead)
+}
+
+func (*Kernel) MetadataCatalogScope(ctx context.Context) string {
+	query, _ := ctx.Value(routingQueryKey{}).(string)
+	resource, _ := ctx.Value(proxyResourcePathKey{}).(proxyResourcePath)
+	evidence, _ := ctx.Value(releaseEvidenceKey{}).(bool)
+	scope, _ := json.Marshal(struct {
+		Scope                           auth.ResourceScope
+		Query, CachePath, CanonicalPath string
+		Evidence, HasResourceScope      bool
+	}{auth.ResourceScopeFrom(ctx), query, resource.cache, resource.canonical, evidence, auth.HasResourceScope(ctx)})
+	return string(scope)
+}
+
+func (k *Kernel) CacheMetadataMembers(ctx context.Context, key string, until time.Time, build func() ([]spi.MetadataMember, int, error)) ([]spi.MetadataMember, error) {
+	return k.metadataMembers.GetUntil(ctx, key, until, build)
+}
+
+func (k *Kernel) CacheMetadataLookup(ctx context.Context, key string, build func() (domain.Asset, int, time.Time, error)) (domain.Asset, error) {
+	return k.metadataLookups.GetExpiring(ctx, key, build)
+}
+
+func (*Kernel) MetadataProxyExpiry(repo domain.Repository, asset domain.Asset, opts spi.ProxyCacheOptions) time.Time {
+	if asset.CachedAt == nil {
+		return time.Time{}
+	}
+	return asset.CachedAt.Add(effectiveProxyTTL(repo.Upstream, opts.Mutable))
+}
+
+func (k *Kernel) MetadataProxyMissExpiry(ctx context.Context, repo domain.Repository, path string) time.Time {
+	if repo.Upstream == nil || repo.Upstream.NegativeCacheTTLSec <= 0 || ctx.Value(releaseEvidenceKey{}) == true {
+		return time.Time{}
+	}
+	return k.proxyCache.negativeCacheExpiry(proxyCacheKeyFor(ctx, repo, path))
 }
 
 func (k *Kernel) CacheMetadataInventory(ctx context.Context, key string, until time.Time, build func() (spi.MetadataInventory, int, error)) (spi.MetadataInventory, error) {

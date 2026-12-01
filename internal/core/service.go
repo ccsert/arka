@@ -23,6 +23,8 @@ var validRepoNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 type Kernel struct {
 	routingSnapshot     atomic.Pointer[routingSnapshot]
 	metadataInventories spi.RevisionCache[spi.MetadataInventory]
+	metadataMembers     spi.RevisionCache[[]spi.MetadataMember]
+	metadataLookups     spi.RevisionCache[domain.Asset]
 	store               spi.Store
 	formats             *spi.FormatRegistry
 	blobStores          *spi.BlobStoreRegistry
