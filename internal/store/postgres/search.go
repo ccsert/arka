@@ -1,7 +1,10 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
+	"slices"
+	"strings"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -106,6 +109,138 @@ func (s *Store) SearchAssetsPage(ctx context.Context, repos []domain.RepoID, f s
 	return matches, total, err
 }
 
+func (s *Store) SearchScopedAssetsPage(ctx context.Context, req spi.ScopedAssetSearch) (spi.ScopedAssetSearchPage, error) {
+	var page spi.ScopedAssetSearchPage
+	err := s.WithReadSnapshot(ctx, func(ctx context.Context) error {
+		var err error
+		page, err = s.searchScopedAssetsPage(ctx, req)
+		return err
+	})
+	return page, err
+}
+
+func (s *Store) searchScopedAssetsPage(ctx context.Context, req spi.ScopedAssetSearch) (spi.ScopedAssetSearchPage, error) {
+	if req.Allow == nil && slices.ContainsFunc(req.Scopes, func(scope spi.AssetSearchScope) bool { return len(scope.Paths) != 0 }) {
+		return spi.ScopedAssetSearchPage{}, domain.InvalidState("scoped search requires path authorization")
+	}
+	if req.Bounded {
+		return s.boundedSearchPage(ctx, req)
+	}
+	ids := make([]domain.RepoID, 0, len(req.Scopes))
+	for _, scope := range req.Scopes {
+		ids = append(ids, scope.Repository)
+	}
+	if len(ids) == 0 {
+		return spi.ScopedAssetSearchPage{}, nil
+	}
+	q := searchByRepository(ids, req.Filters)
+	if req.Allow == nil {
+		page, err := s.readSearchPage(ctx, q, req.Limit, req.Offset)
+		return spi.ScopedAssetSearchPage{Items: page.Items, Total: page.Total}, err
+	}
+	q.restrictPaths(req.Scopes)
+	items, total, err := scopedSearchPage(ctx, s.readQueries(ctx), q, req.Limit, req.Offset, req.Allow)
+	return spi.ScopedAssetSearchPage{Items: items, Total: total}, err
+}
+
+type searchPosition struct {
+	repo domain.RepoID
+	path string
+}
+
+func (s *Store) openSearchCursor(scope, cursor string) (searchPosition, error) {
+	if cursor == "" {
+		return searchPosition{}, nil
+	}
+	plain, key, err := s.keys.Open(scope, cursor)
+	repo, path, found := strings.Cut(plain, ":")
+	id, idErr := domain.ParseRepoID(repo)
+	if err != nil || key == "" || !found || idErr != nil || id.IsZero() {
+		return searchPosition{}, domain.InvalidInput("invalid search cursor")
+	}
+	return searchPosition{repo: id, path: path}, nil
+}
+
+func (s *Store) boundedSearchPage(ctx context.Context, req spi.ScopedAssetSearch) (spi.ScopedAssetSearchPage, error) {
+	pos, err := s.openSearchCursor(req.CursorScope, req.Cursor)
+	if err != nil {
+		return spi.ScopedAssetSearchPage{}, err
+	}
+	scopes := slices.Clone(req.Scopes)
+	slices.SortFunc(scopes, func(a, b spi.AssetSearchScope) int {
+		return bytes.Compare(a.Repository.UUID[:], b.Repository.UUID[:])
+	})
+	// Charge an empty repository probe as well as each examined asset. Both
+	// the number of indexed windows and the number of rows are bounded.
+	budget := max(128, 4*req.Limit)
+	ids := make([]domain.AssetID, 0, req.Limit)
+	var next string
+	for i, scope := range scopes {
+		repo := scope.Repository
+		if bytes.Compare(repo.UUID[:], pos.repo.UUID[:]) < 0 {
+			continue
+		}
+		window, err := s.searchCandidateWindow(ctx, req.Filters, scope, pos, budget+1)
+		if err != nil {
+			return spi.ScopedAssetSearchPage{}, err
+		}
+		consumed := 0
+		// Advance at the last examined candidate even when all were rejected.
+		// The encrypted cursor never exposes that candidate's repository or path.
+		for _, candidate := range window {
+			if consumed == budget || len(ids) == req.Limit {
+				break
+			}
+			pos = searchPosition{repo: repo, path: candidate.path}
+			consumed++
+			if candidate.matches && (req.Allow == nil || req.Allow(repo, candidate.path)) {
+				ids = append(ids, candidate.id)
+			}
+		}
+		budget -= max(1, consumed)
+		if consumed < len(window) || (budget == 0 || len(ids) == req.Limit) && i+1 < len(scopes) {
+			if consumed == 0 {
+				// An empty probe can exhaust the budget; resume before any
+				// asset in the next repository via the previous position.
+				next = s.keys.Seal(req.CursorScope, repo.String()+":")
+			} else {
+				next = s.keys.Seal(req.CursorScope, pos.repo.String()+":"+pos.path)
+			}
+			break
+		}
+	}
+	items, err := searchMatchesByID(ctx, s.readQueries(ctx), ids)
+	return spi.ScopedAssetSearchPage{Items: items, Total: int64(len(items)), NextCursor: next}, err
+}
+
+type searchCandidate struct {
+	id      domain.AssetID
+	path    string
+	matches bool
+}
+
+func (s *Store) searchCandidateWindow(ctx context.Context, filters spi.AssetSearchFilters, scope spi.AssetSearchScope, pos searchPosition, limit int) ([]searchCandidate, error) {
+	q := searchByRepository([]domain.RepoID{scope.Repository}, filters)
+	window := "SELECT * FROM assets WHERE repo_id=" + q.arg(scope.Repository)
+	if pos.repo == scope.Repository {
+		window += " AND path>" + q.arg(pos.path)
+	}
+	window += " ORDER BY path LIMIT " + q.arg(limit)
+	q.source = "candidates"
+	q.restrictPaths([]spi.AssetSearchScope{scope})
+	matches := q.direct("a.id")
+	rows, err := s.readQueries(ctx).Query(ctx, q.with+", candidates AS MATERIALIZED ("+window+
+		") SELECT a.id,a.path,m.id IS NOT NULL FROM candidates a LEFT JOIN ("+matches+") m ON m.id=a.id ORDER BY a.path", q.args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (searchCandidate, error) {
+		var candidate searchCandidate
+		err := row.Scan(&candidate.id, &candidate.path, &candidate.matches)
+		return candidate, err
+	})
+}
+
 func scopedSearchPage(ctx context.Context, tx readQueries, q assetSearchSQL, limit, offset int, allowed func(domain.RepoID, string) bool) ([]spi.AssetSearchMatch, int64, error) {
 	sql := q.with + " SELECT id,repo_id,path FROM (" + q.keys() + ") hits ORDER BY repo_name,path"
 	rows, err := tx.Query(ctx, sql, q.args...)
@@ -132,14 +267,44 @@ func scopedSearchPage(ctx context.Context, tx readQueries, q assetSearchSQL, lim
 	if err := rows.Err(); err != nil {
 		return nil, 0, err
 	}
+	matches, err := searchMatchesByID(ctx, tx, ids)
+	return matches, total, err
+}
+
+func searchMatchesByID(ctx context.Context, tx readQueries, ids []domain.AssetID) ([]spi.AssetSearchMatch, error) {
 	if len(ids) == 0 {
-		return nil, total, nil
+		return nil, nil
 	}
-	rows, err = tx.Query(ctx, "SELECT "+searchColumns+` FROM unnest($1::uuid[]) WITH ORDINALITY AS page(id,ordinal)
+	rows, err := tx.Query(ctx, "SELECT "+searchColumns+` FROM unnest($1::uuid[]) WITH ORDINALITY AS page(id,ordinal)
 		JOIN assets a ON a.id=page.id JOIN repositories r ON r.id=a.repo_id LEFT `+coordinateJoin+` ORDER BY page.ordinal`, ids)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	matches, err := pgx.CollectRows(rows, scanSearchMatch)
-	return matches, total, err
+	return pgx.CollectRows(rows, scanSearchMatch)
+}
+
+// SortRepositoryDirectory uses the accounting counters already maintained on
+// repositories. Usage values that the principal cannot read sort as zero.
+func (s *Store) SortRepositoryDirectory(ctx context.Context, visible, readableUsage []domain.RepoID, sort string, descending bool, limit, offset int) ([]domain.RepoID, error) {
+	var order string
+	switch sort {
+	case "assets":
+		order = "CASE WHEN id=ANY($2::uuid[]) THEN asset_count ELSE 0 END"
+	case "size":
+		order = "CASE WHEN id=ANY($2::uuid[]) THEN used_bytes ELSE 0 END"
+	case "quota":
+		order = `CASE WHEN quota_bytes <= 0 THEN -1 WHEN id=ANY($2::uuid[])
+			THEN 100 * used_bytes::double precision / quota_bytes ELSE 0 END`
+	default:
+		return nil, domain.InvalidInput("invalid repository directory sort")
+	}
+	if descending {
+		order += " DESC"
+	}
+	rows, err := s.readQueries(ctx).Query(ctx, "SELECT id FROM repositories WHERE id=ANY($1::uuid[]) ORDER BY "+order+",name LIMIT $3 OFFSET $4",
+		visible, readableUsage, limit, offset)
+	if err != nil {
+		return nil, domain.Internal("sort repository directory", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[domain.RepoID])
 }

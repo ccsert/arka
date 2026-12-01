@@ -41,3 +41,38 @@ type AssetSearchStore interface {
 	// The visitor must not call back into the store while the query holds its connection.
 	SearchAssets(ctx context.Context, repositories []domain.RepoID, filters AssetSearchFilters, visit func(AssetSearchMatch)) error
 }
+
+// AssetSearchPathRule is a necessary path condition. Authorization still
+// verifies candidates using the original grant and format-aware scope.
+type AssetSearchPathRule struct {
+	Value     string
+	Canonical bool // Match the selector's leading-slash path.
+	DotStyle  bool // Match path separators after folding dots into slashes.
+	Exact     bool
+}
+
+// A repository with no path rules has no SQL path restriction.
+type AssetSearchScope struct {
+	Repository domain.RepoID
+	Paths      []AssetSearchPathRule
+}
+
+type ScopedAssetSearch struct {
+	Scopes        []AssetSearchScope
+	Filters       AssetSearchFilters
+	Limit, Offset int
+	Allow         func(domain.RepoID, string) bool
+	Bounded       bool
+	Cursor        string
+	CursorScope   string
+}
+
+type ScopedAssetSearchPage struct {
+	Items      []AssetSearchMatch
+	Total      int64
+	NextCursor string
+}
+
+type ScopedAssetSearchStore interface {
+	SearchScopedAssetsPage(context.Context, ScopedAssetSearch) (ScopedAssetSearchPage, error)
+}

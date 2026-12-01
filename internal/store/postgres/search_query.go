@@ -22,6 +22,8 @@ type assetSearchSQL struct {
 	with       string // defines visible repositories (and, for members, the policy summary)
 	needsScope string
 	filters    spi.AssetSearchFilters
+	source     string
+	pathFilter string
 }
 
 func (q *assetSearchSQL) arg(v any) string {
@@ -84,10 +86,55 @@ func coordinateContains(p string) string {
 	return "(lower(c.namespace) LIKE " + p + " OR lower(c.name) LIKE " + p + " OR lower(c.version) LIKE " + p + ")"
 }
 
+func (q *assetSearchSQL) base() string {
+	if q.source == "" {
+		return searchBase
+	}
+	return " FROM " + q.source + " a JOIN visible r ON r.id=a.repo_id"
+}
+
+func (q *assetSearchSQL) restrictPaths(scopes []spi.AssetSearchScope) {
+	var unrestricted []domain.RepoID
+	var branches []string
+	for _, scope := range scopes {
+		if len(scope.Paths) == 0 {
+			unrestricted = append(unrestricted, scope.Repository)
+			continue
+		}
+		var rules []string
+		for _, rule := range scope.Paths {
+			path := "ltrim(a.path,'/')"
+			if rule.Canonical {
+				path = "('/' || " + path + ")"
+			}
+			if rule.DotStyle {
+				path = "replace(" + path + ",'.','/')"
+			}
+			// Use C comparisons for the same literal semantics as Go strings.
+			if rule.Exact {
+				rules = append(rules, path+` COLLATE "C"=`+q.arg(rule.Value))
+			} else {
+				rules = append(rules, "starts_with("+path+` COLLATE "C",`+q.arg(rule.Value)+")")
+			}
+		}
+		branches = append(branches, "(a.repo_id="+q.arg(scope.Repository)+" AND ("+strings.Join(rules, " OR ")+"))")
+	}
+	if len(branches) == 0 {
+		return
+	}
+	if len(unrestricted) > 0 {
+		branches = append(branches, "a.repo_id=ANY("+q.arg(unrestricted)+"::uuid[])")
+	}
+	q.pathFilter = "(" + strings.Join(branches, " OR ") + ")"
+}
+
 func (q *assetSearchSQL) direct(columns string) string {
 	f := q.filters
-	query := "SELECT " + columns + searchBase + " LEFT " + coordinateJoin
+	query := "SELECT " + columns + q.base() + " LEFT " + coordinateJoin
 	var clauses []string
+	if q.pathFilter != "" {
+		clauses = append(clauses, q.pathFilter)
+	}
 	for _, v := range []struct{ column, value string }{
 		{"a.sha256", f.SHA256}, {"a.sha1", f.SHA1}, {"a.md5", f.MD5},
 		{"c.namespace", f.Namespace}, {"c.name", f.Name}, {"c.version", f.Version},
@@ -111,12 +158,16 @@ func (q *assetSearchSQL) keys() string {
 		return q.direct(searchKeys)
 	}
 	p := "lower(" + q.arg("%"+treeLikeEscape.Replace(q.filters.Query)+"%") + ")"
-	keys := "SELECT " + searchKeys + searchBase
+	keys := "SELECT " + searchKeys + q.base()
 	noPath := "lower(a.path) NOT LIKE " + p
-	return keys + " WHERE lower(a.path) LIKE " + p +
-		" UNION ALL " + keys + " WHERE lower(r.name) LIKE " + p + " AND " + noPath +
+	pathGuard := ""
+	if q.pathFilter != "" {
+		pathGuard = " AND " + q.pathFilter
+	}
+	return keys + " WHERE lower(a.path) LIKE " + p + pathGuard +
+		" UNION ALL " + keys + " WHERE lower(r.name) LIKE " + p + " AND " + noPath + pathGuard +
 		" UNION ALL " + keys + " " + coordinateJoin + " WHERE " + coordinateText + " LIKE " + p + " AND " + coordinateContains(p) +
-		" AND lower(r.name) NOT LIKE " + p + " AND " + noPath
+		" AND lower(r.name) NOT LIKE " + p + " AND " + noPath + pathGuard
 }
 
 func (q *assetSearchSQL) fullPage(limit, offset int) string {

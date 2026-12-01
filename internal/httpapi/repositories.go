@@ -45,20 +45,23 @@ func (s *Server) registerRepositoryRoutes() {
 		Path:        "/api/v1/repositories",
 		Summary:     "List visible repositories",
 		Tags:        []string{"Repositories"},
-	}, func(ctx context.Context, input *struct {
-		Format string `query:"format" doc:"Filter by format name"`
-		Type   string `query:"type" enum:",hosted,proxy,group" doc:"Filter by repository type"`
-	}) (*struct{ Body api.RepositoryList }, error) {
-		repos, stats, err := s.kernel.ListRepositoriesWithStats(ctx, auth.PrincipalFrom(ctx), input.Format, input.Type)
+	}, func(ctx context.Context, input *api.ListRepositoriesInput) (*struct{ Body api.RepositoryList }, error) {
+		if input.Offset.IsSet && input.Limit == 0 {
+			input.Limit = 50
+		}
+		page, err := s.kernel.ListRepositoryDirectory(ctx, auth.PrincipalFrom(ctx), core.RepositoryDirectoryQuery{
+			Format: input.Format, Type: input.Type, Query: input.Query, Access: input.Access,
+			Limit: input.Limit, Offset: input.Offset.Value, Sort: input.Sort, Descending: input.Direction == "desc", SkipStats: input.SkipStats,
+		})
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		items := make([]api.Repository, 0, len(repos))
-		for _, r := range repos {
-			st := stats[r.ID]
+		items := make([]api.Repository, 0, len(page.Repositories))
+		for _, r := range page.Repositories {
+			st := page.Stats[r.ID]
 			items = append(items, mapRepository(s.kernel.BaseURL(), r, st.Assets, st.TotalBytes))
 		}
-		return &struct{ Body api.RepositoryList }{Body: api.RepositoryList{Items: items, Total: len(items)}}, nil
+		return &struct{ Body api.RepositoryList }{Body: api.RepositoryList{Items: items, Total: page.Total}}, nil
 	})
 
 	huma.Register(s.humaAPI, huma.Operation{

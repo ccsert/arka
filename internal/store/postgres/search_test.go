@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/ccsert/arka/internal/domain"
@@ -78,4 +79,34 @@ func TestCatalogSearchPageSemantics(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(admin, spi.AssetSearchFilters{SHA256: "digest"}, 0, 0, "", false)
+}
+
+func TestScopedSearchNarrowsCandidatesBeforeAuthorization(t *testing.T) {
+	s, repo, base := usageFixture(t)
+	ctx := t.Context()
+	for _, path := range []string{"exact", "folder/a", "folder/b", "folder-other/a", "excluded"} {
+		base.Path = path
+		if _, err := s.UpsertAsset(ctx, base); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, filters := range []spi.AssetSearchFilters{{}, {Query: repo.Name}} {
+		var checked []string
+		page, err := s.SearchScopedAssetsPage(ctx, spi.ScopedAssetSearch{
+			Scopes: []spi.AssetSearchScope{{Repository: repo.ID, Paths: []spi.AssetSearchPathRule{
+				{Value: "exact", Exact: true}, {Value: "/folder/", Canonical: true},
+			}}},
+			Limit: 1, Offset: 1, Filters: filters,
+			Allow: func(_ domain.RepoID, path string) bool {
+				checked = append(checked, path)
+				return path != "folder/a"
+			},
+		})
+		if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0].Asset.Path != "folder/b" {
+			t.Fatalf("page=%+v err=%v", page, err)
+		}
+		if !slices.Equal(checked, []string{"exact", "folder/a", "folder/b"}) {
+			t.Fatalf("application received excluded candidates: %v", checked)
+		}
+	}
 }
