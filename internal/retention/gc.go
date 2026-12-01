@@ -3,6 +3,8 @@ package retention
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"regexp"
 	"slices"
 	"sort"
@@ -250,16 +252,12 @@ func (s *Service) finishRetention(ctx context.Context, actor domain.Principal, r
 	return nil
 }
 
-// RunBlobGC discovers unreferenced blobs and, when not in dry-run mode, atomically removes
-// each unreferenced DB row BEFORE deleting physical bytes from the storage pool so concurrent
-// uploads that re-reference the blob are never corrupted.
+// RunBlobGC reclaims unreferenced blobs and resumes durable pending deletions.
 func (s *Service) RunBlobGC(ctx context.Context, actor domain.Principal, dryRun bool, limit int) (domain.BlobGCResult, error) {
 	if err := auth.RequireAdmin(actor); err != nil {
 		return domain.BlobGCResult{}, err
 	}
-	return withMaintenanceLock(ctx, s.locker, "blob_gc:global", func(ctx context.Context) (domain.BlobGCResult, error) {
-		return s.runBlobGC(ctx, actor, dryRun, limit)
-	})
+	return s.runBlobGC(ctx, actor, dryRun, limit)
 }
 
 func (s *Service) runBlobGC(ctx context.Context, actor domain.Principal, dryRun bool, limit int) (domain.BlobGCResult, error) {
@@ -306,21 +304,20 @@ func (s *Service) runBlobGC(ctx context.Context, actor domain.Principal, dryRun 
 			poolStores[b.PoolID] = bs
 		}
 
-		// Race-safe ordering: atomically delete the DB row ONLY if still unreferenced
-		// BEFORE deleting physical bytes from the BlobStore.
-		deleted, err := s.retention.DeleteBlobIfUnreferenced(ctx, b.ID)
+		deleted, err := s.retention.CollectBlob(ctx, b, func(ctx context.Context) error {
+			err := bs.Delete(ctx, b.SHA256)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) && !domain.IsCode(err, domain.ErrCodeNotFound) {
+				return domain.StorageError("delete unreferenced blob bytes", err)
+			}
+			return nil
+		})
 		if err != nil {
 			return res, err
 		}
-		if !deleted {
-			continue
+		if deleted {
+			res.DeletedBlobs++
+			res.ReclaimedBytes += b.SizeBytes
 		}
-
-		if err := bs.Delete(ctx, b.SHA256); err != nil {
-			return res, domain.StorageError("delete unreferenced blob bytes", err)
-		}
-		res.DeletedBlobs++
-		res.ReclaimedBytes += b.SizeBytes
 	}
 
 	s.emit(ctx, actor, "blob_gc.run", "blob_gc", "global", "success", blobGCAuditDetail{

@@ -3,7 +3,9 @@ package retention
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"strings"
 	"sync"
 	"testing"
@@ -76,6 +78,7 @@ type fakeRetentionStore struct {
 	mu            sync.Mutex
 	policies      map[domain.RepoID]domain.RetentionPolicy
 	orphans       []domain.Blob
+	pending       []domain.Blob
 	referencedIDs map[domain.BlobID]bool // simulates concurrent upload re-referencing blob before delete
 	opLog         []string
 	touchedAt     map[domain.RepoID]time.Time
@@ -107,18 +110,31 @@ func (f *fakeRetentionStore) TouchRetentionPolicyRun(_ context.Context, repoID d
 func (f *fakeRetentionStore) ListUnreferencedBlobs(_ context.Context, limit int) ([]domain.Blob, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if limit > 0 && len(f.orphans) > limit {
-		return append([]domain.Blob(nil), f.orphans[:limit]...), nil
-	}
-	return append([]domain.Blob(nil), f.orphans...), nil
+	candidates := append(append([]domain.Blob(nil), f.pending...), f.orphans...)
+	return candidates[:min(limit, len(candidates))], nil
 }
 
-func (f *fakeRetentionStore) DeleteBlobIfUnreferenced(_ context.Context, blobID domain.BlobID) (bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.opLog = append(f.opLog, "db-delete:"+blobID.String())
-	if f.referencedIDs[blobID] {
+func (f *fakeRetentionStore) CollectBlob(ctx context.Context, b domain.Blob, remove func(context.Context) error) (bool, error) {
+	f.opLog = append(f.opLog, "db-claim:"+b.ID.String())
+	if f.referencedIDs[b.ID] {
 		return false, nil
+	}
+	for i, candidate := range f.orphans {
+		if candidate.ID == b.ID {
+			f.pending = append(f.pending, candidate)
+			f.orphans = append(f.orphans[:i], f.orphans[i+1:]...)
+			break
+		}
+	}
+	if err := remove(ctx); err != nil {
+		return false, err
+	}
+	f.opLog = append(f.opLog, "db-finish:"+b.ID.String())
+	for i, candidate := range f.pending {
+		if candidate.ID == b.ID {
+			f.pending = append(f.pending[:i], f.pending[i+1:]...)
+			break
+		}
 	}
 	return true, nil
 }
@@ -128,6 +144,7 @@ type fakeBlobStore struct {
 	opLog        *[]string
 	deletedSHA   []string
 	blobIDByHash map[string]domain.BlobID
+	deleteErr    error
 }
 
 func (b *fakeBlobStore) Driver() string { return "mem" }
@@ -145,7 +162,7 @@ func (b *fakeBlobStore) Delete(_ context.Context, sha256Hex string) error {
 		id := b.blobIDByHash[sha256Hex]
 		*b.opLog = append(*b.opLog, "blob-delete:"+id.String())
 	}
-	return nil
+	return b.deleteErr
 }
 
 func adminPrincipal() domain.Principal {
@@ -282,7 +299,7 @@ func TestRunBlobGCDryRunAndRaceSafeOrdering(t *testing.T) {
 
 	retStore := &fakeRetentionStore{
 		orphans: []domain.Blob{orphanSafe, orphanRaced},
-		// Simulate concurrent upload re-referencing orphanRaced right before DB delete!
+		// Simulate publication committing after listing but before GC can claim the candidate.
 		referencedIDs: map[domain.BlobID]bool{
 			orphanRaced.ID: true,
 		},
@@ -323,7 +340,7 @@ func TestRunBlobGCDryRunAndRaceSafeOrdering(t *testing.T) {
 		t.Fatalf("dry-run must not mutate DB or BlobStore: ops=%v deleted=%v", retStore.opLog, bs.deletedSHA)
 	}
 
-	// 2) Live run: deletes DB row strictly BEFORE physical bytes, and skips re-referenced blob!
+	// Claim before deleting bytes, finalize afterward, and skip the referenced blob.
 	liveRes, err := svc.RunBlobGC(ctx, adminPrincipal(), false, 100)
 	if err != nil {
 		t.Fatalf("live blob gc: %v", err)
@@ -332,14 +349,11 @@ func TestRunBlobGCDryRunAndRaceSafeOrdering(t *testing.T) {
 		t.Fatalf("unexpected live gc result: %+v", liveRes)
 	}
 
-	// Verify exact operation order:
-	// 1. db-delete orphanSafe (succeeds)
-	// 2. blob-delete orphanSafe
-	// 3. db-delete orphanRaced (returns false -> NO blob-delete!)
 	wantOps := []string{
-		"db-delete:" + orphanSafe.ID.String(),
+		"db-claim:" + orphanSafe.ID.String(),
 		"blob-delete:" + orphanSafe.ID.String(),
-		"db-delete:" + orphanRaced.ID.String(),
+		"db-finish:" + orphanSafe.ID.String(),
+		"db-claim:" + orphanRaced.ID.String(),
 	}
 	if len(retStore.opLog) != len(wantOps) {
 		t.Fatalf("unexpected op log length:\n got: %v\nwant: %v", retStore.opLog, wantOps)
@@ -354,6 +368,28 @@ func TestRunBlobGCDryRunAndRaceSafeOrdering(t *testing.T) {
 	}
 	if len(auditEvents) != 2 || auditEvents[1].Action != "blob_gc.run" {
 		t.Fatalf("expected 2 blob_gc.run audit events, got %+v", auditEvents)
+	}
+}
+
+func TestRunBlobGCRetriesPendingDeletion(t *testing.T) {
+	poolID := domain.NewPoolID()
+	blob := domain.Blob{ID: domain.NewBlobID(), PoolID: poolID, SHA256: "digest", SizeBytes: 16}
+	retStore := &fakeRetentionStore{orphans: []domain.Blob{blob}}
+	unavailable := errors.New("object store unavailable")
+	bs := &fakeBlobStore{deleteErr: unavailable}
+	resolver := func(context.Context, domain.PoolID) (spi.BlobStore, error) { return bs, nil }
+	actor := adminPrincipal()
+
+	result, err := NewService(nil, nil, retStore, resolver, nil).RunBlobGC(t.Context(), actor, false, 1)
+	if !errors.Is(err, unavailable) || result.DeletedBlobs != 0 || len(retStore.pending) != 1 {
+		t.Fatalf("failed delete should retain pending work: result=%+v pending=%v err=%v", result, retStore.pending, err)
+	}
+
+	// A new collector finds the durable work even when the object was already removed.
+	bs.deleteErr = fs.ErrNotExist
+	result, err = NewService(nil, nil, retStore, resolver, nil).RunBlobGC(t.Context(), actor, false, 1)
+	if err != nil || result.DeletedBlobs != 1 || result.ReclaimedBytes != 16 || len(retStore.pending) != 0 {
+		t.Fatalf("retry should finalize a missing object: result=%+v pending=%v err=%v", result, retStore.pending, err)
 	}
 }
 

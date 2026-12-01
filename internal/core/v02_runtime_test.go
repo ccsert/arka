@@ -73,6 +73,8 @@ func (*runtimeBlobStore) Put(_ context.Context, reader io.Reader) (spi.BlobDiges
 	return spi.BlobDigest{SHA256: fmt.Sprintf("%x", sha256.Sum256(payload)), SizeBytes: int64(len(payload))}, err
 }
 
+func (*runtimeBlobStore) Exists(context.Context, string) (bool, error) { return true, nil }
+
 func (s *runtimeBlobStore) Open(context.Context, string) (io.ReadCloser, error) {
 	s.openCalls++
 	return io.NopCloser(strings.NewReader("abcdef")), nil

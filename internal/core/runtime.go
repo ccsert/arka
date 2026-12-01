@@ -84,6 +84,17 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 		return domain.Asset{}, err
 	}
 
+	// Put can deduplicate against an object removed by GC before UpsertBlob.
+	// Check the registered generation's bytes before creating a reference;
+	// if GC claims this row after the check, the asset's FK rejects the stale ID.
+	exists, err := bs.Exists(ctx, blob.SHA256)
+	if err != nil {
+		return domain.Asset{}, domain.StorageError("verify published blob bytes", err)
+	}
+	if !exists {
+		return domain.Asset{}, domain.Conflict("blob changed during publication, retry the upload")
+	}
+
 	if auth.AssetOriginFrom(ctx) == "migration" || req.IsProxyCache {
 		return k.recordAsset(ctx, req, blob)
 	}

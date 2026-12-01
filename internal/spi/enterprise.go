@@ -24,7 +24,9 @@ type RetentionStore interface {
 	TouchRetentionPolicyRun(ctx context.Context, repoID domain.RepoID, at time.Time) error
 	DeleteRetentionPolicy(ctx context.Context, repoID domain.RepoID) error
 	ListUnreferencedBlobs(ctx context.Context, limit int) ([]domain.Blob, error)
-	DeleteBlobIfUnreferenced(ctx context.Context, blobID domain.BlobID) (bool, error)
+	// CollectBlob durably claims an unreferenced blob before invoking remove
+	// outside the database transaction. A false result leaves reclamation uncounted.
+	CollectBlob(ctx context.Context, blob domain.Blob, remove func(context.Context) error) (bool, error)
 }
 
 type OIDCStore interface {

@@ -13,25 +13,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-func (s *Store) UpsertBlob(ctx context.Context, blob domain.Blob) (domain.Blob, error) {
-	if blob.ID.IsZero() {
-		blob.ID = domain.NewBlobID()
-	}
-	var out domain.Blob
-	err := s.pool.QueryRow(ctx, `
-		INSERT INTO blobs (id, pool_id, sha256, sha1, md5, size_bytes, sha512)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		ON CONFLICT (pool_id, sha256) DO UPDATE SET sha512 = COALESCE(NULLIF(blobs.sha512, ''), EXCLUDED.sha512)
-		RETURNING id, pool_id, sha256, sha1, md5, size_bytes, created_at, sha512
-	`, blob.ID, blob.PoolID, blob.SHA256, blob.SHA1, blob.MD5, blob.SizeBytes, blob.SHA512).Scan(
-		&out.ID, &out.PoolID, &out.SHA256, &out.SHA1, &out.MD5, &out.SizeBytes, &out.CreatedAt, &out.SHA512,
-	)
-	if err != nil {
-		return domain.Blob{}, domain.Internal("upsert blob", err)
-	}
-	return out, nil
-}
-
 func (s *Store) UpsertArtifact(ctx context.Context, art domain.Artifact) (domain.Artifact, error) {
 	if art.ID.IsZero() {
 		art.ID = domain.NewArtifactID()
@@ -72,6 +53,10 @@ func upsertAsset(ctx context.Context, db rowQuerier, asset domain.Asset) (domain
 		asset.SizeBytes, asset.SHA256, asset.SHA1, asset.MD5, asset.UpstreamETag, asset.CachedAt,
 		asset.SHA512, asset.Uploader, asset.UploaderIP, asset.Origin))
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "assets_blob_id_fkey" {
+			return domain.Asset{}, domain.Conflict("blob changed during publication, retry the upload")
+		}
 		return domain.Asset{}, domain.Internal("upsert asset", err)
 	}
 	return out, nil
