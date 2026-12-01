@@ -162,6 +162,11 @@ func formatConstantString(expr ast.Expr, values map[*ast.Object]ast.Expr, packag
 		seen[obj] = true
 		defer delete(seen, obj)
 		return formatConstantString(value, values, packageNames, seen)
+	case *ast.CallExpr:
+		if name, ok := ast.Unparen(node.Fun).(*ast.Ident); ok && name.Name == "string" &&
+			name.Obj == nil && packageNames[name.Name] == nil && len(node.Args) == 1 && !node.Ellipsis.IsValid() {
+			return formatConstantString(node.Args[0], values, packageNames, seen)
+		}
 	case *ast.BinaryExpr:
 		if node.Op == token.ADD {
 			left, leftOK := formatConstantString(node.X, values, packageNames, seen)
@@ -177,29 +182,65 @@ func formatConstantString(expr ast.Expr, values map[*ast.Object]ast.Expr, packag
 	return "", false
 }
 
+type formatAssignment struct {
+	assignment *ast.AssignStmt
+	scope      ast.Node
+	value      ast.Expr
+}
+
+// Index plain local assignments in their statement scope so a write inside a
+// separate branch cannot erase the format provenance at the comparison.
+func formatAssignments(file *ast.File) map[*ast.Object][]formatAssignment {
+	writes := make(map[*ast.Object][]formatAssignment)
+	ast.PreorderStack(file, nil, func(node ast.Node, stack []ast.Node) bool {
+		assign, ok := node.(*ast.AssignStmt)
+		if !ok || assign.Tok != token.ASSIGN || len(assign.Lhs) != len(assign.Rhs) {
+			return true
+		}
+		scope := stack[len(stack)-1]
+		switch scope.(type) {
+		case *ast.BlockStmt, *ast.CaseClause, *ast.CommClause, *ast.SwitchStmt, *ast.IfStmt:
+			for i, lhs := range assign.Lhs {
+				if ident, ok := ast.Unparen(lhs).(*ast.Ident); ok && ident.Obj != nil {
+					writes[ident.Obj] = append(writes[ident.Obj], formatAssignment{assign, scope, assign.Rhs[i]})
+				}
+			}
+		}
+		return true
+	})
+	return writes
+}
+
 // A dedicated format input may be a parameter. Other names only qualify when
 // their initializer comes from a Format field or another known format value.
-func formatSource(expr ast.Expr, seen map[*ast.Object]bool) (format, field bool) {
+func formatSource(expr ast.Expr, writes map[*ast.Object][]formatAssignment, seen map[*ast.Ident]bool) (format, field bool) {
 	switch node := ast.Unparen(expr).(type) {
 	case *ast.SelectorExpr:
 		return node.Sel.Name == "Format", node.Sel.Name == "Format"
 	case *ast.Ident:
 		obj := node.Obj
-		if obj != nil && !seen[obj] {
-			seen[obj] = true
+		if obj != nil && !seen[node] {
+			seen[node] = true
+			assignments := writes[obj]
+			for i := len(assignments) - 1; i >= 0; i-- {
+				write := assignments[i]
+				if write.assignment.End() <= node.Pos() && write.scope.Pos() <= node.Pos() && node.Pos() < write.scope.End() {
+					return formatSource(write.value, writes, seen)
+				}
+			}
 			switch decl := obj.Decl.(type) {
 			case *ast.AssignStmt:
 				if len(decl.Lhs) == len(decl.Rhs) {
 					for i, lhs := range decl.Lhs {
 						if ident, ok := lhs.(*ast.Ident); ok && ident.Obj == obj {
-							return formatSource(decl.Rhs[i], seen)
+							return formatSource(decl.Rhs[i], writes, seen)
 						}
 					}
 				}
 			case *ast.ValueSpec:
 				for i, name := range decl.Names {
 					if name.Obj == obj && i < len(decl.Values) {
-						return formatSource(decl.Values[i], seen)
+						return formatSource(decl.Values[i], writes, seen)
 					}
 				}
 			}
@@ -223,10 +264,11 @@ func formatBranches(files []*ast.File, names map[string]bool) []formatBranch {
 	}
 	var violations []formatBranch
 	for _, file := range files {
+		writes := formatAssignments(file)
 		for node := range ast.Preorder(file) {
 			switch expr := node.(type) {
 			case *ast.SwitchStmt:
-				format, field := formatSource(expr.Tag, make(map[*ast.Object]bool))
+				format, field := formatSource(expr.Tag, writes, make(map[*ast.Ident]bool))
 				if field {
 					violations = append(violations, formatBranch{expr.Tag.Pos(), "switch on a Format field is forbidden"})
 				}
@@ -245,7 +287,7 @@ func formatBranches(files []*ast.File, names map[string]bool) []formatBranch {
 					continue
 				}
 				for _, operands := range [][2]ast.Expr{{expr.X, expr.Y}, {expr.Y, expr.X}} {
-					if format, _ := formatSource(operands[0], make(map[*ast.Object]bool)); !format {
+					if format, _ := formatSource(operands[0], writes, make(map[*ast.Ident]bool)); !format {
 						continue
 					}
 					if name := formatName(operands[1]); names[name] {
@@ -308,6 +350,11 @@ func TestFormatBranchFixtures(t *testing.T) {
 		{"constant case", `const swiftFormat = "swift"; switch format { case swiftFormat: }`, []string{`hardcoded format switch case "swift"`}},
 		{"unrelated values with format spelling", `const goAction = "go"; if action == goAction { switch action { case "go": } }`, nil},
 		{"shadowed format alias", `f := repo.Format; { f := action; if f == "go" { return } }`, nil},
+		{"standalone assignment and converted constant", `var f string; f = repo.Format; if f == string("go") { return }`, []string{`hardcoded format comparison == "go"`}},
+		{"standalone assignment followed by switch", `var f string; f = repo.Format; switch f { case string("go"): }`, []string{"switch on a Format field is forbidden", `hardcoded format switch case "go"`}},
+		{"assignment replaces format with business value", `f := repo.Format; f = action; if f == string("go") { return }`, nil},
+		{"unrelated converted string", `if action == string("go") { return }`, nil},
+		{"shadowed string conversion", `string := func(s string) string { return s }; if repo.Format == string("go") { return }`, nil},
 		{"registry dispatch", `registry.Get(repo.Format)`, nil},
 		{"non-format comparison and switch", `if value != "proxy" { switch value { case "hosted", "group": } }`, nil},
 		{"format value is data", `sink("swift"); fmt.Printf("terraform") // value == "pub"`, nil},

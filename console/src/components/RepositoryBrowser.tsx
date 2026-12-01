@@ -1077,7 +1077,7 @@ function AssetInspectorPane({
       const token = getStoredToken();
       const url = new URL(detail.downloadPath, window.location.origin);
       if (!token || url.origin !== window.location.origin) throw new Error('Invalid asset download session or URL');
-      if (/^\/api(?:\/|$)/i.test(decodeURIComponent(url.pathname))) throw new Error('Invalid protocol download URL');
+      if (/^\/api(?:\/|$)/i.test(decodeURIComponent(url.pathname).replace(/\/+/g, '/'))) throw new Error('Invalid protocol download URL');
       // Navigation links cannot send the Console's Bearer session on protocol routes.
       const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
       if (!response.ok) throw new Error(`Asset download returned HTTP ${response.status}`);
