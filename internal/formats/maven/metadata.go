@@ -93,38 +93,73 @@ func MarshalMavenMetadata(meta *MavenMetadata) ([]byte, error) {
 // GenerateMavenMetadata constructs artifact-level Maven metadata from stored assets
 // located under the GAV prefix (<groupPath>/<artifactId>/<version>/<filename>).
 func GenerateMavenMetadata(groupID, artifactID string, assets []domain.Asset) *MavenMetadata {
-	prefix := metadataPrefixForGAV(groupID, artifactID)
-	versionSet := make(map[string]struct{})
-	var maxTime time.Time
-
+	inventory := newMetadataInventory(groupID, artifactID)
 	for _, asset := range assets {
-		p := strings.TrimLeft(asset.Path, "/")
-		if prefix != "" {
-			if !strings.HasPrefix(p, prefix) {
-				continue
-			}
-			p = strings.TrimPrefix(p, prefix)
-		}
-		ver, file, ok := strings.Cut(p, "/")
-		if !ok || ver == "" || file == "" || strings.HasPrefix(ver, ".") || strings.Contains(file, "/") {
-			continue
-		}
-		versionSet[ver] = struct{}{}
-		ts := asset.UpdatedAt
-		if ts.IsZero() {
-			ts = asset.CreatedAt
-		}
-		if ts.After(maxTime) {
-			maxTime = ts
+		inventory.add(asset)
+	}
+	return inventory.metadata(groupID, artifactID)
+}
+
+type metadataInventory struct {
+	prefix   string
+	versions map[string]struct{}
+	maxTime  time.Time
+}
+
+func newMetadataInventory(groupID, artifactID string) metadataInventory {
+	return metadataInventory{prefix: metadataPrefixForGAV(groupID, artifactID), versions: make(map[string]struct{})}
+}
+
+func (m *metadataInventory) add(asset domain.Asset) {
+	p := strings.TrimLeft(asset.Path, "/")
+	if m.prefix != "" {
+		var ok bool
+		p, ok = strings.CutPrefix(p, m.prefix)
+		if !ok {
+			return
 		}
 	}
+	ver, file, ok := strings.Cut(p, "/")
+	if !ok || ver == "" || file == "" || strings.HasPrefix(ver, ".") || strings.Contains(file, "/") {
+		return
+	}
+	m.versions[ver] = struct{}{}
+	ts := asset.UpdatedAt
+	if ts.IsZero() {
+		ts = asset.CreatedAt
+	}
+	if ts.After(m.maxTime) {
+		m.maxTime = ts
+	}
+}
 
-	versions := sortedUniqueVersions(versionSet)
+// An artifact ID can itself end in -SNAPSHOT. In that ambiguous layout, only
+// canonical files of a child version provide evidence for artifact metadata.
+func (m *metadataInventory) matchesArtifactLayout(artifactID, assetPath string) bool {
+	rel, underPrefix := strings.CutPrefix(assetPath, m.prefix)
+	version, file, hasFile := strings.Cut(rel, "/")
+	if !underPrefix || !hasFile || strings.Contains(file, "/") || isChecksumFile(file) || strings.HasSuffix(file, ".asc") {
+		return false
+	}
+	rest, matches := strings.CutPrefix(file, artifactID+"-"+version)
+	classifier, extension, hasExtension := strings.Cut(rest, ".")
+	if matches && hasExtension && extension != "" && (classifier == "" || len(classifier) > 1 && classifier[0] == '-') {
+		return true
+	}
+	if !isSnapshotVersion(version) {
+		return false
+	}
+	_, part, ok := parseSnapshotPart(domain.Asset{}, path.Dir(assetPath), file)
+	return ok && part.extension != ""
+}
+
+func (m *metadataInventory) metadata(groupID, artifactID string) *MavenMetadata {
+	versions := sortedUniqueVersions(m.versions)
 	latest, release := computeLatestAndRelease(versions)
 
 	var lastUpdated string
-	if !maxTime.IsZero() {
-		lastUpdated = maxTime.UTC().Format(mavenLastUpdatedLayout)
+	if !m.maxTime.IsZero() {
+		lastUpdated = m.maxTime.UTC().Format(mavenLastUpdatedLayout)
 	} else if len(versions) > 0 {
 		lastUpdated = time.Now().UTC().Format(mavenLastUpdatedLayout)
 	}

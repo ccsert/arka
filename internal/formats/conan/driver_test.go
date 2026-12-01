@@ -120,6 +120,19 @@ func (m *mockRuntime) ListAssets(_ context.Context, repoID domain.RepoID, prefix
 	return out, nil
 }
 
+func (m *mockRuntime) WalkRepositoryAssets(ctx context.Context, repoID domain.RepoID, prefix string, visit func(domain.Asset) error) error {
+	assets, err := m.ListAssets(ctx, repoID, prefix, 0)
+	if err != nil {
+		return err
+	}
+	for _, a := range assets {
+		if err := visit(a); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (m *mockRuntime) ResolveGroupMembers(_ context.Context, group domain.Repository, _ domain.Principal) ([]domain.Repository, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -134,6 +147,10 @@ func (m *mockRuntime) FetchUpstream(_ context.Context, _ domain.Repository, relP
 		return &spi.UpstreamResponse{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
 	}
 	return fn()
+}
+
+func (m *mockRuntime) FetchUpstreamWithOptions(ctx context.Context, repo domain.Repository, relPath string, _ spi.UpstreamFetchOptions) (*spi.UpstreamResponse, error) {
+	return m.FetchUpstream(ctx, repo, relPath)
 }
 
 func (m *mockRuntime) Authorize(_ context.Context, _ domain.Principal, _ domain.Repository, _ domain.Permission) error {

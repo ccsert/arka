@@ -42,13 +42,18 @@ func tarGzip(t testing.TB, name, text string) []byte {
 func debPackage(t testing.TB, name, ver, arch, description string) []byte {
 	t.Helper()
 	data := fmt.Sprintf("Package: %s\nVersion: %s\nArchitecture: %s\nSection: utils\nPriority: optional\nMaintainer: Ada <ada@example.org>\nDepends: libc6 (>= 2.10)\nInstalled-Size: 12\nHomepage: https://example.org\nDescription: %s\n a continuation\n .\n another paragraph\n", name, ver, arch, description)
+	return debWithControl(t, "control.tar.gz", tarGzip(t, "./control", data))
+}
+
+func debWithControl(t testing.TB, controlName string, controlData []byte) []byte {
+	t.Helper()
 	var out bytes.Buffer
 	out.WriteString("!<arch>\n")
 	for _, member := range []struct {
 		name string
 		data []byte
 	}{
-		{"debian-binary", []byte("2.0\n")}, {"control.tar.gz", tarGzip(t, "./control", data)}, {"data.tar.gz", tarGzip(t, "./usr/bin/demo", "demo")},
+		{"debian-binary", []byte("2.0\n")}, {controlName, controlData}, {"data.tar.gz", tarGzip(t, "./usr/bin/demo", "demo")},
 	} {
 		fmt.Fprintf(&out, "%-16s%-12d%-6d%-6d%-8o%-10d`\n", member.name+"/", 0, 0, 0, 0644, len(member.data))
 		out.Write(member.data)
@@ -180,7 +185,7 @@ func TestAPTProxyGroupAndImport(t *testing.T) {
 	request(t, d, rt, proxy, "PUT", "remote.deb", raw, nil, 405)
 }
 
-func TestAPTPathsAndXZFallback(t *testing.T) {
+func TestAPTPathsAndInvalidXZ(t *testing.T) {
 	d := New()
 	for _, p := range []string{"../x", "a//b", `a\b`, "/x", "a/"} {
 		if _, _, err := d.ParsePath(p); err == nil {
@@ -195,7 +200,7 @@ func TestAPTPathsAndXZFallback(t *testing.T) {
 	fmt.Fprintf(&xz, "%-16s%-12d%-6d%-6d%-8o%-10d`\n", "control.tar.xz/", 0, 0, 0, 0644, 6)
 	xz.Write([]byte{0xfd, '7', 'z', 'X', 'Z', 0})
 	if _, err := readDeb(bytes.NewReader(xz.Bytes()), "example_1.0_arm64.deb"); !domain.IsCode(err, domain.ErrCodeInvalidInput) {
-		t.Fatalf("expected explicit rejection for unsupported control.tar.xz, got %v", err)
+		t.Fatalf("expected rejection for a truncated control.tar.xz, got %v", err)
 	}
 }
 

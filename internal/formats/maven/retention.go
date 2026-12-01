@@ -66,18 +66,7 @@ func (d *Driver) PlanRetention(_ context.Context, input spi.RetentionInput) (spi
 		for key := range state.builds {
 			keys = append(keys, key)
 		}
-		slices.SortFunc(keys, func(a, b snapshotBuildKey) int {
-			if a.timestamp != b.timestamp {
-				return strings.Compare(b.timestamp, a.timestamp)
-			}
-			if a.number > b.number {
-				return -1
-			}
-			if a.number < b.number {
-				return 1
-			}
-			return 0
-		})
+		slices.SortFunc(keys, func(a, b snapshotBuildKey) int { return compareSnapshotBuilds(b, a) })
 		var retained []snapshotBuildKey
 		changed := false
 		for i, key := range keys {
@@ -125,14 +114,10 @@ func parseSnapshotPart(asset domain.Asset, dir, file string) (snapshotBuildKey, 
 	if match == nil {
 		return snapshotBuildKey{}, part, false
 	}
-	if _, err := time.Parse("20060102.150405", match[1]); err != nil {
+	key, ok := parseSnapshotBuild(match[1], match[2])
+	if !ok {
 		return snapshotBuildKey{}, part, false
 	}
-	number, err := strconv.ParseUint(match[2], 10, 64)
-	if err != nil || number == 0 {
-		return snapshotBuildKey{}, part, false
-	}
-	key := snapshotBuildKey{timestamp: match[1], number: number}
 	if _, _, checksum := splitChecksumSuffix(file); checksum || strings.HasSuffix(file, ".asc") {
 		return key, part, true
 	}
@@ -142,6 +127,18 @@ func parseSnapshotPart(asset domain.Asset, dir, file string) (snapshotBuildKey, 
 		part.value = stem + match[1] + "-" + match[2]
 	}
 	return key, part, true
+}
+
+func parseSnapshotBuild(timestamp, build string) (snapshotBuildKey, bool) {
+	const layout = "20060102.150405"
+	if parsed, err := time.Parse(layout, timestamp); err != nil || parsed.Format(layout) != timestamp {
+		return snapshotBuildKey{}, false
+	}
+	number, err := strconv.ParseUint(build, 10, 64)
+	if err != nil || number == 0 {
+		return snapshotBuildKey{}, false
+	}
+	return snapshotBuildKey{timestamp: timestamp, number: number}, true
 }
 
 func (d *snapshotDirectory) refreshMetadata(dir string, retained []snapshotBuildKey, now time.Time) ([]spi.RetentionReplacement, error) {

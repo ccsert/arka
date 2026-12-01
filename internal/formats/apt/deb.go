@@ -11,6 +11,13 @@ import (
 	"strings"
 
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/klauspost/compress/zstd"
+	"github.com/ulikunitz/xz"
+)
+
+const (
+	maxControlArchiveBytes = 16 << 20
+	maxControlFileBytes    = 1 << 20
 )
 
 type control map[string]string
@@ -80,15 +87,26 @@ func readDeb(r io.Reader, filename string) (control, error) {
 		}
 		name := strings.TrimSuffix(strings.TrimSpace(string(header[:16])), "/")
 		size, err := strconv.ParseInt(strings.TrimSpace(string(header[48:58])), 10, 64)
-		if err != nil || size < 0 || size > 16<<20 || strings.HasPrefix(name, "data.tar") {
+		if err != nil || size < 0 || strings.HasPrefix(name, "data.tar") {
 			break
 		}
-		member := io.LimitReader(r, size)
 		switch name {
-		case "control.tar.xz", "control.tar.zst":
-			return nil, domain.InvalidInput("unsupported Debian control archive compression (" + name + "); repackage with gzip or uncompressed control.tar (e.g. dpkg-deb -Zgzip)")
-		case "control.tar.gz", "control.tar":
-			return readControlTar(member, name == "control.tar.gz")
+		case "control.tar", "control.tar.gz", "control.tar.xz", "control.tar.zst":
+			if size > maxControlArchiveBytes {
+				return nil, domain.InvalidInput("Debian control archive exceeds the 16 MiB member size limit")
+			}
+			member := &io.LimitedReader{R: r, N: size}
+			fields, err := readControlTar(member, name)
+			if err != nil {
+				return nil, err
+			}
+			if member.N != 0 {
+				return nil, domain.InvalidInput("truncated Debian ar control member")
+			}
+			return fields, nil
+		}
+		if size > maxControlArchiveBytes {
+			break
 		}
 		if _, err := io.CopyN(io.Discard, r, size+size%2); err != nil {
 			break
@@ -97,31 +115,64 @@ func readDeb(r io.Reader, filename string) (control, error) {
 	return nil, domain.InvalidInput("missing or invalid Debian control archive")
 }
 
-func readControlTar(r io.Reader, compressed bool) (control, error) {
-	if compressed {
+func readControlTar(r io.Reader, name string) (control, error) {
+	switch name {
+	case "control.tar.gz":
 		z, err := gzip.NewReader(r)
 		if err != nil {
 			return nil, domain.InvalidInput("invalid Debian control gzip")
 		}
 		defer z.Close()
 		r = z
+	case "control.tar.xz":
+		z, err := (xz.ReaderConfig{DictCap: maxControlArchiveBytes}).NewReader(r)
+		if err != nil {
+			return nil, domain.InvalidInput("invalid Debian control xz")
+		}
+		r = z
+	case "control.tar.zst":
+		z, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(maxControlArchiveBytes))
+		if err != nil {
+			return nil, domain.InvalidInput("invalid Debian control zstd")
+		}
+		defer z.Close()
+		r = z
 	}
-	tr := tar.NewReader(io.LimitReader(r, 16<<20))
+
+	bounded := &io.LimitedReader{R: r, N: maxControlArchiveBytes + 1}
+	tr := tar.NewReader(bounded)
 	for {
 		h, err := tr.Next()
 		if err != nil {
-			break
-		}
-		if (h.Name == "control" || h.Name == "./control") && h.Typeflag == tar.TypeReg && h.Size <= 1<<20 {
-			raw, err := io.ReadAll(tr)
-			if err == nil && !bytes.ContainsRune(raw, 0) {
-				stanzas := parseControl(raw)
-				if len(stanzas) == 1 && stanzas[0].valid() {
-					return stanzas[0], nil
-				}
+			if bounded.N == 0 {
+				return nil, domain.InvalidInput("Debian control archive exceeds the decompressed size limit")
 			}
 			break
 		}
+		if (h.Name != "control" && h.Name != "./control") || h.Typeflag != tar.TypeReg {
+			continue
+		}
+		if h.Size > maxControlFileBytes {
+			return nil, domain.InvalidInput("Debian control file exceeds the size limit")
+		}
+		raw, err := io.ReadAll(tr)
+		if err != nil || bytes.ContainsRune(raw, 0) {
+			break
+		}
+		// Finish the bounded stream even when control is the first entry.
+		// This enforces the total limit and checks the compression footer.
+		_, err = io.Copy(io.Discard, bounded)
+		if bounded.N == 0 {
+			return nil, domain.InvalidInput("Debian control archive exceeds the decompressed size limit")
+		}
+		if err != nil {
+			return nil, domain.InvalidInput("invalid Debian control archive")
+		}
+		stanzas := parseControl(raw)
+		if len(stanzas) == 1 && stanzas[0].valid() {
+			return stanzas[0], nil
+		}
+		break
 	}
 	return nil, domain.InvalidInput("missing or invalid Debian package control fields")
 }

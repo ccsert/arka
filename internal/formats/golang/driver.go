@@ -374,6 +374,9 @@ func (d *Driver) serveList(w http.ResponseWriter, r *http.Request, req spi.Proto
 		if _, err := rt.HeadAsset(ctx, req.Repository, parsed.cleanPath); err == nil {
 			d.serveLocal(w, r, req.Repository, parsed.cleanPath, rt)
 			return
+		} else if !domain.IsCode(err, domain.ErrCodeNotFound) {
+			writeError(w, err)
+			return
 		}
 		versions, err := d.collectHostedVersions(ctx, req.Repository, parsed.escapedModule, rt)
 		if err != nil {
@@ -400,20 +403,18 @@ func (d *Driver) serveList(w http.ResponseWriter, r *http.Request, req spi.Proto
 		versionSet := make(map[string]struct{})
 		for _, m := range members {
 			var vers []string
-			switch m.Type {
-			case domain.RepoTypeHosted:
-				vers = d.readMemberVersions(ctx, m, parsed, rt)
-			case domain.RepoTypeProxy:
-				if age := core.ReleaseWindow(rt, m); age.Minutes != 0 {
-					vers, err = matureVersions(ctx, rt, m, parsed.escapedModule, age)
-					if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
-						core.NoStore(w)
-						writeError(w, err)
-						return
-					}
-				} else {
-					vers = d.readProxyVersions(ctx, m, parsed, rt)
-				}
+			if age := core.ReleaseWindow(rt, m); m.Type == domain.RepoTypeProxy && age.Minutes != 0 {
+				vers, err = matureVersions(ctx, rt, m, parsed.escapedModule, age)
+			} else {
+				vers, err = d.readMemberVersions(ctx, m, parsed, rt)
+			}
+			if domain.IsCode(err, domain.ErrCodeNotFound) {
+				continue
+			}
+			if err != nil {
+				core.NoStore(w)
+				writeError(w, err)
+				return
 			}
 			for _, v := range vers {
 				versionSet[v] = struct{}{}
@@ -439,6 +440,9 @@ func (d *Driver) serveLatest(w http.ResponseWriter, r *http.Request, req spi.Pro
 	case domain.RepoTypeHosted:
 		if _, err := rt.HeadAsset(ctx, req.Repository, parsed.cleanPath); err == nil {
 			d.serveLocal(w, r, req.Repository, parsed.cleanPath, rt)
+			return
+		} else if !domain.IsCode(err, domain.ErrCodeNotFound) {
+			writeError(w, err)
 			return
 		}
 		raw, ok, err := d.synthesizeHostedLatest(ctx, req.Repository, parsed.escapedModule, rt)
@@ -468,20 +472,24 @@ func (d *Driver) serveLatest(w http.ResponseWriter, r *http.Request, req spi.Pro
 		var withheld bool
 		for _, m := range members {
 			var raw []byte
-			var ok bool
 			if age := core.ReleaseWindow(rt, m); age.Minutes != 0 {
 				raw, err = matureLatest(ctx, rt, m, parsed.escapedModule, age)
-				withheld = withheld || domain.IsCode(err, domain.ErrCodeQuarantined)
-				if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) && !domain.IsCode(err, domain.ErrCodeQuarantined) {
-					core.NoStore(w)
-					writeError(w, err)
-					return
+				if domain.IsCode(err, domain.ErrCodeQuarantined) {
+					withheld = true
+					continue
 				}
-				ok = err == nil
 			} else {
-				raw, ok = d.getMemberLatest(ctx, m, parsed, rt)
+				raw, err = d.getMemberLatest(ctx, m, parsed, rt)
 			}
-			if !ok {
+			if domain.IsCode(err, domain.ErrCodeNotFound) {
+				continue
+			}
+			if err != nil {
+				core.NoStore(w)
+				writeError(w, err)
+				return
+			}
+			if len(raw) == 0 {
 				continue
 			}
 			var info versionInfo
@@ -537,15 +545,14 @@ func (d *Driver) serveVersionFile(w http.ResponseWriter, r *http.Request, req sp
 
 func (d *Driver) collectHostedVersions(ctx context.Context, repo domain.Repository, escapedModule string, rt spi.Runtime) ([]string, error) {
 	prefix := escapedModule + "/@v/"
-	assets, err := rt.ListAssets(ctx, repo.ID, prefix, 10000)
-	if err != nil {
-		return nil, err
-	}
 	set := make(map[string]struct{})
-	for _, a := range assets {
+	if err := walkVisibleAssets(ctx, rt, repo, prefix, func(a domain.Asset) error {
 		if v, ok := extractVersionFromAssetPath(prefix, a.Path); ok {
 			set[v] = struct{}{}
 		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	versions := make([]string, 0, len(set))
 	for v := range set {
@@ -555,89 +562,84 @@ func (d *Driver) collectHostedVersions(ctx context.Context, repo domain.Reposito
 	return versions, nil
 }
 
-func (d *Driver) readMemberVersions(ctx context.Context, repo domain.Repository, parsed parsedGoPath, rt spi.Runtime) []string {
-	set := make(map[string]struct{})
-	if _, rc, err := rt.GetAsset(ctx, repo, parsed.cleanPath); err == nil {
-		raw, _ := io.ReadAll(io.LimitReader(rc, 4<<20))
-		_ = rc.Close()
-		for _, line := range strings.Split(string(raw), "\n") {
-			if v := strings.TrimSpace(line); v != "" {
-				set[v] = struct{}{}
-			}
-		}
+func (d *Driver) readMemberVersions(ctx context.Context, repo domain.Repository, parsed parsedGoPath, rt spi.Runtime) ([]string, error) {
+	var raw []byte
+	var err error
+	switch repo.Type {
+	case domain.RepoTypeHosted:
+		raw, err = readStoredMetadata(ctx, rt, repo, parsed.cleanPath)
+	case domain.RepoTypeProxy:
+		raw, err = d.getOrFetchProxyBytes(ctx, repo, parsed.cleanPath, rt)
+	default:
+		return nil, domain.NotFound("go repository member not found")
 	}
-	if hosted, err := d.collectHostedVersions(ctx, repo, parsed.escapedModule, rt); err == nil {
-		for _, v := range hosted {
+	if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+		return nil, err
+	}
+	cached, err := d.collectHostedVersions(ctx, repo, parsed.escapedModule, rt)
+	if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+		return nil, err
+	}
+	set := make(map[string]struct{})
+	for _, line := range strings.Split(string(raw), "\n") {
+		if v := strings.TrimSpace(line); v != "" {
 			set[v] = struct{}{}
 		}
 	}
-	out := make([]string, 0, len(set))
-	for v := range set {
-		out = append(out, v)
+	for _, v := range cached {
+		set[v] = struct{}{}
 	}
-	return out
+	versions := make([]string, 0, len(set))
+	for v := range set {
+		versions = append(versions, v)
+	}
+	return versions, nil
 }
 
-func (d *Driver) readProxyVersions(ctx context.Context, repo domain.Repository, parsed parsedGoPath, rt spi.Runtime) []string {
-	set := make(map[string]struct{})
-	// Check cached list or fetch from upstream.
-	raw, ok := d.getOrFetchProxyBytes(ctx, repo, parsed.cleanPath, rt)
-	if ok {
-		for _, line := range strings.Split(string(raw), "\n") {
-			if v := strings.TrimSpace(line); v != "" {
-				set[v] = struct{}{}
-			}
-		}
+func readStoredMetadata(ctx context.Context, rt spi.Runtime, repo domain.Repository, p string) ([]byte, error) {
+	_, rc, err := rt.GetAsset(ctx, repo, p)
+	if err != nil {
+		return nil, err
 	}
-	if cached, err := d.collectHostedVersions(ctx, repo, parsed.escapedModule, rt); err == nil {
-		for _, v := range cached {
-			set[v] = struct{}{}
-		}
-	}
-	out := make([]string, 0, len(set))
-	for v := range set {
-		out = append(out, v)
-	}
-	return out
+	defer rc.Close()
+	return io.ReadAll(io.LimitReader(rc, 4<<20))
 }
 
 func (d *Driver) synthesizeHostedLatest(ctx context.Context, repo domain.Repository, escapedModule string, rt spi.Runtime) ([]byte, bool, error) {
 	prefix := escapedModule + "/@v/"
-	assets, err := rt.ListAssets(ctx, repo.ID, prefix, 10000)
-	if err != nil {
-		return nil, false, err
-	}
-	versionTime := make(map[string]time.Time)
-	for _, a := range assets {
+	var best string
+	var ts time.Time
+	if err := walkVisibleAssets(ctx, rt, repo, prefix, func(a domain.Asset) error {
 		if v, ok := extractVersionFromAssetPath(prefix, a.Path); ok {
-			if existing, exists := versionTime[v]; !exists || a.CreatedAt.After(existing) {
-				versionTime[v] = a.CreatedAt
+			switch {
+			case best == "" || compareLatestPreference(v, best) > 0:
+				best, ts = v, a.CreatedAt
+			case v == best && a.CreatedAt.After(ts):
+				ts = a.CreatedAt
 			}
 		}
+		return nil
+	}); err != nil {
+		return nil, false, err
 	}
-	if len(versionTime) == 0 {
+	if best == "" {
 		return nil, false, nil
-	}
-
-	var best string
-	for v := range versionTime {
-		if best == "" || compareLatestPreference(v, best) > 0 {
-			best = v
-		}
 	}
 
 	// Prefer stored .info JSON for the newest version.
 	infoPath := fmt.Sprintf("%s/@v/%s.info", escapedModule, EscapePath(best))
-	if _, rc, err := rt.GetAsset(ctx, repo, infoPath); err == nil {
-		raw, readErr := io.ReadAll(io.LimitReader(rc, 4<<20))
-		_ = rc.Close()
-		if readErr == nil && len(raw) > 0 {
-			return raw, true, nil
-		}
+	info, err := readStoredMetadata(ctx, rt, repo, infoPath)
+	if ctx.Err() != nil {
+		return nil, false, ctx.Err()
+	}
+	if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) && !domain.IsCode(err, domain.ErrCodeForbidden) {
+		return nil, false, err
+	}
+	if len(info) > 0 {
+		return info, true, nil
 	}
 
 	// Synthesize .info JSON from asset timestamp if only .mod/.zip exist.
-	ts := versionTime[best]
 	if ts.IsZero() {
 		ts = time.Now().UTC()
 	}
@@ -648,33 +650,29 @@ func (d *Driver) synthesizeHostedLatest(ctx context.Context, repo domain.Reposit
 	return raw, true, nil
 }
 
-func (d *Driver) getMemberLatest(ctx context.Context, repo domain.Repository, parsed parsedGoPath, rt spi.Runtime) ([]byte, bool) {
+func (d *Driver) getMemberLatest(ctx context.Context, repo domain.Repository, parsed parsedGoPath, rt spi.Runtime) ([]byte, error) {
 	switch repo.Type {
 	case domain.RepoTypeHosted:
-		if _, rc, err := rt.GetAsset(ctx, repo, parsed.cleanPath); err == nil {
-			raw, err := io.ReadAll(io.LimitReader(rc, 4<<20))
-			_ = rc.Close()
-			if err == nil && len(raw) > 0 {
-				return raw, true
-			}
+		raw, err := readStoredMetadata(ctx, rt, repo, parsed.cleanPath)
+		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+			return nil, err
 		}
-		raw, ok, err := d.synthesizeHostedLatest(ctx, repo, parsed.escapedModule, rt)
-		if err == nil && ok {
-			return raw, true
+		if len(raw) > 0 {
+			return raw, nil
 		}
-		return nil, false
+		raw, _, err = d.synthesizeHostedLatest(ctx, repo, parsed.escapedModule, rt)
+		return raw, err
 	case domain.RepoTypeProxy:
 		return d.getOrFetchProxyBytes(ctx, repo, parsed.cleanPath, rt)
 	default:
-		return nil, false
+		return nil, domain.NotFound("go repository member not found")
 	}
 }
 
-func (d *Driver) getOrFetchProxyBytes(ctx context.Context, repo domain.Repository, cleanPath string, rt spi.Runtime) ([]byte, bool) {
-	raw, err := spi.ReadProxyAsset(ctx, rt, repo, cleanPath, spi.ProxyCacheOptions{
+func (d *Driver) getOrFetchProxyBytes(ctx context.Context, repo domain.Repository, cleanPath string, rt spi.Runtime) ([]byte, error) {
+	return spi.ReadProxyAsset(ctx, rt, repo, cleanPath, spi.ProxyCacheOptions{
 		Mutable: true, ContentType: goContentType(cleanPath), MaxBytes: 8 << 20,
 	})
-	return raw, err == nil
 }
 
 func (d *Driver) tryProxy(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, coord *spi.Coordinate, rt spi.Runtime) bool {

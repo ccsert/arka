@@ -27,7 +27,7 @@ curl -fsS -H "Authorization: Bearer $ARKA_WRITE_TOKEN" \
   -T widget_1.2.3_arm64.deb "$WRITE/widget_1.2.3_arm64.deb"
 ```
 
-Declare the package name, version, maintainer, description, and actual architecture in `./widget/DEBIAN/control`. Arka reads gzip-compressed or uncompressed control.tar and maps bare filenames to `pool/main/…`. The index’s `Filename` gives the actual download path.
+Declare the package name, version, maintainer, description, and actual architecture in `./widget/DEBIAN/control`. Arka reads `control.tar.gz`, `control.tar.xz`, `control.tar.zst`, and uncompressed `control.tar`, then maps bare filenames to `pool/main/…`. The index’s `Filename` gives the actual download path.
 
 ## Configure clients
 
@@ -80,7 +80,7 @@ arkactl security signing-keys activate "$new_key"
 
 | Symptom | What to check |
 |---|---|
-| Upload returns unsupported Debian control archive compression | Rebuild with `dpkg-deb -Zgzip` and check the control archive compression. |
+| Upload rejects the Debian control archive | Check that the archive uses gzip, xz, zstd, or uncompressed tar, that its compressed and decompressed sizes are at most 16 MiB, and that its `control` file is at most 1 MiB. |
 | NO_PUBKEY or unsigned repository | Check the signing key binding, `dists/stable/InRelease`, and the client keyring fingerprint. The test matrix uses `trusted=yes` only on temporary instances without a signing key. |
 | Unable to locate package | Check `dpkg --print-architecture` and `dists/stable/main/binary-<arch>/Packages`. Verify Group membership and the package’s Architecture. |
 
