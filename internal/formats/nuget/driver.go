@@ -165,33 +165,41 @@ func storePackageWithSpec(ctx context.Context, rt spi.Runtime, repo domain.Repos
 	}
 	coord := packageCoordinate(m)
 	pkg, specPath := flatPackagePath(coord.Name, coord.Version), flatNuspecPath(coord.Name, coord.Version)
-	existing, err := rt.HeadAsset(ctx, repo, pkg)
-	if err == nil && !strings.EqualFold(existing.SHA256, digest) {
-		return domain.Asset{}, domain.Conflict("NuGet package version already exists")
-	}
-	if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+	var asset domain.Asset
+	err = spi.WithRepositoryAssetLock(ctx, rt, repo, pkg, func(ctx context.Context) error {
+		existing, err := rt.HeadAsset(ctx, repo, pkg)
+		if err == nil && !strings.EqualFold(existing.SHA256, digest) {
+			return domain.Conflict("NuGet package version already exists")
+		}
+		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+			return err
+		}
+		writeSpec := true
+		if preserveSpec {
+			_, err := rt.HeadAsset(ctx, repo, specPath)
+			if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+				return err
+			}
+			writeSpec = err != nil
+		}
+		if writeSpec {
+			if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: specPath,
+				ContentType: "application/xml", Coordinate: coord, Body: bytes.NewReader(spec)}); err != nil {
+				return err
+			}
+		}
+		if existing.Path != "" {
+			asset = existing
+			return nil
+		}
+		asset, err = rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: pkg, ContentType: "application/octet-stream",
+			Coordinate: coord, Body: io.NewSectionReader(f, 0, size), ExpectedSHA256: digest})
+		return err
+	})
+	if err != nil {
 		return domain.Asset{}, err
 	}
-	writeSpec := true
-	if preserveSpec {
-		_, err := rt.HeadAsset(ctx, repo, specPath)
-		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
-			return domain.Asset{}, err
-		}
-		writeSpec = err != nil
-	}
-	if writeSpec {
-		if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: specPath,
-			ContentType: "application/xml", Coordinate: coord, Body: bytes.NewReader(spec)}); err != nil {
-			return domain.Asset{}, err
-		}
-	}
-
-	if existing.Path != "" {
-		return existing, nil
-	}
-	return rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: pkg, ContentType: "application/octet-stream",
-		Coordinate: coord, Body: io.NewSectionReader(f, 0, size), ExpectedSHA256: digest})
+	return asset, nil
 }
 
 func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, rt spi.Runtime) {

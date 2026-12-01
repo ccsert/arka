@@ -291,6 +291,12 @@ func (d *Driver) serveSearch(w http.ResponseWriter, r *http.Request, req spi.Pro
 		return
 	}
 
+	walker, ok := rt.(spi.RepositoryAssetWalker)
+	if !ok {
+		writeDomainError(w, domain.InvalidState("npm search requires paged asset traversal"))
+		return
+	}
+
 	queryText := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("text")))
 	size := 20
 	if rawSize := strings.TrimSpace(r.URL.Query().Get("size")); rawSize != "" {
@@ -325,37 +331,55 @@ func (d *Driver) serveSearch(w http.ResponseWriter, r *http.Request, req spi.Pro
 	matched := make([]npmSearchObject, 0)
 
 	for _, target := range repos {
-		assets, err := rt.ListAssets(ctx, target.ID, "", 5000)
-		if err != nil {
-			continue
-		}
-		for _, asset := range assets {
+		age := core.ReleaseWindow(rt, target)
+		err := walker.WalkRepositoryAssets(ctx, target.ID, "", func(asset domain.Asset) error {
 			if !strings.HasSuffix(asset.Path, "/packument.json") {
-				continue
+				return nil
 			}
 			pkgPath := strings.TrimSuffix(asset.Path, "/packument.json")
 			if _, exists := seen[pkgPath]; exists {
-				continue
+				return nil
 			}
-			raw, err := d.loadLocalPackument(ctx, target, pkgPath, rt)
+			// The catalog walker is unfiltered. Check the concrete path before reading it.
+			assetCtx := spi.ProtocolAssetContext(ctx, rt, target, asset.Path)
+			if err := rt.Authorize(assetCtx, req.Principal, target, domain.PermRead); err != nil {
+				if domain.IsCode(err, domain.ErrCodeForbidden) {
+					return nil
+				}
+				return err
+			}
+			if req.Repository.Type == domain.RepoTypeGroup {
+				groupCtx := spi.ProtocolAssetContext(ctx, rt, req.Repository, asset.Path)
+				if err := rt.Authorize(groupCtx, req.Principal, req.Repository, domain.PermRead); err != nil {
+					if domain.IsCode(err, domain.ErrCodeForbidden) {
+						return nil
+					}
+					return err
+				}
+			}
+			raw, err := d.loadLocalPackument(assetCtx, target, pkgPath, rt)
 			if err != nil || len(raw) == 0 {
-				continue
+				return nil
 			}
-			if age := core.ReleaseWindow(rt, target); age.Minutes != 0 {
+			if age.Minutes != 0 {
 				raw, err = filterReleases(raw, pkgPath, age)
 				if err != nil {
-					continue
+					return nil
 				}
 			}
 			summary, ok := extractSearchPackage(pkgPath, raw)
 			if !ok {
-				continue
+				return nil
 			}
 			seen[pkgPath] = struct{}{}
-			if queryText != "" && !matchesSearchQuery(summary, queryText) {
-				continue
+			if queryText == "" || matchesSearchQuery(summary, queryText) {
+				matched = append(matched, npmSearchObject{Package: summary})
 			}
-			matched = append(matched, npmSearchObject{Package: summary})
+			return nil
+		})
+		if err != nil {
+			writeDomainError(w, err)
+			return
 		}
 	}
 

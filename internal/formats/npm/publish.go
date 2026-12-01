@@ -361,7 +361,13 @@ func (s *base64String) check(b []byte) (int, error) {
 }
 
 func (d *Driver) publish(ctx context.Context, req spi.ProtocolRequest, pkg, scope, pkgName string, rt spi.Runtime, incoming map[string]json.RawMessage, attachments map[string]attachment, source *os.File) error {
-	return domain.Publish(ctx, rt, req.Repository.ID, func(ctx context.Context) error {
+	packumentPath := pkg + "/packument.json"
+	return spi.WithRepositoryAssetLock(ctx, rt, req.Repository, packumentPath, func(ctx context.Context) error {
+		existing, err := d.loadStoredPackument(ctx, req.Repository, pkg, rt)
+		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+			return err
+		}
+
 		// Parse incoming versions
 		incomingVersions := make(map[string]map[string]json.RawMessage)
 		if rawVers, ok := incoming["versions"]; ok && len(rawVers) > 0 {
@@ -373,6 +379,9 @@ func (d *Driver) publish(ctx context.Context, req spi.ProtocolRequest, pkg, scop
 		// Map tarball filename -> version metadata so we can verify shasum/integrity and pick accurate coordinates.
 		versionByFile := make(map[string]string)
 		for ver, vObj := range incomingVersions {
+			if vObj == nil {
+				return domain.InvalidInput("invalid version manifest")
+			}
 			expectedFile := defaultTarballFilename(pkgName, ver)
 			versionByFile[expectedFile] = ver
 			if distMap, ok := parseDistMap(vObj); ok {
@@ -486,25 +495,15 @@ func (d *Driver) publish(ctx context.Context, req spi.ProtocolRequest, pkg, scop
 		incoming["name"] = mustMarshalRaw(pkg)
 		incoming["versions"] = mustMarshalRaw(incomingVersions)
 
-		// Load existing packument if present and merge.
-		packumentPath := pkg + "/packument.json"
 		merged := incoming
-		if _, rc, err := rt.GetAsset(ctx, req.Repository, packumentPath); err == nil {
-			existingBytes, readErr := io.ReadAll(rc)
-			_ = rc.Close()
-			if readErr == nil {
-				var existing map[string]json.RawMessage
-				if json.Unmarshal(existingBytes, &existing) == nil && existing != nil {
-					merged = mergePackuments(existing, incoming, true)
-				}
-			}
+		if existing != nil {
+			merged = mergePackuments(existing, incoming, true)
 		}
 
-		// Update time metadata.
 		nowISO := time.Now().UTC().Format(time.RFC3339Nano)
-		timeMap := make(map[string]string)
-		if rawTime, ok := merged["time"]; ok {
-			_ = json.Unmarshal(rawTime, &timeMap)
+		timeMap, err := readPackumentMap[string](merged["time"])
+		if err != nil {
+			return domain.InvalidInput("invalid packument time metadata")
 		}
 		if _, ok := timeMap["created"]; !ok {
 			timeMap["created"] = nowISO
@@ -517,9 +516,9 @@ func (d *Driver) publish(ctx context.Context, req spi.ProtocolRequest, pkg, scop
 		}
 		merged["time"] = mustMarshalRaw(timeMap)
 
-		packumentBytes, err := json.Marshal(merged)
+		packumentBytes, err := encodeStoredPackument(merged)
 		if err != nil {
-			return domain.Internal("serialize packument", err)
+			return err
 		}
 
 		_, err = rt.PutAsset(ctx, spi.PutAssetRequest{

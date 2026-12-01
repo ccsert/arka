@@ -79,7 +79,7 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 		}
 		if age := core.ReleaseWindow(rt, m.Repository); age.Minutes != 0 {
 			if src.raw == nil {
-				src.raw, err = spi.ReadMetadataInput(inputCtx, rt, m.Repository, asset, 64<<20)
+				src.raw, err = spi.ReadMetadataInput(inputCtx, rt, m.Repository, asset, maxStoredPackumentBytes)
 				if err != nil {
 					return spi.MetadataFile{}, err
 				}
@@ -109,7 +109,7 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 			if raw == nil {
 				var err error
 				inputCtx := core.WithProxyResourcePath(ctx, src.asset.Path, pkg)
-				raw, err = spi.ReadMetadataInput(inputCtx, rt, src.repo, src.asset, 0)
+				raw, err = spi.ReadMetadataInput(inputCtx, rt, src.repo, src.asset, maxStoredPackumentBytes)
 				if err != nil {
 					return nil, err
 				}
@@ -170,7 +170,7 @@ func (d *Driver) visibleTarballs(ctx context.Context, rt spi.Runtime, m spi.Meta
 	input := spi.NewMetadataRevision(m.Repository, pkg)
 	input.Asset(asset)
 	catalog, err := d.proxyPaths.Get(ctx, input.Key(), func() (proxyTarballs, int, error) {
-		raw, err := spi.ReadMetadataInput(ctx, rt, m.Repository, asset, 0)
+		raw, err := spi.ReadMetadataInput(ctx, rt, m.Repository, asset, maxStoredPackumentBytes)
 		if err != nil {
 			return proxyTarballs{}, 0, err
 		}
@@ -297,126 +297,54 @@ func (d *Driver) serveDistTags(w http.ResponseWriter, r *http.Request, req spi.P
 		body, _ := json.Marshal(distTags)
 		writeJSONBytes(w, r, body)
 
-	case http.MethodPut:
+	case http.MethodPut, http.MethodDelete:
 		if req.Repository.Type != domain.RepoTypeHosted {
-			writeJSONError(w, http.StatusMethodNotAllowed, "dist-tags update requires a hosted repository")
+			writeJSONError(w, http.StatusMethodNotAllowed, "dist-tags changes require a hosted repository")
 			return
 		}
 		if err := rt.Authorize(ctx, req.Principal, req.Repository, domain.PermWrite); err != nil {
 			writeDomainError(w, err)
 			return
 		}
-		raw, err := d.loadLocalPackument(ctx, req.Repository, pkg, rt)
-		if err != nil {
-			writeJSONError(w, http.StatusNotFound, "Not found")
-			return
-		}
-		var doc map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
-			writeJSONError(w, http.StatusInternalServerError, "invalid stored packument")
-			return
-		}
-		versions := make(map[string]json.RawMessage)
-		if rawVers, ok := doc["versions"]; ok && len(rawVers) > 0 {
-			_ = json.Unmarshal(rawVers, &versions)
-		}
-		distTags := make(map[string]string)
-		if rawTags, ok := doc["dist-tags"]; ok && len(rawTags) > 0 {
-			_ = json.Unmarshal(rawTags, &distTags)
-		}
-
-		bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, "failed to read dist-tag body")
-			return
-		}
-
-		if tag != "" {
-			ver, err := parseDistTagVersionBody(bodyBytes)
-			if err != nil || ver == "" {
-				writeJSONError(w, http.StatusBadRequest, "invalid version in dist-tag request")
+		var updates map[string]string
+		if r.Method == http.MethodPut {
+			var err error
+			updates, err = readDistTagUpdates(r.Body, tag)
+			if err != nil {
+				writeDomainError(w, err)
 				return
 			}
-			if _, exists := versions[ver]; !exists {
-				writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("version %q does not exist for package %q", ver, pkg))
-				return
-			}
-			distTags[tag] = ver
-		} else {
-			var incomingTags map[string]string
-			if err := json.Unmarshal(bodyBytes, &incomingTags); err != nil || len(incomingTags) == 0 {
-				writeJSONError(w, http.StatusBadRequest, "invalid dist-tags map payload")
-				return
-			}
-			for tName, ver := range incomingTags {
-				tName = strings.TrimSpace(tName)
-				ver = strings.TrimSpace(ver)
-				if tName == "" || ver == "" {
-					writeJSONError(w, http.StatusBadRequest, "dist-tag name and version cannot be empty")
-					return
-				}
-				if _, exists := versions[ver]; !exists {
-					writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("version %q does not exist for package %q", ver, pkg))
-					return
-				}
-			}
-			for tName, ver := range incomingTags {
-				distTags[strings.TrimSpace(tName)] = strings.TrimSpace(ver)
-			}
-		}
-
-		if err := d.saveUpdatedDistTags(ctx, req.Repository, pkg, doc, distTags, rt); err != nil {
-			writeDomainError(w, err)
-			return
-		}
-		respBody, _ := json.Marshal(struct {
-			OK       bool              `json:"ok"`
-			DistTags map[string]string `json:"dist-tags"`
-		}{OK: true, DistTags: distTags})
-		writeJSONBytes(w, r, respBody)
-
-	case http.MethodDelete:
-		if req.Repository.Type != domain.RepoTypeHosted {
-			writeJSONError(w, http.StatusMethodNotAllowed, "dist-tags delete requires a hosted repository")
-			return
-		}
-		if err := rt.Authorize(ctx, req.Principal, req.Repository, domain.PermWrite); err != nil {
-			writeDomainError(w, err)
-			return
-		}
-		if tag == "" {
+		} else if tag == "" {
 			writeJSONError(w, http.StatusBadRequest, "dist-tag name is required for delete")
 			return
 		}
-		raw, err := d.loadLocalPackument(ctx, req.Repository, pkg, rt)
-		if err != nil {
-			writeJSONError(w, http.StatusNotFound, "Not found")
-			return
-		}
-		var doc map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
-			writeJSONError(w, http.StatusInternalServerError, "invalid stored packument")
-			return
-		}
-		versions := make(map[string]json.RawMessage)
-		if rawVers, ok := doc["versions"]; ok && len(rawVers) > 0 {
-			_ = json.Unmarshal(rawVers, &versions)
-		}
-		distTags := make(map[string]string)
-		if rawTags, ok := doc["dist-tags"]; ok && len(rawTags) > 0 {
-			_ = json.Unmarshal(rawTags, &distTags)
-		}
-		if tag == "latest" && (len(distTags) > 1 || len(versions) > 0) {
-			writeJSONError(w, http.StatusBadRequest, "cannot delete latest dist-tag while package versions or other dist-tags exist")
-			return
-		}
-		if _, exists := distTags[tag]; !exists {
-			writeJSONError(w, http.StatusNotFound, "dist-tag not found")
-			return
-		}
-		delete(distTags, tag)
 
-		if err := d.saveUpdatedDistTags(ctx, req.Repository, pkg, doc, distTags, rt); err != nil {
+		var distTags map[string]string
+		err := spi.WithRepositoryAssetLock(ctx, rt, req.Repository, pkg+"/packument.json", func(ctx context.Context) error {
+			doc, err := d.loadStoredPackument(ctx, req.Repository, pkg, rt)
+			if err != nil {
+				return err
+			}
+			versions, _ := readPackumentMap[json.RawMessage](doc["versions"])
+			distTags, _ = readPackumentMap[string](doc["dist-tags"])
+			if r.Method == http.MethodDelete {
+				if tag == "latest" && (len(distTags) > 1 || len(versions) > 0) {
+					return domain.InvalidInput("cannot delete latest dist-tag while package versions or other dist-tags exist")
+				}
+				if _, exists := distTags[tag]; !exists {
+					return domain.NotFound("dist-tag not found")
+				}
+				delete(distTags, tag)
+			}
+			for name, version := range updates {
+				if _, exists := versions[version]; !exists {
+					return domain.InvalidInput(fmt.Sprintf("version %q does not exist for package %q", version, pkg))
+				}
+				distTags[name] = version
+			}
+			return d.saveUpdatedDistTags(ctx, req.Repository, pkg, doc, distTags, rt)
+		})
+		if err != nil {
 			writeDomainError(w, err)
 			return
 		}
@@ -430,6 +358,36 @@ func (d *Driver) serveDistTags(w http.ResponseWriter, r *http.Request, req spi.P
 		w.Header().Set("Allow", "GET, HEAD, PUT, DELETE")
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
+}
+
+func readDistTagUpdates(body io.ReadCloser, tag string) (map[string]string, error) {
+	raw, err := io.ReadAll(http.MaxBytesReader(nil, body, 1<<20))
+	if err != nil {
+		return nil, domain.InvalidInput("failed to read dist-tag body")
+	}
+	if tag != "" {
+		version, err := parseDistTagVersionBody(raw)
+		if err != nil || version == "" {
+			return nil, domain.InvalidInput("invalid version in dist-tag request")
+		}
+		return map[string]string{tag: version}, nil
+	}
+	var incoming map[string]string
+	if err := json.Unmarshal(raw, &incoming); err != nil || len(incoming) == 0 {
+		return nil, domain.InvalidInput("invalid dist-tags map payload")
+	}
+	updates := make(map[string]string, len(incoming))
+	for name, version := range incoming {
+		name, version = strings.TrimSpace(name), strings.TrimSpace(version)
+		if name == "" || version == "" {
+			return nil, domain.InvalidInput("dist-tag name and version cannot be empty")
+		}
+		if _, duplicate := updates[name]; duplicate {
+			return nil, domain.InvalidInput("duplicate dist-tag name")
+		}
+		updates[name] = version
+	}
+	return updates, nil
 }
 
 func parseDistTagVersionBody(raw []byte) (string, error) {
@@ -452,14 +410,11 @@ func parseDistTagVersionBody(raw []byte) (string, error) {
 
 func (d *Driver) saveUpdatedDistTags(ctx context.Context, repo domain.Repository, pkg string, doc map[string]json.RawMessage, distTags map[string]string, rt spi.Runtime) error {
 	doc["dist-tags"] = mustMarshalRaw(distTags)
-	timeMap := make(map[string]string)
-	if rawTime, ok := doc["time"]; ok && len(rawTime) > 0 {
-		_ = json.Unmarshal(rawTime, &timeMap)
-	}
+	timeMap, _ := readPackumentMap[string](doc["time"])
 	timeMap["modified"] = time.Now().UTC().Format(time.RFC3339Nano)
 	doc["time"] = mustMarshalRaw(timeMap)
 
-	updatedBytes, err := json.Marshal(doc)
+	updatedBytes, err := encodeStoredPackument(doc)
 	if err != nil {
 		return err
 	}
@@ -472,13 +427,68 @@ func (d *Driver) saveUpdatedDistTags(ctx context.Context, repo domain.Repository
 	return err
 }
 
+const maxStoredPackumentBytes = 64 << 20
+
 func (d *Driver) loadLocalPackument(ctx context.Context, repo domain.Repository, pkg string, rt spi.Runtime) ([]byte, error) {
-	_, rc, err := rt.GetAsset(ctx, repo, pkg+"/packument.json")
+	asset, rc, err := rt.GetAsset(ctx, repo, pkg+"/packument.json")
 	if err != nil {
 		return nil, err
 	}
 	defer rc.Close()
-	return io.ReadAll(rc)
+	raw, err := io.ReadAll(io.LimitReader(rc, maxStoredPackumentBytes+1))
+	if err != nil {
+		return nil, domain.StorageError("read stored npm packument", err)
+	}
+	if len(raw) > maxStoredPackumentBytes {
+		return nil, domain.Internal("stored npm packument exceeds 64 MiB", nil)
+	}
+	if asset.SizeBytes > 0 && int64(len(raw)) != asset.SizeBytes {
+		return nil, domain.StorageError("incomplete stored npm packument", io.ErrUnexpectedEOF)
+	}
+	return raw, nil
+}
+
+func (d *Driver) loadStoredPackument(ctx context.Context, repo domain.Repository, pkg string, rt spi.Runtime) (map[string]json.RawMessage, error) {
+	raw, err := d.loadLocalPackument(ctx, repo, pkg, rt)
+	if err != nil {
+		return nil, err
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+		return nil, domain.Internal("invalid stored npm packument", err)
+	}
+	if _, err := readPackumentMap[json.RawMessage](doc["versions"]); err != nil {
+		return nil, domain.Internal("invalid stored npm packument versions", err)
+	}
+	for _, field := range []string{"dist-tags", "time"} {
+		if _, err := readPackumentMap[string](doc[field]); err != nil {
+			return nil, domain.Internal("invalid stored npm packument "+field, err)
+		}
+	}
+	return doc, nil
+}
+
+func readPackumentMap[T any](raw json.RawMessage) (map[string]T, error) {
+	var fields map[string]T
+	var err error
+	if len(raw) > 0 {
+		err = json.Unmarshal(raw, &fields)
+	}
+	if fields == nil {
+		fields = make(map[string]T)
+	}
+	return fields, err
+}
+
+func encodeStoredPackument(doc map[string]json.RawMessage) ([]byte, error) {
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return nil, domain.Internal("serialize npm packument", err)
+	}
+	if len(raw) > maxStoredPackumentBytes {
+		return nil, domain.InvalidInput("npm packument exceeds 64 MiB")
+	}
+	return raw, nil
 }
 
 func rewritePackumentTarballs(raw []byte, baseURL, repoName, pkg string, canonical bool) []byte {
@@ -533,14 +543,8 @@ func mergePackuments(base, overlay map[string]json.RawMessage, overwrite bool) m
 	}
 
 	// Merge versions
-	baseVers := make(map[string]json.RawMessage)
-	if raw, ok := base["versions"]; ok {
-		_ = json.Unmarshal(raw, &baseVers)
-	}
-	overVers := make(map[string]json.RawMessage)
-	if raw, ok := overlay["versions"]; ok {
-		_ = json.Unmarshal(raw, &overVers)
-	}
+	baseVers, _ := readPackumentMap[json.RawMessage](base["versions"])
+	overVers, _ := readPackumentMap[json.RawMessage](overlay["versions"])
 	for ver, val := range overVers {
 		if overwrite {
 			baseVers[ver] = val
@@ -551,14 +555,8 @@ func mergePackuments(base, overlay map[string]json.RawMessage, overwrite bool) m
 	res["versions"] = mustMarshalRaw(baseVers)
 
 	// Merge dist-tags
-	baseTags := make(map[string]string)
-	if raw, ok := base["dist-tags"]; ok {
-		_ = json.Unmarshal(raw, &baseTags)
-	}
-	overTags := make(map[string]string)
-	if raw, ok := overlay["dist-tags"]; ok {
-		_ = json.Unmarshal(raw, &overTags)
-	}
+	baseTags, _ := readPackumentMap[string](base["dist-tags"])
+	overTags, _ := readPackumentMap[string](overlay["dist-tags"])
 	for tag, ver := range overTags {
 		if overwrite {
 			baseTags[tag] = ver
@@ -571,14 +569,8 @@ func mergePackuments(base, overlay map[string]json.RawMessage, overwrite bool) m
 	}
 
 	// Merge time
-	baseTime := make(map[string]string)
-	if raw, ok := base["time"]; ok {
-		_ = json.Unmarshal(raw, &baseTime)
-	}
-	overTime := make(map[string]string)
-	if raw, ok := overlay["time"]; ok {
-		_ = json.Unmarshal(raw, &overTime)
-	}
+	baseTime, _ := readPackumentMap[string](base["time"])
+	overTime, _ := readPackumentMap[string](overlay["time"])
 	for k, v := range overTime {
 		if overwrite {
 			baseTime[k] = v
