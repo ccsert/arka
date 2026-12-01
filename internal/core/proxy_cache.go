@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -14,7 +15,22 @@ import (
 const (
 	defaultArtifactCacheTTLSec = 3600 // 1 hour for immutable artifacts
 	defaultMetadataCacheTTLSec = 300  // 5 minutes for mutable index/metadata files
+	proxyFillBudget            = time.Hour
 )
+
+func defaultUpstreamHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: proxyFillBudget,
+		Transport: &http.Transport{
+			DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			ForceAttemptHTTP2:     true,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
+			IdleConnTimeout:       60 * time.Second,
+			ExpectContinueTimeout: time.Second,
+		},
+	}
+}
 
 type negCacheEntry struct {
 	expiresAt time.Time
@@ -27,8 +43,24 @@ type proxyFlightResult struct {
 }
 
 type proxyFlight struct {
-	done chan struct{}
-	res  proxyFlightResult
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	res     proxyFlightResult
+}
+
+// A flight inherits shutdown and deadlines from the kernel and keeps the
+// initiating request's values for routing, protocol authorization, and tracing.
+type proxyFlightContext struct {
+	context.Context
+	request context.Context
+}
+
+func (c proxyFlightContext) Value(key any) any {
+	if value := c.Context.Value(key); value != nil {
+		return value
+	}
+	return c.request.Value(key)
 }
 
 type proxyCacheKey struct {
@@ -101,30 +133,48 @@ func (m *proxyCacheManager) clearNegativeCache(key proxyCacheKey) {
 	m.mu.Unlock()
 }
 
-func (m *proxyCacheManager) doFlight(ctx context.Context, key proxyCacheKey, fn func() (domain.Asset, bool, error)) (domain.Asset, bool, error) {
+func (k *Kernel) joinProxyFlight(ctx context.Context, key proxyCacheKey, fn func(context.Context) (domain.Asset, bool, error)) (*proxyFlight, bool, error) {
+	m := k.proxyCache
 	m.mu.Lock()
-	if existing, ok := m.flights[key]; ok {
-		m.mu.Unlock()
-		select {
-		case <-existing.done:
-			return existing.res.asset, existing.res.found, existing.res.err
-		case <-ctx.Done():
-			return domain.Asset{}, false, ctx.Err()
-		}
+	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
 	}
-	fl := &proxyFlight{done: make(chan struct{})}
+	if existing, ok := m.flights[key]; ok {
+		existing.waiters++
+		return existing, false, nil
+	}
+
+	// Register under the same lock Shutdown uses to cancel background work.
+	k.bgMu.Lock()
+	defer k.bgMu.Unlock()
+	if err := k.bgCtx.Err(); err != nil {
+		return nil, false, err
+	}
+	fillCtx, cancel := context.WithTimeout(proxyFlightContext{k.bgCtx, context.WithoutCancel(ctx)}, proxyFillBudget)
+	fl := &proxyFlight{done: make(chan struct{}), cancel: cancel, waiters: 1}
 	m.flights[key] = fl
-	m.mu.Unlock()
-
-	defer func() {
+	k.bgWG.Go(func() {
+		defer cancel()
+		fl.res.asset, fl.res.found, fl.res.err = fn(fillCtx)
 		m.mu.Lock()
-		delete(m.flights, key)
-		m.mu.Unlock()
+		if m.flights[key] == fl {
+			delete(m.flights, key)
+		}
 		close(fl.done)
-	}()
+		m.mu.Unlock()
+	})
+	return fl, true, nil
+}
 
-	fl.res.asset, fl.res.found, fl.res.err = fn()
-	return fl.res.asset, fl.res.found, fl.res.err
+func (m *proxyCacheManager) leaveFlight(key proxyCacheKey, fl *proxyFlight) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	fl.waiters--
+	if fl.waiters == 0 && m.flights[key] == fl {
+		delete(m.flights, key)
+		fl.cancel()
+	}
 }
 
 // ResolveProxyAsset implements spi.SmartProxyRuntime with:
@@ -134,12 +184,10 @@ func (m *proxyCacheManager) doFlight(ctx context.Context, key proxyCacheKey, fn 
 // 4. Conditional If-None-Match (304 Not Modified) revalidation when UpstreamETag is cached
 // 5. Stale-if-error fallback when an upstream temporarily errors out
 func (k *Kernel) ResolveProxyAsset(ctx context.Context, repo domain.Repository, relPath string, opts spi.ProxyCacheOptions) (domain.Asset, bool, error) {
-	return k.resolveProxyAsset(ctx, repo, relPath, opts, func(ctx context.Context, response *spi.UpstreamResponse) (domain.Asset, error) {
-		return spi.StoreProxyResponse(ctx, k, repo, relPath, opts, response)
-	})
+	return k.resolveProxyAsset(ctx, repo, relPath, opts, nil)
 }
 
-func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, relPath string, opts spi.ProxyCacheOptions, storeResponse func(context.Context, *spi.UpstreamResponse) (domain.Asset, error)) (domain.Asset, bool, error) {
+func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, relPath string, opts spi.ProxyCacheOptions, download *proxyDownload) (domain.Asset, bool, error) {
 	ctx, end := k.tracer.StartSpan(ctx, "proxy.resolve",
 		observability.SpanAttr{Key: "repo.name", Value: repo.Name},
 		observability.SpanAttr{Key: "repo.format", Value: repo.Format},
@@ -186,18 +234,19 @@ func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, 
 	}
 
 	// Singleflight coalesce concurrent fetches for the exact same repo + path.
-	asset, found, err := k.proxyCache.doFlight(ctx, cacheKey, func() (domain.Asset, bool, error) {
+	fl, leader, err := k.joinProxyFlight(ctx, cacheKey, func(ctx context.Context) (domain.Asset, bool, error) {
 		// Double-check cache after acquiring flight leader role.
 		if err := k.authorizeProxyPath(ctx, repo, relPath); err != nil {
 			return domain.Asset{}, false, err
 		}
-		if latest, err := k.store.GetAssetByPath(ctx, repo.ID, relPath); err == nil {
-			cached = latest
-			hasCached = true
-			if isAssetFresh(latest, ttl, k.proxyCache.now()) {
-				k.metrics.RecordProxyCache(repo.Format, "hit")
-				return latest, true, nil
-			}
+		cached, err := k.store.GetAssetByPath(ctx, repo.ID, relPath)
+		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+			return domain.Asset{}, false, err
+		}
+		hasCached := err == nil
+		if hasCached && isAssetFresh(cached, ttl, k.proxyCache.now()) {
+			k.metrics.RecordProxyCache(repo.Format, "hit")
+			return cached, true, nil
 		}
 		if negativeEnabled && k.proxyCache.isNegativeCached(cacheKey) {
 			k.metrics.RecordProxyCache(repo.Format, "negative_hit")
@@ -234,17 +283,24 @@ func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, 
 			if err := k.authorizeProxyPath(ctx, repo, relPath); err != nil {
 				return domain.Asset{}, false, err
 			}
-			now := k.proxyCache.now()
-			cached.CachedAt = &now
-			if up.ETag != "" {
-				cached.UpstreamETag = up.ETag
+			asset, touched, err := k.store.TouchProxyAssetCache(ctx, cached, k.proxyCache.now(), up.ETag)
+			if err != nil {
+				return domain.Asset{}, false, err
 			}
-			if refreshed, upErr := k.store.UpsertAsset(ctx, cached); upErr == nil {
-				cached = refreshed
+			if !touched {
+				asset, err = k.store.GetAssetByPath(ctx, repo.ID, relPath)
+				if domain.IsCode(err, domain.ErrCodeNotFound) {
+					return domain.Asset{}, false, nil
+				}
+				if err != nil {
+					return domain.Asset{}, false, err
+				}
+				k.metrics.RecordProxyCache(repo.Format, "hit")
+			} else {
+				k.metrics.RecordProxyCache(repo.Format, "revalidated")
 			}
 			k.proxyCache.clearNegativeCache(cacheKey)
-			k.metrics.RecordProxyCache(repo.Format, "revalidated")
-			return cached, true, nil
+			return asset, true, nil
 		}
 
 		if up.StatusCode == http.StatusNotFound || up.StatusCode == http.StatusGone {
@@ -264,7 +320,12 @@ func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, 
 			return domain.Asset{}, false, nil
 		}
 
-		stored, err := storeResponse(ctx, up)
+		var stored domain.Asset
+		if download != nil && download.canStream {
+			stored, err = k.stageProxyResponse(ctx, repo, relPath, opts, up, download)
+		} else {
+			stored, err = spi.StoreProxyResponse(ctx, k, repo, relPath, opts, up)
+		}
 		if err != nil {
 			return domain.Asset{}, false, err
 		}
@@ -272,6 +333,23 @@ func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, 
 		k.metrics.RecordProxyCache(repo.Format, "miss")
 		return stored, true, nil
 	})
+	if err != nil {
+		return domain.Asset{}, false, err
+	}
+	defer k.proxyCache.leaveFlight(cacheKey, fl)
+	if leader && download != nil && download.canStream {
+		if err := download.serve(ctx, fl.done); err != nil {
+			spanErr = err
+			return domain.Asset{}, false, err
+		}
+	}
+	select {
+	case <-ctx.Done():
+		spanErr = ctx.Err()
+		return domain.Asset{}, false, spanErr
+	case <-fl.done:
+	}
+	asset, found, err := fl.res.asset, fl.res.found, fl.res.err
 	// The leader may be from before a routing policy update, and may have
 	// found a stale asset after an upstream failure.
 	if found {

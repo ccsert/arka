@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"time"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -56,6 +57,21 @@ func (s *Store) UpsertArtifact(ctx context.Context, art domain.Artifact) (domain
 func (s *Store) UpsertAsset(ctx context.Context, asset domain.Asset) (domain.Asset, error) {
 	saved, _, err := s.UpsertAssetWithQuota(ctx, asset, 0)
 	return saved, err
+}
+
+func (s *Store) TouchProxyAssetCache(ctx context.Context, observed domain.Asset, cachedAt time.Time, etag string) (domain.Asset, bool, error) {
+	asset, err := scanAsset(s.pool.QueryRow(ctx, `
+		UPDATE assets
+		SET cached_at = GREATEST(cached_at, $5), upstream_etag = COALESCE(NULLIF($6, ''), upstream_etag)
+		WHERE id = $1 AND blob_id = $2 AND upstream_etag = $3 AND cached_at = $4
+		RETURNING `+assetColumns, observed.ID, observed.BlobID, observed.UpstreamETag, observed.CachedAt, cachedAt, etag))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Asset{}, false, nil
+	}
+	if err != nil {
+		return domain.Asset{}, false, domain.Internal("touch proxy asset cache", err)
+	}
+	return asset, true, nil
 }
 
 type rowQuerier interface {

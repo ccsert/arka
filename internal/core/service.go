@@ -77,7 +77,7 @@ func NewKernel(opts KernelOptions) *Kernel {
 	}
 	httpClient := opts.UpstreamHTTPClient
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 2 * time.Minute}
+		httpClient = defaultUpstreamHTTPClient()
 	}
 	poolCache := make(map[domain.PoolID]cachedBlobStore)
 
