@@ -55,16 +55,23 @@ type FormatList struct {
 }
 
 type StoragePool struct {
-	ID              string                `json:"id"`
-	Name            string                `json:"name"`
-	Driver          string                `json:"driver"`
-	IsDefault       bool                  `json:"isDefault"`
-	Config          StoragePoolConfigView `json:"config"`
-	RepositoryCount int64                 `json:"repositoryCount"`
-	BlobCount       int64                 `json:"blobCount"`
-	TotalBytes      int64                 `json:"totalBytes"`
-	CreatedAt       time.Time             `json:"createdAt"`
-	UpdatedAt       time.Time             `json:"updatedAt"`
+	ID              string                  `json:"id"`
+	Name            string                  `json:"name"`
+	Driver          string                  `json:"driver"`
+	IsDefault       bool                    `json:"isDefault"`
+	Config          StoragePoolConfigView   `json:"config"`
+	Capabilities    StoragePoolCapabilities `json:"capabilities" doc:"Features supported by the configured backend and authentication mode. Credentials must have the permissions required by each operation."`
+	RepositoryCount int64                   `json:"repositoryCount"`
+	BlobCount       int64                   `json:"blobCount"`
+	TotalBytes      int64                   `json:"totalBytes"`
+	CreatedAt       time.Time               `json:"createdAt"`
+	UpdatedAt       time.Time               `json:"updatedAt"`
+}
+
+type StoragePoolCapabilities struct {
+	UploadStaging     bool `json:"uploadStaging" doc:"The backend can store resumable upload parts. Filesystem pools require a shared mount for multiple replicas."`
+	GenerationCleanup bool `json:"generationCleanup" doc:"The backend can enumerate ordinary blob generations for orphan cleanup."`
+	PresignedDownload bool `json:"presignedDownload" doc:"The backend can sign direct downloads when allowed by server policy."`
 }
 
 type StoragePoolList struct {

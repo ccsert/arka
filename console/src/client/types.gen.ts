@@ -1929,6 +1929,10 @@ export type StoragePool = {
      */
     readonly $schema?: string;
     blobCount: number;
+    /**
+     * Features supported by the configured backend and authentication mode. Credentials must have the permissions required by each operation.
+     */
+    capabilities: StoragePoolCapabilities;
     config: StoragePoolConfigView;
     createdAt: string;
     driver: string;
@@ -1938,6 +1942,21 @@ export type StoragePool = {
     repositoryCount: number;
     totalBytes: number;
     updatedAt: string;
+};
+
+export type StoragePoolCapabilities = {
+    /**
+     * The backend can enumerate ordinary blob generations for orphan cleanup.
+     */
+    generationCleanup: boolean;
+    /**
+     * The backend can sign direct downloads when allowed by server policy.
+     */
+    presignedDownload: boolean;
+    /**
+     * The backend can store resumable upload parts. Filesystem pools require a shared mount for multiple replicas.
+     */
+    uploadStaging: boolean;
 };
 
 export type StoragePoolConfigView = {
@@ -3599,6 +3618,10 @@ export type StartMigrationJobRequestWritable = {
 
 export type StoragePoolWritable = {
     blobCount: number;
+    /**
+     * Features supported by the configured backend and authentication mode. Credentials must have the permissions required by each operation.
+     */
+    capabilities: StoragePoolCapabilities;
     config: StoragePoolConfigView;
     createdAt: string;
     driver: string;

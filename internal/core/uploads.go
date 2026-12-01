@@ -27,13 +27,12 @@ func (k *Kernel) uploadStore() (uploadStore, error) {
 	return s, nil
 }
 func (k *Kernel) stagingFor(ctx context.Context, id domain.PoolID) (spi.StagingStore, error) {
-	if _, err := k.blobStoreForPool(ctx, id); err != nil {
+	backend, err := k.blobStoreForPool(ctx, id)
+	if err != nil {
 		return nil, err
 	}
-	k.poolMu.RLock()
-	stage := k.poolCache[id].staging
-	k.poolMu.RUnlock()
-	if stage == nil {
+	stage, ok := backend.(spi.StagingStore)
+	if !ok {
 		return nil, domain.InvalidState("pool does not support shared staging")
 	}
 	return stage, nil
@@ -287,14 +286,15 @@ func (k *Kernel) CancelUpload(ctx context.Context, r domain.Repository, target s
 	return err
 }
 func (k *Kernel) tryCleanUpload(ctx context.Context, s uploadStore, u domain.UploadSession) {
-	var stage spi.StagingStore
-	var err error
-	if !u.Cleaned {
-		stage, err = k.stagingFor(ctx, u.PoolID)
-	}
-	if err == nil {
-		err = s.CleanUpload(ctx, u.ID, func(current domain.UploadSession) error { return stage.ClearParts(ctx, current.ID) })
-	}
+	cleanupCtx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	stage, stageErr := k.stagingFor(cleanupCtx, u.PoolID)
+	err := s.CleanUpload(cleanupCtx, u.ID, func(current domain.UploadSession) error {
+		if stageErr != nil {
+			return stageErr
+		}
+		return stage.ClearParts(cleanupCtx, current.ID)
+	})
 	if err != nil && ctx.Err() == nil {
 		slog.Warn("upload staging cleanup will retry", "upload", u.ID.String())
 	}

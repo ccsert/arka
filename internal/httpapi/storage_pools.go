@@ -150,5 +150,6 @@ func mapStoragePool(p core.StoragePoolView) api.StoragePool {
 	p.Config.PublicEndpoint = publicConfigURL(p.Config.PublicEndpoint)
 	return api.StoragePool{ID: p.ID.String(), Name: p.Name, Driver: p.Driver, IsDefault: p.IsDefault,
 		RepositoryCount: p.Usage.RepositoryCount, BlobCount: p.Usage.BlobCount, TotalBytes: p.Usage.TotalBytes,
-		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Config: api.StoragePoolConfigView(p.Config)}
+		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Config: api.StoragePoolConfigView(p.Config),
+		Capabilities: api.StoragePoolCapabilities(p.Capabilities)}
 }

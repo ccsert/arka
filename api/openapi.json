@@ -6364,6 +6364,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "capabilities": {
+            "$ref": "#/components/schemas/StoragePoolCapabilities",
+            "description": "Features supported by the configured backend and authentication mode. Credentials must have the permissions required by each operation."
+          },
           "config": {
             "$ref": "#/components/schemas/StoragePoolConfigView"
           },
@@ -6402,11 +6406,35 @@
           "driver",
           "isDefault",
           "config",
+          "capabilities",
           "repositoryCount",
           "blobCount",
           "totalBytes",
           "createdAt",
           "updatedAt"
+        ],
+        "type": "object"
+      },
+      "StoragePoolCapabilities": {
+        "additionalProperties": false,
+        "properties": {
+          "generationCleanup": {
+            "description": "The backend can enumerate ordinary blob generations for orphan cleanup.",
+            "type": "boolean"
+          },
+          "presignedDownload": {
+            "description": "The backend can sign direct downloads when allowed by server policy.",
+            "type": "boolean"
+          },
+          "uploadStaging": {
+            "description": "The backend can store resumable upload parts. Filesystem pools require a shared mount for multiple replicas.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "uploadStaging",
+          "generationCleanup",
+          "presignedDownload"
         ],
         "type": "object"
       },
