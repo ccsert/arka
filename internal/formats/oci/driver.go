@@ -249,7 +249,7 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 	case routeManifests:
 		switch r.Method {
 		case http.MethodGet, http.MethodHead:
-			if err := rt.Authorize(r.Context(), principal, repo, domain.PermRead); err != nil {
+			if err := rt.Authorize(spi.ProtocolDiscoveryContext(r.Context(), rt), principal, repo, domain.PermRead); err != nil {
 				writeDomainOCIErrorWithChallenge(w, err, baseURL, pullScope)
 				return
 			}
@@ -268,11 +268,12 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 				writeOCIError(w, http.StatusBadRequest, "MANIFEST_INVALID", "invalid manifest reference")
 				return
 			}
-			paths := []string{assetPath}
+			var err error
 			if digest, ok := parseSHA256Digest(route.ref); ok {
-				paths = manifestDigestPaths(route.imageName, digest)
+				err = deleteManifestDigest(r.Context(), rt, repo, principal, route.imageName, digest)
+			} else {
+				err = rt.DeleteAsset(r.Context(), repo, assetPath)
 			}
-			err := deleteManifest(r.Context(), rt, repo, paths)
 			if err != nil {
 				writeDomainOCIErrorWithChallenge(w, err, baseURL, pushScope)
 				return
@@ -289,9 +290,7 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 			writeOCIError(w, http.StatusMethodNotAllowed, "UNSUPPORTED", "method not allowed")
 			return
 		}
-		if route.kind == routeCatalog {
-			r = r.WithContext(spi.ProtocolDiscoveryContext(r.Context(), rt))
-		}
+		r = r.WithContext(spi.ProtocolDiscoveryContext(r.Context(), rt))
 		if err := rt.Authorize(r.Context(), principal, repo, domain.PermRead); err != nil {
 			writeDomainOCIErrorWithChallenge(w, err, baseURL, pullScope)
 			return

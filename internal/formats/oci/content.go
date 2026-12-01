@@ -117,15 +117,17 @@ func (d *Driver) handleManifestPut(w http.ResponseWriter, r *http.Request, repo 
 
 	err = domain.Publish(ctx, rt, repo.ID, func(ctx context.Context) error {
 		// A digest publication has its own key even when the same bytes were tagged.
-		digestPath := "manifests/sha256/" + computedHex
-		if isDigest {
-			digestPath = publishedManifestDigestPath(imageName, computedHex)
+		digestPath := publishedManifestDigestPath(imageName, computedHex)
+		digestContentType := strings.TrimSuffix(ct, tagAliasMediaParameter)
+		if !isDigest {
+			digestPath = tagAliasPath(imageName, computedHex)
+			digestContentType += tagAliasMediaParameter
 		}
 		digestCoord := buildCoord(imageName, "sha256:"+computedHex)
 		if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{
 			Repository:     repo,
 			RelPath:        digestPath,
-			ContentType:    ct,
+			ContentType:    digestContentType,
 			Body:           bytes.NewReader(rawManifest),
 			Coordinate:     digestCoord,
 			ExpectedSHA256: computedHex,
@@ -160,24 +162,6 @@ func (d *Driver) handleManifestPut(w http.ResponseWriter, r *http.Request, repo 
 	w.WriteHeader(http.StatusCreated)
 }
 
-func deleteManifest(ctx context.Context, rt spi.Runtime, repo domain.Repository, paths []string) error {
-	var missingOrDenied error
-	for _, key := range paths {
-		err := rt.DeleteAsset(ctx, repo, key)
-		switch {
-		case domain.IsCode(err, domain.ErrCodeForbidden):
-			missingOrDenied = err
-		case domain.IsCode(err, domain.ErrCodeNotFound):
-			if missingOrDenied == nil {
-				missingOrDenied = err
-			}
-		default:
-			return err
-		}
-	}
-	return missingOrDenied
-}
-
 func (d *Driver) handleManifestRead(w http.ResponseWriter, r *http.Request, repo domain.Repository, principal domain.Principal, imageName, ref string, rt spi.Runtime) {
 	assetPath, ok := manifestAssetPath(imageName, ref)
 	if !ok {
@@ -197,12 +181,22 @@ func (d *Driver) handleManifestRead(w http.ResponseWriter, r *http.Request, repo
 			writeOCIError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "manifest unknown")
 		}
 	case domain.RepoTypeGroup:
-		members, err := rt.ResolveGroupMembers(ctx, repo, principal)
+		members, err := rt.ResolveGroupMembers(spi.ProtocolDiscoveryContext(ctx, rt), repo, principal)
 		if err != nil {
 			writeDomainOCIError(w, err)
 			return
 		}
 		for _, m := range members {
+			if tagNameRe.MatchString(ref) {
+				visible, err := visibleListingAsset(ctx, rt, m, principal, assetPath)
+				if err != nil {
+					writeDomainOCIError(w, err)
+					return
+				}
+				if !visible {
+					continue
+				}
+			}
 			if m.Type == domain.RepoTypeHosted && d.tryHostedManifest(w, r, m, imageName, ref, assetPath, rt) {
 				return
 			}
@@ -222,6 +216,17 @@ func (d *Driver) tryHostedManifest(w http.ResponseWriter, r *http.Request, repo 
 	}
 	var denied error
 	for _, key := range manifestDigestPaths(image, digest) {
+		if key == globalManifestPrefix+digest {
+			// The marker only suppresses this image's fallback to a shared legacy row.
+			deleted, err := hasDigestDeletion(r.Context(), rt, repo, image, digest)
+			if err != nil {
+				writeDomainOCIError(w, err)
+				return true
+			}
+			if deleted {
+				return false
+			}
+		}
 		err := spi.ServeAsset(w, r, rt, repo, key, ociAssetOptions(key, defaultContentType))
 		switch {
 		case err == nil:
@@ -276,7 +281,7 @@ func cacheManifestDigest(ctx context.Context, repo domain.Repository, imageName 
 	_, err = rt.PutAsset(ctx, spi.PutAssetRequest{
 		Repository:     repo,
 		RelPath:        "manifests/sha256/" + current.SHA256,
-		ContentType:    current.ContentType,
+		ContentType:    strings.TrimSuffix(current.ContentType, tagAliasMediaParameter) + tagAliasMediaParameter,
 		Body:           body,
 		Coordinate:     buildCoord(imageName, "sha256:"+current.SHA256),
 		ExpectedSHA256: current.SHA256,
@@ -303,7 +308,7 @@ func ociAssetOptions(assetPath, defaultCT string) spi.ServeAssetOptions {
 		AssetHeaders: func(headers http.Header, asset domain.Asset) {
 			if asset.ContentType == "" {
 				headers.Set("Content-Type", defaultCT)
-			} else if strings.HasPrefix(assetPath, namedManifestPrefix) {
+			} else if strings.HasSuffix(asset.ContentType, tagAliasMediaParameter) {
 				headers.Set("Content-Type", strings.TrimSuffix(asset.ContentType, tagAliasMediaParameter))
 			}
 			if asset.SHA256 != "" {

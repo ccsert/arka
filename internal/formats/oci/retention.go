@@ -30,12 +30,22 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 	plan := spi.RetentionPlan{Summary: domain.RetentionSemanticSummary{Grouping: d.RetentionGrouping()}}
 	images := make(map[string]map[string]*manifestVersion)
 	byDigest := make(map[string]domain.Asset)
-	var manifestRows []domain.Asset
-	var namedRoots []string
+	var aliases []domain.Asset
+	roots := make(map[string][]string)
+	var protectedRoots []string
+	protect := func(image, digest string) {
+		roots[image] = append(roots[image], digest)
+		protectedRoots = append(protectedRoots, digest)
+	}
 	blobs := make(map[string]domain.Asset)
+	complete := true
 	for _, asset := range input.Assets {
-		if key, ok := parseManifestKey(asset.Path); ok && sha256HexRe.MatchString(asset.SHA256) {
-			if key.digest != "" && key.digest != asset.SHA256 {
+		if key, ok := parseManifestKey(asset.Path); ok {
+			if key.kind == deletedDigestSuffix {
+				continue
+			}
+			if !sha256HexRe.MatchString(asset.SHA256) || key.digest != "" && key.digest != asset.SHA256 {
+				complete = false
 				continue
 			}
 			byDigest[asset.SHA256] = asset
@@ -43,10 +53,11 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 				addManifestVersion(images, key.image, asset)
 				continue
 			}
-			manifestRows = append(manifestRows, asset)
-			// Old named digest keys had no provenance and could be explicit publications.
-			if key.kind == publishedDigestSuffix || key.kind == namedManifestPrefix && !strings.HasSuffix(asset.ContentType, tagAliasMediaParameter) {
-				namedRoots = append(namedRoots, asset.SHA256)
+			// Only assets with positive derivation evidence can be swept.
+			if isTagAlias(key, asset) && input.Eligible(asset) {
+				aliases = append(aliases, asset)
+			} else {
+				protect(key.image, asset.SHA256)
 			}
 		} else if digest, ok := strings.CutPrefix(asset.Path, "blobs/"); ok && digest == asset.SHA256 {
 			blobs[digest] = asset
@@ -54,17 +65,18 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 	}
 
 	retainedRoots, removedRoots := make(map[string]bool), make(map[string]bool)
-	for _, versions := range images {
-		selectManifestVersions(versions, input, &plan, retainedRoots, removedRoots)
+	for image, versions := range images {
+		selectManifestVersions(versions, input, &plan, func(digest string) {
+			retainedRoots[digest] = true
+			protect(image, digest)
+		}, removedRoots)
 	}
-	if len(removedRoots) == 0 {
+	if len(removedRoots) == 0 && len(aliases) == 0 {
 		plan.Summary.RetainedGroups = int64(len(retainedRoots))
 		return plan, nil
 	}
 
 	graph := make(map[string]manifestReferences, len(byDigest))
-	children := make(map[string]bool)
-	complete := true
 	for digest, asset := range byDigest {
 		refs, valid, err := readManifestReferences(ctx, input, asset)
 		if err != nil {
@@ -74,7 +86,6 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 			complete = false
 		}
 		for _, child := range refs.manifests {
-			children[child] = true
 			if _, known := byDigest[child]; !known {
 				complete = false
 			}
@@ -82,21 +93,10 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 		graph[digest] = refs
 	}
 
-	protectedRoots := namedRoots
-	for digest := range retainedRoots {
-		protectedRoots = append(protectedRoots, digest)
-	}
-	for _, asset := range manifestRows {
-		digest := asset.SHA256
-		// Legacy global digest rows can be independent publications.
-		if !input.Eligible(asset) || strings.HasPrefix(asset.Path, globalManifestPrefix) && !children[digest] && !removedRoots[digest] && !retainedRoots[digest] {
-			protectedRoots = append(protectedRoots, digest)
-		}
-	}
 	protected := manifestReachable(graph, protectedRoots)
-	removedTags := make([]string, 0, len(removedRoots))
+	candidates := make([]string, 0, len(removedRoots)+len(aliases))
 	for digest := range removedRoots {
-		removedTags = append(removedTags, digest)
+		candidates = append(candidates, digest)
 		if protected.manifests[digest] || !complete {
 			retainedRoots[digest] = true
 		} else {
@@ -108,13 +108,27 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 		// An opaque or missing manifest may refer to any stored dependency.
 		return plan, nil
 	}
-	removed := manifestReachable(graph, removedTags)
-	for _, asset := range manifestRows {
-		digest := asset.SHA256
-		if removed.manifests[digest] && !protected.manifests[digest] && input.Eligible(asset) {
+	// A digest can be pullable under several image names. Its shared blobs
+	// remain protected, while each named alias has its own reachable roots.
+	unscoped := manifestReachable(graph, roots[""])
+	protectedImages := make(map[string]map[string]bool)
+	for _, asset := range aliases {
+		key, _ := parseManifestKey(asset.Path)
+		keep := protected.manifests[asset.SHA256]
+		if keep && key.image != "" && !unscoped.manifests[asset.SHA256] {
+			imageReach, computed := protectedImages[key.image]
+			if !computed {
+				imageReach = manifestReachable(graph, roots[key.image]).manifests
+				protectedImages[key.image] = imageReach
+			}
+			keep = imageReach[asset.SHA256]
+		}
+		if !keep {
 			plan.Delete = append(plan.Delete, asset)
+			candidates = append(candidates, asset.SHA256)
 		}
 	}
+	removed := manifestReachable(graph, candidates)
 	removedLayers := make(map[string]bool)
 	for digest, refs := range graph {
 		if removed.manifests[digest] {
@@ -155,7 +169,7 @@ func addManifestVersion(images map[string]map[string]*manifestVersion, image str
 	version.tags = append(version.tags, asset)
 }
 
-func selectManifestVersions(versions map[string]*manifestVersion, input spi.RetentionInput, plan *spi.RetentionPlan, retained, removed map[string]bool) {
+func selectManifestVersions(versions map[string]*manifestVersion, input spi.RetentionInput, plan *spi.RetentionPlan, retain func(string), removed map[string]bool) {
 	ordered := make([]*manifestVersion, 0, len(versions))
 	for _, version := range versions {
 		ordered = append(ordered, version)
@@ -168,7 +182,7 @@ func selectManifestVersions(versions map[string]*manifestVersion, input spi.Rete
 	})
 	for i, version := range ordered {
 		if i < input.KeepLastVersions {
-			retained[version.digest] = true
+			retain(version.digest)
 			continue
 		}
 		for _, tag := range version.tags {
@@ -176,7 +190,7 @@ func selectManifestVersions(versions map[string]*manifestVersion, input spi.Rete
 				plan.Delete = append(plan.Delete, tag)
 				removed[version.digest] = true
 			} else {
-				retained[version.digest] = true
+				retain(version.digest)
 			}
 		}
 	}

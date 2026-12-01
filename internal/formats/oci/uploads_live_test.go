@@ -168,6 +168,29 @@ func TestLiveUploadAcrossReplicas(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+
+			// A legacy digest shared with another image must survive the transactional
+			// deletion, and a second replica must observe the image-specific result.
+			manifest := `{"schemaVersion":2}`
+			manifestDigest := fmt.Sprintf("%x", sha256.Sum256([]byte(manifest)))
+			manifestRef := "sha256:" + manifestDigest
+			_, err = a.PutAsset(ctx, spi.PutAssetRequest{
+				Repository: repo, RelPath: "manifests/sha256/" + manifestDigest,
+				Body: strings.NewReader(manifest), ExpectedSHA256: manifestDigest,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"org/pkg/manifests/latest", "org/pkg/manifests/" + manifestRef, "org/other/manifests/stable"} {
+				check(call(a, da, "PUT", prefix+name, manifest), 201)
+			}
+			check(call(a, da, "DELETE", prefix+"org/pkg/manifests/"+manifestRef, ""), 202)
+			check(call(b, db, "GET", prefix+"org/pkg/manifests/"+manifestRef, ""), 404)
+			check(call(b, db, "GET", prefix+"org/pkg/manifests/latest", ""), 404)
+			check(call(b, db, "GET", prefix+"org/other/manifests/"+manifestRef, ""), 200)
+			if stored, err := s.GetAssetByPath(ctx, repo.ID, "manifests/sha256/"+manifestDigest); err != nil || stored.SHA256 != manifestDigest {
+				t.Fatalf("shared legacy digest: %+v %v", stored, err)
+			}
 		})
 	}
 }

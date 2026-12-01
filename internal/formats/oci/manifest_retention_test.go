@@ -84,7 +84,9 @@ func TestRetentionKeepsIndependentNamedManifestAndReclaimsTagAliases(t *testing.
 		t.Fatalf("tag alias GET: %d %q %s", w.Code, w.Header().Get("Content-Type"), w.Body)
 	}
 	importAsset("v2/"+image+"/manifests/"+standaloneRef, standalone)
-	importAsset("v2/"+image+"/manifests/obsolete-tag", tagged)
+	if w := serveTestV2(d, rt, repo, http.MethodPut, image+"/manifests/obsolete-tag", strings.NewReader(tagged)); w.Code != http.StatusCreated {
+		t.Fatalf("hosted tag PUT: %d %s", w.Code, w.Body)
+	}
 	if w := serveTestV2(d, rt, repo, http.MethodPut, "other/app/manifests/obsolete", strings.NewReader(tagged)); w.Code != http.StatusCreated {
 		t.Fatalf("hosted tag PUT: %d %s", w.Code, w.Body)
 	}
@@ -129,7 +131,7 @@ func TestRetentionKeepsIndependentNamedManifestAndReclaimsTagAliases(t *testing.
 	}
 	for _, path := range []string{
 		"manifests/tags/team/app/pinned-tag", "manifests/tags/team/app/obsolete-tag",
-		namedManifestPrefix + image + "/" + taggedRef, globalManifestPrefix + strings.TrimPrefix(taggedRef, "sha256:"),
+		tagAliasPath(image, strings.TrimPrefix(taggedRef, "sha256:")), tagAliasPath("other/app", strings.TrimPrefix(taggedRef, "sha256:")),
 	} {
 		if _, err := rt.HeadAsset(t.Context(), repo, path); !domain.IsCode(err, domain.ErrCodeNotFound) {
 			t.Errorf("tag alias not removed: %s (%v)", path, err)
@@ -146,5 +148,163 @@ func TestRetentionKeepsIndependentNamedManifestAndReclaimsTagAliases(t *testing.
 	}
 	if w := serveTestV2(d, rt, repo, http.MethodGet, image+"/blobs/"+obsolete, nil); w.Code != http.StatusNotFound {
 		t.Errorf("unreferenced layer GET: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestMigrationDigestPathPreservesExistingInventory(t *testing.T) {
+	d, rt := New(), newMockRuntime()
+	repo := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeHosted}
+	raw := `{"schemaVersion":2}`
+	digest := sha256Hex([]byte(raw))
+	oldPath := "manifests/digests/team/app/sha256:" + digest
+	legacy, err := rt.PutAsset(t.Context(), spi.PutAssetRequest{Repository: repo, RelPath: oldPath, Body: strings.NewReader(raw)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"v2/team/app/manifests/sha256:" + digest, oldPath} {
+		plan, err := d.PlanMigrationAsset(spi.RemoteAsset{Path: path, SHA256: digest})
+		if err != nil || plan.TargetPath != oldPath {
+			t.Fatalf("plan for %q: %+v, %v", path, plan, err)
+		}
+		stored, err := rt.HeadAsset(t.Context(), repo, plan.TargetPath)
+		if err != nil || stored.ID != legacy.ID || stored.SHA256 != digest || stored.SizeBytes != int64(len(raw)) {
+			t.Fatalf("old inventory checksum evidence for %q: %+v, %v", path, stored, err)
+		}
+	}
+}
+
+func TestRetentionSweepsOrphanAliasesAndFollowsNestedIndexes(t *testing.T) {
+	d, rt := New(), newMockRuntime()
+	repo := domain.Repository{ID: domain.NewRepoID(), Name: "hosted", Type: domain.RepoTypeHosted}
+	const image = "team/app"
+	store := func(path, body string) string {
+		t.Helper()
+		a, err := rt.PutAsset(t.Context(), spi.PutAssetRequest{Repository: repo, RelPath: path, Body: strings.NewReader(body)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.SHA256
+	}
+	blob := func(data string) string {
+		digest := sha256Hex([]byte(data))
+		store("blobs/"+digest, data)
+		return digest
+	}
+	push := func(tag, body string) string {
+		t.Helper()
+		w := serveTestV2(d, rt, repo, http.MethodPut, image+"/manifests/"+tag, strings.NewReader(body))
+		if w.Code != http.StatusCreated {
+			t.Fatalf("PUT %s: %d %s", tag, w.Code, w.Body)
+		}
+		return strings.TrimPrefix(w.Header().Get("Docker-Content-Digest"), "sha256:")
+	}
+	manifest := func(config, layer string) string {
+		return fmt.Sprintf(`{"schemaVersion":2,"config":{"digest":"sha256:%s"},"layers":[{"digest":"sha256:%s"}]}`, config, layer)
+	}
+	index := func(child string) string {
+		return fmt.Sprintf(`{"schemaVersion":2,"manifests":[{"digest":"sha256:%s"}]}`, child)
+	}
+	config, layer := blob("old config"), blob("old layer")
+	old := push("moving", manifest(config, layer))
+	childLayer := blob("nested layer")
+	child := push("child", manifest(config, childLayer))
+	inner := push("inner", index(child))
+	push("moving", index(inner))
+	for _, tag := range []string{"child", "inner"} {
+		w := serveTestV2(d, rt, repo, http.MethodDelete, image+"/manifests/"+tag, nil)
+		if w.Code != http.StatusAccepted {
+			t.Fatalf("DELETE %s: %d %s", tag, w.Code, w.Body)
+		}
+	}
+	legacyConfig, legacyLayer := blob("legacy config"), blob("legacy layer")
+	legacy := manifest(legacyConfig, legacyLayer)
+	legacyDigest := sha256Hex([]byte(legacy))
+	store(globalManifestPrefix+legacyDigest, legacy)
+	store(tagManifestPrefix+image+"/legacy", legacy)
+	legacyNamedLayer := blob("legacy named layer")
+	named := manifest(legacyConfig, legacyNamedLayer)
+	namedDigest := sha256Hex([]byte(named))
+	store(namedManifestDigestPath(image, namedDigest), named)
+	store(tagManifestPrefix+image+"/legacy-named", named)
+
+	assets, _ := rt.ListAssets(t.Context(), repo.ID, "", 0)
+	plan, err := d.PlanRetention(t.Context(), spi.RetentionInput{
+		Repository: repo, Assets: assets, Eligible: func(a domain.Asset) bool {
+			return a.Path != tagManifestPrefix+image+"/moving"
+		}, Open: func(ctx context.Context, a domain.Asset) (io.ReadCloser, error) {
+			_, r, err := rt.GetAsset(ctx, repo, a.Path)
+			return r, err
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range plan.Delete {
+		if err := rt.DeleteAsset(t.Context(), repo, row.Path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for target, status := range map[string]int{
+		"manifests/sha256:" + old: http.StatusNotFound, "blobs/sha256:" + layer: http.StatusNotFound,
+		"manifests/sha256:" + inner: http.StatusOK, "manifests/sha256:" + child: http.StatusOK,
+		"blobs/sha256:" + childLayer: http.StatusOK, "blobs/sha256:" + config: http.StatusOK,
+		"manifests/legacy": http.StatusNotFound, "manifests/legacy-named": http.StatusNotFound,
+		"manifests/sha256:" + legacyDigest: http.StatusOK, "manifests/sha256:" + namedDigest: http.StatusOK,
+		"blobs/sha256:" + legacyConfig: http.StatusOK, "blobs/sha256:" + legacyLayer: http.StatusOK,
+		"blobs/sha256:" + legacyNamedLayer: http.StatusOK,
+	} {
+		w := serveTestV2(d, rt, repo, http.MethodGet, image+"/"+target, nil)
+		if w.Code != status {
+			t.Errorf("GET %s: got %d, want %d (%s)", target, w.Code, status, w.Body)
+		}
+	}
+}
+
+func TestNamedMigrationAliasCanSatisfyLaterDigestOnlyInventory(t *testing.T) {
+	d, rt := New(), newMockRuntime()
+	repo := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeHosted}
+	const raw = `{"schemaVersion":2}`
+	digest := sha256Hex([]byte(raw))
+	if _, err := d.ImportAsset(t.Context(), rt, repo, "v2/team/app/manifests/latest", "", strings.NewReader(raw), digest); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := d.PlanMigrationAsset(spi.RemoteAsset{Path: "v2/team/app/manifests/sha256:" + digest, SHA256: digest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	named, err := rt.HeadAsset(t.Context(), repo, plan.TargetPath)
+	key, ok := parseManifestKey(plan.TargetPath)
+	if err != nil || !ok || named.SHA256 != digest || isTagAlias(key, named) {
+		t.Fatalf("canonical migration digest is not safely reusable: %+v, %v", named, err)
+	}
+}
+
+func TestRetentionPrunesOnlyUnreachableImageAliasOfSharedDigest(t *testing.T) {
+	d, rt := New(), newMockRuntime()
+	repo := domain.Repository{ID: domain.NewRepoID(), Name: "hosted", Type: domain.RepoTypeHosted}
+	const raw = `{"schemaVersion":2}`
+	digest := sha256Hex([]byte(raw))
+	for _, image := range []string{"team/retained", "team/retired"} {
+		if w := serveTestV2(d, rt, repo, http.MethodPut, image+"/manifests/latest", strings.NewReader(raw)); w.Code != http.StatusCreated {
+			t.Fatalf("PUT %s: %d %s", image, w.Code, w.Body)
+		}
+	}
+	if w := serveTestV2(d, rt, repo, http.MethodDelete, "team/retired/manifests/latest", nil); w.Code != http.StatusAccepted {
+		t.Fatalf("DELETE retired tag: %d %s", w.Code, w.Body)
+	}
+	assets, err := rt.ListAssets(t.Context(), repo.ID, "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := d.PlanRetention(t.Context(), spi.RetentionInput{
+		Repository: repo, Assets: assets, KeepLastVersions: 1,
+		Eligible: func(domain.Asset) bool { return true },
+		Open: func(ctx context.Context, a domain.Asset) (io.ReadCloser, error) {
+			_, r, err := rt.GetAsset(ctx, repo, a.Path)
+			return r, err
+		},
+	})
+	if err != nil || len(plan.Delete) != 1 || plan.Delete[0].Path != tagAliasPath("team/retired", digest) {
+		t.Fatalf("retention of shared digest: %+v, %v", plan.Delete, err)
 	}
 }

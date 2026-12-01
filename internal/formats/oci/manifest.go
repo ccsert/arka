@@ -14,8 +14,9 @@ const (
 	namedManifestPrefix   = "manifests/digests/"
 	globalManifestPrefix  = "manifests/sha256/"
 	publishedDigestSuffix = "/published"
-	// Migrated tag aliases keep their original keys for cutover verification.
-	// Persist their provenance with the media type and strip it on protocol reads.
+	tagAliasSegment       = "/tags/"
+	deletedDigestSuffix   = "/deleted"
+	// Explicit alias provenance is stripped from protocol responses.
 	tagAliasMediaParameter = "; arka-oci-tag-alias=1"
 )
 
@@ -27,8 +28,13 @@ type manifestKey struct {
 }
 
 func parseManifestKey(key string) (manifestKey, bool) {
-	if digest, ok := strings.CutPrefix(key, globalManifestPrefix); ok {
-		return manifestKey{kind: globalManifestPrefix, digest: strings.ToLower(digest)}, sha256HexRe.MatchString(digest)
+	if rest, ok := strings.CutPrefix(key, globalManifestPrefix); ok {
+		digest, image, alias := strings.Cut(rest, tagAliasSegment)
+		if alias {
+			digest, valid := parseSHA256Digest("sha256:" + digest)
+			return manifestKey{kind: tagAliasSegment, image: image, ref: "sha256:" + digest, digest: digest}, valid && isValidImageName(image)
+		}
+		return manifestKey{kind: globalManifestPrefix, digest: strings.ToLower(rest)}, sha256HexRe.MatchString(rest)
 	}
 	for _, prefix := range []string{tagManifestPrefix, namedManifestPrefix} {
 		rest, ok := strings.CutPrefix(key, prefix)
@@ -36,9 +42,13 @@ func parseManifestKey(key string) (manifestKey, bool) {
 			continue
 		}
 		kind := prefix
-		if prefix == namedManifestPrefix && strings.HasSuffix(rest, publishedDigestSuffix) {
-			rest = strings.TrimSuffix(rest, publishedDigestSuffix)
-			kind = publishedDigestSuffix
+		if prefix == namedManifestPrefix {
+			for _, suffix := range []string{publishedDigestSuffix, deletedDigestSuffix} {
+				if value, ok := strings.CutSuffix(rest, suffix); ok {
+					rest, kind = value, suffix
+					break
+				}
+			}
 		}
 		sep := strings.LastIndexByte(rest, '/')
 		if sep < 0 || !isValidImageName(rest[:sep]) {
@@ -62,8 +72,21 @@ func publishedManifestDigestPath(image, digest string) string {
 	return namedManifestDigestPath(image, digest) + publishedDigestSuffix
 }
 
+func tagAliasPath(image, digest string) string {
+	return globalManifestPrefix + digest + tagAliasSegment + image
+}
+
 func manifestDigestPaths(image, digest string) []string {
-	return []string{publishedManifestDigestPath(image, digest), namedManifestDigestPath(image, digest), globalManifestPrefix + digest}
+	named := namedManifestDigestPath(image, digest)
+	return []string{publishedManifestDigestPath(image, digest), named, tagAliasPath(image, digest), globalManifestPrefix + digest}
+}
+
+func isTagAlias(key manifestKey, asset domain.Asset) bool {
+	// Named migration keys are also canonical digest-only destinations. The
+	// migration engine can match an existing row without invoking the importer,
+	// so none of these compatibility keys proves it is still derived.
+	return key.kind == tagAliasSegment ||
+		key.kind == globalManifestPrefix && strings.HasSuffix(asset.ContentType, tagAliasMediaParameter)
 }
 
 func readManifest(body io.Reader) ([]byte, error) {

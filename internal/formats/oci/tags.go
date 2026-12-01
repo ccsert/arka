@@ -8,9 +8,10 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -43,11 +44,11 @@ func parseListingPage(r *http.Request, validLast func(string) bool) (listingPage
 func (p listingPage) selectItems(w http.ResponseWriter, r *http.Request, items map[string]struct{}) []string {
 	result := make([]string, 0, len(items))
 	for item := range items {
-		if item > p.last {
+		if compareTags(item, p.last) > 0 {
 			result = append(result, item)
 		}
 	}
-	sort.Strings(result)
+	slices.SortFunc(result, compareTags)
 	if p.limit > 0 && len(result) > p.limit {
 		result = result[:p.limit]
 		query := r.URL.Query()
@@ -56,6 +57,13 @@ func (p listingPage) selectItems(w http.ResponseWriter, r *http.Request, items m
 		w.Header().Set("Link", "<"+next.String()+">; rel=\"next\"")
 	}
 	return result
+}
+
+func compareTags(a, b string) int {
+	if c := strings.Compare(strings.ToLower(a), strings.ToLower(b)); c != 0 {
+		return c
+	}
+	return strings.Compare(a, b)
 }
 
 func (d *Driver) handleListing(w http.ResponseWriter, r *http.Request, repo domain.Repository, principal domain.Principal, image string, rt spi.Runtime) {
@@ -109,8 +117,9 @@ func collectListing(ctx context.Context, rt spi.Runtime, repo domain.Repository,
 	if image != "" {
 		prefix = tagManifestPrefix + image + "/"
 	}
+	var budget *upstreamTagBudget
 	for _, member := range members {
-		collect := func(path, item string) error {
+		collect := func(ctx context.Context, path, item string) error {
 			allowed, err := visibleListingAsset(ctx, rt, member, principal, path)
 			if allowed {
 				items[item] = struct{}{}
@@ -119,26 +128,33 @@ func collectListing(ctx context.Context, rt spi.Runtime, repo domain.Repository,
 		}
 		err := walkListingAssets(ctx, rt, member.ID, prefix, func(asset domain.Asset) error {
 			key, ok := parseManifestKey(asset.Path)
-			if !ok {
+			if !ok || key.kind == deletedDigestSuffix {
 				return nil
 			}
 			if image != "" {
 				if key.kind == tagManifestPrefix && key.image == image {
-					return collect(asset.Path, key.ref)
+					return collect(ctx, asset.Path, key.ref)
 				}
 				return nil
 			}
 			if key.image != "" {
-				return collect(asset.Path, key.image)
+				return collect(ctx, asset.Path, key.image)
 			}
-			return collectLegacyCatalogAsset(ctx, rt, member, asset, collect)
+			return collectLegacyCatalogAsset(ctx, rt, member, asset, func(path, image string) error {
+				return collect(ctx, path, image)
+			})
 		})
 		if err != nil {
 			return err
 		}
 		if member.Type == domain.RepoTypeProxy && image != "" {
-			if err := collectUpstreamTags(ctx, rt, member, image, func(tag string) error {
-				return collect(prefix+tag, tag)
+			if budget == nil {
+				upstreamCtx, cancel := context.WithTimeout(ctx, upstreamTagTimeout)
+				defer cancel()
+				budget = &upstreamTagBudget{upstreamCtx, maxUpstreamTagPages}
+			}
+			if err := collectUpstreamTags(budget, rt, member, image, func(tag string) error {
+				return collect(budget.ctx, prefix+tag, tag)
 			}); err != nil {
 				return err
 			}
@@ -192,33 +208,62 @@ func collectLegacyCatalogAsset(ctx context.Context, rt spi.Runtime, repo domain.
 const (
 	maxTagPageBytes     = 4 << 20
 	upstreamTagPageSize = 1000
+	maxUpstreamTagPages = 128
+	upstreamTagTimeout  = 20 * time.Second
 )
 
-func collectUpstreamTags(ctx context.Context, rt spi.Runtime, repo domain.Repository, image string, visit func(string) error) error {
+type upstreamTagBudget struct {
+	ctx   context.Context
+	pages int
+}
+
+func (b *upstreamTagBudget) check() error {
+	if err := b.ctx.Err(); err != nil {
+		return domain.UpstreamError("upstream tag listing canceled or timed out", err)
+	}
+	return nil
+}
+
+func collectUpstreamTags(budget *upstreamTagBudget, rt spi.Runtime, repo domain.Repository, image string, visit func(string) error) error {
+	ctx := budget.ctx
 	endpoint := "v2/" + image + "/tags/list"
-	seen := make(map[string]bool)
+	seenPages, seenTags := make(map[string]bool), make(map[string]bool)
 	first := endpoint + "?n=" + strconv.Itoa(upstreamTagPageSize)
-	var fallbackLast string
 	for page := first; page != ""; {
-		if seen[page] {
-			return domain.UpstreamError("upstream tag pagination repeated a page", nil)
+		if err := budget.check(); err != nil {
+			return err
 		}
-		seen[page] = true
+		_, query, _ := strings.Cut(page, "?")
+		params, err := url.ParseQuery(query)
+		if err != nil {
+			return domain.UpstreamError("invalid upstream tag cursor", err)
+		}
+		cursor := params.Encode()
+		if seenPages[cursor] {
+			return domain.UpstreamError("upstream tag pagination repeated a cursor", nil)
+		}
+		seenPages[cursor] = true
+		if budget.pages <= 0 {
+			return domain.UpstreamError("upstream tag pagination exceeded the page budget", nil)
+		}
+		budget.pages--
 		var response *spi.UpstreamResponse
-		var err error
 		if smart, ok := rt.(spi.SmartProxyRuntime); ok {
 			response, err = smart.FetchUpstreamWithOptions(ctx, repo, page, spi.UpstreamFetchOptions{ResourcePath: endpoint})
 		} else {
 			response, err = rt.FetchUpstream(ctx, repo, page)
 		}
 		if err != nil {
-			if page == first && (domain.IsCode(err, domain.ErrCodeNotFound) || domain.IsCode(err, domain.ErrCodeForbidden) || domain.IsCode(err, domain.ErrCodeUnauthorized)) {
+			if ctx.Err() == nil && page == first && (domain.IsCode(err, domain.ErrCodeNotFound) || domain.IsCode(err, domain.ErrCodeForbidden) || domain.IsCode(err, domain.ErrCodeUnauthorized)) {
 				return nil
 			}
-			return err
+			return domain.UpstreamError("fetch upstream tag page", err)
 		}
 		if response.StatusCode != http.StatusOK {
 			response.Body.Close()
+			if err := budget.check(); err != nil {
+				return err
+			}
 			if page == first && (response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusUnauthorized) {
 				return nil
 			}
@@ -236,25 +281,45 @@ func collectUpstreamTags(ctx context.Context, rt spi.Runtime, repo domain.Reposi
 			return domain.UpstreamError("invalid or oversized upstream tag page", nil)
 		}
 		var lastTag string
+		newTags := make(map[string]bool)
 		for _, tag := range result.Tags {
-			if tagNameRe.MatchString(tag) {
-				lastTag = tag
+			if !tagNameRe.MatchString(tag) {
+				continue
+			}
+			lastTag = tag
+			if !seenTags[tag] {
+				seenTags[tag], newTags[tag] = true, true
 				if err := visit(tag); err != nil {
+					if budgetErr := budget.check(); budgetErr != nil {
+						return budgetErr
+					}
 					return err
 				}
 			}
 		}
-		page, err = upstreamTagNext(repo, endpoint, response)
+		next, err := upstreamTagNext(repo, endpoint, response)
 		if err != nil {
 			return err
 		}
 		// Older upstreams paginate with last and omit Link even for a full page.
-		if page == "" && len(result.Tags) == upstreamTagPageSize && lastTag != "" && lastTag != fallbackLast {
-			fallbackLast = lastTag
-			page = first + "&last=" + url.QueryEscape(lastTag)
+		if next == "" && len(result.Tags) == upstreamTagPageSize && lastTag != "" {
+			next = first + "&last=" + url.QueryEscape(lastTag)
 		}
+		if len(newTags) == 0 && (next != "" || page != first && len(result.Tags) > 0) {
+			return domain.UpstreamError("upstream tag pagination returned no new tags", nil)
+		}
+		if _, query, ok := strings.Cut(next, "?"); ok {
+			values, err := url.ParseQuery(query)
+			if err != nil {
+				return domain.UpstreamError("invalid upstream tag cursor", err)
+			}
+			if values.Has("last") && !newTags[values.Get("last")] {
+				return domain.UpstreamError("upstream tag pagination did not advance last", nil)
+			}
+		}
+		page = next
 	}
-	return nil
+	return budget.check()
 }
 
 var (

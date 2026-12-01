@@ -46,10 +46,16 @@ func (d *Driver) PlanMigrationAsset(remote spi.RemoteAsset) (spi.MigrationAssetP
 		}
 	}
 	plan := spi.MigrationAssetPlan{TargetPath: clean}
-	if key, ok := parseManifestKey(clean); ok && key.kind == namedManifestPrefix {
-		plan.TargetPath = publishedManifestDigestPath(key.image, key.digest)
-		plan.DerivedPaths = []string{clean}
-	} else if ok && key.kind == tagManifestPrefix {
+	key, ok := parseManifestKey(clean)
+	if !ok {
+		return plan, nil
+	}
+	switch key.kind {
+	case deletedDigestSuffix:
+		plan.SkipGenerated = true
+	case namedManifestPrefix:
+		plan.DerivedPaths = []string{publishedManifestDigestPath(key.image, key.digest)}
+	case tagManifestPrefix:
 		if digest, valid := parseSHA256Digest("sha256:" + remote.SHA256); valid {
 			alias := namedManifestDigestPath(key.image, digest)
 			plan.DerivedPaths = []string{alias, globalManifestPrefix + digest}
@@ -107,7 +113,7 @@ func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Re
 	req.Body = bytes.NewReader(raw)
 
 	key, ok := parseManifestKey(plan.TargetPath)
-	if !ok {
+	if !ok || key.kind == deletedDigestSuffix {
 		return domain.Asset{}, domain.InvalidInput("invalid OCI manifest path")
 	}
 	if key.digest != "" && key.digest != digest {
@@ -118,7 +124,9 @@ func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Re
 		alias := req
 		alias.RelPath = namedManifestDigestPath(key.image, digest)
 		alias.Coordinate = buildCoord(key.image, "sha256:"+digest)
-		alias.ContentType = strings.TrimSuffix(req.ContentType, tagAliasMediaParameter) + tagAliasMediaParameter
+		// A matching record at this compatibility path can also satisfy a
+		// later digest-only migration without calling the importer.
+		alias.ContentType = strings.TrimSuffix(req.ContentType, tagAliasMediaParameter)
 		alias.Body = bytes.NewReader(raw)
 		// Older named keys may represent independent releases. Keep their provenance,
 		// including when a cutover has to repair an inconsistent stored alias.
@@ -127,15 +135,12 @@ func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Re
 			return domain.Asset{}, err
 		}
 		if err != nil || existing.SHA256 != digest || existing.SizeBytes != int64(len(raw)) {
-			if err == nil && !strings.HasSuffix(existing.ContentType, tagAliasMediaParameter) {
-				alias.ContentType = strings.TrimSuffix(req.ContentType, tagAliasMediaParameter)
-			}
 			if _, err := rt.PutAsset(ctx, alias); err != nil {
 				return domain.Asset{}, err
 			}
 		}
 		req.Coordinate = buildCoord(key.image, key.ref)
-	case namedManifestPrefix, publishedDigestSuffix:
+	case namedManifestPrefix, publishedDigestSuffix, tagAliasSegment:
 		req.Coordinate = buildCoord(key.image, key.ref)
 	}
 	req.ContentType = strings.TrimSuffix(req.ContentType, tagAliasMediaParameter)
