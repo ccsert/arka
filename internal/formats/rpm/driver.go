@@ -164,7 +164,11 @@ func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 			writeError(w, servePackage(w, r, req, rt, coord))
 			return
 		}
-		writeError(w, d.serveMetadata(w, r, req, rt, cfg.RepodataDepth))
+		err := d.serveMetadata(w, r, req, rt, cfg.RepodataDepth)
+		if domain.IsCode(err, domain.ErrCodeConflict) {
+			err = d.serveMetadata(w, r, req, rt, cfg.RepodataDepth)
+		}
+		writeError(w, err)
 	default:
 		w.Header().Set("Allow", "GET, HEAD, PUT, DELETE")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

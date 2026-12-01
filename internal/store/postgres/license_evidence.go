@@ -69,6 +69,19 @@ func backfillLicenseEvidence(ctx context.Context, tx pgx.Tx) error {
 // Load only the normalized snapshot referenced by the current digest's most
 // recent completed sidecar scan. Group reuse may select shared raw evidence.
 func (s *Store) ReadLicenseEvidence(ctx context.Context, assets []domain.Asset, shared bool) ([]*domain.LicenseEvidence, error) {
+	if evidence := s.metadataEvidence(ctx); evidence != nil {
+		index := 0
+		if shared {
+			index = 1
+		}
+		if cached := evidence.licenses[index]; cached != nil {
+			out := make([]*domain.LicenseEvidence, len(assets))
+			for i, a := range assets {
+				out[i] = cached[evidenceAsset{a.RepoID, a.Path, a.SHA256}]
+			}
+			return out, nil
+		}
+	}
 	repos := make([]domain.RepoID, 0, len(assets))
 	paths, digests, profiles := make([]string, 0, len(assets)), make([]string, 0, len(assets)), make([]string, 0, len(assets))
 	for _, a := range assets {

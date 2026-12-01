@@ -52,7 +52,19 @@ func (d *Driver) serveMetadata(w http.ResponseWriter, r *http.Request, req spi.P
 		serveBytes(w, r, "application/pgp-keys", data)
 		return nil
 	}
-	if !ok || strings.Count(prefix, "/") != depth {
+	if !ok {
+		return domain.NotFound("RPM resource not found")
+	}
+	ctx, req, err := spi.BeginMetadataCatalog(ctx, rt, req)
+	if err != nil {
+		return err
+	}
+	r = r.WithContext(ctx)
+	cfg, err := readConfig(req.Repository.FormatConfig)
+	if err != nil {
+		return err
+	}
+	if strings.Count(prefix, "/") != cfg.RepodataDepth {
 		return domain.NotFound("RPM resource not found")
 	}
 	members, err := spi.MetadataMembers(ctx, rt, req)
@@ -93,6 +105,9 @@ func (d *Driver) serveMetadata(w http.ResponseWriter, r *http.Request, req spi.P
 	if req.Repository.Type == domain.RepoTypeHosted {
 		// Historical checksum URLs remain valid for whole-repository readers.
 		if members[0].Full && hashedMetadata(p) {
+			if err := spi.CheckMetadataCatalog(ctx); err != nil {
+				return err
+			}
 			err := spi.ServeAsset(w, r, rt, req.Repository, prefix+p, spi.ServeAssetOptions{ContentTypeOverride: media, CacheControl: "private, no-cache"})
 			if !domain.IsCode(err, domain.ErrCodeNotFound) {
 				return err
@@ -104,6 +119,9 @@ func (d *Driver) serveMetadata(w http.ResponseWriter, r *http.Request, req spi.P
 		}
 		if ok {
 			if !signed {
+				if err := spi.CheckMetadataCatalog(ctx); err != nil {
+					return err
+				}
 				return d.cache.ServeStored(w, r, rt, req.Repository, a, media, 0)
 			}
 			return d.serveSignature(w, r, req, signer, key, publicKey, func() ([]byte, error) { return spi.ReadMetadataInput(ctx, rt, req.Repository, a, 0) })
@@ -129,6 +147,9 @@ func (d *Driver) serveMetadata(w http.ResponseWriter, r *http.Request, req spi.P
 	if signed {
 		return d.serveSignature(w, r, req, signer, key, publicKey, func() ([]byte, error) { return file.Data, nil })
 	}
+	if err := spi.CheckMetadataCatalog(ctx); err != nil {
+		return err
+	}
 	file.Serve(w, r, media)
 	return nil
 }
@@ -150,6 +171,9 @@ func (d *Driver) serveSignature(w http.ResponseWriter, r *http.Request, req spi.
 		}
 		return signature, spi.CheckMetadataSigningKey(r.Context(), signer, req.Repository, publicKey)
 	})
+	if err == nil {
+		err = spi.CheckMetadataCatalog(r.Context())
+	}
 	if err == nil {
 		file.Serve(w, r, "application/pgp-signature")
 	}
@@ -221,6 +245,9 @@ func (d *Driver) serveProxyFile(w http.ResponseWriter, r *http.Request, rt spi.R
 	return d.writeProxyFile(w, r, rt, m.Repository, a)
 }
 func (d *Driver) writeProxyFile(w http.ResponseWriter, r *http.Request, rt spi.Runtime, repo domain.Repository, a domain.Asset) error {
+	if err := spi.CheckMetadataCatalog(r.Context()); err != nil {
+		return err
+	}
 	return d.cache.ServeStored(w, r, rt, repo, a, metadataContentType(a.Path), maxMetadata)
 }
 func lookupRPM(ctx context.Context, rt spi.Runtime, m spi.MetadataMember, p string) (domain.Asset, error) {
@@ -229,7 +256,7 @@ func lookupRPM(ctx context.Context, rt spi.Runtime, m spi.MetadataMember, p stri
 func hostedRecords(ctx context.Context, rt spi.Runtime, repo domain.Repository, assets []domain.Asset, prefix string) ([]packageRecord, error) {
 	var records []packageRecord
 	for _, asset := range assets {
-		body, err := spi.OpenMetadataInput(ctx, rt, repo, asset)
+		body, err := spi.OpenCatalogInput(ctx, rt, repo, asset)
 		if err != nil {
 			return nil, err
 		}
@@ -414,12 +441,9 @@ func (d *Driver) metadataSources(ctx context.Context, rt spi.Runtime, repo domai
 			if inventory == "" {
 				inventory = "packages/"
 			}
-			a, err := m.Inventory(ctx, rt, inventory, rpmAssetPath)
+			a, err := m.CatalogInventory(ctx, rt, rev, inventory, "rpm-archives", rpmAssetPath)
 			if err != nil {
 				return nil, "", err
-			}
-			for _, item := range a {
-				rev.Asset(item)
 			}
 			src.packages = a
 		case domain.RepoTypeProxy:

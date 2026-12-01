@@ -16,6 +16,11 @@ func readAllowlist(row pgx.Row) (v domain.QuarantineAllowlist, err error) {
 }
 
 func (s *Store) ListQuarantineAllowlists(ctx context.Context, id domain.RepoID) ([]domain.QuarantineAllowlist, error) {
+	if evidence := s.metadataEvidence(ctx); evidence != nil {
+		if rules, ok := evidence.allowlists[id]; ok {
+			return rules, nil
+		}
+	}
 	rows, err := s.readQueries(ctx).Query(ctx, "SELECT "+allowlistColumns+" FROM quarantine_allowlists WHERE repo_id=$1 ORDER BY created_at DESC,id DESC", id)
 	return securityRows(rows, err, readAllowlist)
 }
@@ -118,6 +123,9 @@ const trustedSignaturesFrom = `FROM asset_signatures sig LEFT JOIN signing_keys 
  WHERE sig.verified AND (key.id IS NOT NULL OR sig.trusted_by<>'')`
 
 func (s *Store) HasVerifiedSignature(ctx context.Context, id domain.RepoID, path, sha string) (bool, error) {
+	if evidence := s.metadataEvidence(ctx); evidence != nil && evidence.repo == id && evidence.signed != nil {
+		return evidence.signed[evidenceAsset{id, path, sha}], nil
+	}
 	var verified bool
 	err := s.readQueries(ctx).QueryRow(ctx, `SELECT EXISTS (SELECT 1 `+trustedSignaturesFrom+`
  AND sig.repo_id=$1 AND sig.asset_path=$2 AND sig.sha256=$3)`, id, path, sha).Scan(&verified)

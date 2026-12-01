@@ -43,6 +43,19 @@ type revisionEntry[T any] struct {
 }
 
 func (c *RevisionCache[T]) Get(ctx context.Context, key string, build func() (T, int, error)) (T, error) {
+	return c.GetUntil(ctx, key, time.Time{}, build)
+}
+
+// GetUntil bounds reuse by an externally supplied policy or freshness boundary.
+func (c *RevisionCache[T]) GetUntil(ctx context.Context, key string, until time.Time, build func() (T, int, error)) (T, error) {
+	return c.GetExpiring(ctx, key, func() (T, int, time.Time, error) {
+		value, size, err := build()
+		return value, size, until, err
+	})
+}
+
+// GetExpiring allows a build to report the first time its result can change.
+func (c *RevisionCache[T]) GetExpiring(ctx context.Context, key string, build func() (T, int, time.Time, error)) (T, error) {
 	const maxBytes = 32 << 20
 	const maxEntries = 256
 	c.mu.Lock()
@@ -80,13 +93,17 @@ func (c *RevisionCache[T]) Get(ctx context.Context, key string, build func() (T,
 		c.mu.Unlock()
 	}()
 	flight.err = domain.Internal("metadata build interrupted", nil)
-	v, size, err := build()
-	if err == nil && size <= maxBytes {
+	v, size, until, err := build()
+	expires := time.Now().Add(5 * time.Minute)
+	if !until.IsZero() && until.Before(expires) {
+		expires = until
+	}
+	if err == nil && size <= maxBytes && time.Now().Before(expires) {
 		c.mu.Lock()
 		for c.lru.Len() >= maxEntries || size+c.bytes > maxBytes {
 			c.remove(c.lru.Back())
 		}
-		c.entries[key] = c.lru.PushFront(revisionEntry[T]{key, v, size, time.Now().Add(5 * time.Minute)})
+		c.entries[key] = c.lru.PushFront(revisionEntry[T]{key, v, size, expires})
 		c.bytes += size
 		c.mu.Unlock()
 	}
@@ -118,7 +135,11 @@ func (f MetadataFile) Serve(w http.ResponseWriter, r *http.Request, media string
 type MetadataFileCache struct{ RevisionCache[MetadataFile] }
 
 func (c *MetadataFileCache) File(ctx context.Context, key string, build func() ([]byte, error)) (MetadataFile, error) {
-	return c.Get(ctx, key, func() (MetadataFile, int, error) {
+	return c.FileUntil(ctx, key, time.Time{}, build)
+}
+
+func (c *MetadataFileCache) FileUntil(ctx context.Context, key string, until time.Time, build func() ([]byte, error)) (MetadataFile, error) {
+	return c.GetUntil(ctx, key, until, func() (MetadataFile, int, error) {
 		raw, err := build()
 		if err != nil {
 			return MetadataFile{}, 0, err
@@ -254,6 +275,32 @@ func (m MetadataMember) Inventory(ctx context.Context, rt Runtime, prefix string
 		assets = append(assets, a)
 		return nil
 	})
+	slices.SortFunc(assets, func(a, b domain.Asset) int { return strings.Compare(a.Path, b.Path) })
+	return assets, err
+}
+
+// batchInventory loads grants and download evidence for the selected assets.
+func (m MetadataMember) batchInventory(ctx context.Context, rt Runtime, prefix string, include func(string) bool) ([]domain.Asset, error) {
+	ctx = WithoutRoutingQuery(ctx, rt)
+	visible, err := m.inventoryVisibility(ctx, rt)
+	if err != nil {
+		return nil, err
+	}
+	var assets []domain.Asset
+	err = WalkRepositoryAssets(ctx, rt, m.Repository.ID, prefix, func(a domain.Asset) error {
+		if !strings.HasPrefix(a.Path, prefix) || include != nil && !include(a.Path) {
+			return nil
+		}
+		if ok, err := visible(a.Path); !ok || err != nil {
+			return err
+		}
+		assets = append(assets, a)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	err = checkMetadataDownloads(ctx, rt, m.Repository, assets)
 	slices.SortFunc(assets, func(a, b domain.Asset) int { return strings.Compare(a.Path, b.Path) })
 	return assets, err
 }

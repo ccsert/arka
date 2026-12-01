@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"slices"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -22,6 +23,12 @@ func (s *Store) GetScannerEvidence(ctx context.Context, sha, profile, engine, ve
 }
 
 func (s *Store) GetScannerFindings(ctx context.Context, sha, profile string) ([]domain.VulnerabilityFinding, error) {
+	if evidence := s.metadataEvidence(ctx); evidence != nil && evidence.shared != nil {
+		if findings, ok := evidence.shared[[2]string{sha, profile}]; ok {
+			return slices.Clone(findings), nil
+		}
+		return nil, domain.NotFound("security record not found")
+	}
 	var findings []domain.VulnerabilityFinding
 	err := s.readQueries(ctx).QueryRow(ctx, `SELECT findings FROM scanner_artifact_evidence
  WHERE sha256=$1 AND input_profile=$2 ORDER BY database_built_at DESC, created_at DESC LIMIT 1`, sha, profile).Scan(&findings)

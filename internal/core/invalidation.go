@@ -7,7 +7,7 @@ import (
 )
 
 type policyChangeSource interface {
-	ListenForInvalidations(context.Context, func()) error
+	ListenForRoutingInvalidations(context.Context, func()) error
 	PolicyGeneration(context.Context, string) (int64, error)
 }
 
@@ -20,7 +20,7 @@ func (k *Kernel) watchPolicies(store policyChangeSource) {
 	done := make(chan struct{})
 	k.bgWG.Go(func() {
 		defer close(done)
-		_ = store.ListenForInvalidations(ctx, func() {
+		_ = store.ListenForRoutingInvalidations(ctx, func() {
 			select {
 			case wake <- struct{}{}:
 			default:

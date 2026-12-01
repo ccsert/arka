@@ -99,14 +99,23 @@ func (k *Kernel) SaveRoutingRule(ctx context.Context, r domain.RoutingRule) (dom
 // EvaluateProxyPath checks the current binding and generation before using
 // compiled RE2 matchers, including when the candidate is already cached.
 func (k *Kernel) EvaluateProxyPath(ctx context.Context, id domain.RepoID, path string) error {
+	check, err := k.proxyPathCheck(ctx, id)
+	if err != nil || check == nil {
+		return err
+	}
+	return check(ctx, path)
+}
+
+func (k *Kernel) proxyPathCheck(ctx context.Context, id domain.RepoID) (func(context.Context, string) error, error) {
 	s, ok := k.store.(interface {
 		RoutingBinding(context.Context, domain.RepoID) (*domain.RoutingRuleID, int64, error)
 		ListRoutingRules(context.Context) ([]domain.RoutingRule, error)
 	})
 	if !ok {
-		return domain.StorageError("routing rule authority unavailable", nil)
+		return nil, domain.StorageError("routing rule authority unavailable", nil)
 	}
-	return k.withReadSnapshot(ctx, func(ctx context.Context) error {
+	var check func(context.Context, string) error
+	err := k.withReadSnapshot(ctx, func(ctx context.Context) error {
 		id, gen, err := s.RoutingBinding(ctx, id)
 		if err != nil || id == nil {
 			return err
@@ -136,25 +145,31 @@ func (k *Kernel) EvaluateProxyPath(ctx context.Context, id domain.RepoID, path s
 		if !ok {
 			return domain.InvalidState("bound routing rule unavailable")
 		}
-		if q, ok := ctx.Value(routingQueryKey{}).(string); ok && !strings.Contains(path, "?") {
-			if rule.decodedQuery {
-				var err error
-				q, err = url.QueryUnescape(q)
-				if err != nil || !utf8.ValidString(q) {
-					return domain.Forbidden("routing rule requires valid query encoding")
-				}
-			}
-			path += "?" + q
-		}
-		result, err := rule.test(path)
-		if err != nil {
-			return err
-		}
-		if !result.Allowed {
-			return domain.Forbidden("path blocked by routing rule " + rule.rule.Name)
-		}
+		check = rule.authorize
 		return nil
 	})
+	return check, err
+}
+
+func (rule compiledRule) authorize(ctx context.Context, path string) error {
+	if q, ok := ctx.Value(routingQueryKey{}).(string); ok && !strings.Contains(path, "?") {
+		if rule.decodedQuery {
+			var err error
+			q, err = url.QueryUnescape(q)
+			if err != nil || !utf8.ValidString(q) {
+				return domain.Forbidden("routing rule requires valid query encoding")
+			}
+		}
+		path += "?" + q
+	}
+	result, err := rule.test(path)
+	if err != nil {
+		return err
+	}
+	if !result.Allowed {
+		return domain.Forbidden("path blocked by routing rule " + rule.rule.Name)
+	}
+	return nil
 }
 
 func (k *Kernel) decodedQueryRules(ctx context.Context) (map[domain.RoutingRuleID]struct{}, error) {
@@ -207,6 +222,10 @@ func (k *Kernel) authorizeProxyPath(ctx context.Context, repo domain.Repository,
 	if repo.Type != domain.RepoTypeProxy {
 		return nil
 	}
+	return k.EvaluateProxyPath(ctx, repo.ID, k.canonicalProxyPath(ctx, repo, path))
+}
+
+func (k *Kernel) canonicalProxyPath(ctx context.Context, repo domain.Repository, path string) string {
 	if resource, ok := ctx.Value(proxyResourcePathKey{}).(proxyResourcePath); ok && path == resource.cache {
 		path = resource.canonical
 	}
@@ -221,5 +240,5 @@ func (k *Kernel) authorizeProxyPath(ctx context.Context, repo domain.Repository,
 			}
 		}
 	}
-	return k.EvaluateProxyPath(ctx, repo.ID, path)
+	return path
 }

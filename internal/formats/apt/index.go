@@ -54,7 +54,12 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 	if len(parts) < 3 || parts[0] != "dists" || !slug.MatchString(parts[1]) {
 		return domain.NotFound("APT resource not found")
 	}
-	members, err := spi.MetadataMembers(r.Context(), rt, req)
+	ctx, req, err := spi.BeginMetadataCatalog(r.Context(), rt, req)
+	if err != nil {
+		return err
+	}
+	r = r.WithContext(ctx)
+	members, err := spi.MetadataMembers(ctx, rt, req)
 	if err != nil {
 		return err
 	}
@@ -76,6 +81,9 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 		}
 		a, err := members[0].Lookup(r.Context(), rt, req.RelPath, spi.ProxyCacheOptions{Mutable: true, ContentType: ct, MaxBytes: maxIndex})
 		if err != nil {
+			return err
+		}
+		if err := spi.CheckMetadataCatalog(ctx); err != nil {
 			return err
 		}
 		return d.cache.ServeStored(w, r, rt, req.Repository, a, ct, maxIndex)
@@ -110,7 +118,6 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 	if strings.HasSuffix(req.RelPath, ".gz") {
 		ct = "application/gzip"
 	}
-	ctx := r.Context()
 	if len(cfg.Distributions) > 0 && !contains(cfg.Distributions, parts[1]) {
 		return domain.NotFound("APT distribution not found")
 	}
@@ -210,6 +217,9 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 		if err != nil {
 			return err
 		}
+		if err := spi.CheckMetadataCatalog(ctx); err != nil {
+			return err
+		}
 		bundle.serve(w, r, parts[2], ct, window, now)
 		return nil
 	}
@@ -243,6 +253,9 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 		}
 		return data, spi.CheckMetadataSigningKey(ctx, signer, req.Repository, publicKey)
 	})
+	if err == nil {
+		err = spi.CheckMetadataCatalog(ctx)
+	}
 	if err == nil {
 		file.Serve(w, r, ct)
 	}
@@ -293,12 +306,9 @@ func (d *Driver) sources(ctx context.Context, rt spi.Runtime, members []spi.Meta
 		src := aptSource{member: m, catalogMember: catalogMember{repo: m.Repository}}
 		switch m.Repository.Type {
 		case domain.RepoTypeHosted:
-			assets, err := m.Inventory(ctx, rt, "pool/", func(p string) bool { return validPath(p) && strings.HasSuffix(p, ".deb") })
+			assets, err := m.CatalogInventory(ctx, rt, rev, "pool/", "deb-archives", func(p string) bool { return validPath(p) && strings.HasSuffix(p, ".deb") })
 			if err != nil {
 				return nil, false, err
-			}
-			for _, a := range assets {
-				rev.Asset(a)
 			}
 			src.archives = assets
 		case domain.RepoTypeProxy:
@@ -351,7 +361,7 @@ func (d *Driver) collectCatalog(ctx context.Context, rt spi.Runtime, sources []a
 			key := spi.NewMetadataRevision(src.repo, "deb-control")
 			key.Asset(a)
 			c, err := d.controls.Get(ctx, key.Key(), func() (control, int, error) {
-				body, err := spi.OpenMetadataInput(ctx, rt, src.repo, a)
+				body, err := spi.OpenCatalogInput(ctx, rt, src.repo, a)
 				if err != nil {
 					return nil, 0, err
 				}

@@ -13,6 +13,7 @@ import (
 	"sort"
 
 	"strings"
+	"time"
 
 	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
@@ -26,7 +27,10 @@ var (
 )
 
 // Driver implements spi.FormatDriver for PyPI (PEP 503 Simple Repository API + twine upload, Hosted/Proxy/Group, Nexus 3 compatible).
-type Driver struct{ cache spi.MetadataFileCache }
+type Driver struct {
+	cache spi.MetadataFileCache
+	gated spi.RevisionCache[gatedLinks]
+}
 
 var _ spi.FormatDriver = (*Driver)(nil)
 
@@ -268,11 +272,24 @@ type simpleLink struct {
 }
 
 func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, project string, rt spi.Runtime) {
-	ctx := r.Context()
-	members, err := spi.MetadataMembers(ctx, rt, req)
+	err := d.serveSimpleIndex(w, r, req, project, rt)
+	if domain.IsCode(err, domain.ErrCodeConflict) {
+		err = d.serveSimpleIndex(w, r, req, project, rt)
+	}
 	if err != nil {
 		writeError(w, err)
-		return
+	}
+}
+
+func (d *Driver) serveSimpleIndex(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, project string, rt spi.Runtime) error {
+	ctx, req, err := spi.BeginMetadataCatalog(r.Context(), rt, req)
+	if err != nil {
+		return err
+	}
+	r = r.WithContext(ctx)
+	members, err := spi.MetadataMembers(ctx, rt, req)
+	if err != nil {
+		return err
 	}
 	prefix, upstreamPath := "packages/", simpleIndexPath(project)
 	if project != "" {
@@ -280,16 +297,13 @@ func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.Pro
 	}
 	rev := spi.NewMetadataRevision(req.Repository, upstreamPath)
 	var sources []simpleSource
+	var nextRelease time.Time
 	gatedProject := false
 	for _, m := range members {
 		rev.Repository(m.Repository)
-		assets, err := m.Inventory(ctx, rt, prefix, nil)
+		assets, err := m.CatalogInventory(ctx, rt, rev, prefix, "simple-assets", nil)
 		if err != nil {
-			writeError(w, err)
-			return
-		}
-		for _, a := range assets {
-			rev.Asset(a)
+			return err
 		}
 		src := simpleSource{repo: m.Repository, local: assets}
 		if age := core.ReleaseWindow(rt, m.Repository); project != "" && age.Minutes != 0 {
@@ -297,8 +311,7 @@ func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.Pro
 			src.local = nil
 			key, opts, err := indexOptions(rt, m.Repository, project, true)
 			if err != nil {
-				writeError(w, err)
-				return
+				return err
 			}
 			inputCtx := core.WithProxyResourcePath(core.ReleaseEvidenceContext(ctx), key, upstreamPath)
 			asset, err := m.Lookup(inputCtx, rt, key, opts)
@@ -307,32 +320,16 @@ func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.Pro
 			}
 			if err != nil {
 				core.NoStore(w)
-				writeError(w, err)
-				return
+				return err
 			}
-			raw, err := spi.ReadMetadataInput(inputCtx, rt, m.Repository, asset, 16<<20)
-			if err != nil {
-				writeError(w, err)
-				return
-			}
-			links, err := matureLinks(raw, req.Repository.Name, project, age)
+			gated, err := d.gatedIndex(ctx, inputCtx, rt, req.Repository.Name, m, asset, project, age)
 			if err != nil {
 				core.NoStore(w)
-				writeError(w, err)
-				return
+				return err
 			}
-			rev.Asset(asset)
-			for _, l := range links {
-				visible, err := m.ProxyEntryVisible(ctx, rt, filePath(project, l.filename))
-				if err != nil {
-					writeError(w, err)
-					return
-				}
-				if visible {
-					src.gated = append(src.gated, l)
-					rev.Add("mature", l.filename)
-				}
-			}
+			rev.Add("gated", gated.revision)
+			src.gated = gated.links
+			nextRelease = earlierDeadline(nextRelease, gated.until)
 			sources = append(sources, src)
 			continue
 		}
@@ -340,8 +337,7 @@ func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.Pro
 		if m.Repository.Type == domain.RepoTypeProxy && m.Full {
 			key, opts, err := indexOptions(rt, m.Repository, project, false)
 			if err != nil {
-				writeError(w, err)
-				return
+				return err
 			}
 			a, err := m.Lookup(core.WithProxyResourcePath(ctx, key, upstreamPath), rt, key, opts)
 			if err == nil {
@@ -349,13 +345,20 @@ func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.Pro
 				src.index = &a
 			} else if !domain.IsCode(err, domain.ErrCodeNotFound) &&
 				!(req.Repository.Type == domain.RepoTypeGroup && domain.IsCode(err, domain.ErrCodeForbidden)) {
-				writeError(w, err)
-				return
+				return err
 			}
 		}
 		sources = append(sources, src)
 	}
-	file, err := d.cache.File(ctx, rev.Key(), func() ([]byte, error) {
+	if !nextRelease.IsZero() && !time.Now().Before(nextRelease) {
+		return domain.Conflict("PyPI release window changed during read")
+	}
+	cacheKey := rev.Key()
+	if key, expiry, ok := spi.MetadataCatalogCacheKey(ctx, rev); ok {
+		cacheKey = key
+		nextRelease = earlierDeadline(nextRelease, expiry)
+	}
+	file, err := d.cache.FileUntil(ctx, cacheKey, nextRelease, func() ([]byte, error) {
 		projects := make(map[string]struct{})
 		links := make(map[string]simpleLink)
 		add := func(l simpleLink) {
@@ -385,7 +388,7 @@ func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.Pro
 				return nil, err
 			}
 			if project != "" {
-				upstreamLinks, err := matureLinks(raw, req.Repository.Name, project, core.ReleaseAge{})
+				upstreamLinks, _, err := matureLinks(raw, req.Repository.Name, project, core.ReleaseAge{})
 				if err != nil {
 					return nil, err
 				}
@@ -413,10 +416,16 @@ func (d *Driver) serveSimple(w http.ResponseWriter, r *http.Request, req spi.Pro
 		return renderProject(project, links), nil
 	})
 	if err != nil {
-		writeError(w, err)
-		return
+		return err
+	}
+	if err := spi.CheckMetadataCatalog(ctx); err != nil {
+		return err
+	}
+	if !nextRelease.IsZero() && !time.Now().Before(nextRelease) {
+		return domain.Conflict("PyPI release window changed during read")
 	}
 	file.Serve(w, r, "text/html; charset=utf-8")
+	return nil
 }
 
 func renderRoot(projectSet map[string]struct{}) []byte {
