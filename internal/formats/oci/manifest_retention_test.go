@@ -260,22 +260,49 @@ func TestRetentionSweepsOrphanAliasesAndFollowsNestedIndexes(t *testing.T) {
 	}
 }
 
-func TestNamedMigrationAliasCanSatisfyLaterDigestOnlyInventory(t *testing.T) {
-	d, rt := New(), newMockRuntime()
-	repo := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeHosted}
-	const raw = `{"schemaVersion":2}`
-	digest := sha256Hex([]byte(raw))
-	if _, err := d.ImportAsset(t.Context(), rt, repo, "v2/team/app/manifests/latest", "", strings.NewReader(raw), digest); err != nil {
-		t.Fatal(err)
-	}
-	plan, err := d.PlanMigrationAsset(spi.RemoteAsset{Path: "v2/team/app/manifests/sha256:" + digest, SHA256: digest})
-	if err != nil {
-		t.Fatal(err)
-	}
-	named, err := rt.HeadAsset(t.Context(), repo, plan.TargetPath)
-	key, ok := parseManifestKey(plan.TargetPath)
-	if err != nil || !ok || named.SHA256 != digest || isTagAlias(key, named) {
-		t.Fatalf("canonical migration digest is not safely reusable: %+v, %v", named, err)
+func TestMigratedTagRetentionSeparatesIndependentDigest(t *testing.T) {
+	for _, independent := range []bool{false, true} {
+		t.Run(fmt.Sprint(independent), func(t *testing.T) {
+			d, rt := New(), newMockRuntime()
+			repo := domain.Repository{ID: domain.NewRepoID(), Name: "hosted", Type: domain.RepoTypeHosted}
+			const image, layer = "team/app", "unique layer"
+			layerDigest := sha256Hex([]byte(layer))
+			raw := fmt.Sprintf(`{"schemaVersion":2,"layers":[{"digest":"sha256:%s"}]}`, layerDigest)
+			digest := sha256Hex([]byte(raw))
+			migrate := func(path, raw string) domain.Asset {
+				t.Helper()
+				a, err := d.ImportAsset(t.Context(), rt, repo, path, "", strings.NewReader(raw), "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return a
+			}
+			migrate("v2/"+image+"/blobs/sha256:"+layerDigest, layer)
+			var pinned domain.Asset
+			if independent {
+				pinned = migrate("v2/"+image+"/manifests/sha256:"+digest, raw)
+			}
+			tag := migrate("v2/"+image+"/manifests/latest", raw)
+			if _, err := rt.HeadAsset(t.Context(), repo, tagAliasPath(image, digest)); err != nil {
+				t.Fatal(err)
+			}
+			got, err := rt.HeadAsset(t.Context(), repo, namedManifestDigestPath(image, digest))
+			if independent && (err != nil || got.ID != pinned.ID) || !independent && !domain.IsCode(err, domain.ErrCodeNotFound) {
+				t.Fatalf("independent digest changed: %+v, %v", got, err)
+			}
+			if err := rt.DeleteAsset(t.Context(), repo, tag.Path); err != nil {
+				t.Fatal(err)
+			}
+			deleted := plannedRetentionPaths(t, rt, repo)
+			for _, path := range []string{tagAliasPath(image, digest), "blobs/" + layerDigest} {
+				if deleted[path] == independent {
+					t.Errorf("retention plan for %q: %v", path, deleted)
+				}
+			}
+			if deleted[pinned.Path] {
+				t.Fatal("independent digest selected for deletion")
+			}
+		})
 	}
 }
 
@@ -307,4 +334,27 @@ func TestRetentionPrunesOnlyUnreachableImageAliasOfSharedDigest(t *testing.T) {
 	if err != nil || len(plan.Delete) != 1 || plan.Delete[0].Path != tagAliasPath("team/retired", digest) {
 		t.Fatalf("retention of shared digest: %+v, %v", plan.Delete, err)
 	}
+}
+
+func plannedRetentionPaths(t *testing.T, rt *mockRuntime, repo domain.Repository) map[string]bool {
+	t.Helper()
+	assets, err := rt.ListAssets(t.Context(), repo.ID, "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := New().PlanRetention(t.Context(), spi.RetentionInput{
+		Repository: repo, Assets: assets, Eligible: func(domain.Asset) bool { return true },
+		Open: func(ctx context.Context, a domain.Asset) (io.ReadCloser, error) {
+			_, body, err := rt.GetAsset(ctx, repo, a.Path)
+			return body, err
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(map[string]bool)
+	for _, a := range plan.Delete {
+		deleted[a.Path] = true
+	}
+	return deleted
 }

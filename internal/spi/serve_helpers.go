@@ -361,6 +361,13 @@ func StoreProxyResponse(ctx context.Context, rt Runtime, repo domain.Repository,
 	if opts.MaxBytes > 0 {
 		body = http.MaxBytesReader(nil, up.Body, opts.MaxBytes)
 	}
+	if opts.PreparePayload != nil {
+		var err error
+		ct, body, err = opts.PreparePayload(ct, body)
+		if err != nil {
+			return domain.Asset{}, err
+		}
+	}
 	coord := opts.Coordinate
 	if opts.InspectCoordinate != nil {
 		if opts.MaxBytes <= 0 {

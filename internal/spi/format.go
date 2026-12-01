@@ -122,9 +122,12 @@ type ServeAssetOptions struct {
 type UpstreamFetchOptions struct {
 	// ResourcePath is the requesting asset when an upstream call uses a separate protocol route.
 	ResourcePath string
-	Method       string
-	Headers      http.Header
-	Body         io.Reader
+	// Discovery authorizes a read of list metadata at repository scope.
+	// Callers must filter advertised resources using their concrete permissions.
+	Discovery bool
+	Method    string
+	Headers   http.Header
+	Body      io.Reader
 	// Reference resolves an upstream-provided URL against the configured origin.
 	Reference   string
 	IfNoneMatch string
@@ -145,6 +148,9 @@ type ProxyCacheOptions struct {
 	UpstreamPaths []string
 	// MaxBytes bounds metadata and other protocol payloads with a known size limit.
 	MaxBytes int64
+	// PreparePayload validates or normalizes a response before it reaches storage.
+	// The input reader already enforces MaxBytes when configured.
+	PreparePayload func(string, io.Reader) (string, io.Reader, error)
 	// InspectCoordinate optionally derives coordinates from a bounded payload.
 	InspectCoordinate func([]byte) *Coordinate
 }

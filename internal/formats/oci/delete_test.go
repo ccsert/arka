@@ -82,3 +82,39 @@ func TestDigestDeleteRollsBackAndPreservesSharedLegacyManifest(t *testing.T) {
 		t.Errorf("other image digest: %d %s", w.Code, w.Body)
 	}
 }
+
+func TestLegacyGlobalDeleteMasksOnlyTargetAndRepublishClearsMarker(t *testing.T) {
+	d := New()
+	rt := &publicationRuntime{mockRuntime: newMockRuntime()}
+	repo := domain.Repository{ID: domain.NewRepoID(), Name: "hosted", Type: domain.RepoTypeHosted}
+	const raw = `{"schemaVersion":2}`
+	digest := sha256Hex([]byte(raw))
+	global, err := rt.PutAsset(t.Context(), spi.PutAssetRequest{Repository: repo, RelPath: globalManifestPrefix + digest, Body: strings.NewReader(raw)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := "team/a/manifests/sha256:"+digest, "team/b/manifests/sha256:"+digest
+	check := func(method, target string, body *strings.Reader, want int) {
+		t.Helper()
+		w := serveTestV2(d, rt, repo, method, target, body)
+		if w.Code != want {
+			t.Fatalf("%s %s: %d %s", method, target, w.Code, w.Body)
+		}
+	}
+	check(http.MethodGet, a, strings.NewReader(""), http.StatusOK)
+	check(http.MethodGet, b, strings.NewReader(""), http.StatusOK)
+	check(http.MethodDelete, a, strings.NewReader(""), http.StatusAccepted)
+	check(http.MethodGet, a, strings.NewReader(""), http.StatusNotFound)
+	check(http.MethodHead, a, strings.NewReader(""), http.StatusNotFound)
+	check(http.MethodGet, b, strings.NewReader(""), http.StatusOK)
+	kept, err := rt.HeadAsset(t.Context(), repo, global.Path)
+	if err != nil || kept.ID != global.ID {
+		t.Fatalf("global manifest changed: %+v, %v", kept, err)
+	}
+	check(http.MethodPut, a, strings.NewReader(raw), http.StatusCreated)
+	marker := namedManifestDigestPath("team/a", digest) + deletedDigestSuffix
+	if _, err := rt.HeadAsset(t.Context(), repo, marker); !domain.IsCode(err, domain.ErrCodeNotFound) {
+		t.Fatalf("republish left deletion marker: %v", err)
+	}
+	check(http.MethodGet, a, strings.NewReader(""), http.StatusOK)
+}

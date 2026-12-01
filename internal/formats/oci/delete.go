@@ -2,8 +2,6 @@ package oci
 
 import (
 	"context"
-	"io"
-	"slices"
 	"strings"
 
 	"github.com/ccsert/arka/internal/domain"
@@ -19,9 +17,7 @@ func deleteManifestDigest(ctx context.Context, rt spi.Runtime, repo domain.Repos
 		global := globalManifestPrefix + digest
 		marker := namedManifestDigestPath(image, digest) + deletedDigestSuffix
 		var paths []string
-		var otherManifests []domain.Asset
-		var legacy *domain.Asset
-		var masked, shared bool
+		var legacy, masked bool
 		err := walkListingAssets(ctx, rt, repo.ID, "manifests/", func(asset domain.Asset) error {
 			key, ok := parseManifestKey(asset.Path)
 			switch {
@@ -29,31 +25,20 @@ func deleteManifestDigest(ctx context.Context, rt spi.Runtime, repo domain.Repos
 			case key.kind == deletedDigestSuffix:
 				masked = masked || asset.Path == marker
 			case asset.Path == global:
-				legacy = &asset
+				legacy = true
 			case key.image == image && (key.digest == digest || key.kind == tagManifestPrefix && asset.SHA256 == digest):
 				paths = append(paths, asset.Path)
-			case key.image != image && asset.SHA256 == digest:
-				shared = true
-			case key.image != image:
-				otherManifests = append(otherManifests, asset)
 			}
 			return nil
 		})
 		if err != nil {
 			return err
 		}
-		maskLegacy := false
-		if legacy != nil && !masked {
-			shared, err = legacyManifestShared(ctx, rt, repo, image, digest, *legacy, otherManifests, shared)
-			if err != nil {
-				return err
-			}
-			if shared {
-				maskLegacy = true
-				paths = append(paths, marker)
-			} else {
-				paths = append(paths, global)
-			}
+		// Historical global keys were served under arbitrary image names. Asset
+		// coordinates alone cannot prove nobody else used this fallback.
+		maskLegacy := legacy && !masked
+		if maskLegacy {
+			paths = append(paths, marker)
 		}
 		if len(paths) == 0 {
 			return domain.NotFound("manifest unknown")
@@ -79,49 +64,12 @@ func deleteManifestDigest(ctx context.Context, rt spi.Runtime, repo domain.Repos
 	})
 }
 
-func legacyManifestShared(ctx context.Context, rt spi.Runtime, repo domain.Repository, image, digest string, legacy domain.Asset, others []domain.Asset, shared bool) (bool, error) {
-	if shared {
-		return true, nil
+func clearDigestDeletion(ctx context.Context, rt spi.Runtime, repo domain.Repository, image, digest string) error {
+	deleted, err := hasDigestDeletion(ctx, rt, repo, image, digest)
+	if err != nil || !deleted {
+		return err
 	}
-	if legacy.ArtifactID != nil {
-		catalog, ok := rt.(interface {
-			GetAssetArtifact(context.Context, domain.Repository, domain.Asset) (domain.Artifact, error)
-		})
-		if !ok {
-			return true, nil
-		}
-		artifact, err := catalog.GetAssetArtifact(ctx, repo, legacy)
-		if domain.IsCode(err, domain.ErrCodeForbidden) || domain.IsCode(err, domain.ErrCodeUnauthorized) {
-			return true, nil
-		}
-		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
-			return false, err
-		}
-		if err == nil && artifact.Name != "" && artifact.Name != image {
-			return true, nil
-		}
-	}
-	seen := make(map[string]bool)
-	for _, asset := range others {
-		if seen[asset.SHA256] {
-			continue
-		}
-		seen[asset.SHA256] = true
-		refs, complete, err := readManifestReferences(ctx, spi.RetentionInput{Open: func(ctx context.Context, asset domain.Asset) (io.ReadCloser, error) {
-			_, body, err := rt.GetAsset(ctx, repo, asset.Path)
-			return body, err
-		}}, asset)
-		if domain.IsCode(err, domain.ErrCodeForbidden) || domain.IsCode(err, domain.ErrCodeUnauthorized) {
-			return true, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		if !complete || slices.Contains(refs.manifests, digest) {
-			return true, nil
-		}
-	}
-	return false, nil
+	return rt.DeleteAsset(ctx, repo, namedManifestDigestPath(image, digest)+deletedDigestSuffix)
 }
 
 func hasDigestDeletion(ctx context.Context, rt spi.Runtime, repo domain.Repository, image, digest string) (bool, error) {

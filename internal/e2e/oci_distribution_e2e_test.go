@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ccsert/arka/internal/config"
+	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/formats/oci"
 	"github.com/ccsert/arka/internal/httpapi"
 	"github.com/ccsert/arka/pkg/api"
@@ -90,6 +91,17 @@ func TestLivePostgresOCIDistribution(t *testing.T) {
 		case "/v2/" + image + "/manifests/latest":
 			w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
 			_, _ = io.WriteString(w, ociTestManifest)
+		case "/v2/" + image + "/tags/list":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"tags":["visible","middle-hidden","hidden"]}`)
+		case "/v2/" + image + "/manifests/visible":
+			w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+			_, _ = io.WriteString(w, ociTestManifest)
+		case "/v2/" + image + "/manifests/oversized":
+			w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			_, _ = io.WriteString(w, strings.Repeat("x", (16<<20)+1))
 		case "/v2/" + image + "/blobs/" + digest:
 			_, _ = io.WriteString(w, blob)
 		default:
@@ -316,6 +328,56 @@ func TestLivePostgresOCIDistribution(t *testing.T) {
 		}
 		forwarded.headers["X-Forwarded-Host"] = []string{"registry.example, attacker.example"}
 		forwarded.request(t, "GET", "/v2/", "", "", 400)
+	})
+
+	t.Run("nested group discovery filters upstream tags through every ancestor", func(t *testing.T) {
+		privateProxy := create("oci-discovery-proxy", "proxy", false)
+		inner := create("oci-discovery-inner", "group", false, privateProxy.ID)
+		outer := create("oci-discovery-outer", "group", false, inner.ID)
+		reader, err := f.auth.CreateUser(f.ctx, api.CreateUserRequest{
+			Username: "oci-discovery-reader", Password: "oci-discovery-password", Role: "member",
+		})
+		mustOperations(t, err)
+		for _, spec := range []struct {
+			repo api.Repository
+			tags string
+		}{{outer, "visible|middle-hidden"}, {inner, "visible"}, {privateProxy, "visible|middle-hidden"}} {
+			selector, err := f.auth.CreateContentSelector(f.ctx, api.ContentSelectorInput{
+				Name:       "oci-discovery-" + spec.repo.ID,
+				Expression: `path =~ "/manifests/tags/` + image + `/(` + spec.tags + `)$"`,
+			})
+			mustOperations(t, err)
+			_, err = f.auth.UpsertRepositoryGrant(f.ctx, spec.repo.ID, api.UpsertGrantRequest{
+				UserID: reader.ID, Permission: "read", SelectorID: selector.ID,
+			})
+			mustOperations(t, err)
+		}
+		const credential = "oci-discovery-reader:oci-discovery-password"
+		path := "/v2/" + outer.Name + "/" + image
+		_, raw := legacy.request(t, http.MethodGet, path+"/tags/list", credential, "", http.StatusOK)
+		var result struct {
+			Tags []string `json:"tags"`
+		}
+		mustOperations(t, json.Unmarshal(raw, &result))
+		if len(result.Tags) != 1 || result.Tags[0] != "visible" {
+			t.Fatalf("unexpected upstream tag view: %s", raw)
+		}
+		legacy.request(t, http.MethodGet, path+"/manifests/visible", credential, "", http.StatusOK)
+		legacy.request(t, http.MethodGet, path+"/manifests/middle-hidden", credential, "", http.StatusNotFound)
+	})
+
+	t.Run("oversized chunked proxy manifest leaves no cached assets", func(t *testing.T) {
+		path := "/v2/" + proxy.Name + "/" + image + "/manifests/oversized"
+		_, raw := legacy.request(t, http.MethodGet, path, basic, "", http.StatusRequestEntityTooLarge)
+		if !strings.Contains(string(raw), `"code":"MANIFEST_INVALID"`) {
+			t.Fatalf("wrong OCI error: %s", raw)
+		}
+		id, err := domain.ParseRepoID(proxy.ID)
+		mustOperations(t, err)
+		_, err = f.kernel.Store().GetAssetByPath(f.ctx, id, "manifests/tags/"+image+"/oversized")
+		if !domain.IsCode(err, domain.ErrCodeNotFound) {
+			t.Fatalf("oversized tag unexpectedly persisted: %v", err)
+		}
 	})
 
 	t.Run("mapped RBAC and content selectors use the complete image name", func(t *testing.T) {

@@ -2,6 +2,7 @@ package oci
 
 import (
 	"io"
+	"mime"
 	"net/http"
 	"strings"
 
@@ -16,8 +17,9 @@ const (
 	publishedDigestSuffix = "/published"
 	tagAliasSegment       = "/tags/"
 	deletedDigestSuffix   = "/deleted"
-	// Explicit alias provenance is stripped from protocol responses.
-	tagAliasMediaParameter = "; arka-oci-tag-alias=1"
+	// Older releases used this parameter. It carries no trusted provenance.
+	legacyAliasParameter       = "arka-oci-tag-alias"
+	defaultManifestContentType = "application/vnd.oci.image.manifest.v1+json"
 )
 
 type manifestKey struct {
@@ -81,21 +83,34 @@ func manifestDigestPaths(image, digest string) []string {
 	return []string{publishedManifestDigestPath(image, digest), named, tagAliasPath(image, digest), globalManifestPrefix + digest}
 }
 
-func isTagAlias(key manifestKey, asset domain.Asset) bool {
-	// Named migration keys are also canonical digest-only destinations. The
-	// migration engine can match an existing row without invoking the importer,
-	// so none of these compatibility keys proves it is still derived.
-	return key.kind == tagAliasSegment ||
-		key.kind == globalManifestPrefix && strings.HasSuffix(asset.ContentType, tagAliasMediaParameter)
+func manifestContentType(raw string) string {
+	mediaType, parameters, err := mime.ParseMediaType(raw)
+	if err != nil {
+		base, _, _ := strings.Cut(raw, ";")
+		mediaType, _, err = mime.ParseMediaType(base)
+		if err != nil {
+			return defaultManifestContentType
+		}
+		parameters = nil
+	}
+	delete(parameters, legacyAliasParameter)
+	if result := mime.FormatMediaType(mediaType, parameters); result != "" {
+		return result
+	}
+	return defaultManifestContentType
+}
+
+func manifestTooLarge() *domain.Error {
+	return &domain.Error{
+		Code: domain.ErrCodeInvalidInput, Status: http.StatusRequestEntityTooLarge,
+		Message: "OCI manifest exceeds 16 MiB",
+	}
 }
 
 func readManifest(body io.Reader) ([]byte, error) {
 	raw, err := io.ReadAll(io.LimitReader(body, maxManifestBytes+1))
 	if len(raw) > maxManifestBytes {
-		return nil, &domain.Error{
-			Code: domain.ErrCodeInvalidInput, Status: http.StatusRequestEntityTooLarge,
-			Message: "OCI manifest exceeds 16 MiB",
-		}
+		return nil, manifestTooLarge()
 	}
 	return raw, err
 }

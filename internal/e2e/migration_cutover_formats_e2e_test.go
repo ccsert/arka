@@ -16,6 +16,7 @@ import (
 	"github.com/ccsert/arka/internal/formats/npm"
 	"github.com/ccsert/arka/internal/formats/oci"
 	"github.com/ccsert/arka/internal/formats/pypi"
+	"github.com/ccsert/arka/internal/spi"
 	"github.com/ccsert/arka/pkg/api"
 	"github.com/ccsert/arka/pkg/client"
 )
@@ -115,7 +116,12 @@ func TestLivePostgresNexusCutoverCoreFormats(t *testing.T) {
 					}
 					id, err := domain.ParseRepoID(target.ID)
 					mustV10(t, err)
-					alias := "manifests/digests/acme/demo/sha256:" + sha256Hex(asset.data)
+					plan, err := oci.New().PlanMigrationAsset(spi.RemoteAsset{Path: asset.path, SHA256: sha256Hex(asset.data)})
+					mustV10(t, err)
+					if len(plan.DigestAliases) != 1 {
+						t.Fatalf("expected one required OCI digest alias: %+v", plan)
+					}
+					alias := plan.DigestAliases[0]
 					mustV10(t, f.store.DeleteAssetByPath(ctx, id, alias))
 					out, err := c.VerifyMigrationParity(ctx, source.ID, api.VerifyMigrationRequest{SourceRepoName: row.format, TargetRepoID: target.ID})
 					mustV10(t, err)

@@ -54,7 +54,7 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 				continue
 			}
 			// Only assets with positive derivation evidence can be swept.
-			if isTagAlias(key, asset) && input.Eligible(asset) {
+			if key.kind == tagAliasSegment && input.Eligible(asset) {
 				aliases = append(aliases, asset)
 			} else {
 				protect(key.image, asset.SHA256)

@@ -249,7 +249,7 @@ func collectUpstreamTags(budget *upstreamTagBudget, rt spi.Runtime, repo domain.
 		budget.pages--
 		var response *spi.UpstreamResponse
 		if smart, ok := rt.(spi.SmartProxyRuntime); ok {
-			response, err = smart.FetchUpstreamWithOptions(ctx, repo, page, spi.UpstreamFetchOptions{ResourcePath: endpoint})
+			response, err = smart.FetchUpstreamWithOptions(ctx, repo, page, spi.UpstreamFetchOptions{ResourcePath: endpoint, Discovery: true})
 		} else {
 			response, err = rt.FetchUpstream(ctx, repo, page)
 		}

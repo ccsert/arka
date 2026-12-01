@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -110,24 +112,19 @@ func (d *Driver) handleManifestPut(w http.ResponseWriter, r *http.Request, repo 
 		return
 	}
 
-	ct := strings.TrimSpace(r.Header.Get("Content-Type"))
-	if ct == "" {
-		ct = "application/vnd.oci.image.manifest.v1+json"
-	}
+	ct := manifestContentType(r.Header.Get("Content-Type"))
 
 	err = domain.Publish(ctx, rt, repo.ID, func(ctx context.Context) error {
 		// A digest publication has its own key even when the same bytes were tagged.
 		digestPath := publishedManifestDigestPath(imageName, computedHex)
-		digestContentType := strings.TrimSuffix(ct, tagAliasMediaParameter)
 		if !isDigest {
 			digestPath = tagAliasPath(imageName, computedHex)
-			digestContentType += tagAliasMediaParameter
 		}
 		digestCoord := buildCoord(imageName, "sha256:"+computedHex)
 		if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{
 			Repository:     repo,
 			RelPath:        digestPath,
-			ContentType:    digestContentType,
+			ContentType:    ct,
 			Body:           bytes.NewReader(rawManifest),
 			Coordinate:     digestCoord,
 			ExpectedSHA256: computedHex,
@@ -150,7 +147,7 @@ func (d *Driver) handleManifestPut(w http.ResponseWriter, r *http.Request, repo 
 			}
 		}
 
-		return nil
+		return clearDigestDeletion(ctx, rt, repo, imageName, computedHex)
 	})
 	if err != nil {
 		writeDomainOCIError(w, err)
@@ -209,10 +206,9 @@ func (d *Driver) handleManifestRead(w http.ResponseWriter, r *http.Request, repo
 }
 
 func (d *Driver) tryHostedManifest(w http.ResponseWriter, r *http.Request, repo domain.Repository, image, ref, legacyPath string, rt spi.Runtime) bool {
-	const defaultContentType = "application/vnd.oci.image.manifest.v1+json"
 	digest, ok := parseSHA256Digest(ref)
 	if !ok {
-		return d.tryServeLocalOCI(w, r, repo, legacyPath, defaultContentType, rt)
+		return d.tryServeLocalOCI(w, r, repo, legacyPath, defaultManifestContentType, rt)
 	}
 	var denied error
 	for _, key := range manifestDigestPaths(image, digest) {
@@ -227,7 +223,7 @@ func (d *Driver) tryHostedManifest(w http.ResponseWriter, r *http.Request, repo 
 				return false
 			}
 		}
-		err := spi.ServeAsset(w, r, rt, repo, key, ociAssetOptions(key, defaultContentType))
+		err := spi.ServeAsset(w, r, rt, repo, key, ociAssetOptions(key, defaultManifestContentType))
 		switch {
 		case err == nil:
 			return true
@@ -249,45 +245,88 @@ func (d *Driver) tryHostedManifest(w http.ResponseWriter, r *http.Request, repo 
 func (d *Driver) tryProxyManifest(w http.ResponseWriter, r *http.Request, repo domain.Repository, imageName, ref, assetPath, upstreamPath string, rt spi.Runtime) bool {
 	ctx := r.Context()
 	digest, isDigest := parseSHA256Digest(ref)
-	const defaultContentType = "application/vnd.oci.image.manifest.v1+json"
 	asset, found, err := spi.ResolveProxyAsset(ctx, rt, repo, assetPath, spi.ProxyCacheOptions{
 		Mutable:        !isDigest,
 		Coordinate:     buildCoord(imageName, ref),
 		UpstreamPaths:  []string{upstreamPath},
 		ExpectedSHA256: digest,
-		ContentType:    defaultContentType,
+		ContentType:    defaultManifestContentType,
 		MaxBytes:       maxManifestBytes,
+		PreparePayload: func(contentType string, body io.Reader) (string, io.Reader, error) {
+			raw, err := readManifest(body)
+			if err != nil {
+				return "", nil, err
+			}
+			return manifestContentType(contentType), bytes.NewReader(raw), nil
+		},
 	})
-	if err != nil || !found {
-		return false
+	if err != nil {
+		return writeProxyManifestLimit(w, err)
 	}
-	if !isDigest && !cacheManifestDigest(ctx, repo, imageName, asset, rt) {
-		return false
+	if !found {
+		if !isDigest {
+			return false
+		}
+		// The normal digest lookup checks access and routing first. A
+		// tag-derived cache entry can still serve when upstream has no digest URL.
+		alias := tagAliasPath(imageName, digest)
+		cached, err := rt.HeadAsset(ctx, repo, alias)
+		if err != nil {
+			return false
+		}
+		if cached.SizeBytes > maxManifestBytes {
+			return writeProxyManifestLimit(w, manifestTooLarge())
+		}
+		return d.tryServeLocalOCI(w, r, repo, alias, defaultManifestContentType, rt)
 	}
-	return d.tryServeLocalOCI(w, r, repo, assetPath, defaultContentType, rt)
+	if asset.SizeBytes > maxManifestBytes {
+		return writeProxyManifestLimit(w, manifestTooLarge())
+	}
+	if !isDigest {
+		if err := cacheManifestDigest(ctx, repo, imageName, asset, rt); err != nil {
+			return writeProxyManifestLimit(w, err)
+		}
+	}
+	return d.tryServeLocalOCI(w, r, repo, assetPath, defaultManifestContentType, rt)
+}
+
+func writeProxyManifestLimit(w http.ResponseWriter, err error) bool {
+	var limit *http.MaxBytesError
+	de, ok := domain.AsError(err)
+	if errors.As(err, &limit) || ok && de.Status == http.StatusRequestEntityTooLarge {
+		writeOCIError(w, http.StatusRequestEntityTooLarge, "MANIFEST_INVALID", manifestTooLarge().Message)
+		return true
+	}
+	return false
 }
 
 // cacheManifestDigest keeps a tag's verified manifest available by digest after the tag moves.
-func cacheManifestDigest(ctx context.Context, repo domain.Repository, imageName string, asset domain.Asset, rt spi.Runtime) bool {
-	digestPath := "manifests/sha256/" + asset.SHA256
-	if _, err := rt.HeadAsset(ctx, repo, digestPath); err == nil {
-		return true
+func cacheManifestDigest(ctx context.Context, repo domain.Repository, imageName string, asset domain.Asset, rt spi.Runtime) error {
+	if _, err := rt.HeadAsset(ctx, repo, tagAliasPath(imageName, asset.SHA256)); err == nil {
+		return nil
 	}
 	current, body, err := rt.GetAsset(ctx, repo, asset.Path)
 	if err != nil {
-		return false
+		return err
 	}
 	defer body.Close()
+	if current.SizeBytes > maxManifestBytes {
+		return manifestTooLarge()
+	}
+	raw, err := readManifest(body)
+	if err != nil {
+		return err
+	}
 	_, err = rt.PutAsset(ctx, spi.PutAssetRequest{
 		Repository:     repo,
-		RelPath:        "manifests/sha256/" + current.SHA256,
-		ContentType:    strings.TrimSuffix(current.ContentType, tagAliasMediaParameter) + tagAliasMediaParameter,
-		Body:           body,
+		RelPath:        tagAliasPath(imageName, current.SHA256),
+		ContentType:    manifestContentType(current.ContentType),
+		Body:           bytes.NewReader(raw),
 		Coordinate:     buildCoord(imageName, "sha256:"+current.SHA256),
 		ExpectedSHA256: current.SHA256,
 		IsProxyCache:   true,
 	})
-	return err == nil
+	return err
 }
 
 func (d *Driver) tryServeLocalOCI(w http.ResponseWriter, r *http.Request, repo domain.Repository, assetPath, defaultCT string, rt spi.Runtime) bool {
@@ -308,8 +347,8 @@ func ociAssetOptions(assetPath, defaultCT string) spi.ServeAssetOptions {
 		AssetHeaders: func(headers http.Header, asset domain.Asset) {
 			if asset.ContentType == "" {
 				headers.Set("Content-Type", defaultCT)
-			} else if strings.HasSuffix(asset.ContentType, tagAliasMediaParameter) {
-				headers.Set("Content-Type", strings.TrimSuffix(asset.ContentType, tagAliasMediaParameter))
+			} else if strings.HasPrefix(assetPath, "manifests/") {
+				headers.Set("Content-Type", manifestContentType(asset.ContentType))
 			}
 			if asset.SHA256 != "" {
 				digest := "sha256:" + asset.SHA256

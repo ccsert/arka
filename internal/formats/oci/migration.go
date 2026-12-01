@@ -57,8 +57,8 @@ func (d *Driver) PlanMigrationAsset(remote spi.RemoteAsset) (spi.MigrationAssetP
 		plan.DerivedPaths = []string{publishedManifestDigestPath(key.image, key.digest)}
 	case tagManifestPrefix:
 		if digest, valid := parseSHA256Digest("sha256:" + remote.SHA256); valid {
-			alias := namedManifestDigestPath(key.image, digest)
-			plan.DerivedPaths = []string{alias, globalManifestPrefix + digest}
+			alias := tagAliasPath(key.image, digest)
+			plan.DerivedPaths = []string{alias, namedManifestDigestPath(key.image, digest), globalManifestPrefix + digest}
 			plan.DigestAliases = []string{alias}
 		}
 	}
@@ -107,8 +107,9 @@ func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Re
 	case doc.MediaType != "":
 		req.ContentType = doc.MediaType
 	case !strings.HasPrefix(contentType, "application/vnd."):
-		req.ContentType = "application/vnd.oci.image.manifest.v1+json"
+		req.ContentType = defaultManifestContentType
 	}
+	req.ContentType = manifestContentType(req.ContentType)
 	req.ExpectedSHA256 = digest
 	req.Body = bytes.NewReader(raw)
 
@@ -122,14 +123,9 @@ func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Re
 	switch key.kind {
 	case tagManifestPrefix:
 		alias := req
-		alias.RelPath = namedManifestDigestPath(key.image, digest)
+		alias.RelPath = tagAliasPath(key.image, digest)
 		alias.Coordinate = buildCoord(key.image, "sha256:"+digest)
-		// A matching record at this compatibility path can also satisfy a
-		// later digest-only migration without calling the importer.
-		alias.ContentType = strings.TrimSuffix(req.ContentType, tagAliasMediaParameter)
 		alias.Body = bytes.NewReader(raw)
-		// Older named keys may represent independent releases. Keep their provenance,
-		// including when a cutover has to repair an inconsistent stored alias.
 		existing, err := rt.HeadAsset(ctx, repo, alias.RelPath)
 		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
 			return domain.Asset{}, err
@@ -143,6 +139,5 @@ func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Re
 	case namedManifestPrefix, publishedDigestSuffix, tagAliasSegment:
 		req.Coordinate = buildCoord(key.image, key.ref)
 	}
-	req.ContentType = strings.TrimSuffix(req.ContentType, tagAliasMediaParameter)
 	return rt.PutAsset(ctx, req)
 }
