@@ -2,9 +2,6 @@
 {{- $monitor := .Values.metrics.serviceMonitor }}
 {{- if not .Values.existingSecret }}
   {{- $hasToken := not (empty (trim .Values.secret.metricsAuthToken)) }}
-  {{- if and $monitor.useAuthToken (not $hasToken) }}
-    {{- fail "metrics.serviceMonitor.useAuthToken requires secret.metricsAuthToken or an existing Secret with ARKA_METRICS_AUTH_TOKEN" }}
-  {{- end }}
   {{- if and $hasToken (not $monitor.useAuthToken) }}
     {{- fail "metrics.serviceMonitor.useAuthToken must be true when secret.metricsAuthToken is set" }}
   {{- end }}

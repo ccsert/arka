@@ -83,6 +83,7 @@ if [[ $has_helm == true ]]; then
         --set-string secret.metricsAuthToken=fixture-scrape-token
     render_helm dedicated-metrics-existing-secret \
         --set metrics.serviceMonitor.enabled=true --set metrics.serviceMonitor.useAuthToken=true
+    render_helm metrics-auth-without-monitor --set metrics.serviceMonitor.useAuthToken=true
     expect_helm_failure() {
         local expected=$1 output
         shift
@@ -97,6 +98,7 @@ if [[ $has_helm == true ]]; then
         expect_helm_failure 'requires secret.metricsAuthToken' "${monitor[@]}" --set metrics.serviceMonitor.useAuthToken=true
         expect_helm_failure 'must be true when secret.metricsAuthToken is set' "${monitor[@]}" --set-string secret.metricsAuthToken=fixture-scrape-token
     done
+    expect_helm_failure 'requires secret.metricsAuthToken' "${managed_secret[@]}" --set metrics.serviceMonitor.useAuthToken=true
     render_helm filesystem --set storage.driver=fs --set replicaCount=1 --set storage.fs.existingClaim=arka-blobs
     render_helm scanner "${scanner[@]}"
     digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
@@ -386,7 +388,7 @@ def check_runtime(documents, variant, chart):
     check_security(pod, server)
     assert pod["terminationGracePeriodSeconds"] == 45
     for probe, expected in (("startupProbe", "health"), ("livenessProbe", "health/live"),
-                            ("readinessProbe", "health")):
+                            ("readinessProbe", "ready")):
         assert server[probe]["httpGet"] == {"path": f"/api/v1/{expected}", "port": "http"}
     assert named(env, "ARKA_REPLICA_ID")["valueFrom"]["fieldRef"]["fieldPath"] == "metadata.name"
     assert {"configMapRef": {"name": name}} in server["envFrom"]
@@ -401,7 +403,10 @@ def check_runtime(documents, variant, chart):
         assert named(env, key)["valueFrom"]["secretKeyRef"] == {"name": secret_name, "key": key}
     token_ref = named(env, "ARKA_METRICS_AUTH_TOKEN")["valueFrom"]["secretKeyRef"]
     assert token_ref["name"] == secret_name and token_ref["key"] == "ARKA_METRICS_AUTH_TOKEN"
-    token_required = variant in {"helm-shared-metrics", "helm-dedicated-metrics", "helm-dedicated-metrics-existing-secret"}
+    token_required = variant in {"helm-shared-metrics", "helm-dedicated-metrics", "helm-dedicated-metrics-existing-secret",
+                                 "helm-metrics-auth-without-monitor"}
+    if variant.startswith("helm-"):
+        assert config_data["ARKA_METRICS_REQUIRE_AUTH"] == ("true" if token_required else "false")
     assert token_ref.get("optional", False) is not token_required
 
     labels = template["metadata"]["labels"]

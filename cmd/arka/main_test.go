@@ -6,97 +6,138 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"slices"
+	"os"
 	"testing"
 	"time"
 )
 
-func TestShutdownForcesHTTPConnectionsClosedAndContinues(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = listener.Close() })
-	started := make(chan struct{})
-	requestCanceled := make(chan struct{})
-	srv := &http.Server{Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		close(started)
-		<-r.Context().Done()
-		close(requestCanceled)
-	})}
-	t.Cleanup(func() { _ = srv.Close() })
-	metricsListener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = metricsListener.Close() })
-	metrics := &http.Server{Handler: http.NotFoundHandler()}
-	t.Cleanup(func() { _ = metrics.Close() })
+func TestShutdownWaitsForCanceledRequestsAndWorkerBeforePostgres(t *testing.T) {
+	requestCleanup, finishRequests := context.WithCancel(context.Background())
+	defer finishRequests()
+	workerCleanup, finishWorker := context.WithCancel(context.Background())
+	defer finishWorker()
 
-	var phases []string
-	checkPhase := func(name string) func(context.Context) error {
-		return func(ctx context.Context) error {
-			phases = append(phases, name)
-			if deadline, ok := ctx.Deadline(); !ok || !time.Now().Before(deadline) || ctx.Err() != nil {
-				t.Errorf("%s did not receive a fresh shutdown budget: %v", name, ctx.Err())
-			}
-			return nil
+	newListener := func() net.Listener {
+		t.Helper()
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = listener.Close() })
+		return listener
+	}
+	newServer := func() (*http.Server, <-chan struct{}, <-chan struct{}, <-chan struct{}) {
+		started, canceled, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		server := &http.Server{Handler: http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+			defer close(finished)
+			close(started)
+			<-req.Context().Done()
+			close(canceled)
+			<-requestCleanup.Done()
+		})}
+		t.Cleanup(func() { _ = server.Close() })
+		return server, started, canceled, finished
+	}
+	wait := func(done <-chan struct{}, name string) {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for %s", name)
 		}
 	}
+
+	mainListener, metricsListener := newListener(), newListener()
+	srv, httpStarted, httpCanceled, httpFinished := newServer()
+	metrics, metricsStarted, metricsCanceled, metricsFinished := newServer()
+	workerStarted, workerFinished := make(chan struct{}), make(chan struct{})
+	kernelFinished := make(chan struct{})
+	poolClosed := make(chan struct{})
 	lifecycle := serverLifecycle{
-		http: srv, metrics: metrics, webhooks: checkPhase("webhooks"), kernel: checkPhase("kernel"), tracer: checkPhase("tracer"),
+		http: srv, metrics: metrics,
 		worker: func(ctx context.Context) error {
-			_ = checkPhase("worker")(ctx)
-			if conn, err := net.DialTimeout("tcp", metricsListener.Addr().String(), time.Second); err == nil {
-				_ = conn.Close()
-				t.Error("the dedicated metrics listener was still open during worker shutdown")
+			defer close(workerFinished)
+			deadline, ok := ctx.Deadline()
+			if !ok || time.Until(deadline) < 12*time.Second {
+				t.Errorf("worker has less than 12 seconds to finish cleanup")
 			}
-			return context.DeadlineExceeded
+			close(workerStarted)
+			return waitForShutdown(ctx, workerCleanup.Done())
 		},
-		postgres: func() { phases = append(phases, "postgres") },
+		kernel: func(ctx context.Context) error {
+			defer close(kernelFinished)
+			return waitForShutdown(ctx, workerFinished)
+		},
+		postgres: func() {
+			defer close(poolClosed)
+			for name, done := range map[string]<-chan struct{}{
+				"HTTP handler": httpFinished, "metrics handler": metricsFinished,
+				"worker cleanup": workerFinished, "kernel": kernelFinished,
+			} {
+				select {
+				case <-done:
+				default:
+					t.Errorf("PostgreSQL closed before %s finished", name)
+				}
+			}
+		},
 	}
 	serveErrors := make(chan error, 2)
-	lifecycle.serve(srv, listener, serveErrors)
+	lifecycle.serve(srv, mainListener, serveErrors)
 	lifecycle.serve(metrics, metricsListener, serveErrors)
+	var connections []net.Conn
+	for _, listener := range []net.Listener{mainListener, metricsListener} {
+		conn, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if _, err := fmt.Fprint(conn, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
+		connections = append(connections, conn)
+	}
+	wait(httpStarted, "HTTP request")
+	wait(metricsStarted, "metrics request")
 
-	conn, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	if _, err := fmt.Fprint(conn, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-started:
-	case err := <-serveErrors:
-		t.Fatal(err)
-	case <-time.After(time.Second):
-		t.Fatal("request did not reach the HTTP handler")
-	}
+	shutdownDone := make(chan struct{})
+	go func() {
+		defer close(shutdownDone)
+		lifecycle.shutdown(25*time.Millisecond, 25*time.Millisecond)
+	}()
+	t.Cleanup(func() { wait(shutdownDone, "test shutdown cleanup") })
+	wait(httpCanceled, "HTTP cancellation")
+	wait(metricsCanceled, "metrics cancellation")
+	wait(workerStarted, "worker shutdown")
 
-	const drainBudget = 25 * time.Millisecond
-	drainStarted := time.Now()
-	lifecycle.shutdown(drainBudget)
-	if time.Since(drainStarted) < drainBudget {
-		t.Fatal("HTTP did not get its graceful drain budget")
+	for _, conn := range connections {
+		if err := conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		var data [1]byte
+		if _, err := conn.Read(data[:]); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("connection remained open after forced shutdown: %v", err)
+		}
 	}
-	if err := conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	var data [1]byte
-	if _, err := conn.Read(data[:]); err == nil || errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("HTTP connection remained open: %v", err)
-	} else if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
-		t.Fatalf("HTTP connection was not closed: %v", err)
-	}
+	finishWorker()
+	wait(kernelFinished, "kernel shutdown")
 	select {
-	case <-requestCanceled:
-	case <-time.After(time.Second):
-		t.Fatal("force-closing the connection did not cancel its request")
+	case <-poolClosed:
+		t.Fatal("PostgreSQL closed while canceled requests were still cleaning up")
+	case <-time.After(30 * time.Millisecond):
 	}
-	if want := []string{"worker", "webhooks", "kernel", "tracer", "postgres"}; !slices.Equal(phases, want) {
-		t.Fatalf("shutdown order = %v, want %v", phases, want)
+	finishRequests()
+	wait(poolClosed, "PostgreSQL close")
+	wait(shutdownDone, "complete shutdown")
+}
+
+func TestDatabaseUsersCanDrainUntilHardDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	lifecycle := serverLifecycle{}
+	lifecycle.drainDatabaseUsers(ctx, make(chan struct{}))
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatal("shutdown stopped waiting for database users before the hard deadline")
 	}
 }
 

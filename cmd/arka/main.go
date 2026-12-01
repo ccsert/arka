@@ -156,7 +156,7 @@ func runServer() error {
 		return err
 	}
 	lifecycle := serverLifecycle{postgres: pgStore.Close}
-	defer lifecycle.shutdown(cfg.ShutdownTimeout)
+	defer lifecycle.shutdown(cfg.ShutdownTimeout, 2*time.Second)
 
 	if err := pgStore.Migrate(ctx); err != nil {
 		return fmt.Errorf("apply migrations: %w", err)
@@ -387,9 +387,29 @@ type serverLifecycle struct {
 	worker, webhooks, kernel, tracer func(context.Context) error
 	postgres                         func()
 	serving                          sync.WaitGroup
+	stopping                         sync.WaitGroup
+	requestsMu                       sync.Mutex
+	activeRequests                   int
+	requestsDone                     chan struct{}
 }
 
 func (s *serverLifecycle) serve(server *http.Server, listener net.Listener, serveErrors chan<- error) {
+	next := server.Handler
+	if next == nil {
+		next = http.DefaultServeMux
+	}
+	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.requestsMu.Lock()
+		if s.requestsDone != nil {
+			s.requestsMu.Unlock()
+			http.Error(w, "server shutting down", http.StatusServiceUnavailable)
+			return
+		}
+		s.activeRequests++
+		s.requestsMu.Unlock()
+		defer s.finishRequest()
+		next.ServeHTTP(w, r)
+	})
 	s.serving.Go(func() {
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serveErrors <- fmt.Errorf("serve on %s: %w", listener.Addr(), err)
@@ -397,16 +417,85 @@ func (s *serverLifecycle) serve(server *http.Server, listener net.Listener, serv
 	})
 }
 
-func (s *serverLifecycle) shutdown(httpBudget time.Duration) {
+func (s *serverLifecycle) finishRequest() {
+	s.requestsMu.Lock()
+	defer s.requestsMu.Unlock()
+	s.activeRequests--
+	if s.activeRequests == 0 && s.requestsDone != nil {
+		close(s.requestsDone)
+	}
+}
+
+func (s *serverLifecycle) stopRequests() <-chan struct{} {
+	s.requestsMu.Lock()
+	defer s.requestsMu.Unlock()
+	s.requestsDone = make(chan struct{})
+	if s.activeRequests == 0 {
+		close(s.requestsDone)
+	}
+	return s.requestsDone
+}
+
+func (s *serverLifecycle) shutdown(httpBudget, metricsBudget time.Duration) {
+	// Keep the full sequence within the 45-second Pod termination period.
+	dependencyCtx, cancel := context.WithTimeout(context.Background(), 39*time.Second)
+	defer cancel()
 	shutdownPhase("HTTP", httpBudget, func(ctx context.Context) error { return shutdownHTTP(ctx, s.http) })
-	shutdownPhase("metrics HTTP", 2*time.Second, func(ctx context.Context) error { return shutdownHTTP(ctx, s.metrics) })
-	// Serve exits when its listener closes. Drain both loops before stopping the services below.
+	shutdownPhase("metrics HTTP", metricsBudget, func(ctx context.Context) error { return shutdownHTTP(ctx, s.metrics) })
+	requests := s.stopRequests()
+	// Serve exits when its listener closes, while handlers may still be cleaning up.
 	s.serving.Wait()
-	shutdownPhase("job worker and scheduler", 5*time.Second, s.worker)
-	shutdownPhase("webhooks", 2*time.Second, s.webhooks)
-	shutdownPhase("kernel", 5*time.Second, s.kernel)
+	s.drainDatabaseUsers(dependencyCtx, requests)
 	shutdownPhase("tracer", 2*time.Second, s.tracer)
-	shutdownPhase("PostgreSQL", 5*time.Second, s.closePostgres)
+	shutdownPhase("PostgreSQL", 3*time.Second, s.closePostgres)
+}
+
+func (s *serverLifecycle) drainDatabaseUsers(ctx context.Context, requests <-chan struct{}) {
+	// Let each stage use the remaining deadline while reserving time to start later stages.
+	// At the default listener timeouts, the worker gets at least 16 seconds before webhooks start.
+	worker := s.startShutdown(ctx, "job worker and scheduler", s.worker)
+	waitBeforeNextStage(ctx, worker, 6*time.Second)
+	webhooks := s.startShutdown(ctx, "webhooks", s.webhooks)
+	waitBeforeNextStage(ctx, webhooks, 4*time.Second)
+	kernel := s.startShutdown(ctx, "kernel", s.kernel)
+	for _, done := range []<-chan struct{}{worker, webhooks, kernel, requests} {
+		if err := waitForShutdown(ctx, done); err != nil {
+			slog.Error("arka database users exceeded the shutdown deadline", "err", err)
+			return
+		}
+	}
+	s.stopping.Wait()
+}
+
+func (s *serverLifecycle) startShutdown(ctx context.Context, name string, shutdown func(context.Context) error) <-chan struct{} {
+	done := make(chan struct{})
+	if shutdown == nil {
+		close(done)
+		return done
+	}
+	s.stopping.Go(func() {
+		defer close(done)
+		if err := shutdown(ctx); err != nil {
+			slog.Error("arka shutdown stage failed", "stage", name, "err", err)
+		}
+	})
+	return done
+}
+
+func waitBeforeNextStage(ctx context.Context, done <-chan struct{}, reserve time.Duration) {
+	deadline, _ := ctx.Deadline()
+	stage, cancel := context.WithDeadline(ctx, deadline.Add(-reserve))
+	defer cancel()
+	_ = waitForShutdown(stage, done)
+}
+
+func waitForShutdown(ctx context.Context, done <-chan struct{}) error {
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func shutdownPhase(name string, budget time.Duration, shutdown func(context.Context) error) {

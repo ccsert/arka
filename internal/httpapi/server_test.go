@@ -30,6 +30,16 @@ type readinessTestBlobStore struct{ spi.BlobStore }
 func (readinessTestBlobStore) Health(context.Context) error { return nil }
 func (readinessTestBlobStore) Driver() string               { return "test" }
 
+type unavailableHealthBlobStore struct {
+	readinessTestBlobStore
+	checks int
+}
+
+func (s *unavailableHealthBlobStore) Health(context.Context) error {
+	s.checks++
+	return errors.New("blob storage unreachable")
+}
+
 type unavailableHealthStore struct {
 	spi.Store
 	checks int
@@ -60,6 +70,30 @@ func TestLivenessDoesNotCheckPostgres(t *testing.T) {
 	if err := json.Unmarshal(ready.Body.Bytes(), &problem); err != nil || ready.Code != http.StatusServiceUnavailable ||
 		problem.Code != string(domain.ErrCodeStorageError) || problem.RequestID == "" || store.checks != 1 {
 		t.Fatalf("readiness returned %d %s with %d database checks (decode error %v)", ready.Code, ready.Body, store.checks, err)
+	}
+}
+
+func TestBlobStoreOutageFailsReadinessOnly(t *testing.T) {
+	blob := &unavailableHealthBlobStore{}
+	kernel := core.NewKernel(core.KernelOptions{
+		Store: readinessTestStore{}, DefaultPoolID: domain.NewPoolID(), DefaultBlobStore: blob,
+	})
+	handler := NewServer(ServerOptions{Kernel: kernel}).Handler()
+	live := httptest.NewRecorder()
+	handler.ServeHTTP(live, httptest.NewRequest(http.MethodGet, "/api/v1/health/live", nil))
+	if live.Code != http.StatusOK || blob.checks != 0 {
+		t.Fatalf("liveness returned %d %s with %d BlobStore checks", live.Code, live.Body, blob.checks)
+	}
+	ready := httptest.NewRecorder()
+	handler.ServeHTTP(ready, httptest.NewRequest(http.MethodGet, "/api/v1/ready", nil))
+	var problem api.ProblemError
+	if err := json.Unmarshal(ready.Body.Bytes(), &problem); err != nil || ready.Code != http.StatusServiceUnavailable ||
+		problem.Readiness == nil || problem.Readiness.Status != "not_ready" || blob.checks != 1 {
+		t.Fatalf("readiness returned %d %s with %d BlobStore checks (decode error %v)", ready.Code, ready.Body, blob.checks, err)
+	}
+	checks := problem.Readiness.Checks
+	if len(checks) != 2 || checks[0].Name != "postgres" || checks[0].Status != "ok" || checks[1].Name != "blob_store" || checks[1].Status != "error" {
+		t.Fatalf("unexpected readiness checks: %+v", checks)
 	}
 }
 

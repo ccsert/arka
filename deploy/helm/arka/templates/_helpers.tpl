@@ -130,6 +130,9 @@ ARKA_METRICS_AUTH_TOKEN: {{ . | quote }}
 {{- if and .Values.metrics.serviceMonitor.enabled (not .Values.metrics.enabled) -}}
 {{- fail "metrics.serviceMonitor.enabled requires metrics.enabled" -}}
 {{- end -}}
+{{- if and .Values.metrics.serviceMonitor.useAuthToken (not .Values.existingSecret) (empty (trim .Values.secret.metricsAuthToken)) -}}
+{{- fail "metrics.serviceMonitor.useAuthToken requires secret.metricsAuthToken or an existing Secret with ARKA_METRICS_AUTH_TOKEN" -}}
+{{- end -}}
 {{- end }}
 
 {{- define "arka.configData" -}}
@@ -149,6 +152,7 @@ ARKA_STORAGE_PRESIGN_TTL: {{ .Values.presign.ttl | quote }}
 ARKA_STORAGE_PRESIGN_MIN_BYTES: {{ .Values.presign.minBytes | int64 | quote }}
 ARKA_METRICS_ENABLED: {{ .Values.metrics.enabled | quote }}
 ARKA_METRICS_LISTEN_ADDR: {{ ternary ":9090" "" (and .Values.metrics.enabled .Values.metrics.dedicatedPort) | quote }}
+ARKA_METRICS_REQUIRE_AUTH: {{ .Values.metrics.serviceMonitor.useAuthToken | quote }}
 OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.observability.otlpEndpoint | quote }}
 OTEL_SERVICE_NAME: {{ .Values.observability.serviceName | quote }}
 ARKA_BOOTSTRAP_ADMIN_USER: {{ .Values.auth.bootstrapAdminUser | quote }}
@@ -171,7 +175,7 @@ ARKA_GC_SCHEDULE_INTERVAL: {{ .Values.jobs.gcScheduleInterval | quote }}
     secretKeyRef:
       name: {{ include "arka.secretName" $ }}
       key: {{ . }}
-      {{- if and (eq . "ARKA_METRICS_AUTH_TOKEN") (not (and $.Values.metrics.serviceMonitor.enabled $.Values.metrics.serviceMonitor.useAuthToken)) }}
+      {{- if and (eq . "ARKA_METRICS_AUTH_TOKEN") (not $.Values.metrics.serviceMonitor.useAuthToken) }}
       optional: true
       {{- end }}
 {{- end -}}
