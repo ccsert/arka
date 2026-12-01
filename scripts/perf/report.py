@@ -30,7 +30,10 @@ def plan_summary(node):
 def render(data):
     f = data["fixture"]
     lines = [f"# Arka PostgreSQL {data['mode']}", "",
-             f"应用提交 `{data['sha']}`。数据库 {data['environment']['server_version']}，"
+             f"应用提交 `{data['sha']}`，dirty={data['provenance']['dirty']}，"
+             f"构建版本 `{data['provenance']['build_version']}`，"
+             f"{data['provenance']['go_version']} / {data['provenance']['os']}/{data['provenance']['arch']}。"
+             f"数据库 {data['environment']['server_version']}，对象存储未参与。"
              f"种子 {f['seed_seconds']:.2f} 秒，数据库 {f['db_bytes']/2**20:.1f} MiB。", "",
              f"SQL 使用 {data['config']['clients']} 个客户端，Go 使用单客户端。"
              f"每项预热 {data['config']['warmup_seconds']} 秒、采样 {data['config']['seconds']} 秒，完成在途请求。"

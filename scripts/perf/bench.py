@@ -12,6 +12,7 @@ import sys
 import tempfile
 
 from fixture import BASE, CONTAINER, DB, HERE, ROOT, container, fixture_hash, inventory, prepare, psql, read, run
+from provenance import capture as capture_provenance
 from report import compare, percentiles, plan_summary, render, save
 from workloads import sql_controls
 
@@ -77,14 +78,18 @@ def measure_sql(name, query, args, raw, scratch):
 
 
 def capture(args, out):
+    provenance = capture_provenance("dev")
     raw = Path(tempfile.mkdtemp(prefix="arka-perf-"+args.mode+"-raw-", dir=out))
     print("原始记录", raw, flush=True)
     env, migrate_s = prepare(args.mode, args.rebuild, args.overlay, raw)
     f = inventory()
     if f["repositories"] != 1000 + 100*args.overlay:
         raise ValueError("unexpected repository count")
-    data = dict(mode=args.mode, sha=read(["git", "rev-parse", "HEAD"]), baseline_app_sha=BASE,
-                fixture_hash=fixture_hash(args.overlay), fixture=f, environment=environment(),
+    env_info = environment()
+    provenance.update(postgres_version=env_info["server_version"], postgres_version_source="pg_settings",
+                      storage_backend="not exercised (metadata only)")
+    data = dict(mode=args.mode, sha=provenance["git_commit"], provenance=provenance, baseline_app_sha=BASE,
+                fixture_hash=fixture_hash(args.overlay), fixture=f, environment=env_info,
                 config=dict(clients=args.clients, seconds=args.seconds, warmup_seconds=args.warmup,
                             go_clients=1, overlay=args.overlay, cache="one warmed run; OS cache uncontrolled"),
                 raw_dir=str(raw), started_at=datetime.now(timezone.utc).isoformat(),
@@ -106,7 +111,7 @@ def capture(args, out):
     for name, item in json.loads((raw/"go.json").read_text()).items():
         samples = item.pop("latency_ms")
         data["results"][name] = dict(samples=len(samples), errors=0, **item, **percentiles(samples))
-    inputs = [HERE/n for n in ("workloads.py", "bench.py", "metadata_test.go")]
+    inputs = [HERE/n for n in ("workloads.py", "bench.py", "provenance.py", "metadata_test.go")]
     data["suite_hash"] = hashlib.sha256(b"".join(p.read_bytes() for p in inputs+sorted((HERE/"queries").glob("*.sql")))).hexdigest()
     data["finished_at"] = datetime.now(timezone.utc).isoformat()
     prefix = out / ("arka-perf-baseline-a" if args.mode=="baseline" else "arka-perf-candidate-b")

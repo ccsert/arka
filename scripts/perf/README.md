@@ -1,4 +1,8 @@
-# 百万资产 PostgreSQL A/B 压测
+# Arka 性能测试
+
+1 KiB PUT + GET 基线、同仓混合大小上传和热索引 200 / 304 压测统一从 [`scripts/bench.sh`](../bench.sh) 启动。命令、参数和 JSON 报告说明见 [性能指南](../../docs/PERFORMANCE.md#2-reproduce-and-record-a-run)。
+
+## 百万资产 PostgreSQL A/B 压测
 
 在 Arka 工作树根目录运行。需要本机 Go、Python 3.9+、Git、Docker 和 Compose 的 PostgreSQL 16 容器 `arka-postgres-1`。容器内已包含 psql 和 pgbench。Go 使用 `127.0.0.1:5439/arka_perf_bench`，pgbench 使用同一容器的 Unix socket。数据库密码默认取 Compose 的开发配置，修改过密码的环境可设置 `ARKA_PERF_PG_PASSWORD`。
 
@@ -11,7 +15,7 @@
 ./scripts/perf/run_ab_bench.sh --compare /tmp/arka-perf-baseline-a.json /tmp/arka-perf-candidate-b.json --out /tmp
 ```
 
-首次自动建库、执行 `arka migrate`、灌数并执行 `VACUUM (ANALYZE, PARALLEL 0)`。种子事务提交后保存完成标记，后续复用同一份数据。单次运行会在输出目录生成 `arka-perf-baseline-a.{json,md}` 或 `arka-perf-candidate-b.{json,md}` 及唯一的原始数据目录。对比文件是 `arka-perf-comparison.{json,md}`。保留历次报告可为每轮指定不同输出目录。
+首次自动建库、执行 `arka migrate`、灌数并执行 `VACUUM (ANALYZE, PARALLEL 0)`。种子事务提交后保存完成标记，后续复用同一份数据。单次运行会在输出目录生成 `arka-perf-baseline-a.{json,md}` 或 `arka-perf-candidate-b.{json,md}` 及唯一的原始数据目录。采集报告的 `provenance` 记录完整 Git SHA、dirty 状态、Go 构建版本（未注入版本号的本地测试为 `dev`）、Go 工具链、OS/Arch 和 PostgreSQL 版本。A/B 工作负载只测元数据，因此对象存储记录为未参与。对比文件是 `arka-perf-comparison.{json,md}`。保留历次报告可为每轮指定不同输出目录。
 
 `--rebuild` 从头重建，`--clean` 删除压测库并退出。两者仅接受完整库名 `arka_perf_bench`。Baseline 检查业务源码与 `01abb510bb29d3143df9013881321600374da22f` 一致。Candidate 复用 A 数据后执行当前提交的迁移，再对隔离库执行 ANALYZE，为回填列和新表达式索引生成统计信息。如果 B 需要从空库启动，脚本先用固定基线的迁移加载相同种子，再运行 B 的迁移，让计数回填等迁移能看到百万行数据。回到旧版本时如隔离库已有新版迁移，可使用 `--rebuild`。
 

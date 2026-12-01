@@ -1,12 +1,12 @@
 # Arka v1.0 Scale, Benchmarks & Tuning Guide
 
-> Reproducible scale tests and tuning recommendations for operating **Arka v1.0 GA** with **1,000+ repositories**, high-concurrency CI/CD pipelines, and multi-TB **RustFS / S3** object storage.
+The default build version in the [Makefile](../Makefile) is **`1.0.0-rc.1`**. This guide covers benchmarks and tuning for 1,000+ repositories, concurrent CI/CD pipelines, and RustFS / S3 object storage.
 
 ---
 
-## 1. Published Benchmark Baseline
+## 1. Historical 1 KiB Benchmark Snapshot
 
-Measured locally via [`scripts/bench.sh`](../scripts/bench.sh) against **Arka v1.0.0** on Apple M3 Max, **PostgreSQL 16.14**, and **RustFS 1.0.4** (full test suite in [`internal/e2e/v10_ga_scale_cutover_e2e_test.go`](../internal/e2e/v10_ga_scale_cutover_e2e_test.go)):
+The historical run used [`scripts/bench.sh`](../scripts/bench.sh) on an Apple M3 Max with PostgreSQL 16.14 and RustFS 1.0.4. Its source commit was unrecorded, so use the figures as historical context. The test and benchmark definitions are in the [scale suite](../internal/e2e/v10_ga_scale_cutover_e2e_test.go).
 
 ### 1,000-Repository Control-Plane & Routing Scale
 | Operation (1,000 Repositories in PostgreSQL 16) | Measured Latency |
@@ -23,15 +23,51 @@ Measured locally via [`scripts/bench.sh`](../scripts/bench.sh) against **Arka v1
 | Sustained Protocol Throughput (`PUT` + `GET` per op) | 1,335 | **652.3** | 23.61 ms | 29.23 ms | 51.51 ms |
 | Prefix / Coordinate-Scoped RBAC Authorization | 77,685 | **33,042** | 0.439 ms | 0.689 ms | 1.732 ms |
 
-### Running the Benchmark Suite Yourself
+## 2. Reproduce and Record a Run
+
+Use disposable benchmark infrastructure. Save the exact command and JSON alongside the release record. Record the server image digest or artifact checksum for an external deployment, the PostgreSQL server version, the storage driver and implementation/version, and any resource limits or database-pool overrides. Capture results from a clean checkout. `git_commit` and `dirty` describe the runner checkout at startup. For the HTTP workloads, `build_version` comes from the target's health response and `server_commit` is optional metadata supplied from the deployed artifact's build record. `go_version` and `os`/`arch` describe the benchmark process, so record the target toolchain and platform separately when they differ.
+
+### Local 1 KiB baseline
+
+From the repository root, start PostgreSQL and RustFS and capture JSON. Set `ARKA_E2E_DATABASE_URL` and `ARKA_TEST_S3_ENDPOINT` when using isolated instances on other ports.
+
 ```bash
 make db-up
-./scripts/bench.sh
+ARKA_BENCH_STORAGE_BACKEND=RustFS-1.0.4 ARKA_BENCH_TIME=2s \
+  ./scripts/bench.sh --json > /tmp/arka-scale.json
 ```
+
+The default output includes the existing Markdown tables and a structured metadata summary. JSON additionally records actual operation counts, concurrency, payload bytes, repository count and Go benchmark time. Each protocol operation in the baseline is one PUT followed by one GET. The baseline builds its in-process Arka fixture with the Makefile's version linker flags and obtains the PostgreSQL version from the fixture connection. The fixture always uses the S3 driver. Set `ARKA_BENCH_STORAGE_BACKEND` to identify the actual S3-compatible implementation and version.
+
+### Small-object publishing during same-repository large uploads
+
+Create a disposable, hosted Raw repository. Set `ARKA_TOKEN` in the environment to a bearer token with write access. Set `ARKA_PERF_DATABASE_URL` to the deployment's PostgreSQL connection string so the runner can query `SHOW server_version`, or pass `--postgres-version` from the database's build record. Both HTTP workloads require `--storage` to identify the storage backend backing the measured repository.
+
+```bash
+./scripts/bench.sh mixed-upload --url http://127.0.0.1:8080 \
+  --repo perf-raw --storage s3/RustFS-1.0.4 --large-mib 64 --large-workers 2 \
+  --small-bytes 1024 --workers 4 --requests 1000 > /tmp/arka-mixed-upload.json
+```
+
+Large PUTs repeat until the small phase ends. In-flight large requests finish before the runner exits. Each PUT uses a unique path and streams a distinct payload, so it exercises blob writes without allocating the full object in the runner. The report includes the number of successful requests in each phase, throughput and p50/p95/p99. The small-upload percentiles include only requests whose entire measured interval overlapped at least one in-flight large request as observed by the client. Small-upload throughput divides those overlapping samples by the full small-phase duration. Compare `samples` with `requests` to see coverage. Increase the large object size or concurrency when the overlap sample count is too low. Generated assets remain under the reported `object_prefix`. Remove the disposable repository or clean up that prefix afterward. Use one setup for repeated comparisons because the legacy baseline uses multiple repositories and measures PUT + GET together.
+
+### Hot index GET and conditional GET
+
+Use a populated, stable index that serves `ETag` and honors `If-None-Match`. This example uses the Packages index in a hosted APT repository. Use an `ARKA_TOKEN` with read access when the repository requires authentication.
+
+```bash
+./scripts/bench.sh hot-index --url http://127.0.0.1:8080 \
+  --index-path /repository/perf-apt/dists/stable/main/binary-amd64/Packages.gz \
+  --storage s3/RustFS-1.0.4 --workers 16 --requests 1000 > /tmp/arka-hot-index.json
+```
+
+The runner does one unmeasured GET to prime the index and capture its ETag. It then measures full-body `200` reads and matching `If-None-Match` requests returning `304` in two phases. Each phase reports its own count, throughput and p50/p95/p99. A changed ETag or unexpected status fails the run. Tail percentiles from short smoke runs depend heavily on the slowest samples. Use repeated runs with enough samples before interpreting them.
+
+For PostgreSQL queries, search and the management repository list on the seeded million-asset fixture, see the [A/B suite](../scripts/perf/README.md).
 
 ---
 
-## 2. Production Tuning Guide
+## 3. Production Tuning Guide
 
 ### A. RustFS / S3 302 Presigned Download Offloading (Multi-TB Scale)
 For large binary artifacts (OCI image layers, `.safetensors` AI weights, Maven JARs, RPM/DEB packages), enable direct RustFS/S3 offloading so Arka pods only handle authentication, fail-closed RBAC, audit logging, and `302 Found` redirection:
@@ -53,7 +89,25 @@ For high-traffic proxy repositories (Maven Central, npmjs, PyPI, HuggingFace Hub
 - **`negativeCacheTtlSeconds`**: Set `30`–`120` to shield upstream registries from repeated `404` probes in large Group repositories.
 
 ### C. PostgreSQL 16 Tuning (1,000+ Repositories)
-- **Connection Pool**: Arka uses a single shared `*pgxpool.Pool` per replica (`MaxConns` tuned via `pool_max_conns` query param in `ARKA_DATABASE_URL`, e.g. `pool_max_conns=25`). Size total across HPA `maxReplicas` below PostgreSQL `max_connections` (Arka requires session-level `LISTEN/NOTIFY` and `pg_advisory_lock`, so do not use PgBouncer transaction pooling mode).
+Arka uses one shared query pool per replica, bounded by `pool_max_conns` in `ARKA_DATABASE_URL`. Each replica also opens **one dedicated PostgreSQL connection outside the pool** to listen to both `arka_jobs` and `arka_invalidation`. See the [notification listener](../internal/store/postgres/invalidation.go#L72).
+
+```text
+peak_replicas = HPA maxReplicas + concurrent rollout/replacement replicas
+arka_peak = peak_replicas × (pool_max_conns + 1)
+max_connections >= arka_peak + migration/maintenance headroom + other clients + PostgreSQL reserved slots
+```
+
+In-process migrations acquire a connection from the replica's pool. Budget a separately invoked migration process or Job and maintenance sessions in the headroom. Size other-client and PostgreSQL reserved slots from actual cluster settings. Add every deployment sharing that server. Allow for terminating replicas while they still hold database sessions. Use direct database connections or PgBouncer session pooling to preserve Arka's session-level `LISTEN` and `pg_advisory_lock`.
+
+The example assigns 20 sessions for separate migration and maintenance, three PostgreSQL reserved slots and zero other clients. The manifests allow one rollout surge replica.
+
+| Operating case | Concurrent replicas | `pool_max_conns` | Arka sessions | Minimum with example reserves | Example `max_connections` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Three steady replicas | 3 | 20 | 63 | 86 | 100 |
+| HPA at six replicas | 6 | 25 | 156 | 179 | 200 |
+| HPA at six plus one rollout replica | 7 | 25 | 182 | 205 | 225 |
+| HPA plus one rollout replica, budget capped at 200 | 7 | 24 | 175 | 198 | 200 |
+
 - **Autovacuum**: For high-churn `async_jobs` and `audit_events` tables, set `autovacuum_vacuum_scale_factor = 0.05` and partition or archive `audit_events` older than your retention window.
 - **Indexes**: Embedded migrations (`0001`–`0021`) pre-create B-tree, trigram, and `text_pattern_ops` indexes for repository prefix scans, scoped grants, `FOR UPDATE SKIP LOCKED` job claiming, vulnerability scans, and SBOM license compliance queries.
 
