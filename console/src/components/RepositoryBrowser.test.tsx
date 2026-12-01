@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { client } from '../client/client.gen';
-import type { Asset, AssetEvidenceStatus, AssetSignature, AssetTreeResponse, Repository } from '../client/types.gen';
+import type { Asset, AssetEvidenceStatus, AssetSignature, AssetTreeResponse, Repository, VulnerabilityScan } from '../client/types.gen';
 import { I18nProvider } from '../lib/i18n';
 import { RepositoryBrowser } from './RepositoryBrowser';
 import { RepositorySecurityTab } from './RepositorySecurityTab';
@@ -129,76 +129,165 @@ it('shows the server evidence failure without making a second page request', asy
   expect(attempts).toEqual(['true']);
 });
 
-it('refreshes fresh tree and filtered evidence after deleting a signature on the security tab', async () => {
-  const signature: AssetSignature = {
-    id: 'signature', assetPath: first.path, sha256: first.sha256, repoId: repo.id, scheme: 'cosign',
-    createdAt: now, createdBy: '', keyId: '', publicKeyPem: '', payload: {}, signature: '', verified: true, verifyError: '',
-  };
-  let signed = true;
+function control<T extends HTMLElement>(scope: ParentNode, selector: string, label: string) {
+  return [...scope.querySelectorAll<T>(selector)].find((element) => element.textContent?.trim() === label);
+}
+
+async function click(button: HTMLElement | undefined) {
+  if (!button) throw new Error('Missing security action');
+  await act(async () => button.click());
+}
+
+async function fill(field: HTMLInputElement | HTMLTextAreaElement | null, value: string) {
+  if (!field) throw new Error('Missing form field');
+  const prototype = field instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(prototype, 'value')?.set?.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+async function openSignaturesTab(count: number) {
+  const signaturesTab = () => control<HTMLElement>(container, '[role="tab"]', `Signatures (${count})`);
+  await waitForUI(() => expect(signaturesTab()).toBeDefined());
+  await act(async () => signaturesTab()?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+}
+
+async function submitEvidenceForm(action: string, signatureValue?: string) {
+  await click(control(container, 'button', action));
+  const dialog = document.querySelector('[role="dialog"]');
+  if (!dialog) throw new Error(`Missing ${action} dialog`);
+  await click(control(dialog, '[role="combobox"]', 'Select an asset from this repository...'));
+  await click(document.querySelector<HTMLElement>('[role="listbox"] [role="option"]') ?? undefined);
+  if (signatureValue) await fill(dialog.querySelector('textarea[required]'), signatureValue);
+  const submit = control<HTMLButtonElement>(dialog, 'button[type="submit"]', action);
+  expect(submit?.disabled).toBe(false);
+  await click(submit);
+}
+
+const signature: AssetSignature = {
+  id: 'signature', assetPath: first.path, sha256: first.sha256, repoId: repo.id, scheme: 'cosign',
+  createdAt: now, createdBy: '', keyId: '', publicKeyPem: '', payload: {}, signature: 'c2ln', verified: true, verifyError: '',
+};
+const scan: VulnerabilityScan = {
+  id: 'scan', assetPath: first.path, sha256: first.sha256, repoId: repo.id, scanner: 'builtin',
+  createdAt: now, updatedAt: now, status: 'pending', policyRevision: 0, reused: false,
+  criticalCount: 0, highCount: 0, mediumCount: 0, lowCount: 0, unknownCount: 0, findings: [], errorMessage: '',
+};
+const unscanned = { scanStatus: 'unscanned', verifiedSignature: false } as const;
+const signed = { ...unscanned, verifiedSignature: true } as const;
+type EvidenceBadgeState = Pick<AssetEvidenceStatus, 'scanStatus' | 'verifiedSignature'>;
+
+function expectAssetBadges(expected: EvidenceBadgeState) {
+  const text = row(first.path);
+  expect(text).toContain(expected.scanStatus === 'pending' ? 'Pending' : 'Unscanned');
+  if (expected.verifiedSignature) {
+    expect(text).toContain('Trusted signature verified');
+  } else {
+    expect(text).not.toContain('Trusted signature verified');
+  }
+}
+
+it.each([
+  {
+    action: 'deleting a signature',
+    method: 'DELETE',
+    endpoint: '/signatures/signature',
+    before: signed,
+    after: unscanned,
+    response: () => new Response(null, { status: 204 }),
+    submit: async () => {
+      await openSignaturesTab(1);
+      await click(container.querySelector<HTMLButtonElement>('button[aria-label="Delete"]') ?? undefined);
+      await click(control(document, '[role="dialog"] button', 'Delete'));
+    },
+  },
+  {
+    action: 'triggering a scan',
+    method: 'POST',
+    endpoint: '/scans',
+    before: unscanned,
+    after: { ...unscanned, scanStatus: 'pending' } as const,
+    response: () => Response.json(scan, { status: 202 }),
+    submit: () => submitEvidenceForm('Scan Now'),
+  },
+  {
+    action: 'attaching a signature',
+    method: 'POST',
+    endpoint: '/signatures',
+    before: unscanned,
+    after: signed,
+    response: () => Response.json(signature, { status: 201 }),
+    submit: async () => {
+      await openSignaturesTab(0);
+      await submitEvidenceForm('Attach & Verify', signature.signature);
+    },
+  },
+])('refreshes fresh tree and filtered evidence after $action', async (scenario) => {
+  let evidence: EvidenceBadgeState = scenario.before;
+  let treeReads = 0;
   let filteredReads = 0;
-  const requestsForEvidence = () => [{
-    path: first.path, sha256: first.sha256, scanStatus: 'unscanned',
-    criticalCount: 0, highCount: 0, verifiedSignature: signed,
+  let mutations = 0;
+  const evidenceItems = () => [{
+    path: first.path, sha256: first.sha256, criticalCount: 0, highCount: 0, ...evidence,
   } satisfies AssetEvidenceStatus];
   mockAPI((url, method) => {
-    if (url.pathname.endsWith('/assets/tree')) return Response.json(page(first, requestsForEvidence()));
+    if (method === scenario.method && url.pathname.endsWith(scenario.endpoint)) {
+      mutations++;
+      evidence = scenario.after;
+      return scenario.response();
+    }
+    if (url.pathname.endsWith('/assets/tree')) {
+      treeReads++;
+      return Response.json(page(first, evidenceItems()));
+    }
     if (url.pathname.endsWith('/assets') && url.searchParams.get('includeEvidence') === 'true') {
       filteredReads++;
-      return Response.json({ items: [first], total: 1, evidence: { items: requestsForEvidence(), total: 1 } });
+      return Response.json({ items: [first], total: 1, evidence: { items: evidenceItems(), total: 1 } });
     }
-    if (url.pathname.endsWith('/signatures')) return Response.json({ items: signed ? [signature] : [], total: Number(signed) });
-    if (url.pathname.endsWith('/signatures/signature') && method === 'DELETE') {
-      signed = false;
-      return new Response(null, { status: 204 });
+    if (url.pathname.endsWith('/signatures')) {
+      const items = evidence.verifiedSignature ? [signature] : [];
+      return Response.json({ items, total: items.length });
+    }
+    if (url.pathname.endsWith('/scans')) {
+      const items = evidence.scanStatus === 'pending' ? [scan] : [];
+      return Response.json({ items, total: items.length });
     }
     return Response.json({}, { status: 404 });
   });
 
-  const filter = async () => {
-    const input = container.querySelector<HTMLInputElement>('input[placeholder="Filter by path prefix..."]');
-    if (!input) throw new Error('Missing asset filter');
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'first');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-  };
-  const click = async (button: HTMLElement | undefined | null) => {
-    if (!button) throw new Error('Missing security action');
-    await act(async () => button.click());
-  };
+  const filter = () => fill(container.querySelector('input[placeholder="Filter by path prefix..."]'), 'first');
   const treeKey = ['repository', repo.id, 'tree', '', 0, true];
   const filteredKey = ['repository', repo.id, 'assets-paged-evidence', 'first', 0];
   await renderView(browser);
-  await waitForUI(() => expect(row(first.path)).toContain('Trusted signature verified'));
+  await waitForUI(() => {
+    expect(treeReads).toBe(1);
+    expectAssetBadges(scenario.before);
+  });
   await filter();
   await waitForUI(() => {
     expect(filteredReads).toBe(1);
-    expect(row(first.path)).toContain('Trusted signature verified');
+    expectAssetBadges(scenario.before);
   });
 
-  await renderView(<RepositorySecurityTab repoId={repo.id} repoType="hosted" canAdmin={false}
-    canAttachEvidence canReadScans={false} assets={[first]} />);
-  const signaturesTab = () => [...container.querySelectorAll<HTMLElement>('[role="tab"]')]
-    .find((tab) => tab.textContent === 'Signatures (1)');
-  await waitForUI(() => expect(signaturesTab()).toBeDefined());
-  await act(async () => signaturesTab()?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
-  await click(container.querySelector<HTMLButtonElement>('button[aria-label="Delete"]'));
-  const dialog = document.querySelector('[role="dialog"]');
-  await click([...dialog?.querySelectorAll('button') ?? []].find((button) => button.textContent === 'Delete'));
+  await renderView(<RepositorySecurityTab repoId={repo.id} repoType="hosted" canAdmin canAttachEvidence assets={[first]} />);
+  expect(queryClient.getQueryState(treeKey)?.isInvalidated).toBe(false);
+  expect(queryClient.getQueryState(filteredKey)?.isInvalidated).toBe(false);
+  await scenario.submit();
   await waitForUI(() => {
+    expect(mutations).toBe(1);
     expect(queryClient.getQueryState(treeKey)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(filteredKey)?.isInvalidated).toBe(true);
   });
 
   await renderView(browser);
   await waitForUI(() => {
-    expect(row(first.path)).toContain('Unscanned');
-    expect(row(first.path)).not.toContain('Trusted signature verified');
+    expect(treeReads).toBe(2);
+    expectAssetBadges(scenario.after);
   });
   await filter();
   await waitForUI(() => {
     expect(filteredReads).toBe(2);
-    expect(row(first.path)).not.toContain('Trusted signature verified');
-    expect(row(first.path)).toContain('Unscanned');
+    expectAssetBadges(scenario.after);
   });
 });
