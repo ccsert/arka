@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -144,11 +145,17 @@ func (s *Server) registerSecurityEvidenceRoutes() {
 		})
 }
 
-// Page handlers call this only with assets already filtered by repository read scope.
-func (s *Server) assetEvidenceForPage(ctx context.Context, repoID domain.RepoID, assets []api.Asset) (*api.AssetEvidenceStatusList, error) {
-	if !auth.PrincipalFrom(ctx).Authenticated {
-		return nil, domain.Unauthorized("authentication required")
+// Page handlers call this only for authenticated users and assets already filtered by repository read scope.
+func (s *Server) assetEvidenceForPage(ctx context.Context, repoID domain.RepoID, assets []api.Asset) (*api.AssetEvidenceStatusList, bool) {
+	evidence, err := s.readAssetEvidence(ctx, repoID, assets)
+	if err != nil {
+		slog.WarnContext(ctx, "could not load evidence for asset page", "repoId", repoID, "error", err)
+		return nil, true
 	}
+	return evidence, false
+}
+
+func (s *Server) readAssetEvidence(ctx context.Context, repoID domain.RepoID, assets []api.Asset) (*api.AssetEvidenceStatusList, error) {
 	if err := s.securityAvailable(); err != nil {
 		return nil, err
 	}

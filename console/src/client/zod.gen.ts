@@ -83,6 +83,7 @@ export const zAssetEvidenceStatusList = z.object({
 export const zAssetList = z.object({
     $schema: z.string().url().readonly().optional(),
     evidence: zAssetEvidenceStatusList.optional(),
+    evidenceUnavailable: z.boolean().optional(),
     items: z.array(zAsset).nullable(),
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
@@ -163,6 +164,7 @@ export const zAssetTreeResponse = z.object({
     $schema: z.string().url().readonly().optional(),
     directories: z.array(zAssetTreeDirectory).nullable(),
     evidence: zAssetEvidenceStatusList.optional(),
+    evidenceUnavailable: z.boolean().optional(),
     files: z.array(zAsset).nullable(),
     hasMore: z.boolean(),
     nextCursor: z.string(),
@@ -1993,6 +1995,7 @@ export const zAssetDetailResponseWritable = z.object({
 
 export const zAssetListWritable = z.object({
     evidence: zAssetEvidenceStatusList.optional(),
+    evidenceUnavailable: z.boolean().optional(),
     items: z.array(zAsset).nullable(),
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
@@ -2059,6 +2062,7 @@ export const zAssetSignatureListWritable = z.object({
 export const zAssetTreeResponseWritable = z.object({
     directories: z.array(zAssetTreeDirectory).nullable(),
     evidence: zAssetEvidenceStatusList.optional(),
+    evidenceUnavailable: z.boolean().optional(),
     files: z.array(zAsset).nullable(),
     hasMore: z.boolean(),
     nextCursor: z.string(),

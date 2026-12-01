@@ -154,15 +154,19 @@ export function RepositoryBrowser({
   const showFilteredEvidence = showAssetEvidence && viewMode === 'tree' && isFiltered;
   const { queryKey: assetPageKey, staleTime } = repositoryAssetPage(repo.id, filter.trim(), listOffset);
   const pagedAssetsQuery = useQuery({
-    queryKey: showFilteredEvidence ? [...assetPageKey, 'with-evidence'] : assetPageKey,
+    queryKey: showFilteredEvidence ? ['repository', repo.id, 'assets-paged-evidence', filter.trim(), listOffset] : assetPageKey,
     staleTime,
-    queryFn: ({ signal }) => loadAssetPage(showFilteredEvidence, signal, async (includeEvidence) =>
+    queryFn: async ({ signal }) =>
       unwrap(await listRepositoryAssets({
         path: { id: repo.id },
-        query: { prefix: filter.trim() || undefined, limit: LIST_PAGE_SIZE, offset: listOffset, includeEvidence },
+        query: {
+          prefix: filter.trim() || undefined,
+          limit: LIST_PAGE_SIZE,
+          offset: listOffset,
+          includeEvidence: showFilteredEvidence || undefined,
+        },
         signal,
       })),
-    ),
     enabled: Boolean(repo.id) && (viewMode === 'list' || isFiltered || !selectedPath),
   });
 
@@ -423,7 +427,7 @@ export function RepositoryBrowser({
                           {showFilteredEvidence && (
                             <AssetEvidenceBadges
                               status={filteredEvidence.get(assetEvidenceKey(a))}
-                              lookupFailed={pagedAssetsQuery.data?.evidenceLookupFailed}
+                              lookupFailed={pagedAssetsQuery.data?.evidenceUnavailable}
                             />
                           )}
                           <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-50" />
@@ -515,15 +519,19 @@ function LazyTreeLevel({
   const treeQuery = useInfiniteQuery({
     queryKey: ['repository', repoId, 'tree', prefix, treeGeneration, showAssetEvidence],
     initialPageParam: '',
-    queryFn: ({ pageParam, signal }) => loadAssetPage(showAssetEvidence, signal, async (includeEvidence) =>
+    queryFn: async ({ pageParam, signal }) =>
       unwrap(
         await browseRepositoryTree({
           path: { id: repoId },
-          query: { prefix: prefix || undefined, limit: TREE_PAGE_SIZE, cursor: pageParam || undefined, includeEvidence },
+          query: {
+            prefix: prefix || undefined,
+            limit: TREE_PAGE_SIZE,
+            cursor: pageParam || undefined,
+            includeEvidence: showAssetEvidence || undefined,
+          },
           signal,
         }),
       ),
-    ),
     getNextPageParam: (page: AssetTreeResponse) => (page.hasMore ? page.nextCursor || undefined : undefined),
   });
 
@@ -601,7 +609,7 @@ function TreeFileRows({
   onSelectPath,
   showAssetEvidence,
 }: {
-  page: AssetPageWithEvidence<AssetTreeResponse>;
+  page: AssetTreeResponse;
   depth: number;
   selectedPath: string;
   onSelectPath: (path: string) => void;
@@ -633,7 +641,7 @@ function TreeFileRows({
         {showAssetEvidence && (
           <AssetEvidenceBadges
             status={evidence.get(assetEvidenceKey(asset))}
-            lookupFailed={page.evidenceLookupFailed}
+            lookupFailed={page.evidenceUnavailable}
           />
         )}
         <span className="shrink-0 tabular-nums text-[10px]" style={{ color: 'var(--text-muted)' }}>
@@ -646,23 +654,6 @@ function TreeFileRows({
 
 function assetEvidenceKey({ path, sha256 }: Pick<Asset, 'path' | 'sha256'>) {
   return JSON.stringify([path, sha256]);
-}
-
-type AssetPageWithEvidence<T> = T & { evidenceLookupFailed?: boolean };
-
-async function loadAssetPage<T extends object>(
-  withEvidence: boolean,
-  signal: AbortSignal,
-  requestPage: (includeEvidence?: true) => Promise<T>,
-): Promise<AssetPageWithEvidence<T>> {
-  if (!withEvidence) return { ...await requestPage(), evidenceLookupFailed: false };
-
-  try {
-    return { ...await requestPage(true), evidenceLookupFailed: false };
-  } catch (error) {
-    if (signal.aborted) throw error;
-    return { ...await requestPage(), evidenceLookupFailed: true };
-  }
 }
 
 function useAssetEvidenceByKey(evidence: AssetEvidenceStatusList | undefined) {

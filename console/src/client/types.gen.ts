@@ -132,6 +132,10 @@ export type AssetList = {
      */
     readonly $schema?: string;
     evidence?: AssetEvidenceStatusList;
+    /**
+     * The requested evidence lookup failed. The asset page is still available
+     */
+    evidenceUnavailable?: boolean;
     items: Array<Asset> | null;
     total: number;
 };
@@ -259,6 +263,10 @@ export type AssetTreeResponse = {
     readonly $schema?: string;
     directories: Array<AssetTreeDirectory> | null;
     evidence?: AssetEvidenceStatusList;
+    /**
+     * The requested evidence lookup failed. The asset page is still available
+     */
+    evidenceUnavailable?: boolean;
     files: Array<Asset> | null;
     hasMore: boolean;
     nextCursor: string;
@@ -2493,6 +2501,10 @@ export type AssetDetailResponseWritable = {
 
 export type AssetListWritable = {
     evidence?: AssetEvidenceStatusList;
+    /**
+     * The requested evidence lookup failed. The asset page is still available
+     */
+    evidenceUnavailable?: boolean;
     items: Array<Asset> | null;
     total: number;
 };
@@ -2558,6 +2570,10 @@ export type AssetSignatureListWritable = {
 export type AssetTreeResponseWritable = {
     directories: Array<AssetTreeDirectory> | null;
     evidence?: AssetEvidenceStatusList;
+    /**
+     * The requested evidence lookup failed. The asset page is still available
+     */
+    evidenceUnavailable?: boolean;
     files: Array<Asset> | null;
     hasMore: boolean;
     nextCursor: string;

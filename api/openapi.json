@@ -474,6 +474,10 @@
           "evidence": {
             "$ref": "#/components/schemas/AssetEvidenceStatusList"
           },
+          "evidenceUnavailable": {
+            "description": "The requested evidence lookup failed. The asset page is still available",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/Asset"
@@ -927,6 +931,10 @@
           },
           "evidence": {
             "$ref": "#/components/schemas/AssetEvidenceStatusList"
+          },
+          "evidenceUnavailable": {
+            "description": "The requested evidence lookup failed. The asset page is still available",
+            "type": "boolean"
           },
           "files": {
             "items": {

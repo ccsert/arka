@@ -24,11 +24,12 @@ type AssetTreeDirectory struct {
 }
 
 type AssetTreeResponse struct {
-	Prefix       string                   `json:"prefix"`
-	Directories  []AssetTreeDirectory     `json:"directories"`
-	Files        []Asset                  `json:"files"`
-	TotalEntries int64                    `json:"totalEntries"`
-	HasMore      bool                     `json:"hasMore"`
-	NextCursor   string                   `json:"nextCursor"`
-	Evidence     *AssetEvidenceStatusList `json:"evidence,omitempty"`
+	Prefix              string                   `json:"prefix"`
+	Directories         []AssetTreeDirectory     `json:"directories"`
+	Files               []Asset                  `json:"files"`
+	TotalEntries        int64                    `json:"totalEntries"`
+	HasMore             bool                     `json:"hasMore"`
+	NextCursor          string                   `json:"nextCursor"`
+	Evidence            *AssetEvidenceStatusList `json:"evidence,omitempty"`
+	EvidenceUnavailable bool                     `json:"evidenceUnavailable,omitempty" doc:"The requested evidence lookup failed. The asset page is still available"`
 }

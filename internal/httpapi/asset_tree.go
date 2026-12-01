@@ -14,7 +14,11 @@ func (s *Server) browseRepositoryTree(ctx context.Context, input *api.BrowseRepo
 	if err != nil {
 		return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
 	}
-	tree, err := s.kernel.BrowseRepositoryTree(ctx, auth.PrincipalFrom(ctx), id, input.Prefix, input.Limit, input.Cursor)
+	principal := auth.PrincipalFrom(ctx)
+	if input.IncludeEvidence && !principal.Authenticated {
+		return nil, toAPIError(ctx, domain.Unauthorized("authentication required"))
+	}
+	tree, err := s.kernel.BrowseRepositoryTree(ctx, principal, id, input.Prefix, input.Limit, input.Cursor)
 	if err != nil {
 		return nil, toAPIError(ctx, err)
 	}
@@ -34,10 +38,7 @@ func (s *Server) browseRepositoryTree(ctx context.Context, input *api.BrowseRepo
 		}
 	}
 	if input.IncludeEvidence {
-		response.Evidence, err = s.assetEvidenceForPage(ctx, id, response.Files)
-		if err != nil {
-			return nil, toAPIError(ctx, err)
-		}
+		response.Evidence, response.EvidenceUnavailable = s.assetEvidenceForPage(ctx, id, response.Files)
 	}
 	return &struct{ Body api.AssetTreeResponse }{Body: response}, nil
 }

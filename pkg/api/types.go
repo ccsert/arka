@@ -273,9 +273,10 @@ type AssetDetailResponse struct {
 }
 
 type AssetList struct {
-	Items    []Asset                  `json:"items"`
-	Total    int64                    `json:"total"`
-	Evidence *AssetEvidenceStatusList `json:"evidence,omitempty"`
+	Items               []Asset                  `json:"items"`
+	Total               int64                    `json:"total"`
+	Evidence            *AssetEvidenceStatusList `json:"evidence,omitempty"`
+	EvidenceUnavailable bool                     `json:"evidenceUnavailable,omitempty" doc:"The requested evidence lookup failed. The asset page is still available"`
 }
 
 type LoginRequest struct {

@@ -315,6 +315,10 @@ func (s *Server) registerRepositoryRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
 		}
+		principal := auth.PrincipalFrom(ctx)
+		if input.IncludeEvidence && !principal.Authenticated {
+			return nil, toAPIError(ctx, domain.Unauthorized("authentication required"))
+		}
 		var artifactID *domain.ArtifactID
 		if input.ArtifactID != "" {
 			parsed, err := domain.ParseArtifactID(input.ArtifactID)
@@ -327,7 +331,7 @@ func (s *Server) registerRepositoryRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		check, err := s.kernel.Auth().RepositoryAccess(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead)
+		check, err := s.kernel.Auth().RepositoryAccess(ctx, principal, repo, domain.PermRead)
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
@@ -352,10 +356,7 @@ func (s *Server) registerRepositoryRoutes() {
 		}
 		out := api.AssetList{Items: items, Total: total}
 		if input.IncludeEvidence {
-			out.Evidence, err = s.assetEvidenceForPage(ctx, repo.ID, items)
-			if err != nil {
-				return nil, toAPIError(ctx, err)
-			}
+			out.Evidence, out.EvidenceUnavailable = s.assetEvidenceForPage(ctx, repo.ID, items)
 		}
 		return &struct{ Body api.AssetList }{Body: out}, nil
 	})
