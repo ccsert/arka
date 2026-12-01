@@ -21,7 +21,7 @@ type Store struct {
 	keys            *credentialcrypto.Keyring
 	pool            *pgxpool.Pool
 	downloads       writeGroups[domain.AssetID, *downloadWrite]
-	migrationWrites writeGroups[domain.RepoID, *migrationWrite]
+	migrationWrites publicationAwareMigrationWrites
 	advisorySlots   chan struct{}
 }
 

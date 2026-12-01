@@ -236,18 +236,11 @@ func (s *Store) TryWithAdvisoryLock(ctx context.Context, key string, fn func(con
 			_ = conn.Hijack().Close(closeCtx)
 		}
 	}()
-	return true, fn(ctx)
-}
-
-func (s *Store) EnqueueWebhookDeliveries(ctx context.Context, actor string, payloads []json.RawMessage) error {
-	if actor == "" {
-		actor = "system"
-	}
-	data := make([]string, len(payloads))
-	for i, p := range payloads {
-		data[i] = string(p)
-	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO async_jobs(id,kind,status,payload,created_by)
-		SELECT gen_random_uuid(),'webhook_delivery','queued',p::jsonb,$2 FROM unnest($1::text[]) p`, data, actor)
-	return err
+	session := &advisoryPublicationSession{store: s, conn: conn, busy: make(chan struct{}, 1)}
+	defer func() {
+		session.busy <- struct{}{}
+		session.conn = nil
+		<-session.busy
+	}()
+	return true, fn(context.WithValue(ctx, advisoryPublicationKey{}, session))
 }

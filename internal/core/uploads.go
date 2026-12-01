@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding"
-	"encoding/hex"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 	"io"
@@ -80,56 +79,111 @@ func (k *Kernel) WriteUpload(ctx context.Context, r domain.Repository, target st
 	if err != nil {
 		return out, err
 	}
-	apply := func(ctx context.Context) error {
+	if digest != "" {
+		out, err := k.finalizeUpload(ctx, s, stage, r, target, id, offset, length, body, path, digest)
+		if err == nil {
+			k.tryCleanUpload(ctx, s, out)
+		}
+		return out, err
+	}
+	err = s.MutateUpload(ctx, id, func(u *domain.UploadSession) error {
+		if err := checkWritableUpload(*u, r, target, offset); err != nil {
+			return err
+		}
+		if err := appendUpload(ctx, stage, u, body, length); err != nil {
+			return err
+		}
+		out = *u
+		return nil
+	})
+	return out, err
+}
+
+func checkWritableUpload(u domain.UploadSession, r domain.Repository, target string, offset int64) error {
+	if err := checkUpload(u, r, target); err != nil {
+		return err
+	}
+	if u.Cancelled {
+		return domain.NotFound("upload session cancelled")
+	}
+	if u.Digest != "" {
+		return domain.Conflict("upload already completed")
+	}
+	if u.Offset != offset {
+		return domain.Conflict("upload offset mismatch")
+	}
+	return nil
+}
+
+func (k *Kernel) finalizeUpload(ctx context.Context, s uploadStore, stage spi.StagingStore, r domain.Repository, target string, id domain.UploadID, offset, length int64, body io.Reader, path, digest string) (out domain.UploadSession, err error) {
+	snapshot, err := s.ReadUpload(ctx, id)
+	if err != nil {
+		return out, err
+	}
+	if snapshot.Digest == digest && checkUpload(snapshot, r, target) == nil {
+		return snapshot, nil
+	}
+	if err := checkWritableUpload(snapshot, r, target, offset); err != nil {
+		return out, err
+	}
+
+	// The final request body can stream straight into the verified blob. Only
+	// immutable, committed part keys are read, so a failed attempt leaves the
+	// upload offset intact and creates no extra staging keys.
+	parts := &uploadReader{ctx: ctx, stage: stage, id: id, parts: snapshot.Parts}
+	defer parts.Close()
+	tail := &uploadTail{body: body, expected: length}
+	req := spi.PutAssetRequest{
+		Repository: r, RelPath: path, ContentType: "application/octet-stream", ExpectedSHA256: digest,
+		Body: spi.VerifiedUploadBody(io.MultiReader(parts, tail), digest),
+	}
+	blob, err := k.preparePublicationAsset(ctx, req)
+	if err != nil {
+		// A concurrent completion can clear the staged parts while they are read.
+		if current, readErr := s.ReadUpload(ctx, id); readErr == nil && current.Digest == digest && checkUpload(current, r, target) == nil {
+			return current, nil
+		}
+		return out, err
+	}
+	err = k.runPublication(ctx, r.ID, true, func(ctx context.Context) error {
 		return s.MutateUpload(ctx, id, func(u *domain.UploadSession) error {
-			if err := checkUpload(*u, r, target); err != nil {
+			if u.Digest == digest && checkUpload(*u, r, target) == nil {
+				out = *u
+				return nil
+			}
+			if err := checkWritableUpload(*u, r, target, snapshot.Offset); err != nil {
 				return err
 			}
-			if u.Cancelled {
-				return domain.NotFound("upload session cancelled")
-			}
-			if u.Digest != "" {
-				if digest == u.Digest {
-					out = *u
-					return nil
-				}
-				return domain.Conflict("upload already completed")
-			}
-			if u.Offset != offset {
-				return domain.Conflict("upload offset mismatch")
-			}
-			if err = appendUpload(ctx, stage, u, body, length); err != nil {
+			if _, err := k.recordAsset(ctx, req, blob); err != nil {
 				return err
 			}
-			if digest != "" {
-				h := sha256.New()
-				if err = h.(encoding.BinaryUnmarshaler).UnmarshalBinary(u.HashState); err != nil {
-					return err
-				}
-				if hex.EncodeToString(h.Sum(nil)) != digest {
-					return domain.ChecksumMismatch("upload digest mismatch")
-				}
-				stream := &uploadReader{ctx: ctx, stage: stage, id: id, parts: u.Parts}
-				defer stream.Close()
-				if _, err = k.PutAsset(ctx, spi.PutAssetRequest{Repository: r, RelPath: path, Body: spi.VerifiedUploadBody(stream, digest), ContentType: "application/octet-stream", ExpectedSHA256: digest}); err != nil {
-					return err
-				}
-				u.Digest = digest
-			}
+			u.Offset += tail.read
+			u.Digest = digest
 			out = *u
 			return nil
 		})
-	}
-	if digest != "" {
-		err = k.WithPublication(ctx, r.ID, apply)
-	} else {
-		err = apply(ctx)
-	}
-	if err == nil && digest != "" {
-		k.tryCleanUpload(ctx, s, out)
-	}
+	})
 	return out, err
 }
+
+type uploadTail struct {
+	body     io.Reader
+	expected int64
+	read     int64
+}
+
+func (r *uploadTail) Read(p []byte) (n int, err error) {
+	err = io.EOF
+	if r.body != nil {
+		n, err = r.body.Read(p)
+		r.read += int64(n)
+	}
+	if r.expected >= 0 && (r.read > r.expected || err == io.EOF && r.read != r.expected) {
+		return n, domain.InvalidInput("upload length disagrees with content range")
+	}
+	return n, err
+}
+
 func appendUpload(ctx context.Context, stage spi.StagingStore, u *domain.UploadSession, body io.Reader, length int64) error {
 	h := sha256.New()
 	if len(u.HashState) > 0 {

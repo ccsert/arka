@@ -21,6 +21,8 @@ import (
 
 const (
 	HeaderEvent     = "X-Arka-Event"
+	HeaderEventID   = "X-Arka-Event-Id"
+	HeaderAttemptID = "X-Arka-Attempt-Id"
 	HeaderDelivery  = "X-Arka-Delivery"
 	HeaderSignature = "X-Arka-Signature-256"
 )
@@ -46,6 +48,8 @@ type Dispatcher struct {
 	mu       sync.RWMutex
 	closed   bool
 	enqueuer spi.AsyncJobEnqueuer
+	drained  chan struct{}
+	active   int
 	wg       sync.WaitGroup
 	bgCtx    context.Context
 	cancel   context.CancelFunc
@@ -60,6 +64,7 @@ func NewDispatcher(store spi.WebhookStore, httpClient *http.Client) *Dispatcher 
 		store:      store,
 		httpClient: httpClient,
 		bgCtx:      bgCtx,
+		drained:    make(chan struct{}),
 		cancel:     cancel,
 	}
 }
@@ -78,22 +83,29 @@ func (d *Dispatcher) Attach(bus spi.EventBus) {
 // deliveries to finish until ctx expires.
 func (d *Dispatcher) Shutdown(ctx context.Context) error {
 	d.mu.Lock()
-	d.closed = true
+	if !d.closed {
+		d.closed = true
+		if d.active == 0 {
+			close(d.drained)
+		}
+	}
 	d.mu.Unlock()
-
-	done := make(chan struct{})
-	go func() {
-		d.wg.Wait()
-		close(done)
-	}()
-
+	defer d.cancel()
 	select {
-	case <-done:
-		d.cancel()
+	case <-d.drained:
+		d.wg.Wait()
 		return nil
 	case <-ctx.Done():
-		d.cancel()
 		return ctx.Err()
+	}
+}
+
+func (d *Dispatcher) finishDispatch() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.active--
+	if d.closed && d.active == 0 {
+		close(d.drained)
 	}
 }
 
@@ -121,7 +133,19 @@ func (d *Dispatcher) ReplayDelivery(ctx context.Context, deliveryID domain.Webho
 	if err != nil {
 		return domain.WebhookDelivery{}, err
 	}
-	return d.deliver(ctx, wh, orig.EventAction, orig.Payload)
+	eventID := spi.WebhookEventID{UUID: orig.ID.UUID}
+	if store, ok := d.store.(attemptStore); ok {
+		eventID, err = store.WebhookAttemptEventID(ctx, orig.ID)
+		if err != nil {
+			return domain.WebhookDelivery{}, err
+		}
+	}
+	return d.deliver(ctx, wh, orig.EventAction, eventID, orig.Payload)
+}
+
+type attemptStore interface {
+	RecordWebhookAttempt(context.Context, domain.WebhookDelivery, spi.WebhookEventID) error
+	WebhookAttemptEventID(context.Context, domain.WebhookDeliveryID) (spi.WebhookEventID, error)
 }
 
 func (d *Dispatcher) SetEnqueuer(enqueuer spi.AsyncJobEnqueuer) {
@@ -131,29 +155,37 @@ func (d *Dispatcher) SetEnqueuer(enqueuer spi.AsyncJobEnqueuer) {
 }
 
 func (d *Dispatcher) dispatchEvent(ctx context.Context, ev spi.Event) {
-	d.mu.RLock()
+	d.mu.Lock()
 	if d.closed {
-		d.mu.RUnlock()
+		d.mu.Unlock()
 		return
 	}
 	enqueuer := d.enqueuer
-	d.wg.Add(1)
-	d.mu.RUnlock()
+	d.active++
+	d.mu.Unlock()
 
+	if ev.ID.IsZero() {
+		ev.ID = spi.NewWebhookEventID()
+	}
 	if enqueuer != nil {
-		defer d.wg.Done()
+		defer d.finishDispatch()
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		var deliveries []json.RawMessage
-		batch, canBatch := enqueuer.(interface {
-			EnqueueWebhookDeliveries(context.Context, string, []json.RawMessage) error
-		})
-		d.dispatchMatching(ctx, ev, func(wh domain.Webhook, payload []byte) {
-			raw, err := json.Marshal(spi.WebhookJobPayload{WebhookID: wh.ID, EventAction: ev.Action, Payload: payload})
-			if err == nil && canBatch {
-				deliveries = append(deliveries, raw)
+		if outbox, ok := enqueuer.(spi.WebhookOutbox); ok {
+			if ev.Action == "asset.published" && outbox.RecordsPublicationWebhooks() {
 				return
 			}
+			payload, err := marshalEventPayload(ev)
+			if err == nil {
+				err = outbox.EnqueueWebhookEvent(ctx, ev.ID, ev.Action, ev.Actor, payload)
+			}
+			if err != nil {
+				slog.Error("enqueue webhook event", "action", ev.Action, "error", err)
+			}
+			return
+		}
+		d.dispatchMatching(ctx, ev, func(wh domain.Webhook, payload []byte) {
+			raw, err := json.Marshal(spi.WebhookJobPayload{EventID: ev.ID, WebhookID: wh.ID, EventAction: ev.Action, Payload: payload})
 			if err == nil {
 				_, err = enqueuer.EnqueueAsyncJob(ctx, domain.AsyncJob{Kind: domain.JobKindWebhookDelivery, Payload: raw, CreatedBy: ev.Actor})
 			}
@@ -161,26 +193,23 @@ func (d *Dispatcher) dispatchEvent(ctx context.Context, ev spi.Event) {
 				slog.Error("enqueue webhook delivery", "webhookId", wh.ID, "action", ev.Action)
 			}
 		})
-		if len(deliveries) > 0 {
-			if err := batch.EnqueueWebhookDeliveries(ctx, ev.Actor, deliveries); err != nil {
-				slog.Error("enqueue webhook deliveries", "action", ev.Action, "error", err)
-			}
-		}
 		return
 	}
 
-	go func() {
-		defer d.wg.Done()
+	d.wg.Go(func() {
+		defer d.finishDispatch()
 		ctx, cancel := context.WithTimeout(d.bgCtx, 30*time.Second)
 		defer cancel()
+		var attempts sync.WaitGroup
 		d.dispatchMatching(ctx, ev, func(wh domain.Webhook, payload []byte) {
-			d.wg.Go(func() {
-				delCtx, cancel := context.WithTimeout(d.bgCtx, 15*time.Second)
+			attempts.Go(func() {
+				delCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 				defer cancel()
-				_, _ = d.deliver(delCtx, wh, ev.Action, payload)
+				_, _ = d.deliver(delCtx, wh, ev.Action, ev.ID, payload)
 			})
 		})
-	}()
+		attempts.Wait()
+	})
 }
 
 func (d *Dispatcher) dispatchMatching(ctx context.Context, ev spi.Event, send func(domain.Webhook, []byte)) {
@@ -209,22 +238,22 @@ func (d *Dispatcher) dispatchMatching(ctx context.Context, ev spi.Event, send fu
 	}
 }
 
-func (d *Dispatcher) DeliverQueued(ctx context.Context, id domain.WebhookID, action string, payload json.RawMessage) (domain.WebhookDelivery, error) {
-	wh, err := d.store.GetWebhook(ctx, id)
+func (d *Dispatcher) DeliverQueued(ctx context.Context, input spi.WebhookJobPayload) (domain.WebhookDelivery, error) {
+	wh, err := d.store.GetWebhook(ctx, input.WebhookID)
 	if err != nil {
 		return domain.WebhookDelivery{}, err
 	}
 	if !wh.Enabled {
 		return domain.WebhookDelivery{}, domain.InvalidState("webhook is disabled")
 	}
-	delivery, err := d.deliver(ctx, wh, action, payload)
+	delivery, err := d.deliver(ctx, wh, input.EventAction, input.EventID, input.Payload)
 	if err == nil && !delivery.Success {
 		return delivery, fmt.Errorf("webhook delivery failed (HTTP status %d)", delivery.StatusCode)
 	}
 	return delivery, err
 }
 
-func (d *Dispatcher) deliver(ctx context.Context, wh domain.Webhook, eventAction string, payload []byte) (domain.WebhookDelivery, error) {
+func (d *Dispatcher) deliver(ctx context.Context, wh domain.Webhook, eventAction string, eventID spi.WebhookEventID, payload []byte) (domain.WebhookDelivery, error) {
 	deliveryID := domain.NewWebhookDeliveryID()
 	start := time.Now()
 
@@ -246,6 +275,8 @@ func (d *Dispatcher) deliver(ctx context.Context, wh domain.Webhook, eventAction
 		req.Header.Set("User-Agent", "Arka-Webhook/1.0")
 		req.Header.Set(HeaderEvent, eventAction)
 		req.Header.Set(HeaderDelivery, deliveryID.String())
+		req.Header.Set(HeaderEventID, eventID.String())
+		req.Header.Set(HeaderAttemptID, deliveryID.String())
 		if wh.Secret != "" {
 			req.Header.Set(HeaderSignature, SignPayload(wh.Secret, payload))
 		}
@@ -268,10 +299,10 @@ func (d *Dispatcher) deliver(ctx context.Context, wh domain.Webhook, eventAction
 
 	saveCtx, saveCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer saveCancel()
-	if err := d.store.InsertWebhookDelivery(saveCtx, delivery); err != nil {
-		return delivery, err
+	if store, ok := d.store.(attemptStore); ok {
+		return delivery, store.RecordWebhookAttempt(saveCtx, delivery, eventID)
 	}
-	return delivery, nil
+	return delivery, d.store.InsertWebhookDelivery(saveCtx, delivery)
 }
 
 func marshalEventPayload(ev spi.Event) ([]byte, error) {

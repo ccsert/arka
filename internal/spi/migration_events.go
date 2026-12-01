@@ -96,6 +96,7 @@ func (r *MigrationSourceRegistry) Drivers() []string {
 
 // Event is a decoupled domain event emitted on the EventBus.
 type Event struct {
+	ID           WebhookEventID
 	Action       string
 	Actor        string
 	ResourceType string

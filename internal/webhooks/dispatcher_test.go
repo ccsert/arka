@@ -313,3 +313,46 @@ func TestDispatcherReplayDelivery(t *testing.T) {
 		t.Fatalf("expected 2 total delivery records after replay, got %d", len(all))
 	}
 }
+
+func TestShutdownCancelsAndDrainsInFlightDelivery(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+
+	store := newMemWebhookStore()
+	hook, err := store.CreateWebhook(ctx, domain.Webhook{URL: server.URL, Enabled: true, Events: []string{"*"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatcher := NewDispatcher(store, server.Client())
+	defer dispatcher.Shutdown(ctx)
+	dispatcher.dispatchEvent(ctx, spi.Event{Action: "asset.published"})
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	if err := dispatcher.Shutdown(stopped); err != context.Canceled {
+		t.Fatalf("shutdown while delivery is blocked: %v", err)
+	}
+	if err := dispatcher.Shutdown(ctx); err != nil {
+		t.Fatalf("drain canceled delivery: %v", err)
+	}
+	attempts, err := store.ListWebhookDeliveries(ctx, hook.ID, 10)
+	if err != nil || len(attempts) != 1 || attempts[0].Success {
+		t.Fatalf("expected the canceled attempt to be recorded: %+v, %v", attempts, err)
+	}
+}
