@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -142,4 +143,38 @@ func (s *Server) registerSecurityEvidenceRoutes() {
 		}) (*struct{}, error) {
 			return deleteSecurityEvidence(ctx, s, in.ID, in.SignatureID, domain.ParseAssetSignatureID, spi.SecurityStore.DeleteAssetSignature)
 		})
+}
+
+// Page handlers call this only for authenticated users and assets already filtered by repository read scope.
+func (s *Server) assetEvidenceForPage(ctx context.Context, repoID domain.RepoID, assets []api.Asset) (*api.AssetEvidenceStatusList, bool) {
+	evidence, err := s.readAssetEvidence(ctx, repoID, assets)
+	if err != nil {
+		slog.WarnContext(ctx, "could not load evidence for asset page", "repoId", repoID, "error", err)
+		return nil, true
+	}
+	return evidence, false
+}
+
+func (s *Server) readAssetEvidence(ctx context.Context, repoID domain.RepoID, assets []api.Asset) (*api.AssetEvidenceStatusList, error) {
+	if err := s.securityAvailable(); err != nil {
+		return nil, err
+	}
+	if len(assets) == 0 {
+		return &api.AssetEvidenceStatusList{Items: []api.AssetEvidenceStatus{}}, nil
+	}
+	keys := make([]spi.AssetEvidenceKey, 0, len(assets))
+	for _, asset := range assets {
+		keys = append(keys, spi.AssetEvidenceKey{Path: asset.Path, SHA256: asset.SHA256})
+	}
+	rows, err := s.security.ListAssetEvidenceStatuses(ctx, repoID, keys)
+	if err != nil {
+		return nil, err
+	}
+	items := mapSecurityItems(rows, func(status spi.AssetEvidenceStatus) api.AssetEvidenceStatus {
+		return api.AssetEvidenceStatus{
+			Path: status.Path, SHA256: status.SHA256, ScanStatus: status.ScanStatus,
+			CriticalCount: status.CriticalCount, HighCount: status.HighCount, VerifiedSignature: status.VerifiedSignature,
+		}
+	})
+	return &api.AssetEvidenceStatusList{Items: items, Total: int64(len(items))}, nil
 }

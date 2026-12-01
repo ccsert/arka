@@ -1,5 +1,5 @@
 import { repositoryAssetPage } from '../lib/repositoryQueries';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -7,12 +7,9 @@ import { ArrowLeft, ArrowUpRight } from 'lucide-react';
 import {
   deleteRepositoryAsset,
   getRepository,
-  listAssetSignatures,
   listFormats,
-  listRepositoryScans,
   promoteRepository,
 } from '../client/sdk.gen';
-import type { VulnerabilityScan } from '../client/types.gen';
 import { RepositoryBrowser } from '../components/RepositoryBrowser';
 import { RepositorySecurityTab } from '../components/RepositorySecurityTab';
 import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
@@ -106,38 +103,6 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
     ...repositoryAssetPage(id),
     enabled: Boolean(id) && (tab === 'assets' || tab === 'security'),
   });
-
-  const scansOverviewQuery = useQuery({
-    queryKey: ['repository', id, 'security', 'scans'],
-    enabled: tab === 'assets' && Boolean(id) && canReadScans,
-    retry: false,
-    queryFn: async () => unwrap(await listRepositoryScans({ path: { id }, query: { limit: 200 } })),
-  });
-
-  const sigsOverviewQuery = useQuery({
-    queryKey: ['repository', id, 'security', 'signatures'],
-    enabled: tab === 'assets' && Boolean(id) && !publicMode && hasRepoAction(repoQuery.data, 'read'),
-    retry: false,
-    queryFn: async () => unwrap(await listAssetSignatures({ path: { id } })),
-  });
-
-  const latestScanByPath = useMemo(() => {
-    const map = new Map<string, VulnerabilityScan>();
-    for (const scan of scansOverviewQuery.data?.items ?? []) {
-      if (!map.has(scan.assetPath)) {
-        map.set(scan.assetPath, scan);
-      }
-    }
-    return map;
-  }, [scansOverviewQuery.data]);
-
-  const verifiedPaths = useMemo(() => {
-    const set = new Set<string>();
-    for (const sig of sigsOverviewQuery.data?.items ?? []) {
-      if (sig.verified) set.add(sig.assetPath);
-    }
-    return set;
-  }, [sigsOverviewQuery.data]);
 
   const promoteMut = useMutation({
     mutationFn: async () => unwrap(await promoteRepository({ path: { id } })),
@@ -300,8 +265,9 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
             canWrite={canRepoWrite}
             canDirectoryDelete={canDirectoryDelete}
             initialUploadOpen={initialUploadOpen}
-            latestScanByPath={latestScanByPath}
-            verifiedPaths={verifiedPaths}
+            showAssetEvidence={
+              tab === 'assets' && !publicMode && Boolean(principal?.authenticated) && hasRepoAction(repo, 'read')
+            }
             onDeleteAsset={(path) => setPendingDeleteAsset(path)}
             deletingAsset={deleteAssetMut.isPending}
           />

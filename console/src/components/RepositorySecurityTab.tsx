@@ -280,6 +280,11 @@ export function RepositorySecurityTab({
     setIgnoredVulnError('');
   };
 
+  const invalidateAssetEvidence = () => {
+    void qc.invalidateQueries({ queryKey: ['repository', repoId, 'tree'] });
+    void qc.invalidateQueries({ queryKey: ['repository', repoId, 'assets-paged-evidence'] });
+  };
+
   const triggerScanMut = useMutation({
     mutationFn: async () =>
       unwrap(
@@ -297,6 +302,7 @@ export function RepositorySecurityTab({
       toast.success(t('toast.triggered'));
       void qc.invalidateQueries({ queryKey: ['repository', repoId, 'security', 'scans'] });
       void qc.invalidateQueries({ queryKey: ['jobs'] });
+      invalidateAssetEvidence();
     },
     onError: (err) => toast.apiError(err),
   });
@@ -393,6 +399,7 @@ export function RepositorySecurityTab({
       setSigDialogOpen(false);
       toast.success(t('toast.saved'));
       void qc.invalidateQueries({ queryKey: ['repository', repoId, 'security', 'signatures'] });
+      invalidateAssetEvidence();
     },
     onError: (err) => toast.apiError(err),
   });
@@ -404,6 +411,7 @@ export function RepositorySecurityTab({
       setPendingDeleteSig(null);
       toast.success(t('toast.deleted'));
       void qc.invalidateQueries({ queryKey: ['repository', repoId, 'security', 'signatures'] });
+      invalidateAssetEvidence();
     },
     onError: (err) => toast.apiError(err),
   });

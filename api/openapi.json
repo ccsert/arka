@@ -313,6 +313,72 @@
         ],
         "type": "object"
       },
+      "AssetEvidenceStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "criticalCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "highCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          },
+          "scanStatus": {
+            "enum": [
+              "unscanned",
+              "pending",
+              "running",
+              "completed",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "verifiedSignature": {
+            "description": "Whether a trusted signature satisfies the repository download signature check",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "sha256",
+          "scanStatus",
+          "criticalCount",
+          "highCount",
+          "verifiedSignature"
+        ],
+        "type": "object"
+      },
+      "AssetEvidenceStatusList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "Evidence for requested paths whose SHA-256 still matches the current asset",
+            "items": {
+              "$ref": "#/components/schemas/AssetEvidenceStatus"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
       "AssetLicenseAssessment": {
         "additionalProperties": false,
         "properties": {
@@ -404,6 +470,13 @@
             "format": "uri",
             "readOnly": true,
             "type": "string"
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/AssetEvidenceStatusList"
+          },
+          "evidenceUnavailable": {
+            "description": "The requested evidence lookup failed. The asset page is still available",
+            "type": "boolean"
           },
           "items": {
             "items": {
@@ -855,6 +928,13 @@
               "array",
               "null"
             ]
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/AssetEvidenceStatusList"
+          },
+          "evidenceUnavailable": {
+            "description": "The requested evidence lookup failed. The asset page is still available",
+            "type": "boolean"
           },
           "files": {
             "items": {
@@ -10702,6 +10782,16 @@
               "minimum": 0,
               "type": "integer"
             }
+          },
+          {
+            "description": "Include current scan and trusted signature statuses for this page. Requires authentication",
+            "explode": false,
+            "in": "query",
+            "name": "includeEvidence",
+            "schema": {
+              "description": "Include current scan and trusted signature statuses for this page. Requires authentication",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -10829,6 +10919,16 @@
             "schema": {
               "description": "Next cursor returned by the previous page",
               "type": "string"
+            }
+          },
+          {
+            "description": "Include current scan and trusted signature statuses for this page. Requires authentication",
+            "explode": false,
+            "in": "query",
+            "name": "includeEvidence",
+            "schema": {
+              "description": "Include current scan and trusted signature statuses for this page. Requires authentication",
+              "type": "boolean"
             }
           }
         ],

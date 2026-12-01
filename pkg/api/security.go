@@ -186,6 +186,20 @@ type AssetSignatureList struct {
 	Items []AssetSignature `json:"items"`
 	Total int64            `json:"total"`
 }
+
+type AssetEvidenceStatus struct {
+	Path              string `json:"path"`
+	SHA256            string `json:"sha256"`
+	ScanStatus        string `json:"scanStatus" enum:"unscanned,pending,running,completed,failed"`
+	CriticalCount     int    `json:"criticalCount"`
+	HighCount         int    `json:"highCount"`
+	VerifiedSignature bool   `json:"verifiedSignature" doc:"Whether a trusted signature satisfies the repository download signature check"`
+}
+
+type AssetEvidenceStatusList struct {
+	Items []AssetEvidenceStatus `json:"items" doc:"Evidence for requested paths whose SHA-256 still matches the current asset"`
+	Total int64                 `json:"total"`
+}
 type SigningKeyList struct {
 	Items []SigningKey `json:"items"`
 	Total int64        `json:"total"`

@@ -17,8 +17,22 @@ type LicenseEvidenceStore interface {
 	ReadLicenseEvidence(context.Context, []domain.Asset, bool) ([]*domain.LicenseEvidence, error)
 }
 
+type AssetEvidenceKey struct {
+	Path   string
+	SHA256 string
+}
+
+type AssetEvidenceStatus struct {
+	AssetEvidenceKey
+	ScanStatus        string
+	CriticalCount     int
+	HighCount         int
+	VerifiedSignature bool
+}
+
 type SecurityStore interface {
 	ReadAssetSecuritySummary(context.Context, domain.Asset) (domain.AssetSecuritySummary, error)
+	ListAssetEvidenceStatuses(context.Context, domain.RepoID, []AssetEvidenceKey) ([]AssetEvidenceStatus, error)
 	GetSecurityPolicyByRepo(context.Context, domain.RepoID) (domain.SecurityPolicy, error)
 	UpdateSecurityPolicy(context.Context, domain.RepoID, func(domain.SecurityPolicy) (domain.SecurityPolicy, error)) (domain.SecurityPolicy, error)
 	QueueVulnerabilityScan(context.Context, domain.VulnerabilityScan, domain.AsyncJob) (domain.VulnerabilityScan, error)

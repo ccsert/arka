@@ -310,16 +310,14 @@ func (s *Server) registerRepositoryRoutes() {
 		Path:        "/api/v1/repositories/{id}/assets",
 		Summary:     "List addressable assets in a repository",
 		Tags:        []string{"Artifacts"},
-	}, func(ctx context.Context, input *struct {
-		ID         string `path:"id" format:"uuid"`
-		Prefix     string `query:"prefix"`
-		ArtifactID string `query:"artifactId" format:"uuid" doc:"Filter assets belonging to a specific logical artifact"`
-		Limit      int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
-		Offset     int    `query:"offset" default:"0" minimum:"0"`
-	}) (*struct{ Body api.AssetList }, error) {
+	}, func(ctx context.Context, input *api.ListRepositoryAssetsInput) (*struct{ Body api.AssetList }, error) {
 		id, err := domain.ParseRepoID(input.ID)
 		if err != nil {
 			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
+		}
+		principal := auth.PrincipalFrom(ctx)
+		if input.IncludeEvidence && !principal.Authenticated {
+			return nil, toAPIError(ctx, domain.Unauthorized("authentication required"))
 		}
 		var artifactID *domain.ArtifactID
 		if input.ArtifactID != "" {
@@ -333,7 +331,7 @@ func (s *Server) registerRepositoryRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		check, err := s.kernel.Auth().RepositoryAccess(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead)
+		check, err := s.kernel.Auth().RepositoryAccess(ctx, principal, repo, domain.PermRead)
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
@@ -356,7 +354,11 @@ func (s *Server) registerRepositoryRoutes() {
 		for _, a := range assets {
 			items = append(items, mapAsset(s.kernel.BaseURL(), repo, a))
 		}
-		return &struct{ Body api.AssetList }{Body: api.AssetList{Items: items, Total: total}}, nil
+		out := api.AssetList{Items: items, Total: total}
+		if input.IncludeEvidence {
+			out.Evidence, out.EvidenceUnavailable = s.assetEvidenceForPage(ctx, repo.ID, items)
+		}
+		return &struct{ Body api.AssetList }{Body: out}, nil
 	})
 
 	huma.Register(s.humaAPI, huma.Operation{

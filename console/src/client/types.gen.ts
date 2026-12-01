@@ -85,6 +85,26 @@ export type AssetDetailResponse = {
     usageSnippets: Array<ClientSnippet> | null;
 };
 
+export type AssetEvidenceStatus = {
+    criticalCount: number;
+    highCount: number;
+    path: string;
+    scanStatus: 'unscanned' | 'pending' | 'running' | 'completed' | 'failed';
+    sha256: string;
+    /**
+     * Whether a trusted signature satisfies the repository download signature check
+     */
+    verifiedSignature: boolean;
+};
+
+export type AssetEvidenceStatusList = {
+    /**
+     * Evidence for requested paths whose SHA-256 still matches the current asset
+     */
+    items: Array<AssetEvidenceStatus> | null;
+    total: number;
+};
+
 export type AssetLicenseAssessment = {
     componentCount: number;
     components: Array<ComponentLicense> | null;
@@ -111,6 +131,11 @@ export type AssetList = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    evidence?: AssetEvidenceStatusList;
+    /**
+     * The requested evidence lookup failed. The asset page is still available
+     */
+    evidenceUnavailable?: boolean;
     items: Array<Asset> | null;
     total: number;
 };
@@ -237,6 +262,11 @@ export type AssetTreeResponse = {
      */
     readonly $schema?: string;
     directories: Array<AssetTreeDirectory> | null;
+    evidence?: AssetEvidenceStatusList;
+    /**
+     * The requested evidence lookup failed. The asset page is still available
+     */
+    evidenceUnavailable?: boolean;
     files: Array<Asset> | null;
     hasMore: boolean;
     nextCursor: string;
@@ -2470,6 +2500,11 @@ export type AssetDetailResponseWritable = {
 };
 
 export type AssetListWritable = {
+    evidence?: AssetEvidenceStatusList;
+    /**
+     * The requested evidence lookup failed. The asset page is still available
+     */
+    evidenceUnavailable?: boolean;
     items: Array<Asset> | null;
     total: number;
 };
@@ -2534,6 +2569,11 @@ export type AssetSignatureListWritable = {
 
 export type AssetTreeResponseWritable = {
     directories: Array<AssetTreeDirectory> | null;
+    evidence?: AssetEvidenceStatusList;
+    /**
+     * The requested evidence lookup failed. The asset page is still available
+     */
+    evidenceUnavailable?: boolean;
     files: Array<Asset> | null;
     hasMore: boolean;
     nextCursor: string;
@@ -5387,6 +5427,10 @@ export type ListRepositoryAssetsData = {
         artifactId?: string;
         limit?: number;
         offset?: number;
+        /**
+         * Include current scan and trusted signature statuses for this page. Requires authentication
+         */
+        includeEvidence?: boolean;
     };
     url: '/api/v1/repositories/{id}/assets';
 };
@@ -5456,6 +5500,10 @@ export type BrowseRepositoryTreeData = {
          * Next cursor returned by the previous page
          */
         cursor?: string;
+        /**
+         * Include current scan and trusted signature statuses for this page. Requires authentication
+         */
+        includeEvidence?: boolean;
     };
     url: '/api/v1/repositories/{id}/assets/tree';
 };
