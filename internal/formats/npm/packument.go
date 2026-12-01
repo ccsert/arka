@@ -116,12 +116,16 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 			}
 			if src.repo.Type == domain.RepoTypeProxy {
 				if req.Repository.Type != domain.RepoTypeGroup && src.allowed == nil {
-					return rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg, true), nil
+					return rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg, true)
 				}
-				raw = rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg, true)
+				rewritten, err := rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg, true)
+				if err != nil {
+					return nil, err
+				}
+				raw = rewritten
 			}
 			if req.Repository.Type != domain.RepoTypeGroup && src.allowed == nil {
-				return rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg, false), nil
+				return rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg, false)
 			}
 			var doc map[string]json.RawMessage
 			if json.Unmarshal(raw, &doc) == nil && doc != nil {
@@ -149,7 +153,7 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 		if err != nil {
 			return nil, err
 		}
-		return rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg, false), nil
+		return rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg, false)
 	})
 }
 
@@ -189,7 +193,7 @@ func (d *Driver) searchPackument(ctx context.Context, req spi.ProtocolRequest, r
 		}
 	}
 	if raw == nil {
-		raw, err = d.loadLocalPackument(ctx, repo, pkg, rt)
+		raw, err = readLocalPackument(ctx, repo, asset.Path, rt)
 		if err != nil {
 			return nil, err
 		}
@@ -204,7 +208,10 @@ func (d *Driver) searchPackument(ctx context.Context, req spi.ProtocolRequest, r
 		return raw, nil
 	}
 	if repo.Type == domain.RepoTypeProxy {
-		raw = rewritePackumentTarballs(raw, req.BaseURL, repo.Name, pkg, true)
+		raw, err = rewritePackumentTarballs(raw, req.BaseURL, repo.Name, pkg, true)
+		if err != nil {
+			return nil, err
+		}
 	}
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
@@ -505,8 +512,8 @@ func (d *Driver) saveUpdatedDistTags(ctx context.Context, repo domain.Repository
 
 const maxStoredPackumentBytes = 64 << 20
 
-func (d *Driver) loadLocalPackument(ctx context.Context, repo domain.Repository, pkg string, rt spi.Runtime) ([]byte, error) {
-	asset, rc, err := rt.GetAsset(ctx, repo, pkg+"/packument.json")
+func readLocalPackument(ctx context.Context, repo domain.Repository, assetPath string, rt spi.Runtime) ([]byte, error) {
+	asset, rc, err := rt.GetAsset(ctx, repo, assetPath)
 	if err != nil {
 		return nil, err
 	}
@@ -525,7 +532,7 @@ func (d *Driver) loadLocalPackument(ctx context.Context, repo domain.Repository,
 }
 
 func (d *Driver) loadStoredPackument(ctx context.Context, repo domain.Repository, pkg string, rt spi.Runtime) (map[string]json.RawMessage, error) {
-	raw, err := d.loadLocalPackument(ctx, repo, pkg, rt)
+	raw, err := readLocalPackument(ctx, repo, pkg+"/packument.json", rt)
 	if err != nil {
 		return nil, err
 	}
@@ -567,21 +574,28 @@ func encodeStoredPackument(doc map[string]json.RawMessage) ([]byte, error) {
 	return raw, nil
 }
 
-func rewritePackumentTarballs(raw []byte, baseURL, repoName, pkg string, canonical bool) []byte {
+func isPackumentVersion(raw json.RawMessage) bool {
+	return len(raw) > 0 && raw[0] == '{'
+}
+
+func rewritePackumentTarballs(raw []byte, baseURL, repoName, pkg string, canonical bool) ([]byte, error) {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
-		return raw
+		return raw, nil
 	}
 	rawVers, ok := doc["versions"]
 	if !ok || len(rawVers) == 0 {
-		return raw
+		return raw, nil
 	}
 	var versions map[string]map[string]json.RawMessage
 	if err := json.Unmarshal(rawVers, &versions); err != nil {
-		return raw
+		return nil, domain.Internal("invalid stored npm packument versions", err)
 	}
 	_, pkgName := splitScopeAndName(pkg)
 	for ver, vObj := range versions {
+		if vObj == nil {
+			return nil, domain.Internal("invalid stored npm version manifest", nil)
+		}
 		filename := resolveTarballFilename(pkgName, ver, vObj)
 		if canonical {
 			filename = defaultTarballFilename(pkgName, ver)
@@ -595,11 +609,7 @@ func rewritePackumentTarballs(raw []byte, baseURL, repoName, pkg string, canonic
 		versions[ver] = vObj
 	}
 	doc["versions"] = mustMarshalRaw(versions)
-	out, err := json.Marshal(doc)
-	if err != nil {
-		return raw
-	}
-	return out
+	return json.Marshal(doc)
 }
 
 func mergePackuments(base, overlay map[string]json.RawMessage, overwrite bool) map[string]json.RawMessage {

@@ -361,7 +361,7 @@ func (s *base64String) check(b []byte) (int, error) {
 }
 
 func (d *Driver) publish(ctx context.Context, req spi.ProtocolRequest, pkg, scope, pkgName string, rt spi.Runtime, incoming map[string]json.RawMessage, attachments map[string]attachment, source *os.File) error {
-	incomingVersions, err := validatePublishMetadata(incoming)
+	incomingVersions, incomingTags, err := validatePublishMetadata(incoming)
 	if err != nil {
 		return err
 	}
@@ -370,6 +370,15 @@ func (d *Driver) publish(ctx context.Context, req spi.ProtocolRequest, pkg, scop
 		existing, err := d.loadStoredPackument(ctx, req.Repository, pkg, rt)
 		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
 			return err
+		}
+
+		if len(incomingTags) != 0 {
+			storedVersions, _ := readPackumentMap[json.RawMessage](existing["versions"])
+			for _, target := range incomingTags {
+				if incomingVersions[target] == nil && !isPackumentVersion(storedVersions[target]) {
+					return domain.InvalidInput(fmt.Sprintf("version %q does not exist for package %q", target, pkg))
+				}
+			}
 		}
 
 		// Map tarball filename -> version metadata so we can verify shasum/integrity and pick accurate coordinates.
@@ -529,30 +538,29 @@ func (d *Driver) publish(ctx context.Context, req spi.ProtocolRequest, pkg, scop
 }
 
 // All metadata that affects the merge must be valid before any attachment is written.
-func validatePublishMetadata(doc map[string]json.RawMessage) (map[string]map[string]json.RawMessage, error) {
+func validatePublishMetadata(doc map[string]json.RawMessage) (map[string]map[string]json.RawMessage, map[string]string, error) {
 	versions, err := readPackumentMap[map[string]json.RawMessage](doc["versions"])
 	if err != nil || bytes.Equal(bytes.TrimSpace(doc["versions"]), []byte("null")) {
-		return nil, domain.InvalidInput("invalid versions payload")
+		return nil, nil, domain.InvalidInput("invalid versions payload")
 	}
 	for version, manifest := range versions {
 		if version == "" || manifest == nil {
-			return nil, domain.InvalidInput("invalid version manifest")
+			return nil, nil, domain.InvalidInput("invalid version manifest")
 		}
 	}
+	var tags map[string]string
 	if raw, supplied := doc["dist-tags"]; supplied {
-		// RawMessage lets us reject null tag values, which decode to "" as strings.
-		tags, err := readPackumentMap[json.RawMessage](raw)
-		if err != nil || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-			return nil, domain.InvalidInput("invalid dist-tags payload")
+		if err := json.Unmarshal(raw, &tags); err != nil || tags == nil {
+			return nil, nil, domain.InvalidInput("invalid dist-tags payload")
 		}
-		for _, value := range tags {
-			if len(value) == 0 || value[0] != '"' {
-				return nil, domain.InvalidInput("dist-tag values must be strings")
+		for _, target := range tags {
+			if strings.TrimSpace(target) == "" {
+				return nil, nil, domain.InvalidInput("dist-tag targets must be non-empty strings")
 			}
 		}
 	}
 	if _, err := readPackumentMap[string](doc["time"]); err != nil {
-		return nil, domain.InvalidInput("invalid packument time metadata")
+		return nil, nil, domain.InvalidInput("invalid packument time metadata")
 	}
-	return versions, nil
+	return versions, tags, nil
 }

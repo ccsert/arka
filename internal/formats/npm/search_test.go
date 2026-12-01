@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/core"
@@ -216,6 +217,74 @@ func TestNpmSearchPropagatesStorageErrorAndCancellation(t *testing.T) {
 			New().Serve(w, r, spi.ProtocolRequest{Repository: repo, RelPath: "-/v1/search"}, rt)
 			if w.Code != tc.status || rt.reads != tc.reads {
 				t.Fatalf("search returned %d: %s, reads %d", w.Code, w.Body.String(), rt.reads)
+			}
+		})
+	}
+}
+
+type proxySearchAssetScope struct{}
+
+type scopedProxySearchRuntime struct{ *ageRuntime }
+
+func (r scopedProxySearchRuntime) ProtocolDiscoveryContext(ctx context.Context) context.Context {
+	return ctx
+}
+
+func (r scopedProxySearchRuntime) ProtocolAssetContext(ctx context.Context, _ domain.Repository, path string) context.Context {
+	return context.WithValue(ctx, proxySearchAssetScope{}, path)
+}
+
+func (r scopedProxySearchRuntime) Authorize(ctx context.Context, _ domain.Principal, _ domain.Repository, _ domain.Permission) error {
+	if path, scoped := ctx.Value(proxySearchAssetScope{}).(string); scoped && (path == "" || path == "pkg/-/pkg-3.0.0.tgz") {
+		return domain.Forbidden("path outside the search grant")
+	}
+	return nil
+}
+
+func TestNpmSearchUsesActiveReleaseEvidence(t *testing.T) {
+	rt := scopedProxySearchRuntime{&ageRuntime{newMockRuntime(), core.ProxyPolicy{MinimumReleaseAgeMinutes: 120}}}
+	repo := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeProxy, Name: "proxy",
+		Upstream: &domain.UpstreamConfig{URL: "https://new-registry.example"}}
+	previous := repo
+	previous.Upstream = &domain.UpstreamConfig{URL: "https://old-registry.example"}
+	const plain = "pkg/packument.json"
+	seedPackument(t, rt, repo, plain, `{"name":"pkg","versions":{"8.0.0":{}},"time":{"8.0.0":"2000-01-01T00:00:00Z"}}`)
+	seedPackument(t, rt, repo, packumentKey(rt, previous, "pkg"), `{"name":"pkg","versions":{"9.0.0":{}},"time":{"9.0.0":"2000-01-01T00:00:00Z"}}`)
+	raw := fmt.Sprintf(`{"name":"pkg","versions":{"1.0.0":{},"2.0.0":{},"3.0.0":{}},"dist-tags":{"latest":"2.0.0"},"time":{"1.0.0":"2000-01-01T00:00:00Z","2.0.0":%q,"3.0.0":"2000-01-01T00:00:00Z"}}`,
+		time.Now().UTC().Format(time.RFC3339))
+	seedPackument(t, rt, repo, packumentKey(rt, repo, "pkg"), raw)
+	seedPackument(t, rt, repo, packumentKey(rt, repo, "evidence-only"),
+		`{"name":"evidence-only","versions":{"1.0.0":{}},"time":{"1.0.0":"2000-01-01T00:00:00Z"}}`)
+
+	w := npmRequest(New(), rt, repo, http.MethodGet, "-/v1/search", "", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("search returned %d: %s", w.Code, w.Body.String())
+	}
+	var result npmSearchResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Total != 2 || len(result.Objects) != 2 ||
+		result.Objects[0].Package.Name != "evidence-only" ||
+		result.Objects[1].Package.Name != "pkg" || result.Objects[1].Package.Version != "1.0.0" {
+		t.Fatalf("search did not use the current origin's mature releases exactly once: %s", w.Body.String())
+	}
+}
+
+func TestNpmSearchRejectsMalformedVersionManifest(t *testing.T) {
+	for _, manifest := range []string{"null", `"not-an-object"`} {
+		t.Run(manifest, func(t *testing.T) {
+			base := &ageRuntime{mockRuntime: newMockRuntime()}
+			repo := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeProxy}
+			seedPackument(t, base, repo, "pkg/packument.json", `{"versions":{"1.0.0":`+manifest+`}}`)
+			d := New()
+			for _, rt := range []spi.Runtime{base, scopedProxySearchRuntime{base}} {
+				for _, rel := range []string{"-/v1/search", "pkg"} {
+					w := npmRequest(d, rt, repo, http.MethodGet, rel, "", "")
+					if w.Code != http.StatusInternalServerError {
+						t.Fatalf("%T route %s returned %d: %s", rt, rel, w.Code, w.Body.String())
+					}
+				}
 			}
 		})
 	}

@@ -56,7 +56,7 @@ func TestPublishStopsOnStoredPackumentFailure(t *testing.T) {
 			if w.Code != status {
 				t.Fatalf("publish returned %d, body %s", w.Code, w.Body.String())
 			}
-			if raw, err := d.loadLocalPackument(t.Context(), repo, "pkg", rt); err != nil || string(raw) != historicalPackument {
+			if raw, err := readLocalPackument(t.Context(), repo, "pkg/packument.json", rt); err != nil || string(raw) != historicalPackument {
 				t.Fatalf("existing packument changed: %s (%v)", raw, err)
 			}
 			if _, err := rt.HeadAsset(t.Context(), repo, "pkg/-/pkg-2.0.0.tgz"); !domain.IsCode(err, domain.ErrCodeNotFound) {
@@ -155,7 +155,7 @@ func TestConcurrentPublishAndDistTagPreserveVersionsAndTag(t *testing.T) {
 			t.Errorf("update returned %d, body %s", w.Code, w.Body.String())
 		}
 	}
-	raw, err := d.loadLocalPackument(t.Context(), repo, "pkg", rt.mockRuntime)
+	raw, err := readLocalPackument(t.Context(), repo, "pkg/packument.json", rt.mockRuntime)
 	var doc struct {
 		Versions map[string]json.RawMessage
 		DistTags map[string]string `json:"dist-tags"`
@@ -199,5 +199,45 @@ func TestPublishValidatesMetadataBeforeWritingAttachments(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestPublishDistTagsRequireExistingVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name, target string
+		existing     bool
+		status       int
+	}{
+		{name: "first publish unknown target", target: "9.9.9", status: http.StatusBadRequest},
+		{name: "incremental publish unknown target", target: "9.9.9", existing: true, status: http.StatusBadRequest},
+		{name: "incremental publish blank target", target: " ", existing: true, status: http.StatusBadRequest},
+		{name: "incremental publish can tag historical version", target: "1.0.0", existing: true, status: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const packumentPath = "pkg/packument.json"
+			rt := newMockRuntime()
+			repo := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeHosted}
+			if tc.existing {
+				seedPackument(t, rt, repo, packumentPath, historicalPackument)
+			}
+			body := fmt.Sprintf(`{"versions":{"2.0.0":{"version":"2.0.0"}},"dist-tags":{"latest":%q},"_attachments":{"pkg-2.0.0.tgz":{"data":"dGVzdA=="}}}`, tc.target)
+			w := npmRequest(New(), rt, repo, http.MethodPut, "pkg", "", body)
+			if w.Code != tc.status {
+				t.Fatalf("publish returned %d, body %s", w.Code, w.Body.String())
+			}
+
+			assets := rt.assets[repo.ID]
+			if tc.status == http.StatusOK {
+				if len(assets) != 2 || !strings.Contains(string(assets[packumentPath].data), `"latest":"1.0.0"`) {
+					t.Fatalf("expected historical version tag and both assets: %v", assets)
+				}
+			} else if tc.existing {
+				if len(assets) != 1 || string(assets[packumentPath].data) != historicalPackument {
+					t.Fatalf("invalid publish changed stored assets: %v", assets)
+				}
+			} else if len(assets) != 0 {
+				t.Fatalf("invalid first publish wrote assets: %v", assets)
+			}
+		})
 	}
 }

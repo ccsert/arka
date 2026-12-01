@@ -323,12 +323,14 @@ func (d *Driver) serveSearch(w http.ResponseWriter, r *http.Request, req spi.Pro
 	seen := make(map[string]struct{})
 	matched := make([]npmSearchObject, 0)
 	for _, member := range members {
+		// The same key as package reads selects only evidence for the current upstream.
+		suffix := packumentKey(rt, member.Repository, "")
 		err := walker.WalkRepositoryAssets(ctx, member.Repository.ID, "", func(asset domain.Asset) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			pkg, ok := strings.CutSuffix(asset.Path, "/packument.json")
-			if !ok {
+			pkg, ok := strings.CutSuffix(asset.Path, suffix)
+			if !ok || pkg == "" {
 				return nil
 			}
 			if _, exists := seen[pkg]; exists {
@@ -402,6 +404,11 @@ func extractSearchPackage(fallbackName string, raw []byte) (npmSearchPackage, bo
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
 		return npmSearchPackage{}, false
+	}
+	for _, manifest := range doc.Versions {
+		if !isPackumentVersion(manifest) {
+			return npmSearchPackage{}, false
+		}
 	}
 	name := strings.TrimSpace(doc.Name)
 	if name == "" {
