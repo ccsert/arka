@@ -200,13 +200,14 @@ type Grant struct {
 
 // Principal is the authenticated actor attached to a request context.
 type Principal struct {
-	UserID        UserID
-	Username      string
-	Role          Role
-	Authenticated bool
-	Teams         []string
-	AuthMethod    string // "session", "token", "basic", "anonymous"
-	PublishRepoID RepoID // Set only for a native short-lived publication token.
+	UserID             UserID
+	Username           string
+	Role               Role
+	Authenticated      bool
+	Teams              []string
+	AuthMethod         string     // "session", "token", "basic", "anonymous"
+	APITokenPermission Permission // Empty for legacy unscoped tokens and other credentials.
+	PublishRepoID      RepoID     // Set only for a native short-lived publication token.
 }
 
 const RepositoryPublishTokenPrefix = "arkapub"

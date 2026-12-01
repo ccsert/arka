@@ -343,7 +343,7 @@ type APIToken struct {
 	UserID      string     `json:"userId"`
 	Name        string     `json:"name"`
 	TokenPrefix string     `json:"tokenPrefix"`
-	Scopes      []string   `json:"scopes"`
+	Scopes      []string   `json:"scopes" doc:"Stored token scopes. An empty list inherits the owner's permissions. Native publication tokens store their repository ID here."`
 	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
 	LastUsedAt  *time.Time `json:"lastUsedAt,omitempty"`
 	RevokedAt   *time.Time `json:"revokedAt,omitempty"`
@@ -352,7 +352,7 @@ type APIToken struct {
 
 type CreateAPITokenRequest struct {
 	Name          string   `json:"name" required:"true" minLength:"1" maxLength:"64"`
-	Scopes        []string `json:"scopes,omitempty"`
+	Scopes        []string `json:"scopes,omitempty" enum:"read,write,admin" doc:"Optional permission ceiling. The highest scope applies: read permits reads, write also permits artifact mutations, and admin also permits management operations. The owner must still be authorized. Omit or use an empty list to inherit all owner permissions. Scoped tokens cannot manage credentials or exchange for an unscoped protocol session."`
 	ExpiresInDays int      `json:"expiresInDays,omitempty" minimum:"0" maximum:"3650"`
 }
 

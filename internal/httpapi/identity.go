@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/ccsert/arka/internal/auth"
@@ -43,6 +44,11 @@ func (s *Server) registerIdentityRoutes() {
 		caps, err := s.kernel.Capabilities(ctx, p)
 		if err != nil {
 			return nil, toAPIError(ctx, err)
+		}
+		if !auth.APITokenAllows(p, domain.PermAdmin) {
+			caps = slices.DeleteFunc(slices.Clone(caps), func(capability string) bool {
+				return capability != domain.CapAuditRead && capability != domain.CapScanRead
+			})
 		}
 		uid := ""
 		if !p.UserID.IsZero() {
@@ -233,6 +239,9 @@ func (s *Server) registerIdentityRoutes() {
 		p := auth.PrincipalFrom(ctx)
 		if !p.Authenticated {
 			return nil, toAPIError(ctx, domain.Unauthorized("authentication required"))
+		}
+		if _, err := auth.ParseAPITokenScopes(input.Body.Scopes); err != nil {
+			return nil, toAPIError(ctx, err)
 		}
 		plain, prefix, hash, err := auth.GenerateAPIToken()
 		if err != nil {

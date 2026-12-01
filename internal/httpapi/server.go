@@ -187,8 +187,10 @@ func NewServer(opts ServerOptions) *Server {
 	humaCfg.DocsPath = "/api/v1/docs"
 	humaCfg.OpenAPIPath = "/api/v1/openapi"
 	humaCfg.SchemasPath = "/api/v1/schemas"
+	humaCfg.Transformers = append(humaCfg.Transformers, filterAPITokenRepositoryActions)
 
 	humaAPI := humago.New(mux, humaCfg)
+	humaAPI.UseMiddleware(enforceAPITokenScope)
 
 	s := &Server{
 		version:    buildinfo.Current().Version,
