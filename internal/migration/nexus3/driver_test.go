@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
 )
 
 func TestNexus3DiscoveryAndPagination(t *testing.T) {
@@ -118,8 +119,11 @@ func TestAssetListingDistinguishesMissingItemsFromEmptyPage(t *testing.T) {
 		missing          bool
 	}{
 		{name: "empty array", body: `{"items":[],"continuationToken":null}`},
-		{name: "absent field", body: `{"continuationToken":"later"}`, next: "later", missing: true},
-		{name: "null field", body: `{"items":null}`, missing: true},
+		{name: "absent field", body: `{"continuationToken":"later"}`, missing: true},
+		{name: "null items", body: `{"items":null,"continuationToken":null}`, missing: true},
+		{name: "missing token", body: `{"items":[]}`, missing: true},
+		{name: "empty token", body: `{"items":[],"continuationToken":""}`},
+		{name: "valid next token", body: `{"items":[],"continuationToken":"next"}`, next: "next"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -160,5 +164,22 @@ func TestRepositoryDiscoveryReadsNestedGroupsFromTypedSettings(t *testing.T) {
 	if err != nil || len(repos) != 4 || !slices.Equal(repos[0].MemberNames, []string{"inner", "b"}) ||
 		!slices.Equal(repos[1].MemberNames, []string{"b", "a"}) {
 		t.Fatalf("repositories = %+v, err = %v", repos, err)
+	}
+}
+
+func TestDownloadAssetRejectsPartialResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Range", "bytes 0-2/6")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = io.WriteString(w, "abc")
+	}))
+	defer server.Close()
+	body, _, err := New().DownloadAsset(t.Context(), domain.MigrationSource{BaseURL: server.URL}, spi.RemoteAsset{DownloadURL: server.URL})
+	if body != nil {
+		_ = body.Close()
+		t.Fatal("partial response exposed a readable asset stream")
+	}
+	if !domain.IsCode(err, domain.ErrCodeUpstreamError) {
+		t.Fatalf("expected upstream error, got %v", err)
 	}
 }

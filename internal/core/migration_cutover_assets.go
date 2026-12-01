@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -42,10 +43,10 @@ func (k *Kernel) reconcileCutoverAssets(ctx context.Context, actor domain.Princi
 			return nil
 		}
 		if remote.Path == "" || len(remote.Path) > 4096 || strings.ContainsRune(remote.Path, 0) {
-			return domain.UpstreamError("Nexus returned an invalid migration asset identifier", nil)
+			return incompleteMigrationInventory("source inventory contains an invalid migration asset identifier")
 		}
 		if _, exists := seen[remote.Path]; exists {
-			return domain.UpstreamError("Nexus returned a duplicate inventory path", nil)
+			return incompleteMigrationInventory("source inventory contains duplicate asset paths")
 		}
 		seen[remote.Path] = struct{}{}
 		batch = append(batch, remote)
@@ -109,10 +110,16 @@ func (k *Kernel) cutoverAssetBatch(ctx context.Context, src domain.MigrationSour
 		result, skipped, err := k.reconcileCutoverAsset(importCtx, src, target, driver, format, remote, plans[n], inventory)
 		switch {
 		case err != nil:
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			item.Attempted = true
 			item.Status, item.Reason = spi.MigrationFailed, cutoverReason(err)
 			state.Job.FailedCount++
 			state.Job.LastError = item.Reason
+			if blocker, ok := errors.AsType[MigrationParityBlocker](err); ok {
+				item.Reason = migrationParityReason(blocker)
+			}
 		case skipped:
 			item.Status, item.Reason = spi.MigrationSkipped, "protocol regenerates this source metadata"
 			state.Job.SkippedCount++
@@ -189,10 +196,27 @@ func (k *Kernel) reconcileCutoverAsset(ctx context.Context, src domain.Migration
 	// are identical to those used while gathering the live evidence.
 	result := k.importMigrationAssetWithChecksum(ctx, driver, format, src, target, remote, targetPath, remoteChecksumKey(evidence))
 	if result.err != nil {
+		if digestless && result.sourceReadFailed {
+			return nil, false, MigrationParityBlocker{
+				Code: parityByteReadFailed, Count: 1, Path: remote.Path, Detail: "could not read the source stream during import",
+			}
+		}
+		if domain.IsCode(result.err, domain.ErrCodeChecksumMismatch) {
+			return nil, false, MigrationParityBlocker{
+				Code: parityDigestMismatch, Count: 1, Path: remote.Path, Detail: cutoverReason(result.err),
+			}
+		}
 		return nil, false, result.err
 	}
 	if !cutoverDigestMatches(evidence, result.asset) {
-		return nil, false, domain.ChecksumMismatch("stored asset checksum or size differs from Nexus")
+		return nil, false, MigrationParityBlocker{
+			Code: parityDigestMismatch, Count: 1, Path: remote.Path, Detail: "stored asset checksum or size differs from Nexus",
+		}
+	}
+	if digestless {
+		if _, blocker := k.readMigrationTargetDigest(ctx, target, result.asset.Path, result.asset); blocker != nil {
+			return nil, false, *blocker
+		}
 	}
 	aliasesOK, err := k.cutoverDigestAliasesMatch(ctx, target.ID, format, result.asset)
 	if err != nil {

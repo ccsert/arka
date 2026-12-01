@@ -39,6 +39,7 @@ type ProvisionedRepository struct {
 	Outcome        string // "created", "planned", "skipped_existing", "unsupported", "failed"
 	RepoID         domain.RepoID
 	Reason         string
+	memberNames    []string
 }
 
 // ProvisionFromSourceResult summarizes a batch repository provisioning run or dry-run plan.
@@ -186,7 +187,7 @@ func (k *Kernel) provisionMigrationRepository(ctx context.Context, actor domain.
 	targetName := in.NamePrefix + remote.Name
 	item := ProvisionedRepository{
 		SourceRepoName: remote.Name, TargetRepoName: targetName,
-		Format: remote.Format, RawFormat: remote.RawFormat, RepoType: targetType,
+		Format: remote.Format, RawFormat: remote.RawFormat, RepoType: targetType, memberNames: remote.MemberNames,
 	}
 	if !remote.Supported {
 		item.Outcome, item.Reason = "unsupported", remote.Unsupported
@@ -216,13 +217,25 @@ func (k *Kernel) provisionMigrationRepository(ctx context.Context, actor domain.
 	var members []domain.RepoID
 	if targetType == domain.RepoTypeGroup {
 		var reason string
-		members, reason = migrationGroupMembers(remote, results)
+		members, reason = migrationGroupMembers(remote.MemberNames, results)
 		if reason != "" {
 			item.Outcome, item.Reason = "failed", reason
 			return item, nil
 		}
 	}
+	confirmDependencies := func() error {
+		if targetType != domain.RepoTypeGroup {
+			return nil
+		}
+		return k.verifyMigrationGroupDependencies(ctx, remote.MemberNames, results)
+	}
 	existing, err := k.store.GetRepositoryByName(ctx, targetName)
+	if err == nil || domain.IsCode(err, domain.ErrCodeNotFound) {
+		if err := confirmDependencies(); err != nil {
+			item.Outcome, item.Reason = "failed", err.Error()
+			return item, nil
+		}
+	}
 	if err == nil {
 		recordProvisionExisting(&item, existing, preserve, members)
 		return item, nil
@@ -275,6 +288,10 @@ func (k *Kernel) provisionMigrationRepository(ctx context.Context, actor domain.
 	})
 	if domain.IsCode(err, domain.ErrCodeConflict) {
 		if raced, lookupErr := k.store.GetRepositoryByName(ctx, targetName); lookupErr == nil {
+			if err := confirmDependencies(); err != nil {
+				item.Outcome, item.Reason = "failed", err.Error()
+				return item, nil
+			}
 			recordProvisionExisting(&item, raced, preserve, members)
 			return item, nil
 		}
@@ -284,6 +301,9 @@ func (k *Kernel) provisionMigrationRepository(ctx context.Context, actor domain.
 		return item, nil
 	}
 	item.Outcome, item.RepoID, item.RepoType = "created", created.ID, created.Type
+	if err := confirmDependencies(); err != nil {
+		item.Outcome, item.Reason = "failed", err.Error()
+	}
 	return item, nil
 }
 

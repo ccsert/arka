@@ -6,6 +6,7 @@ import (
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strconv"
@@ -29,18 +30,18 @@ const (
 )
 
 type MigrationParityBlocker struct {
-	Code   MigrationParityCode
-	Count  int64
-	Path   string
-	Detail string
+	Code   MigrationParityCode `json:"code"`
+	Count  int64               `json:"count"`
+	Path   string              `json:"path,omitempty"`
+	Detail string              `json:"detail"`
 }
 
 func (b MigrationParityBlocker) Error() string {
 	return fmt.Sprintf("%s (%d): %s", b.Code, b.Count, b.Detail)
 }
 
-var errMigrationInventoryMissing = MigrationParityBlocker{
-	Code: parityInventoryIncomplete, Count: 1, Detail: "source asset page is missing its item list",
+func incompleteMigrationInventory(detail string) MigrationParityBlocker {
+	return MigrationParityBlocker{Code: parityInventoryIncomplete, Count: 1, Detail: detail}
 }
 
 func (r *VerifyMigrationResult) block(code MigrationParityCode, count int64, path, detail string) {
@@ -53,12 +54,19 @@ func (r *VerifyMigrationResult) block(code MigrationParityCode, count int64, pat
 	r.Blockers = append(r.Blockers, MigrationParityBlocker{Code: code, Count: count, Path: path, Detail: detail})
 }
 
-func (r VerifyMigrationResult) cutoverBlockers() string {
-	reasons := make([]string, 0, len(r.Blockers))
-	for _, blocker := range r.Blockers {
+// Reconciliation persists its reason in a text column. A versioned record
+// keeps the parity evidence alongside the existing human-readable reason.
+func migrationParityReason(blockers ...MigrationParityBlocker) string {
+	reasons := make([]string, 0, len(blockers))
+	for _, blocker := range blockers {
 		reasons = append(reasons, blocker.Error())
 	}
-	return strings.Join(reasons, "; ")
+	record, _ := json.Marshal(struct {
+		Version  int                      `json:"migrationParity"`
+		Reason   string                   `json:"reason"`
+		Blockers []MigrationParityBlocker `json:"blockers"`
+	}{1, strings.Join(reasons, "; "), blockers})
+	return string(record)
 }
 
 type migrationLiveDigest struct {
@@ -85,6 +93,12 @@ func readMigrationSourceDigest(ctx context.Context, driver spi.MigrationSourceDr
 	}
 	digest, reason, tooLarge := readMigrationDigest(body)
 	if reason == "" {
+		if remote.SizeBytes > 0 && digest.size != remote.SizeBytes {
+			return migrationLiveDigest{}, &MigrationParityBlocker{
+				Code: parityByteReadFailed, Count: 1, Path: remote.Path,
+				Detail: fmt.Sprintf("source stream length %d differs from inventory length %d", digest.size, remote.SizeBytes),
+			}
+		}
 		return digest, nil
 	}
 	code := parityByteReadFailed
@@ -111,6 +125,11 @@ func (k *Kernel) readMigrationTargetDigest(ctx context.Context, target domain.Re
 	if reason != "" {
 		return migrationLiveDigest{}, &MigrationParityBlocker{
 			Code: parityByteReadFailed, Count: 1, Path: path, Detail: "target asset: " + reason,
+		}
+	}
+	if digest.size != asset.SizeBytes || !strings.EqualFold(digest.sha256, asset.SHA256) {
+		return migrationLiveDigest{}, &MigrationParityBlocker{
+			Code: parityByteReadFailed, Count: 1, Path: path, Detail: "target stream checksum or length differs from its blob record",
 		}
 	}
 	return digest, nil

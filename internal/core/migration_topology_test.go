@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -97,5 +98,93 @@ func TestProvisionMigrationRejectsInvalidGroupTopology(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type migrationReorderStore struct {
+	*memStore
+	afterCreate func(domain.Repository)
+	afterLookup func(string)
+}
+
+func (s migrationReorderStore) CreateRepository(ctx context.Context, repo domain.Repository) (domain.Repository, error) {
+	created, err := s.memStore.CreateRepository(ctx, repo)
+	if err == nil && s.afterCreate != nil {
+		s.afterCreate(created)
+	}
+	return created, err
+}
+
+func (s migrationReorderStore) GetRepositoryByName(ctx context.Context, name string) (domain.Repository, error) {
+	repo, err := s.memStore.GetRepositoryByName(ctx, name)
+	if s.afterLookup != nil {
+		s.afterLookup(name)
+	}
+	return repo, err
+}
+
+func TestProvisionNestedTopologyDetectsConcurrentReorderAndRetries(t *testing.T) {
+	driver := &stubMigrationDriver{repos: []spi.RemoteRepository{
+		{Name: "outer", Format: "maven", Type: "group", MemberNames: []string{"inner"}},
+		{Name: "inner", Format: "maven", Type: "group", MemberNames: []string{"a", "b"}},
+		{Name: "a", Format: "maven", Type: "hosted"},
+		{Name: "b", Format: "maven", Type: "hosted"},
+	}}
+	k, store, admin, source := newWorkflowTestEnv(t, driver)
+	ctx := t.Context()
+	reorder := func() {
+		t.Helper()
+		inner, err := store.GetRepositoryByName(ctx, "inner")
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() {
+			store.mu.Lock()
+			slices.Reverse(inner.MemberIDs)
+			store.repos[inner.ID] = inner
+			store.mu.Unlock()
+			close(done)
+		}()
+		<-done
+	}
+	wrapped := &migrationReorderStore{memStore: store}
+	wrapped.afterCreate = func(repo domain.Repository) {
+		if repo.Name == "outer" {
+			reorder()
+		}
+	}
+	k.store = wrapped
+	input := ProvisionFromSourceInput{SourceID: source.ID, Mode: ProvisionModePreserveTopology}
+	run := func() ProvisionFromSourceResult {
+		t.Helper()
+		got, err := k.ProvisionFromMigrationSource(ctx, admin, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	got := run()
+	last := got.Items[len(got.Items)-1]
+	if got.Failed != 1 || last.SourceRepoName != "outer" || last.Outcome != "failed" ||
+		!strings.Contains(last.Reason, "member order differs") {
+		t.Fatalf("concurrent write should block outer: %+v", got)
+	}
+	reorder()
+	wrapped.afterCreate = nil
+	got = run()
+	if got.Skipped != 4 || got.Failed != 0 {
+		t.Fatalf("repaired topology should be reusable: %+v", got)
+	}
+	wrapped.afterLookup = func(name string) {
+		if name == "outer" {
+			reorder()
+		}
+	}
+	got = run()
+	last = got.Items[len(got.Items)-1]
+	if got.Failed != 1 || last.SourceRepoName != "outer" || last.Outcome != "failed" ||
+		!strings.Contains(last.Reason, "member order differs") {
+		t.Fatalf("concurrent reorder during reuse should block outer: %+v", got)
 	}
 }

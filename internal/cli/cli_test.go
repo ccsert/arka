@@ -205,8 +205,12 @@ func TestMigrateVerifyProcessExitCodes(t *testing.T) {
 		}
 		blockers := []api.MigrationParityBlocker{}
 		if input.SourceName != "ready" {
+			code, path := "source_inventory_incomplete", ""
+			if input.SourceName != "stale" {
+				code, path = input.SourceName, "artifact.bin"
+			}
 			blockers = append(blockers, api.MigrationParityBlocker{
-				Code: "source_inventory_incomplete", Count: 1, Detail: "source asset page is missing its item list",
+				Code: code, Count: 1, Path: path, Detail: "parity evidence could not be established",
 			})
 		}
 		_ = json.NewEncoder(w).Encode(api.VerifyMigrationResponse{
@@ -215,13 +219,15 @@ func TestMigrateVerifyProcessExitCodes(t *testing.T) {
 	}))
 	defer srv.Close()
 	for _, tc := range []struct {
-		source, extra, output string
-		exit                  int
-		json                  bool
+		source, extra, output, code string
+		exit                        int
+		json                        bool
 	}{
-		{"ready", "--allow-extra", `"readyForCutover": true`, 0, true},
-		{"stale", "--allow-extra=false", `"readyForCutover": false`, 1, true},
-		{"stale", "--strict-extra", "NOT READY stale -> target", 1, false},
+		{"ready", "--allow-extra", `"readyForCutover": true`, "", 0, true},
+		{"stale", "--allow-extra=false", `"readyForCutover": false`, "source_inventory_incomplete", 1, true},
+		{"stale", "--strict-extra", "NOT READY stale -> target", "source_inventory_incomplete", 1, false},
+		{"byte_read_failed", "--strict-extra", `"path": "artifact.bin"`, "byte_read_failed", 1, true},
+		{"source_digest_missing", "--strict-extra", "[artifact.bin]", "source_digest_missing", 1, false},
 	} {
 		t.Run(tc.output, func(t *testing.T) {
 			args := []string{"-test.run=^TestCLIProcess$", "--", "--url", srv.URL, "migrate", "verify",
@@ -243,7 +249,7 @@ func TestMigrateVerifyProcessExitCodes(t *testing.T) {
 				t.Fatalf("output = %q", stdout.String())
 			}
 			if tc.exit != 0 {
-				if !strings.Contains(stdout.String(), "source_inventory_incomplete") {
+				if !strings.Contains(stdout.String(), tc.code) {
 					t.Fatalf("structured blocker is missing from stdout: %q", stdout.String())
 				}
 				if !strings.Contains(stderr.String(), "migration cutover verification did not pass") {

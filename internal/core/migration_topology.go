@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"slices"
 
@@ -111,9 +112,9 @@ func inspectMigrationGroup(step *migrationTopologyStep, byName map[string]*migra
 	return ""
 }
 
-func migrationGroupMembers(remote spi.RemoteRepository, results map[string]ProvisionedRepository) ([]domain.RepoID, string) {
-	members := make([]domain.RepoID, 0, len(remote.MemberNames))
-	for _, name := range remote.MemberNames {
+func migrationGroupMembers(names []string, results map[string]ProvisionedRepository) ([]domain.RepoID, string) {
+	members := make([]domain.RepoID, 0, len(names))
+	for _, name := range names {
 		member := results[name]
 		switch member.Outcome {
 		case "created", "planned", "skipped_existing":
@@ -123,6 +124,46 @@ func migrationGroupMembers(remote spi.RemoteRepository, results map[string]Provi
 		}
 	}
 	return members, ""
+}
+
+// Re-read persisted descendants against the source plan, even if an
+// intermediate group was already accepted earlier in this provisioning pass.
+func (k *Kernel) verifyMigrationGroupDependencies(ctx context.Context, names []string, results map[string]ProvisionedRepository) error {
+	seen := make(map[string]bool)
+	var check func(string) error
+	check = func(name string) error {
+		child := results[name]
+		if seen[name] || child.RepoType != domain.RepoTypeGroup {
+			return nil
+		}
+		seen[name] = true
+		if child.Outcome != "planned" {
+			expected, issue := migrationGroupMembers(child.memberNames, results)
+			if issue != "" {
+				return domain.InvalidInput(issue)
+			}
+			actual, err := k.store.GetRepository(ctx, child.RepoID)
+			if domain.IsCode(err, domain.ErrCodeNotFound) || err == nil &&
+				(actual.Format != child.Format || actual.Type != child.RepoType || !slices.Equal(actual.MemberIDs, expected)) {
+				return domain.Conflict(fmt.Sprintf("group member %q membership or member order differs from the source after provisioning", name))
+			}
+			if err != nil {
+				return err
+			}
+		}
+		for _, member := range child.memberNames {
+			if err := check(member); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, name := range names {
+		if err := check(name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func recordProvisionExisting(item *ProvisionedRepository, existing domain.Repository, preserve bool, members []domain.RepoID) {

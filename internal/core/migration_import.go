@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"path"
 	"strings"
 
@@ -34,8 +35,22 @@ func contentAddressedWindow(items []spi.RemoteAsset, plans []plannedImport, inve
 }
 
 type migrationImportResult struct {
-	asset domain.Asset
-	err   error
+	asset            domain.Asset
+	err              error
+	sourceReadFailed bool
+}
+
+type migrationSourceReader struct {
+	io.Reader
+	failed bool
+}
+
+func (r *migrationSourceReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		r.failed = true
+	}
+	return n, err
 }
 
 func (k *Kernel) importMigrationAsset(ctx context.Context, sourceDriver spi.MigrationSourceDriver, format spi.FormatDriver, source domain.MigrationSource, target domain.Repository, remote spi.RemoteAsset, targetPath string) migrationImportResult {
@@ -45,7 +60,7 @@ func (k *Kernel) importMigrationAsset(ctx context.Context, sourceDriver spi.Migr
 func (k *Kernel) importMigrationAssetWithChecksum(ctx context.Context, sourceDriver spi.MigrationSourceDriver, format spi.FormatDriver, source domain.MigrationSource, target domain.Repository, remote spi.RemoteAsset, targetPath string, checksum migrationChecksumKey) migrationImportResult {
 	body, contentType, err := sourceDriver.DownloadAsset(ctx, source, remote)
 	if err != nil {
-		return migrationImportResult{err: fmt.Errorf("download %s: %w", remote.Path, err)}
+		return migrationImportResult{err: fmt.Errorf("download %s: %w", remote.Path, err), sourceReadFailed: true}
 	}
 	defer body.Close()
 	if contentType == "" {
@@ -55,9 +70,10 @@ func (k *Kernel) importMigrationAssetWithChecksum(ctx context.Context, sourceDri
 	if checksum.algorithm == "sha256" {
 		expectedSHA256 = checksum.value
 	}
-	asset, err := format.ImportAsset(ctx, k, target, targetPath, contentType, checkedMigrationBody(body, checksum), expectedSHA256)
+	sourceBody := migrationSourceReader{Reader: body}
+	asset, err := format.ImportAsset(ctx, k, target, targetPath, contentType, checkedMigrationBody(&sourceBody, checksum), expectedSHA256)
 	if err != nil {
-		return migrationImportResult{err: fmt.Errorf("import %s: %w", remote.Path, err)}
+		return migrationImportResult{err: fmt.Errorf("import %s: %w", remote.Path, err), sourceReadFailed: sourceBody.failed}
 	}
 	return migrationImportResult{asset: asset}
 }

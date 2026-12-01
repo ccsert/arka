@@ -198,8 +198,8 @@ func (k *Kernel) runCutover(ctx context.Context, actor domain.Principal, src dom
 
 	if target.Type == domain.RepoTypeHosted {
 		if err := k.reconcileCutoverAssets(ctx, actor, src, target, driver, format, store, &state); err != nil {
-			if errors.Is(err, errMigrationInventoryMissing) {
-				item := cutoverInventoryItem(spi.MigrationBlocked, errMigrationInventoryMissing.Error())
+			if blocker, ok := errors.AsType[MigrationParityBlocker](err); ok && blocker.Code == parityInventoryIncomplete {
+				item := cutoverInventoryItem(spi.MigrationBlocked, migrationParityReason(blocker))
 				return store.RecordMigrationItems(ctx, state, []spi.MigrationItem{item}, false)
 			}
 			return err
@@ -242,7 +242,7 @@ func (k *Kernel) runCutover(ctx context.Context, actor domain.Principal, src dom
 	}
 	item := cutoverInventoryItem(spi.MigrationSucceeded, "")
 	if !verified.ReadyForCutover {
-		item = cutoverInventoryItem(spi.MigrationBlocked, verified.cutoverBlockers())
+		item = cutoverInventoryItem(spi.MigrationBlocked, migrationParityReason(verified.Blockers...))
 	}
 	after, err := store.MigrationTargetEvidence(ctx, target.ID, true)
 	if err != nil {

@@ -2,7 +2,14 @@ package core
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"io"
+	"strconv"
+	"strings"
 	"testing"
+	"testing/iotest"
+	"time"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -13,13 +20,14 @@ func TestMigrationParityEvidence(t *testing.T) {
 	const good = "good"
 	const sameSize = "evil"
 	for _, test := range []struct {
-		name        string
-		remote      spi.RemoteAsset
-		body        string
-		missingPage bool
-		dropTarget  bool
-		code        MigrationParityCode
-		byteMatches int64
+		name          string
+		remote        spi.RemoteAsset
+		body          string
+		missingPage   bool
+		dropTarget    bool
+		corruptTarget bool
+		code          MigrationParityCode
+		byteMatches   int64
 	}{
 		{name: "same size different bytes", body: sameSize, code: parityDigestMismatch},
 		{name: "matching bytes without checksum", body: good, byteMatches: 1},
@@ -27,6 +35,7 @@ func TestMigrationParityEvidence(t *testing.T) {
 		{name: "supported legacy checksum", remote: spi.RemoteAsset{SHA256: "invalid", SHA1: "fc19318dd13128ce14344d066510a982269c241b"}},
 		{name: "unreadable source bytes", code: parityByteReadFailed},
 		{name: "unreadable target bytes", body: good, dropTarget: true, code: parityByteReadFailed},
+		{name: "target stream looks like source but differs from blob record", body: sameSize, corruptTarget: true, code: parityByteReadFailed},
 		{name: "missing digest and no byte proof at size limit", remote: spi.RemoteAsset{SizeBytes: maxShadowReadBytes + 1}, code: parityDigestMissing},
 		{name: "missing continuation page", body: good, missingPage: true, byteMatches: 1, code: parityInventoryIncomplete},
 	} {
@@ -65,6 +74,14 @@ func TestMigrationParityEvidence(t *testing.T) {
 				if err := store.Delete(t.Context(), asset.SHA256); err != nil {
 					t.Fatal(err)
 				}
+			}
+
+			if test.corruptTarget {
+				blobs, err := k.blobStoreForPool(t.Context(), target.PoolID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				k.poolCache[target.PoolID] = k.cacheBlobStore(migrationCorruptBlobStore{BlobStore: blobs, body: sameSize}, time.Time{})
 			}
 
 			result, err := k.VerifyMigrationParity(t.Context(), admin, source.ID, VerifyMigrationInput{
@@ -130,4 +147,105 @@ func TestMigrationCutoverReconcilesAssetWithoutSourceDigest(t *testing.T) {
 	if err != nil || stored.SHA256 != sha256Hex([]byte("good")) {
 		t.Fatalf("persisted asset = %+v, %v", stored, err)
 	}
+}
+
+type migrationZeroReader struct{}
+
+func (migrationZeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+type migrationStreamDriver struct {
+	spi.MigrationSourceDriver
+	reader io.Reader
+}
+
+func (d migrationStreamDriver) DownloadAsset(context.Context, domain.MigrationSource, spi.RemoteAsset) (io.ReadCloser, string, error) {
+	return io.NopCloser(d.reader), "", nil
+}
+
+func TestMigrationSourceReadEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body io.Reader
+		size int64
+		code MigrationParityCode
+	}{
+		{"exact limit", io.LimitReader(migrationZeroReader{}, maxShadowReadBytes), maxShadowReadBytes, ""},
+		{"past limit with no declared size", io.LimitReader(migrationZeroReader{}, maxShadowReadBytes+1), 0, parityDigestMissing},
+		{"premature read error", io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(io.ErrUnexpectedEOF)), 0, parityByteReadFailed},
+		{"short complete stream", strings.NewReader("abc"), 4, parityByteReadFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			driver := migrationStreamDriver{reader: tc.body}
+			got, blocker := readMigrationSourceDigest(t.Context(), driver, domain.MigrationSource{}, spi.RemoteAsset{Path: "asset", SizeBytes: tc.size})
+			if tc.code == "" {
+				if blocker != nil || got.size != tc.size || got.sha256 == "" {
+					t.Fatalf("digest=%+v blocker=%+v", got, blocker)
+				}
+			} else if blocker == nil || blocker.Code != tc.code || blocker.Path != "asset" {
+				t.Fatalf("blocker=%+v want %q", blocker, tc.code)
+			}
+		})
+	}
+}
+
+type migrationPageDriver struct {
+	spi.MigrationSourceDriver
+	list func(context.Context, string) (spi.RemoteAssetPage, error)
+}
+
+func (d migrationPageDriver) ListAssets(ctx context.Context, _ domain.MigrationSource, _, token string) (spi.RemoteAssetPage, error) {
+	return d.list(ctx, token)
+}
+
+func TestMigrationInventoryTraversalBlockers(t *testing.T) {
+	repeat := func(_ context.Context, _ string) (spi.RemoteAssetPage, error) {
+		return spi.RemoteAssetPage{ContinuationToken: "next"}, nil
+	}
+	pages := 0
+	unbounded := func(_ context.Context, _ string) (spi.RemoteAssetPage, error) {
+		pages++
+		return spi.RemoteAssetPage{ContinuationToken: strconv.Itoa(pages)}, nil
+	}
+	fail := func(cause error) func(context.Context, string) (spi.RemoteAssetPage, error) {
+		return func(_ context.Context, token string) (spi.RemoteAssetPage, error) {
+			if token == "" {
+				return spi.RemoteAssetPage{ContinuationToken: "next"}, nil
+			}
+			return spi.RemoteAssetPage{}, domain.UpstreamError("read source page", cause)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		list func(context.Context, string) (spi.RemoteAssetPage, error)
+		want error
+	}{
+		{"repeated cursor", repeat, nil},
+		{"page budget", unbounded, nil},
+		{"next page 404", fail(domain.NotFound("next page")), nil},
+		{"cancellation", fail(context.Canceled), context.Canceled},
+		{"deadline", fail(context.DeadlineExceeded), context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := walkVerificationAssets(t.Context(), migrationPageDriver{list: tc.list}, domain.MigrationSource{}, "source", func(spi.RemoteAsset) error { return nil })
+			if tc.want != nil {
+				if !errors.Is(err, tc.want) {
+					t.Fatalf("got %v, want %v", err, tc.want)
+				}
+			} else if blocker, ok := errors.AsType[MigrationParityBlocker](err); !ok || blocker.Code != parityInventoryIncomplete {
+				t.Fatalf("inventory blocker = %v", err)
+			}
+		})
+	}
+}
+
+type migrationCorruptBlobStore struct {
+	spi.BlobStore
+	body string
+}
+
+func (s migrationCorruptBlobStore) Open(context.Context, string) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader(s.body)), nil
 }

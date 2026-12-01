@@ -179,14 +179,14 @@ func (k *Kernel) VerifyMigrationParity(ctx context.Context, actor domain.Princip
 		}
 		sourcePath := strings.TrimPrefix(remote.Path, "/")
 		if sourcePath == "" {
-			return domain.UpstreamError("source inventory contains an empty asset path", nil)
+			return incompleteMigrationInventory("source inventory contains an empty asset path")
 		}
 		if plan.SkipGenerated {
 			result.SkippedGeneratedCount++
 			return nil
 		}
 		if _, exists := sourcePaths[sourcePath]; exists {
-			return domain.UpstreamError("source inventory contains duplicate asset paths", nil)
+			return incompleteMigrationInventory("source inventory contains duplicate asset paths")
 		}
 		sourcePaths[sourcePath] = struct{}{}
 		result.TotalRemote++
@@ -247,6 +247,13 @@ func (k *Kernel) VerifyMigrationParity(ctx context.Context, actor domain.Princip
 			}
 			asset, exists = local[path]
 		}
+		var sourceBlocker *MigrationParityBlocker
+		if digestless && remoteLive.sha256 == "" {
+			remoteLive, sourceBlocker = readMigrationSourceDigest(ctx, driver, source, remote)
+			if sourceBlocker != nil {
+				result.block(sourceBlocker.Code, sourceBlocker.Count, sourceBlocker.Path, sourceBlocker.Detail)
+			}
+		}
 		if !exists {
 			result.MissingCount++
 			if len(result.MissingSample) < input.MaxDiffItems {
@@ -257,13 +264,8 @@ func (k *Kernel) VerifyMigrationParity(ctx context.Context, actor domain.Princip
 
 		accounted[path] = struct{}{}
 		if digestless {
-			if remoteLive.sha256 == "" {
-				var blocker *MigrationParityBlocker
-				remoteLive, blocker = readMigrationSourceDigest(ctx, driver, source, remote)
-				if blocker != nil {
-					result.block(blocker.Code, blocker.Count, blocker.Path, blocker.Detail)
-					return nil
-				}
+			if sourceBlocker != nil {
+				return nil
 			}
 			targetLive, blocker := k.readMigrationTargetDigest(ctx, target, path, asset)
 			if blocker != nil {
@@ -321,8 +323,7 @@ func (k *Kernel) VerifyMigrationParity(ctx context.Context, actor domain.Princip
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
-	if errors.Is(err, errMigrationInventoryMissing) {
-		blocker := errMigrationInventoryMissing
+	if blocker, ok := errors.AsType[MigrationParityBlocker](err); ok && blocker.Code == parityInventoryIncomplete {
 		result.block(blocker.Code, blocker.Count, blocker.Path, blocker.Detail)
 		// The partial source snapshot cannot establish which target paths are extra.
 		return result.finish(started, input.AllowExtraInArka), nil
@@ -403,16 +404,21 @@ func walkVerificationAssets(ctx context.Context, driver spi.MigrationSourceDrive
 			return err
 		}
 		page, err := driver.ListAssets(ctx, source, name, token)
-		// A driver can reject an incomplete page and still report its cursor.
-		next := page.ContinuationToken
-		if _, repeated := tokens[next]; repeated {
-			return domain.UpstreamError("source inventory repeated a continuation token", nil)
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		if page.InventoryMissing {
-			return errMigrationInventoryMissing
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
 		}
 		if err != nil {
-			return err
+			return incompleteMigrationInventory(cutoverReason(err))
+		}
+		if page.InventoryMissing {
+			return incompleteMigrationInventory("source asset page is incomplete")
+		}
+		next := page.ContinuationToken
+		if _, repeated := tokens[next]; repeated {
+			return incompleteMigrationInventory("source inventory repeated a continuation token")
 		}
 		for _, asset := range page.Items {
 			if err := visit(asset); err != nil {
@@ -425,7 +431,7 @@ func walkVerificationAssets(ctx context.Context, driver spi.MigrationSourceDrive
 		tokens[next] = struct{}{}
 		token = next
 	}
-	return domain.UpstreamError("source inventory exceeded the verification page limit", nil)
+	return incompleteMigrationInventory("source inventory exceeded the verification page limit")
 }
 
 func (k *Kernel) verifyShadowRead(ctx context.Context, driver spi.MigrationSourceDriver, source domain.MigrationSource, target domain.Repository, candidate shadowReadCandidate) *MigrationParityBlocker {
