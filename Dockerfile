@@ -22,7 +22,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="$GO_LDFLAGS" -o /out/arka ./cmd/a
  && CGO_ENABLED=0 go build -trimpath -ldflags="$GO_LDFLAGS" -o /out/arkactl ./cmd/arkactl
 
 # Stage 3: Minimal non-root production runtime
-FROM alpine:3.21
+FROM alpine:3.24
 RUN apk add --no-cache ca-certificates tzdata \
  && addgroup -S arka \
  && adduser -S -G arka -h /app arka \

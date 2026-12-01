@@ -77,9 +77,15 @@ resources:
   requests:
     cpu: 250m
     memory: 256Mi
+    ephemeral-storage: 2Gi
   limits:
     cpu: "2"
     memory: 1Gi
+    ephemeral-storage: 3Gi
+
+tmp:
+  # Disk-backed staging for package publishing and other temporary files.
+  sizeLimit: 2Gi
 
 # The selector is set to this Helm release's Arka Pods.
 topologySpreadConstraints:

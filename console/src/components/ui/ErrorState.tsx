@@ -9,6 +9,7 @@ export function ErrorState({
   error,
   title,
   onRetry,
+  onReload,
   backTo,
   backLabel,
   compact = false,
@@ -16,6 +17,7 @@ export function ErrorState({
   error?: unknown;
   title?: string;
   onRetry?: () => void;
+  onReload?: () => void;
   backTo?: string;
   backLabel?: string;
   compact?: boolean;
@@ -58,7 +60,7 @@ export function ErrorState({
           <CopyButton value={requestId} />
         </div>
       )}
-      {(onRetry || backTo) && (
+      {(onRetry || onReload || backTo) && (
         <div className="mt-4 flex items-center gap-2">
           {backTo && (
             <Link to={backTo}>
@@ -71,6 +73,11 @@ export function ErrorState({
             <Button size="sm" variant="primary" onClick={onRetry}>
               <RefreshCw className="h-3.5 w-3.5" />
               {t('common.retry')}
+            </Button>
+          )}
+          {onReload && (
+            <Button size="sm" variant="secondary" onClick={onReload}>
+              {t('common.reloadPage')}
             </Button>
           )}
         </div>

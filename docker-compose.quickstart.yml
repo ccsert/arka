@@ -61,36 +61,7 @@ services:
     image: ${ARKA_IMAGE:-ghcr.io/ccsert/arka:latest}
     build:
       context: .
-      # Fix the package manager major to match the lockfile and repository CI.
-      dockerfile_inline: |
-        FROM node:24-alpine AS console
-        WORKDIR /src
-        RUN npm install -g pnpm@10.32.1
-        COPY console/package.json console/pnpm-lock.yaml ./
-        RUN pnpm install --frozen-lockfile
-        COPY console/ ./
-        RUN pnpm run build
-
-        FROM golang:1.26-alpine AS binaries
-        WORKDIR /src
-        COPY go.mod go.sum ./
-        RUN go mod download
-        COPY cmd ./cmd
-        COPY pkg ./pkg
-        COPY internal ./internal
-        RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/arka ./cmd/arkactl
-
-        FROM alpine:3.21
-        RUN apk add --no-cache ca-certificates tzdata && addgroup -S arka && adduser -S -G arka -h /app arka \
-          && mkdir -p /app /data && chown arka:arka /app /data
-        COPY --from=console /src/dist /app/console/dist
-        COPY --from=binaries /out/ /usr/local/bin/
-        ENV ARKA_CONSOLE_DIST_DIR=/app/console/dist
-        USER arka
-        WORKDIR /app
-        EXPOSE 8080
-        ENTRYPOINT ["/usr/local/bin/arka"]
-        CMD ["serve"]
+      dockerfile: Dockerfile
     restart: unless-stopped
     depends_on:
       postgres:

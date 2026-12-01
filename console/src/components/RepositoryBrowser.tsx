@@ -1,5 +1,5 @@
 import { repositoryAssetPage } from '../lib/repositoryQueries';
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
@@ -62,6 +62,7 @@ import { useToast } from './ui/Toast';
 type ViewMode = 'tree' | 'packages' | 'list';
 
 const TREE_PAGE_SIZE = 100;
+const ARTIFACT_FILES_PAGE_SIZE = 200;
 const LIST_PAGE_SIZE = 50;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -895,20 +896,34 @@ function LazyArtifactRow({
 }) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
+  const filesId = useId();
 
-  const assetsQuery = useQuery({
+  const assetsQuery = useInfiniteQuery({
     queryKey: ['repository', repoId, 'artifact-assets', artifactId],
     enabled: expanded,
-    queryFn: async () =>
-      unwrap(await listRepositoryAssets({ path: { id: repoId }, query: { artifactId, limit: 200 } })),
+    initialPageParam: 0,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(await listRepositoryAssets({
+        path: { id: repoId },
+        query: { artifactId, limit: ARTIFACT_FILES_PAGE_SIZE, offset: pageParam },
+        signal,
+      })),
+    getNextPageParam: (page, _pages, offset) => {
+      const pageSize = page.items?.length ?? 0;
+      const nextOffset = offset + pageSize;
+      return pageSize > 0 && nextOffset < page.total ? nextOffset : undefined;
+    },
   });
 
-  const matchingFiles = assetsQuery.data?.items ?? [];
+  const matchingFiles = assetsQuery.data?.pages.flatMap((page) => page.items ?? []) ?? [];
+  const totalFiles = assetsQuery.data?.pages.at(-1)?.total ?? 0;
 
   return (
     <div style={{ borderColor: 'var(--border-subtle)' }}>
       <button
         type="button"
+        aria-expanded={expanded}
+        aria-controls={filesId}
         onClick={() => setExpanded((v) => !v)}
         className="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
       >
@@ -937,44 +952,71 @@ function LazyArtifactRow({
           </span>
         )}
       </button>
-      {expanded && (
-        <div className="pb-2">
-          {assetsQuery.isLoading ? (
-            <div className="py-1.5 pl-9 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              {t('common.loading')}
-            </div>
-          ) : assetsQuery.isError ? (
-            <div className="py-1.5 pl-9 text-[11px]" style={{ color: 'var(--status-danger-text)' }}>
-              {assetsQuery.error.message}
-            </div>
-          ) : matchingFiles.length === 0 ? (
-            <div className="py-1.5 pl-9 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              {t('browser.artifactNoAssets')}
-            </div>
-          ) : (
-            matchingFiles.map((a) => {
-              const active = selectedPath === a.path;
-              const shortName = a.path.split('/').pop() ?? a.path;
-              return (
-                <button
-                  key={a.id}
-                  type="button"
-                  onClick={() => onSelectPath(a.path)}
-                  className="flex w-full cursor-pointer items-center gap-2 py-1.5 pr-4 pl-9 text-left text-xs hover:bg-[var(--bg-hover)]"
-                  style={{
-                    backgroundColor: active ? 'var(--bg-active)' : 'transparent',
-                    color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  }}
-                >
-                  <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: active ? 'var(--accent)' : 'var(--text-muted)' }} />
-                  <span className="min-w-0 flex-1 truncate font-mono" title={a.path}>{shortName}</span>
-                  <span className="tabular-nums text-[10px]" style={{ color: 'var(--text-muted)' }}>{formatBytes(a.sizeBytes)}</span>
-                </button>
-              );
-            })
-          )}
-        </div>
-      )}
+      <div id={filesId} hidden={!expanded} className="pb-2">
+        {expanded && (
+          <>
+            {assetsQuery.isLoading ? (
+              <div className="py-1.5 pl-9 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                {t('common.loading')}
+              </div>
+            ) : assetsQuery.isError && !assetsQuery.data ? (
+              <div className="py-1.5 pl-9 text-[11px]" style={{ color: 'var(--status-danger-text)' }}>
+                {assetsQuery.error.message}
+              </div>
+            ) : matchingFiles.length === 0 ? (
+              <div className="py-1.5 pl-9 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                {t('browser.artifactNoAssets')}
+              </div>
+            ) : (
+              matchingFiles.map((a) => {
+                const active = selectedPath === a.path;
+                const shortName = a.path.split('/').pop() ?? a.path;
+                return (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => onSelectPath(a.path)}
+                    className="flex w-full cursor-pointer items-center gap-2 py-1.5 pr-4 pl-9 text-left text-xs hover:bg-[var(--bg-hover)]"
+                    style={{
+                      backgroundColor: active ? 'var(--bg-active)' : 'transparent',
+                      color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: active ? 'var(--accent)' : 'var(--text-muted)' }} />
+                    <span className="min-w-0 flex-1 truncate font-mono" title={a.path}>{shortName}</span>
+                    <span className="tabular-nums text-[10px]" style={{ color: 'var(--text-muted)' }}>{formatBytes(a.sizeBytes)}</span>
+                  </button>
+                );
+              })
+            )}
+            {matchingFiles.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 py-1.5 pr-4 pl-9 text-[11px]"
+                style={{ color: 'var(--text-muted)' }}>
+                <span role="status" className="tabular-nums">
+                  {t('browser.artifactFileCount', { loaded: matchingFiles.length, total: totalFiles })}
+                </span>
+                {assetsQuery.hasNextPage && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={assetsQuery.isFetching}
+                    onClick={() => void assetsQuery.fetchNextPage()}
+                  >
+                    {assetsQuery.isFetchingNextPage ? t('common.loading')
+                      : assetsQuery.isFetchNextPageError ? t('common.retry') : t('browser.loadMore')}
+                  </Button>
+                )}
+                {assetsQuery.isFetchNextPageError && (
+                  <span role="alert" style={{ color: 'var(--status-danger-text)' }}>
+                    {assetsQuery.error.message}
+                  </span>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }

@@ -121,9 +121,11 @@ spec:
             requests:
               cpu: 250m
               memory: 256Mi
+              ephemeral-storage: 2Gi
             limits:
               cpu: "2"
               memory: 1Gi
+              ephemeral-storage: 3Gi
           startupProbe:
             httpGet:
               path: /api/v1/health
@@ -147,4 +149,5 @@ spec:
               mountPath: /tmp
       volumes:
         - name: tmp
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: 2Gi

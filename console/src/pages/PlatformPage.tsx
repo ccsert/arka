@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link, Navigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useSearchParams, type SetURLSearchParams } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -71,11 +71,22 @@ const WEBHOOK_EVENT_PRESETS = [
 ] as const;
 
 export function PlatformPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab');
+  if (requestedTab === 'sso' || requestedTab === 'identity') {
+    return <Navigate to="/access?tab=sso" replace />;
+  }
+  return <PlatformTabs searchParams={searchParams} setSearchParams={setSearchParams} />;
+}
+
+function PlatformTabs({ searchParams, setSearchParams }: {
+  searchParams: URLSearchParams;
+  setSearchParams: SetURLSearchParams;
+}) {
   const { t } = useI18n();
   const { principal } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
-  const [searchParams, setSearchParams] = useSearchParams();
 
   const isAdmin = isPlatformAdmin(principal);
   const canManageKeys = canManageSigningKeys(principal);
@@ -106,11 +117,6 @@ export function PlatformPage() {
   const [whEvents, setWhEvents] = useState<string[]>(['asset.upload', 'repository.create']);
   const [selectedWhId, setSelectedWhId] = useState('');
 
-  // Smooth redirect for legacy /platform?tab=sso or /platform?tab=identity links
-  if (rawTab === 'sso' || rawTab === 'identity') {
-    return <Navigate to="/access?tab=sso" replace />;
-  }
-
   const activeTab =
     rawTab === 'routing' && canRouting
       ? 'routing'
@@ -132,17 +138,18 @@ export function PlatformPage() {
   };
 
   // Queries
+  const healthActive = isAdmin && activeTab === 'health';
   const readyQuery = useQuery({
     queryKey: ['ready'],
-    enabled: isAdmin,
-    refetchInterval: 10000,
-    queryFn: async () => unwrap(await getReadiness()),
+    enabled: healthActive,
+    refetchInterval: healthActive ? 10_000 : false,
+    queryFn: async ({ signal }) => unwrap(await getReadiness({ signal })),
   });
   const obsQuery = useQuery({
     queryKey: ['observability', 'status'],
-    enabled: isAdmin,
-    refetchInterval: 8000,
-    queryFn: async () => unwrap(await getObservabilityStatus()),
+    enabled: healthActive,
+    refetchInterval: healthActive ? 8_000 : false,
+    queryFn: async ({ signal }) => unwrap(await getObservabilityStatus({ signal })),
   });
   const routingCountQuery = useQuery({
     queryKey: ['routing-rules'],
