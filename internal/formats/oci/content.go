@@ -167,87 +167,111 @@ func (d *Driver) handleManifestRead(w http.ResponseWriter, r *http.Request, repo
 	}
 	upstreamPath := fmt.Sprintf("v2/%s/manifests/%s", imageName, ref)
 
-	ctx := r.Context()
+	var err error = domain.NotFound("manifest unknown")
 	switch repo.Type {
-	case domain.RepoTypeHosted:
-		if !d.tryHostedManifest(w, r, repo, imageName, ref, assetPath, rt) {
-			writeOCIError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "manifest unknown")
-		}
-	case domain.RepoTypeProxy:
-		if !d.tryProxyManifest(w, r, repo, imageName, ref, assetPath, upstreamPath, rt) {
-			writeOCIError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "manifest unknown")
-		}
+	case domain.RepoTypeHosted, domain.RepoTypeProxy:
+		err = serveManifestMember(w, r, repo, imageName, ref, assetPath, upstreamPath, rt)
 	case domain.RepoTypeGroup:
-		members, err := rt.ResolveGroupMembers(spi.ProtocolDiscoveryContext(ctx, rt), repo, principal)
-		if err != nil {
-			writeDomainOCIError(w, err)
+		members, groupErr := rt.ResolveGroupMembers(spi.ProtocolDiscoveryContext(r.Context(), rt), repo, principal)
+		if groupErr != nil {
+			writeDomainOCIError(w, groupErr)
 			return
 		}
-		for _, m := range members {
-			if tagNameRe.MatchString(ref) {
-				visible, err := visibleListingAsset(ctx, rt, m, principal, assetPath)
-				if err != nil {
-					writeDomainOCIError(w, err)
+		var denied error
+		_, isDigest := parseSHA256Digest(ref)
+		for _, member := range members {
+			if !isDigest {
+				visible, authErr := visibleListingAsset(r.Context(), rt, member, principal, assetPath)
+				if authErr != nil {
+					writeDomainOCIError(w, authErr)
 					return
 				}
 				if !visible {
 					continue
 				}
 			}
-			if m.Type == domain.RepoTypeHosted && d.tryHostedManifest(w, r, m, imageName, ref, assetPath, rt) {
-				return
-			}
-			if m.Type == domain.RepoTypeProxy && d.tryProxyManifest(w, r, m, imageName, ref, assetPath, upstreamPath, rt) {
+			memberErr := serveManifestMember(w, r, member, imageName, ref, assetPath, upstreamPath, rt)
+			switch {
+			case domain.IsCode(memberErr, domain.ErrCodeNotFound):
+			case isDigest && domain.IsCode(memberErr, domain.ErrCodeForbidden):
+				denied = memberErr
+			default:
+				writeManifestReadError(w, memberErr)
 				return
 			}
 		}
-		writeOCIError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "manifest unknown")
+		if denied != nil {
+			err = denied
+		}
+	}
+	writeManifestReadError(w, err)
+}
+
+func serveManifestMember(w http.ResponseWriter, r *http.Request, repo domain.Repository, image, ref, assetPath, upstreamPath string, rt spi.Runtime) error {
+	digest, isDigest := parseSHA256Digest(ref)
+	switch repo.Type {
+	case domain.RepoTypeHosted:
+		if isDigest {
+			return serveManifestDigestPaths(w, r, repo, image, digest, manifestDigestPaths(image, digest), rt)
+		}
+		return spi.ServeAsset(w, r, rt, repo, assetPath, ociAssetOptions(assetPath, defaultManifestContentType))
+	case domain.RepoTypeProxy:
+		return serveProxyManifest(w, r, repo, image, ref, assetPath, upstreamPath, digest, rt)
+	default:
+		return domain.NotFound("manifest unknown")
 	}
 }
 
-func (d *Driver) tryHostedManifest(w http.ResponseWriter, r *http.Request, repo domain.Repository, image, ref, legacyPath string, rt spi.Runtime) bool {
-	digest, ok := parseSHA256Digest(ref)
-	if !ok {
-		return d.tryServeLocalOCI(w, r, repo, legacyPath, defaultManifestContentType, rt)
-	}
+func serveManifestDigestPaths(w http.ResponseWriter, r *http.Request, repo domain.Repository, image, digest string, paths []string, rt spi.Runtime) error {
 	var denied error
-	for _, key := range manifestDigestPaths(image, digest) {
+	ctx := r.Context()
+	for _, key := range paths {
 		if key == globalManifestPrefix+digest {
 			// The marker only suppresses this image's fallback to a shared legacy row.
-			deleted, err := hasDigestDeletion(r.Context(), rt, repo, image, digest)
+			deleted, err := hasDigestDeletion(ctx, rt, repo, image, digest)
 			if err != nil {
-				writeDomainOCIError(w, err)
-				return true
+				return err
 			}
 			if deleted {
-				return false
+				return domain.NotFound("manifest unknown")
 			}
 		}
-		err := spi.ServeAsset(w, r, rt, repo, key, ociAssetOptions(key, defaultManifestContentType))
+		if repo.Type == domain.RepoTypeProxy {
+			cached, err := rt.HeadAsset(ctx, repo, key)
+			switch {
+			case domain.IsCode(err, domain.ErrCodeNotFound):
+				continue
+			case domain.IsCode(err, domain.ErrCodeForbidden):
+				denied = err
+				continue
+			case err != nil:
+				return err
+			case cached.SizeBytes > maxManifestBytes:
+				return manifestTooLarge()
+			}
+		}
+		opts := ociAssetOptions(key, defaultManifestContentType)
+		opts.ExpectedSHA256 = digest
+		err := spi.ServeAsset(w, r, rt, repo, key, opts)
 		switch {
-		case err == nil:
-			return true
 		case domain.IsCode(err, domain.ErrCodeNotFound):
 		case domain.IsCode(err, domain.ErrCodeForbidden):
 			denied = err
 		default:
-			writeDomainOCIError(w, err)
-			return true
+			return err
 		}
 	}
 	if denied != nil {
-		writeDomainOCIError(w, denied)
-		return true
+		return denied
 	}
-	return false
+	return domain.NotFound("manifest unknown")
 }
 
-func (d *Driver) tryProxyManifest(w http.ResponseWriter, r *http.Request, repo domain.Repository, imageName, ref, assetPath, upstreamPath string, rt spi.Runtime) bool {
+func serveProxyManifest(w http.ResponseWriter, r *http.Request, repo domain.Repository, image, ref, assetPath, upstreamPath, digest string, rt spi.Runtime) error {
 	ctx := r.Context()
-	digest, isDigest := parseSHA256Digest(ref)
 	asset, found, err := spi.ResolveProxyAsset(ctx, rt, repo, assetPath, spi.ProxyCacheOptions{
-		Mutable:        !isDigest,
-		Coordinate:     buildCoord(imageName, ref),
+		Mutable:        digest == "",
+		Coordinate:     buildCoord(image, ref),
 		UpstreamPaths:  []string{upstreamPath},
 		ExpectedSHA256: digest,
 		ContentType:    defaultManifestContentType,
@@ -260,44 +284,53 @@ func (d *Driver) tryProxyManifest(w http.ResponseWriter, r *http.Request, repo d
 			return manifestContentType(contentType), bytes.NewReader(raw), nil
 		},
 	})
-	if err != nil {
-		return writeProxyManifestLimit(w, err)
-	}
-	if !found {
-		if !isDigest {
-			return false
+	if !found || err != nil {
+		if digest != "" && (err == nil || proxyManifestUnavailable(err)) {
+			// The canonical lookup checks routing and authorization first.
+			// On an upstream miss or offline cache miss, try only local keys.
+			paths := manifestDigestPaths(image, digest)
+			return serveManifestDigestPaths(w, r, repo, image, digest, paths[:len(paths)-1], rt)
 		}
-		// The normal digest lookup checks access and routing first. A
-		// tag-derived cache entry can still serve when upstream has no digest URL.
-		alias := tagAliasPath(imageName, digest)
-		cached, err := rt.HeadAsset(ctx, repo, alias)
-		if err != nil {
-			return false
+		if domain.IsCode(err, domain.ErrCodeForbidden) || isManifestLimit(err) {
+			return err
 		}
-		if cached.SizeBytes > maxManifestBytes {
-			return writeProxyManifestLimit(w, manifestTooLarge())
-		}
-		return d.tryServeLocalOCI(w, r, repo, alias, defaultManifestContentType, rt)
+		return domain.NotFound("manifest unknown")
 	}
 	if asset.SizeBytes > maxManifestBytes {
-		return writeProxyManifestLimit(w, manifestTooLarge())
+		return manifestTooLarge()
 	}
-	if !isDigest {
-		if err := cacheManifestDigest(ctx, repo, imageName, asset, rt); err != nil {
-			return writeProxyManifestLimit(w, err)
+	if digest == "" {
+		if err := cacheManifestDigest(ctx, repo, image, asset, rt); err != nil {
+			if domain.IsCode(err, domain.ErrCodeForbidden) || isManifestLimit(err) {
+				return err
+			}
+			return domain.NotFound("manifest unknown")
 		}
 	}
-	return d.tryServeLocalOCI(w, r, repo, assetPath, defaultManifestContentType, rt)
+	return spi.ServeAsset(w, r, rt, repo, assetPath, ociAssetOptions(assetPath, defaultManifestContentType))
 }
 
-func writeProxyManifestLimit(w http.ResponseWriter, err error) bool {
+func proxyManifestUnavailable(err error) bool {
+	de, ok := domain.AsError(err)
+	return ok && de.Code == domain.ErrCodeUpstreamError && de.Status == http.StatusServiceUnavailable
+}
+
+func isManifestLimit(err error) bool {
 	var limit *http.MaxBytesError
 	de, ok := domain.AsError(err)
-	if errors.As(err, &limit) || ok && de.Status == http.StatusRequestEntityTooLarge {
+	return errors.As(err, &limit) || ok && de.Status == http.StatusRequestEntityTooLarge
+}
+
+func writeManifestReadError(w http.ResponseWriter, err error) {
+	switch {
+	case err == nil:
+	case domain.IsCode(err, domain.ErrCodeNotFound):
+		writeOCIError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "manifest unknown")
+	case isManifestLimit(err):
 		writeOCIError(w, http.StatusRequestEntityTooLarge, "MANIFEST_INVALID", manifestTooLarge().Message)
-		return true
+	default:
+		writeDomainOCIError(w, err)
 	}
-	return false
 }
 
 // cacheManifestDigest keeps a tag's verified manifest available by digest after the tag moves.

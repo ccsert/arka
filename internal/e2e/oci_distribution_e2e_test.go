@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -82,11 +83,14 @@ func (e ociTestEndpoint) token(t *testing.T, scope, credential string) string {
 func TestLivePostgresOCIDistribution(t *testing.T) {
 	f := newOperationsFixture(t)
 	f.kernel.Formats().MustRegister(oci.New())
+	f.kernel.ConfigureStoredEgress(f.db)
 	const image = "team/blobs/uploads/app"
 	const privateImage = "team/secret"
 	blob := "upstream layer data"
 	digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(blob)))
+	var upstreamRequests atomic.Int64
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamRequests.Add(1)
 		switch r.URL.Path {
 		case "/v2/" + image + "/manifests/latest":
 			w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
@@ -364,6 +368,54 @@ func TestLivePostgresOCIDistribution(t *testing.T) {
 		}
 		legacy.request(t, http.MethodGet, path+"/manifests/visible", credential, "", http.StatusOK)
 		legacy.request(t, http.MethodGet, path+"/manifests/middle-hidden", credential, "", http.StatusNotFound)
+	})
+
+	t.Run("digest pull continues to an authorized group member", func(t *testing.T) {
+		first := create("oci-digest-first", "hosted", false)
+		second := create("oci-digest-second", "hosted", false)
+		aggregate := create("oci-digest-group", "group", false, first.ID, second.ID)
+		member, err := f.auth.CreateUser(f.ctx, api.CreateUserRequest{
+			Username: "oci-digest-reader", Password: "oci-digest-password", Role: "member",
+		})
+		mustOperations(t, err)
+		digestRef := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(ociTestManifest)))
+		for _, grant := range []struct {
+			repoID, path string
+		}{{aggregate.ID, ""}, {first.ID, "manifests/tags/" + image + "/unrelated"}, {second.ID, "manifests/digests/" + image + "/" + digestRef + "/published"}} {
+			_, err := f.auth.UpsertRepositoryGrant(f.ctx, grant.repoID, api.UpsertGrantRequest{
+				UserID: member.ID, Permission: "read", PathPrefix: grant.path,
+			})
+			mustOperations(t, err)
+		}
+		target := "/" + image + "/manifests/" + digestRef
+		legacy.request(t, http.MethodPut, "/v2/"+second.Name+target, basic, ociTestManifest, http.StatusCreated)
+		const reader = "oci-digest-reader:oci-digest-password"
+		legacy.request(t, http.MethodGet, "/v2/"+first.Name+target, reader, "", http.StatusForbidden)
+		_, raw := legacy.request(t, http.MethodGet, "/v2/"+aggregate.Name+target, reader, "", http.StatusOK)
+		if string(raw) != ociTestManifest {
+			t.Fatalf("group manifest: %s", raw)
+		}
+	})
+
+	t.Run("blocked outbound serves cached tag and digest without reaching upstream", func(t *testing.T) {
+		offline := create("oci-offline-proxy", "proxy", true)
+		target := "/v2/" + offline.Name + "/" + image + "/manifests/"
+		headers, _ := legacy.request(t, http.MethodGet, target+"latest", basic, "", http.StatusOK)
+		const digestHeader = "Docker-Content-Digest"
+		digest := headers.Get(digestHeader)
+		if digest == "" {
+			t.Fatal("warm tag did not return a digest")
+		}
+		_, err := f.auth.UpdateRepository(f.ctx, offline.ID, api.UpdateRepositoryRequest{
+			ProxyPolicy: &api.ProxyPolicyPatch{OutboundBlocked: new(true)},
+		})
+		mustOperations(t, err)
+		before := upstreamRequests.Load()
+		legacy.request(t, http.MethodGet, target+"latest", basic, "", http.StatusOK)
+		h, raw := legacy.request(t, http.MethodGet, target+digest, basic, "", http.StatusOK)
+		if h.Get(digestHeader) != digest || string(raw) != ociTestManifest || upstreamRequests.Load() != before {
+			t.Fatalf("offline digest changed content or reached upstream: digest=%q upstream requests=%d", h.Get(digestHeader), upstreamRequests.Load()-before)
+		}
 	})
 
 	t.Run("oversized chunked proxy manifest leaves no cached assets", func(t *testing.T) {

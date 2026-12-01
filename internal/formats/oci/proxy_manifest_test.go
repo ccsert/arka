@@ -124,3 +124,113 @@ func TestProxyManifestRejectsOversizedColdAndCachedContent(t *testing.T) {
 		})
 	}
 }
+
+type groupDigestRuntime struct {
+	*mockRuntime
+	limited domain.RepoID
+}
+
+func (rt *groupDigestRuntime) HeadAsset(ctx context.Context, repo domain.Repository, path string) (domain.Asset, error) {
+	if repo.ID == rt.limited && path != tagManifestPrefix+"team/app/unrelated" {
+		return domain.Asset{}, domain.Forbidden("only the unrelated tag is readable")
+	}
+	return rt.mockRuntime.HeadAsset(ctx, repo, path)
+}
+
+func TestGroupDigestContinuesAfterMemberPermissionDenied(t *testing.T) {
+	first := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeHosted}
+	second := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeHosted}
+	group := domain.Repository{ID: domain.NewRepoID(), Name: "group", Type: domain.RepoTypeGroup}
+	rt := &groupDigestRuntime{mockRuntime: newMockRuntime(), limited: first.ID}
+	rt.groupMap[group.ID] = []domain.Repository{first, second}
+
+	const raw = `{"schemaVersion":2}`
+	digest := sha256Hex([]byte(raw))
+	ref := "team/app/manifests/sha256:" + digest
+	key := namedManifestDigestPath("team/app", digest)
+	w := serveTestV2(New(), rt, group, http.MethodGet, ref, nil)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"code":"DENIED"`) {
+		t.Fatalf("all members missed with a permission denial: %d %s", w.Code, w.Body)
+	}
+	if _, err := rt.PutAsset(t.Context(), spi.PutAssetRequest{Repository: second, RelPath: key, Body: strings.NewReader(raw)}); err != nil {
+		t.Fatal(err)
+	}
+	w = serveTestV2(New(), rt, group, http.MethodGet, ref, nil)
+	if w.Code != http.StatusOK || w.Body.String() != raw || w.Header().Get("Docker-Content-Digest") != "sha256:"+digest {
+		t.Fatalf("later authorized member: %d %s", w.Code, w.Body)
+	}
+}
+
+type offlineProxyManifestRuntime struct {
+	*mockRuntime
+	outboundBlocked bool
+	deniedPath      string
+	policyError     error
+}
+
+func (rt *offlineProxyManifestRuntime) ResolveProxyAsset(ctx context.Context, repo domain.Repository, path string, opts spi.ProxyCacheOptions) (domain.Asset, bool, error) {
+	if rt.outboundBlocked {
+		if asset, err := rt.HeadAsset(ctx, repo, path); err == nil {
+			return asset, true, nil
+		}
+		return domain.Asset{}, false, &domain.Error{Code: domain.ErrCodeUpstreamError, Status: http.StatusServiceUnavailable}
+	}
+	return spi.ResolveProxyAsset(ctx, rt.mockRuntime, repo, path, opts)
+}
+
+func (rt *offlineProxyManifestRuntime) FetchUpstreamWithOptions(ctx context.Context, repo domain.Repository, path string, _ spi.UpstreamFetchOptions) (*spi.UpstreamResponse, error) {
+	return rt.FetchUpstream(ctx, repo, path)
+}
+
+func (rt *offlineProxyManifestRuntime) HeadAsset(ctx context.Context, repo domain.Repository, path string) (domain.Asset, error) {
+	if path == rt.deniedPath {
+		return domain.Asset{}, domain.Forbidden("cached alias denied")
+	}
+	return rt.mockRuntime.HeadAsset(ctx, repo, path)
+}
+
+func (rt *offlineProxyManifestRuntime) CheckDownload(context.Context, domain.Repository, domain.Asset) error {
+	return rt.policyError
+}
+
+func TestProxyBlockedOutboundServesOnlyAuthorizedCachedDigestAliases(t *testing.T) {
+	rt := &offlineProxyManifestRuntime{mockRuntime: newMockRuntime()}
+	repo := domain.Repository{ID: domain.NewRepoID(), Name: "proxy", Type: domain.RepoTypeProxy}
+	const image, raw = "team/app", `{"schemaVersion":2}`
+	digest := sha256Hex([]byte(raw))
+	tag := image + "/manifests/latest"
+	byDigest := image + "/manifests/sha256:" + digest
+	rt.upstream["v2/"+tag] = func() (*spi.UpstreamResponse, error) {
+		return &spi.UpstreamResponse{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(raw))}, nil
+	}
+	d := New()
+	if w := serveTestV2(d, rt, repo, http.MethodGet, tag, nil); w.Code != http.StatusOK {
+		t.Fatalf("warm tag: %d %s", w.Code, w.Body)
+	}
+	rt.outboundBlocked = true
+	for _, path := range []string{tag, byDigest} {
+		if w := serveTestV2(d, rt, repo, http.MethodGet, path, nil); w.Code != http.StatusOK || w.Body.String() != raw {
+			t.Fatalf("offline pull %s: %d %s", path, w.Code, w.Body)
+		}
+	}
+	alias := tagAliasPath(image, digest)
+	rt.deniedPath = alias
+	if w := serveTestV2(d, rt, repo, http.MethodGet, byDigest, nil); w.Code != http.StatusForbidden {
+		t.Fatalf("offline unauthorized alias: %d %s", w.Code, w.Body)
+	}
+	rt.deniedPath = ""
+	rt.policyError = domain.Forbidden("download policy denied")
+	if w := serveTestV2(d, rt, repo, http.MethodGet, byDigest, nil); w.Code != http.StatusForbidden {
+		t.Fatalf("offline download policy: %d %s", w.Code, w.Body)
+	}
+	rt.policyError = nil
+
+	oversized := strings.Repeat("x", maxManifestBytes+1)
+	largeDigest := sha256Hex([]byte(oversized))
+	if _, err := rt.PutAsset(t.Context(), spi.PutAssetRequest{Repository: repo, RelPath: namedManifestDigestPath(image, largeDigest), Body: strings.NewReader(oversized)}); err != nil {
+		t.Fatal(err)
+	}
+	if w := serveTestV2(d, rt, repo, http.MethodHead, image+"/manifests/sha256:"+largeDigest, nil); w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("offline oversized alias: %d %s", w.Code, w.Body)
+	}
+}
