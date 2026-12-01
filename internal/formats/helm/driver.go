@@ -1,15 +1,11 @@
 package helm
 
 import (
-	"archive/tar"
-	"bytes"
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -18,12 +14,14 @@ import (
 	"github.com/ccsert/arka/internal/spi"
 )
 
-const maxChartArchiveBytes = 128 << 20 // 128 MiB
-
 var chartNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 
 // Driver implements spi.FormatDriver for Helm Chart repositories (index.yaml, PUT /charts/*.tgz, ChartMuseum POST /api/charts, Hosted/Proxy/Group, Nexus 3 compatible).
-type Driver struct{ cache spi.MetadataFileCache }
+type Driver struct {
+	cache        spi.MetadataFileCache
+	proxyIndexes spi.RevisionCache[proxyIndex]
+	archiveLimit int64
+}
 
 var _ spi.FormatDriver = (*Driver)(nil)
 
@@ -170,28 +168,7 @@ func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Re
 		return domain.Asset{}, err
 	}
 	if strings.HasSuffix(cleanPath, ".tgz") {
-		raw, err := io.ReadAll(io.LimitReader(body, maxChartArchiveBytes+1))
-		if err != nil {
-			return domain.Asset{}, err
-		}
-		if len(raw) > maxChartArchiveBytes {
-			return domain.Asset{}, domain.InvalidInput("Helm chart archive exceeds the import size limit")
-		}
-		if meta, err := ExtractChartMeta(raw); err == nil && meta.Name != "" && meta.Version != "" {
-			cleanPath = fmt.Sprintf("charts/%s-%s.tgz", meta.Name, meta.Version)
-			coord = buildCoord(meta)
-		}
-		if contentType == "" {
-			contentType = "application/gzip"
-		}
-		return rt.PutAsset(ctx, spi.PutAssetRequest{
-			Repository:     repo,
-			RelPath:        cleanPath,
-			ContentType:    contentType,
-			Body:           bytes.NewReader(raw),
-			Coordinate:     coord,
-			ExpectedSHA256: expectedSHA256,
-		})
+		return d.storeChartArchive(ctx, repo, body, contentType, expectedSHA256, rt)
 	}
 	if contentType == "" {
 		contentType = helmContentType(cleanPath)
@@ -282,12 +259,7 @@ func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 				writeError(w, err)
 				return
 			}
-			raw, err := io.ReadAll(io.LimitReader(r.Body, maxChartArchiveBytes))
-			if err != nil {
-				http.Error(w, "failed to read chart archive", http.StatusBadRequest)
-				return
-			}
-			asset, err := d.storeChartArchive(r.Context(), req.Repository, raw, strings.TrimSpace(r.Header.Get("X-Checksum-Sha256")), rt)
+			asset, err := d.storeChartArchive(r.Context(), req.Repository, r.Body, "", strings.TrimSpace(r.Header.Get("X-Checksum-Sha256")), rt)
 			if err != nil {
 				writeError(w, err)
 				return
@@ -318,135 +290,6 @@ func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 	}
 }
 
-func (d *Driver) serveChartMuseumUpload(w http.ResponseWriter, r *http.Request, repo domain.Repository, rt spi.Runtime) {
-	var raw []byte
-	var err error
-
-	ct := strings.ToLower(r.Header.Get("Content-Type"))
-	if strings.HasPrefix(ct, "multipart/form-data") {
-		if err := r.ParseMultipartForm(32 << 20); err != nil {
-			http.Error(w, "invalid multipart/form-data payload", http.StatusBadRequest)
-			return
-		}
-		f, _, err := r.FormFile("chart")
-		if err != nil {
-			http.Error(w, "missing multipart form field 'chart'", http.StatusBadRequest)
-			return
-		}
-		defer f.Close()
-		raw, err = io.ReadAll(io.LimitReader(f, maxChartArchiveBytes))
-		if err != nil {
-			http.Error(w, "failed to read chart upload", http.StatusBadRequest)
-			return
-		}
-	} else {
-		raw, err = io.ReadAll(io.LimitReader(r.Body, maxChartArchiveBytes))
-		if err != nil {
-			http.Error(w, "failed to read chart body", http.StatusBadRequest)
-			return
-		}
-	}
-
-	asset, err := d.storeChartArchive(r.Context(), repo, raw, strings.TrimSpace(r.Header.Get("X-Checksum-Sha256")), rt)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("X-Checksum-Sha256", asset.SHA256)
-	w.WriteHeader(http.StatusCreated)
-	_, _ = w.Write([]byte(`{"saved":true}`))
-}
-
-func (d *Driver) storeChartArchive(ctx context.Context, repo domain.Repository, raw []byte, expectedSHA256 string, rt spi.Runtime) (domain.Asset, error) {
-	if len(raw) == 0 {
-		return domain.Asset{}, domain.InvalidInput("chart archive cannot be empty")
-	}
-	meta, err := ExtractChartMeta(raw)
-	if err != nil {
-		return domain.Asset{}, domain.InvalidInput(fmt.Sprintf("invalid helm chart archive: %v", err))
-	}
-	if !isValidChartName(meta.Name) {
-		return domain.Asset{}, domain.InvalidInput(fmt.Sprintf("invalid chart name %q in Chart.yaml", meta.Name))
-	}
-	if !isValidVersion(meta.Version) {
-		return domain.Asset{}, domain.InvalidInput(fmt.Sprintf("invalid chart version %q in Chart.yaml", meta.Version))
-	}
-
-	storedPath := fmt.Sprintf("charts/%s-%s.tgz", meta.Name, meta.Version)
-	return rt.PutAsset(ctx, spi.PutAssetRequest{
-		Repository:     repo,
-		RelPath:        storedPath,
-		ContentType:    "application/gzip",
-		Body:           bytes.NewReader(raw),
-		Coordinate:     buildCoord(meta),
-		ExpectedSHA256: expectedSHA256,
-	})
-}
-
-func (d *Driver) serveChartDownload(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, parsed parsedHelmRoute, rt spi.Runtime) {
-	ctx := r.Context()
-	storedPath := parsed.cleanPath
-	var coord *spi.Coordinate
-	if parsed.chartName != "" && parsed.version != "" {
-		coord = buildCoord(ChartMeta{Name: parsed.chartName, Version: parsed.version})
-	}
-
-	switch req.Repository.Type {
-	case domain.RepoTypeHosted:
-		d.serveLocal(w, r, req.Repository, storedPath, rt)
-	case domain.RepoTypeProxy:
-		if !d.tryProxyChart(w, r, req.Repository, storedPath, parsed.filename, coord, rt) {
-			http.Error(w, "helm chart not found", http.StatusNotFound)
-		}
-	case domain.RepoTypeGroup:
-		members, err := rt.ResolveGroupMembers(ctx, req.Repository, req.Principal)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		for _, m := range members {
-			if m.Type == domain.RepoTypeHosted {
-				if _, err := rt.HeadAsset(ctx, m, storedPath); err == nil {
-					d.serveLocal(w, r, m, storedPath, rt)
-					return
-				}
-			} else if m.Type == domain.RepoTypeProxy {
-				if d.tryProxyChart(w, r, m, storedPath, parsed.filename, coord, rt) {
-					return
-				}
-			}
-		}
-		http.Error(w, "helm chart not found", http.StatusNotFound)
-	}
-}
-
-func (d *Driver) tryProxyChart(w http.ResponseWriter, r *http.Request, repo domain.Repository, storedPath, filename string, coord *spi.Coordinate, rt spi.Runtime) bool {
-	_, found, err := spi.ResolveProxyAsset(r.Context(), rt, repo, storedPath, spi.ProxyCacheOptions{
-		Coordinate:    coord,
-		ContentType:   "application/gzip",
-		UpstreamPaths: []string{storedPath, filename},
-		MaxBytes:      maxChartArchiveBytes,
-		InspectCoordinate: func(raw []byte) *spi.Coordinate {
-			if meta, err := ExtractChartMeta(raw); err == nil {
-				return buildCoord(meta)
-			}
-			return nil
-		},
-	})
-	if err != nil || !found {
-		return false
-	}
-	d.serveLocal(w, r, repo, storedPath, rt)
-	return true
-}
-
-func (d *Driver) serveLocal(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, rt spi.Runtime) {
-	if err := spi.ServeAsset(w, r, rt, repo, cleanPath, spi.ServeAssetOptions{AllowPresignRedirect: true}); err != nil {
-		writeError(w, err)
-	}
-}
-
 func (d *Driver) ClientSnippets(baseURL string, repo domain.Repository) []spi.ClientSnippet {
 	endpoint := fmt.Sprintf("%s/repository/%s", strings.TrimRight(baseURL, "/"), repo.Name)
 	snippets := []spi.ClientSnippet{
@@ -472,49 +315,6 @@ curl -fS -u <user>:<token> -F "chart=@mychart-0.1.0.tgz" %s/api/charts`, endpoin
 		})
 	}
 	return snippets
-}
-
-// --- Chart.yaml & index.yaml helpers ---
-
-// ExtractChartMeta inspects a gzipped tar (.tgz) Helm chart archive and extracts its root Chart.yaml metadata.
-func ExtractChartMeta(tgzBytes []byte) (ChartMeta, error) {
-	return extractChartMeta(bytes.NewReader(tgzBytes))
-}
-func extractChartMeta(src io.Reader) (ChartMeta, error) {
-	gzr, err := gzip.NewReader(src)
-	if err != nil {
-		return ChartMeta{}, fmt.Errorf("open gzip stream: %w", err)
-	}
-	defer gzr.Close()
-
-	tr := tar.NewReader(gzr)
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return ChartMeta{}, fmt.Errorf("read tar header: %w", err)
-		}
-		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
-			continue
-		}
-		cleaned := path.Clean(strings.TrimPrefix(hdr.Name, "./"))
-		parts := strings.Split(cleaned, "/")
-		// Match Chart.yaml at root or <chart-dir>/Chart.yaml (ignore nested subchart charts/*/Chart.yaml).
-		if (len(parts) == 1 && parts[0] == "Chart.yaml") || (len(parts) == 2 && parts[1] == "Chart.yaml") {
-			raw, err := io.ReadAll(io.LimitReader(tr, 2<<20))
-			if err != nil {
-				return ChartMeta{}, fmt.Errorf("read Chart.yaml: %w", err)
-			}
-			meta := parseChartYAML(string(raw))
-			if meta.Name == "" || meta.Version == "" {
-				return ChartMeta{}, fmt.Errorf("Chart.yaml missing required name or version")
-			}
-			return meta, nil
-		}
-	}
-	return ChartMeta{}, fmt.Errorf("Chart.yaml not found in chart archive")
 }
 
 func parseChartYAML(content string) ChartMeta {

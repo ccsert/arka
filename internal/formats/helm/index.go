@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"path"
 	"sort"
 	"strconv"
@@ -48,8 +49,8 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 		if m.Repository.Type == domain.RepoTypeHosted {
 			src.charts, err = chartInventory(ctx, rt, m, rev)
 		} else if m.Repository.Type == domain.RepoTypeProxy && m.Full {
-			a, lookupErr := m.Lookup(ctx, rt, "index.yaml", spi.ProxyCacheOptions{Mutable: true, ContentType: "application/x-yaml", MaxBytes: 32 << 20})
-			if lookupErr != nil && req.Repository.Type == domain.RepoTypeGroup && domain.IsCode(lookupErr, domain.ErrCodeNotFound) {
+			a, lookupErr := lookupProxyIndex(ctx, rt, m)
+			if req.Repository.Type == domain.RepoTypeGroup && indexUnavailable(lookupErr) {
 				continue
 			}
 			err = lookupErr
@@ -84,14 +85,11 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 		for _, src := range sources {
 			var entries map[string][]indexEntry
 			if src.index != nil {
-				raw, err := spi.ReadMetadataInput(ctx, rt, src.repo, *src.index, 32<<20)
+				index, err := d.readProxyIndex(ctx, rt, src.repo, *src.index)
 				if err != nil {
 					return nil, err
 				}
-				entries = parseIndexYAML(raw)
-				if len(entries) == 0 && req.Repository.Type == domain.RepoTypeProxy {
-					return raw, nil
-				}
+				entries = index.entries
 			} else {
 				var err error
 				entries, err = collectHostedEntries(ctx, src.repo, rt, src.charts)
@@ -132,7 +130,9 @@ func collectHostedEntries(ctx context.Context, repo domain.Repository, rt spi.Ru
 		if err != nil {
 			return nil, err
 		}
-		meta, _ = extractChartMeta(io.LimitReader(rc, maxChartArchiveBytes))
+		// The index only needs to inspect stored metadata. Uploads validate
+		// the complete archive before publishing the asset.
+		meta, _ = extractChartMeta(io.LimitReader(rc, maxChartArchiveBytes), maxChartUnpackedBytes, false)
 		rc.Close()
 		if meta.Name == "" || meta.Version == "" {
 			name, ver := splitChartFilename(path.Base(a.Path))
@@ -213,7 +213,7 @@ func parseIndexYAML(raw []byte) map[string][]indexEntry {
 		if inURLs && indent >= urlsIndent && strings.HasPrefix(trimmed, "- ") {
 			u := unquoteYAMLScalar(strings.TrimSpace(strings.TrimPrefix(trimmed, "- ")))
 			if u != "" && currentEntry != nil {
-				currentEntry.URLs = append(currentEntry.URLs, normalizeIndexChartURL(u))
+				currentEntry.URLs = append(currentEntry.URLs, u)
 			}
 			continue
 		}
@@ -280,7 +280,7 @@ func applyIndexEntryKV(e *indexEntry, kv string, inURLs *bool, urlsIndent *int, 
 			if inner != "" {
 				for _, item := range strings.Split(inner, ",") {
 					if u := unquoteYAMLScalar(strings.TrimSpace(item)); u != "" {
-						e.URLs = append(e.URLs, normalizeIndexChartURL(u))
+						e.URLs = append(e.URLs, u)
 					}
 				}
 			}
@@ -289,14 +289,6 @@ func applyIndexEntryKV(e *indexEntry, kv string, inURLs *bool, urlsIndent *int, 
 			*urlsIndent = indent
 		}
 	}
-}
-
-func normalizeIndexChartURL(u string) string {
-	base := path.Base(strings.TrimSpace(u))
-	if strings.HasSuffix(base, ".tgz") {
-		return "charts/" + base
-	}
-	return u
 }
 
 func renderIndexYAML(entries map[string][]indexEntry) []byte {
@@ -348,7 +340,7 @@ func renderIndexYAML(entries map[string][]indexEntry) []byte {
 				}
 				buf.WriteString("    urls:\n")
 				for _, u := range urls {
-					fmt.Fprintf(&buf, "    - %s\n", u)
+					fmt.Fprintf(&buf, "    - %s\n", yamlQuote((&url.URL{Path: u}).EscapedPath()))
 				}
 				fmt.Fprintf(&buf, "    version: %s\n", yamlQuote(e.Version))
 			}
