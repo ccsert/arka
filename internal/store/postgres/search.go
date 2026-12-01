@@ -2,7 +2,9 @@ package postgres
 
 import (
 	"bytes"
+	"compress/flate"
 	"context"
+	"io"
 	"slices"
 	"strings"
 
@@ -148,17 +150,72 @@ type searchPosition struct {
 	path string
 }
 
+const (
+	searchCursorMaxLength = 8192
+	searchCursorPathBytes = 4096
+	searchCursorPayload   = 1 + 16 + searchCursorPathBytes
+)
+
+func (s *Store) sealSearchCursor(scope string, pos searchPosition) (string, error) {
+	var payload [searchCursorPayload]byte
+	copy(payload[1:17], pos.repo.UUID[:])
+	path := []byte(pos.path)
+	if len(path) >= searchCursorPathBytes {
+		// The indexed path may be larger on disk when PostgreSQL can compress it.
+		var compressed bytes.Buffer
+		w, err := flate.NewWriter(&compressed, flate.BestSpeed)
+		if err != nil {
+			return "", err
+		}
+		if _, err := w.Write(path); err != nil {
+			return "", err
+		}
+		if err := w.Close(); err != nil {
+			return "", err
+		}
+		payload[0] = 1
+		path = compressed.Bytes()
+	}
+	if len(path) >= searchCursorPathBytes {
+		return "", domain.InvalidState("search position exceeds cursor capacity")
+	}
+	copy(payload[17:], path)
+	return s.keys.Seal(scope, string(payload[:])), nil
+}
+
 func (s *Store) openSearchCursor(scope, cursor string) (searchPosition, error) {
 	if cursor == "" {
 		return searchPosition{}, nil
 	}
-	plain, key, err := s.keys.Open(scope, cursor)
-	repo, path, found := strings.Cut(plain, ":")
-	id, idErr := domain.ParseRepoID(repo)
-	if err != nil || key == "" || !found || idErr != nil || id.IsZero() {
-		return searchPosition{}, domain.InvalidInput("invalid search cursor")
+	invalid := domain.InvalidInput("invalid search cursor")
+	if len(cursor) > searchCursorMaxLength {
+		return searchPosition{}, invalid
 	}
-	return searchPosition{repo: id, path: path}, nil
+	plain, key, err := s.keys.Open(scope, cursor)
+	if err != nil || key == "" || len(plain) != searchCursorPayload {
+		return searchPosition{}, invalid
+	}
+	var pos searchPosition
+	copy(pos.repo.UUID[:], plain[1:17])
+	if pos.repo.IsZero() {
+		return searchPosition{}, invalid
+	}
+	switch plain[0] {
+	case 0:
+		pos.path = strings.TrimRight(plain[17:], "\x00")
+	case 1:
+		r := flate.NewReader(strings.NewReader(plain[17:]))
+		defer r.Close()
+		const maxPath = 1 << 20
+		path, err := io.ReadAll(io.LimitReader(r, maxPath+1))
+		if err != nil || len(path) > maxPath {
+			return searchPosition{}, invalid
+		}
+		pos.path = string(path)
+	default:
+		return searchPosition{}, invalid
+	}
+	return pos, nil
 }
 
 func (s *Store) boundedSearchPage(ctx context.Context, req spi.ScopedAssetSearch) (spi.ScopedAssetSearchPage, error) {
@@ -202,9 +259,12 @@ func (s *Store) boundedSearchPage(ctx context.Context, req spi.ScopedAssetSearch
 			if consumed == 0 {
 				// An empty probe can exhaust the budget; resume before any
 				// asset in the next repository via the previous position.
-				next = s.keys.Seal(req.CursorScope, repo.String()+":")
+				next, err = s.sealSearchCursor(req.CursorScope, searchPosition{repo: repo})
 			} else {
-				next = s.keys.Seal(req.CursorScope, pos.repo.String()+":"+pos.path)
+				next, err = s.sealSearchCursor(req.CursorScope, pos)
+			}
+			if err != nil {
+				return spi.ScopedAssetSearchPage{}, err
 			}
 			break
 		}
@@ -221,13 +281,21 @@ type searchCandidate struct {
 
 func (s *Store) searchCandidateWindow(ctx context.Context, filters spi.AssetSearchFilters, scope spi.AssetSearchScope, pos searchPosition, limit int) ([]searchCandidate, error) {
 	q := searchByRepository([]domain.RepoID{scope.Repository}, filters)
-	window := "SELECT * FROM assets WHERE repo_id=" + q.arg(scope.Repository)
-	if pos.repo == scope.Repository {
-		window += " AND path>" + q.arg(pos.path)
-	}
-	window += " ORDER BY path LIMIT " + q.arg(limit)
-	q.source = "candidates"
 	q.restrictPaths([]spi.AssetSearchScope{scope})
+	window := "SELECT a.* FROM assets a JOIN visible r ON r.id=a.repo_id"
+	var conditions []string
+	if q.pathFilter != "" {
+		conditions = append(conditions, q.pathFilter)
+	}
+	if pos.repo == scope.Repository {
+		conditions = append(conditions, "a.path>"+q.arg(pos.path))
+	}
+	if len(conditions) > 0 {
+		window += " WHERE " + strings.Join(conditions, " AND ")
+	}
+	window += " ORDER BY a.path LIMIT " + q.arg(limit)
+	q.source = "candidates"
+	q.pathFilter = ""
 	matches := q.direct("a.id")
 	rows, err := s.readQueries(ctx).Query(ctx, q.with+", candidates AS MATERIALIZED ("+window+
 		") SELECT a.id,a.path,m.id IS NOT NULL FROM candidates a LEFT JOIN ("+matches+") m ON m.id=a.id ORDER BY a.path", q.args...)
@@ -281,30 +349,4 @@ func searchMatchesByID(ctx context.Context, tx readQueries, ids []domain.AssetID
 		return nil, err
 	}
 	return pgx.CollectRows(rows, scanSearchMatch)
-}
-
-// SortRepositoryDirectory uses the accounting counters already maintained on
-// repositories. Usage values that the principal cannot read sort as zero.
-func (s *Store) SortRepositoryDirectory(ctx context.Context, visible, readableUsage []domain.RepoID, sort string, descending bool, limit, offset int) ([]domain.RepoID, error) {
-	var order string
-	switch sort {
-	case "assets":
-		order = "CASE WHEN id=ANY($2::uuid[]) THEN asset_count ELSE 0 END"
-	case "size":
-		order = "CASE WHEN id=ANY($2::uuid[]) THEN used_bytes ELSE 0 END"
-	case "quota":
-		order = `CASE WHEN quota_bytes <= 0 THEN -1 WHEN id=ANY($2::uuid[])
-			THEN 100 * used_bytes::double precision / quota_bytes ELSE 0 END`
-	default:
-		return nil, domain.InvalidInput("invalid repository directory sort")
-	}
-	if descending {
-		order += " DESC"
-	}
-	rows, err := s.readQueries(ctx).Query(ctx, "SELECT id FROM repositories WHERE id=ANY($1::uuid[]) ORDER BY "+order+",name LIMIT $3 OFFSET $4",
-		visible, readableUsage, limit, offset)
-	if err != nil {
-		return nil, domain.Internal("sort repository directory", err)
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[domain.RepoID])
 }

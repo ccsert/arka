@@ -14,7 +14,7 @@ type SearchAssetsInput struct {
 	MD5       string `query:"md5"`
 	Limit     int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
 	CountMode string `query:"countMode" enum:",exact,bounded" doc:"Exact by default. Bounded pages walk by repository UUID and asset path with fixed scan limits and return a page count with a continuation cursor"`
-	Cursor    string `query:"cursor" maxLength:"8192" doc:"Continue a bounded search using the previous nextCursor and identical filters"`
+	Cursor    string `query:"cursor" doc:"Continue a bounded search using the previous nextCursor and identical filters"`
 	Offset    int    `query:"offset" default:"0" minimum:"0"`
 }
 

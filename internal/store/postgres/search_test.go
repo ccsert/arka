@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"os"
 	"slices"
 	"testing"
 
@@ -9,7 +10,7 @@ import (
 )
 
 func TestCatalogSearchPageSemantics(t *testing.T) {
-	s, repo, base := usageFixture(t)
+	s, repo, base := searchUsageFixture(t)
 	ctx := t.Context()
 	art, err := s.UpsertArtifact(ctx, domain.Artifact{RepoID: repo.ID, Namespace: "edge", Name: "match", Version: "1"})
 	if err != nil {
@@ -82,7 +83,7 @@ func TestCatalogSearchPageSemantics(t *testing.T) {
 }
 
 func TestScopedSearchNarrowsCandidatesBeforeAuthorization(t *testing.T) {
-	s, repo, base := usageFixture(t)
+	s, repo, base := searchUsageFixture(t)
 	ctx := t.Context()
 	for _, path := range []string{"exact", "folder/a", "folder/b", "folder-other/a", "excluded"} {
 		base.Path = path
@@ -93,8 +94,8 @@ func TestScopedSearchNarrowsCandidatesBeforeAuthorization(t *testing.T) {
 	for _, filters := range []spi.AssetSearchFilters{{}, {Query: repo.Name}} {
 		var checked []string
 		page, err := s.SearchScopedAssetsPage(ctx, spi.ScopedAssetSearch{
-			Scopes: []spi.AssetSearchScope{{Repository: repo.ID, Paths: []spi.AssetSearchPathRule{
-				{Value: "exact", Exact: true}, {Value: "/folder/", Canonical: true},
+			Scopes: []spi.AssetSearchScope{{Repository: repo.ID, Paths: []spi.AssetSearchGrantPath{
+				{Prefixes: []spi.AssetSearchPathRule{{Value: "exact", Exact: true}}}, {Selector: &spi.AssetSearchPathRule{Value: "/folder/", Canonical: true}},
 			}}},
 			Limit: 1, Offset: 1, Filters: filters,
 			Allow: func(_ domain.RepoID, path string) bool {
@@ -109,4 +110,13 @@ func TestScopedSearchNarrowsCandidatesBeforeAuthorization(t *testing.T) {
 			t.Fatalf("application received excluded candidates: %v", checked)
 		}
 	}
+}
+
+func searchUsageFixture(t *testing.T) (*Store, domain.Repository, domain.Asset) {
+	t.Helper()
+	dsn := blobTestDSN()
+	if dsn == "" {
+		dsn = os.Getenv("ARKA_E2E_DATABASE_URL")
+	}
+	return usageFixtureForDSN(t, dsn)
 }

@@ -51,10 +51,17 @@ type AssetSearchPathRule struct {
 	Exact     bool
 }
 
+// AssetSearchGrantPath intersects a selector condition and a union of
+// prefix alternatives. Multiple grants for a repository are alternatives.
+type AssetSearchGrantPath struct {
+	Selector *AssetSearchPathRule
+	Prefixes []AssetSearchPathRule
+}
+
 // A repository with no path rules has no SQL path restriction.
 type AssetSearchScope struct {
 	Repository domain.RepoID
-	Paths      []AssetSearchPathRule
+	Paths      []AssetSearchGrantPath
 }
 
 type ScopedAssetSearch struct {

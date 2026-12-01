@@ -67,3 +67,41 @@ func TestRepositoryDirectoryStatsOnlyForReadablePage(t *testing.T) {
 		}
 	}
 }
+
+func (s *repositoryDirectoryTestStore) GetRepository(_ context.Context, id domain.RepoID) (domain.Repository, error) {
+	for _, repo := range s.repos {
+		if repo.ID == id {
+			return repo, nil
+		}
+	}
+	return domain.Repository{}, domain.NotFound("repository not found")
+}
+
+func TestRepositoryDirectoryFiltersGroupMembers(t *testing.T) {
+	group := domain.Repository{ID: domain.NewRepoID(), Name: "group", Type: domain.RepoTypeGroup, Online: true, AnonymousRead: true}
+	private := domain.Repository{ID: domain.NewRepoID(), Name: "private", Online: true}
+	public := domain.Repository{ID: domain.NewRepoID(), Name: "public", Online: true, AnonymousRead: true}
+	scoped := domain.Repository{ID: domain.NewRepoID(), Name: "scoped", Online: true}
+	group.MemberIDs = []domain.RepoID{private.ID, public.ID, scoped.ID}
+	store := &repositoryDirectoryTestStore{
+		repos: []domain.Repository{group, private, public, scoped},
+		grants: map[domain.RepoID]domain.Grant{
+			scoped.ID: {Permission: domain.PermRead, PathPrefix: "allowed/"},
+		},
+	}
+	k := &Kernel{store: store, auth: auth.NewService(store, "", 0)}
+	admin := domain.Principal{Authenticated: true, Role: domain.RoleAdmin}
+	member := domain.Principal{Authenticated: true, Role: domain.RoleMember, UserID: domain.NewUserID()}
+	assertMembers := func(actor domain.Principal, want ...domain.RepoID) {
+		t.Helper()
+		page, err := k.ListRepositoryDirectory(t.Context(), actor, RepositoryDirectoryQuery{Query: "group", Limit: 1})
+		if err != nil || len(page.Repositories) != 1 || !slices.Equal(page.Repositories[0].MemberIDs, want) {
+			t.Fatalf("page=%+v err=%v, want %v", page, err, want)
+		}
+	}
+	assertMembers(domain.AnonymousPrincipal(), public.ID)
+	assertMembers(member, public.ID, scoped.ID)
+	assertMembers(admin, group.MemberIDs...)
+	store.grants[group.ID] = domain.Grant{Permission: domain.PermAdmin}
+	assertMembers(member, group.MemberIDs...)
+}

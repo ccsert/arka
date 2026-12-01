@@ -102,20 +102,22 @@ func (q *assetSearchSQL) restrictPaths(scopes []spi.AssetSearchScope) {
 			continue
 		}
 		var rules []string
-		for _, rule := range scope.Paths {
-			path := "ltrim(a.path,'/')"
-			if rule.Canonical {
-				path = "('/' || " + path + ")"
+		for _, grant := range scope.Paths {
+			var conditions []string
+			if grant.Selector != nil {
+				conditions = append(conditions, q.pathRule(*grant.Selector))
 			}
-			if rule.DotStyle {
-				path = "replace(" + path + ",'.','/')"
+			if len(grant.Prefixes) > 0 {
+				prefixes := make([]string, 0, len(grant.Prefixes))
+				for _, rule := range grant.Prefixes {
+					prefixes = append(prefixes, q.pathRule(rule))
+				}
+				conditions = append(conditions, "("+strings.Join(prefixes, " OR ")+")")
 			}
-			// Use C comparisons for the same literal semantics as Go strings.
-			if rule.Exact {
-				rules = append(rules, path+` COLLATE "C"=`+q.arg(rule.Value))
-			} else {
-				rules = append(rules, "starts_with("+path+` COLLATE "C",`+q.arg(rule.Value)+")")
+			if len(conditions) == 0 {
+				conditions = append(conditions, "true")
 			}
+			rules = append(rules, "("+strings.Join(conditions, " AND ")+")")
 		}
 		branches = append(branches, "(a.repo_id="+q.arg(scope.Repository)+" AND ("+strings.Join(rules, " OR ")+"))")
 	}
@@ -126,6 +128,21 @@ func (q *assetSearchSQL) restrictPaths(scopes []spi.AssetSearchScope) {
 		branches = append(branches, "a.repo_id=ANY("+q.arg(unrestricted)+"::uuid[])")
 	}
 	q.pathFilter = "(" + strings.Join(branches, " OR ") + ")"
+}
+
+func (q *assetSearchSQL) pathRule(rule spi.AssetSearchPathRule) string {
+	path := "ltrim(a.path,'/')"
+	if rule.Canonical {
+		path = "('/' || " + path + ")"
+	}
+	if rule.DotStyle {
+		path = "replace(" + path + ",'.','/')"
+	}
+	// Use C comparisons for the same literal semantics as Go strings.
+	if rule.Exact {
+		return path + ` COLLATE "C"=` + q.arg(rule.Value)
+	}
+	return "starts_with(" + path + ` COLLATE "C",` + q.arg(rule.Value) + ")"
 }
 
 func (q *assetSearchSQL) direct(columns string) string {

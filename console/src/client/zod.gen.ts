@@ -4271,7 +4271,7 @@ export const zSearchAssetsQuery = z.object({
         'exact',
         'bounded'
     ]).optional(),
-    cursor: z.string().max(8192).optional(),
+    cursor: z.string().optional(),
     offset: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }).optional().default(BigInt(0))
 });
 

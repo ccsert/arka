@@ -81,9 +81,19 @@ func (k *Kernel) ListRepositoryDirectory(ctx context.Context, actor domain.Princ
 			return err
 		}
 		page.Total = len(repos)
-		page.Repositories, err = k.repositoryDirectorySlice(ctx, query, repos, readable)
-		if err != nil || query.SkipStats {
+		slice, err := k.repositoryDirectorySlice(ctx, query, repos, readable)
+		if err != nil {
 			return err
+		}
+		page.Repositories, err = k.repositoryDirectoryDetails(ctx, slice)
+		if err != nil {
+			return err
+		}
+		if err := k.filterDirectoryMemberIDs(ctx, actor, page.Repositories); err != nil {
+			return err
+		}
+		if query.SkipStats {
+			return nil
 		}
 		ids := make([]domain.RepoID, 0, len(page.Repositories))
 		for _, repo := range page.Repositories {
@@ -146,12 +156,26 @@ func (k *Kernel) repositoryDirectory(ctx context.Context, actor domain.Principal
 }
 
 func (k *Kernel) visibleRepositories(ctx context.Context, actor domain.Principal, query RepositoryDirectoryQuery, legacyWithoutStats bool) ([]domain.Repository, map[domain.RepoID]bool, error) {
-	all, err := k.store.ListRepositories(ctx, query.Format, query.Type)
+	var all []domain.Repository
+	var err error
+	if directory, ok := k.store.(spi.RepositoryDirectoryStore); ok && !legacyWithoutStats {
+		all, err = directory.ListRepositoryDirectoryCandidates(ctx, spi.RepositoryDirectoryFilters{
+			Format: query.Format, Type: query.Type, Access: query.Access, Query: strings.TrimSpace(query.Query),
+		})
+	} else {
+		all, err = k.store.ListRepositories(ctx, query.Format, query.Type)
+		all = filterDirectoryCandidates(all, query)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
+	readUsage := !legacyWithoutStats && (!query.SkipStats || query.Sort != "" && query.Sort != "name")
+	return k.authorizeDirectoryCandidates(ctx, actor, all, readUsage, legacyWithoutStats)
+}
+
+func filterDirectoryCandidates(all []domain.Repository, query RepositoryDirectoryQuery) []domain.Repository {
 	term := strings.ToLower(strings.TrimSpace(query.Query))
-	all = slices.DeleteFunc(slices.Clone(all), func(repo domain.Repository) bool {
+	return slices.DeleteFunc(slices.Clone(all), func(repo domain.Repository) bool {
 		if query.Access == "public" && !repo.AnonymousRead || query.Access == "private" && repo.AnonymousRead {
 			return true
 		}
@@ -159,7 +183,10 @@ func (k *Kernel) visibleRepositories(ctx context.Context, actor domain.Principal
 			!strings.Contains(strings.ToLower(repo.Format), term) && !strings.Contains(string(repo.Type), term) &&
 			!strings.Contains(strings.ToLower(repo.Description), term)
 	})
-	ctx, err = k.directoryContext(ctx, actor, all)
+}
+
+func (k *Kernel) authorizeDirectoryCandidates(ctx context.Context, actor domain.Principal, all []domain.Repository, readUsage, legacyWithoutStats bool) ([]domain.Repository, map[domain.RepoID]bool, error) {
+	ctx, err := k.directoryContext(ctx, actor, all)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -168,7 +195,6 @@ func (k *Kernel) visibleRepositories(ctx context.Context, actor domain.Principal
 		return nil, nil, err
 	}
 	platformAdmin := slices.Contains(caps, domain.CapRepoAdmin)
-	readUsage := !legacyWithoutStats && (!query.SkipStats || query.Sort != "" && query.Sort != "name")
 	admin := actor.Authenticated && actor.Role == domain.RoleAdmin
 	visible := make([]domain.Repository, 0, len(all))
 	full := make(map[domain.RepoID]bool)
@@ -200,6 +226,81 @@ func (k *Kernel) visibleRepositories(ctx context.Context, actor domain.Principal
 		}
 	}
 	return visible, full, nil
+}
+
+func (k *Kernel) repositoryDirectoryDetails(ctx context.Context, page []domain.Repository) ([]domain.Repository, error) {
+	directory, ok := k.store.(spi.RepositoryDirectoryStore)
+	if !ok || len(page) == 0 {
+		return page, nil
+	}
+	details, err := directory.ListRepositoryDirectoryDetails(ctx, repositoryIDs(page))
+	if err != nil {
+		return nil, err
+	}
+	if len(details) != len(page) {
+		return nil, domain.InvalidState("repository directory details changed during pagination")
+	}
+	for i := range details {
+		if details[i].ID != page[i].ID {
+			return nil, domain.InvalidState("repository directory details are out of order")
+		}
+		details[i].AllowedActions = page[i].AllowedActions
+	}
+	return details, nil
+}
+
+func (k *Kernel) filterDirectoryMemberIDs(ctx context.Context, actor domain.Principal, page []domain.Repository) error {
+	groupNeedsFilter := func(repo domain.Repository) bool {
+		return repo.Type == domain.RepoTypeGroup && !slices.Contains(repo.AllowedActions, string(domain.PermAdmin))
+	}
+	members := make(map[domain.RepoID]bool)
+	var ids []domain.RepoID
+	for _, repo := range page {
+		if !groupNeedsFilter(repo) {
+			continue
+		}
+		for _, id := range repo.MemberIDs {
+			if _, seen := members[id]; !seen {
+				ids = append(ids, id)
+				members[id] = false
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var candidates []domain.Repository
+	if directory, ok := k.store.(spi.RepositoryDirectoryStore); ok {
+		var err error
+		candidates, err = directory.ListRepositoryDirectoryCandidates(ctx, spi.RepositoryDirectoryFilters{IDs: ids})
+		if err != nil {
+			return err
+		}
+	} else {
+		for _, id := range ids {
+			repo, err := k.store.GetRepository(ctx, id)
+			if domain.IsCode(err, domain.ErrCodeNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			candidates = append(candidates, repo)
+		}
+	}
+	visible, _, err := k.authorizeDirectoryCandidates(ctx, actor, candidates, false, false)
+	if err != nil {
+		return err
+	}
+	for _, repo := range visible {
+		members[repo.ID] = true
+	}
+	for i, repo := range page {
+		if groupNeedsFilter(repo) {
+			page[i].MemberIDs = slices.DeleteFunc(slices.Clone(repo.MemberIDs), func(id domain.RepoID) bool { return !members[id] })
+		}
+	}
+	return nil
 }
 
 func (k *Kernel) withReadSnapshot(ctx context.Context, read func(context.Context) error) error {

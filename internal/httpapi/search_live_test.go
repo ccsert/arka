@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -27,7 +28,12 @@ import (
 )
 
 func TestLiveRepositoryDirectoryAndScopedSearch(t *testing.T) {
-	dsn := os.Getenv("ARKA_E2E_DATABASE_URL")
+	dsn := ""
+	for _, key := range []string{"ARKA_TEST_USAGE_DATABASE_URL", "ARKA_TEST_DATABASE_URL", "ARKA_E2E_DATABASE_URL"} {
+		if dsn = os.Getenv(key); dsn != "" {
+			break
+		}
+	}
 	if dsn == "" {
 		t.Skip("requires isolated PostgreSQL")
 	}
@@ -211,6 +217,78 @@ func TestLiveRepositoryDirectoryAndScopedSearch(t *testing.T) {
 	changed = *bounded
 	changed.Offset = new(1)
 	assertInvalid(cli, &changed)
+	for _, cursor := range []string{"malformed", strings.Repeat("x", 8193), tamperSearchCursor(first.NextCursor)} {
+		changed := *bounded
+		changed.Cursor = &cursor
+		assertInvalid(cli, &changed)
+	}
+
+	empty := repository("empty-selector", "raw", false)
+	private := repository("private-selector", "raw", false)
+	visibleSelector := selector("visible", `path =^ "/visible/"`)
+	for _, repo := range []domain.Repository{empty, private} {
+		grant(repo, "", visibleSelector)
+	}
+	for i := range 129 {
+		asset(private, fmt.Sprintf("private/%03d", i))
+	}
+	searchBounded := func(repo domain.Repository) api.SearchAssetList {
+		t.Helper()
+		out, err := cli.SearchAssets(ctx, &client.SearchAssetsParams{Repo: &repo.Name, CountMode: new("bounded"), Limit: new(1)})
+		must(err)
+		return out
+	}
+	emptyPage, privatePage := searchBounded(empty), searchBounded(private)
+	if !reflect.DeepEqual(emptyPage, privatePage) || len(privatePage.Items) != 0 || privatePage.NextCursor != "" || privatePage.Total != 0 {
+		t.Fatalf("bounded search distinguishes empty and hidden repositories: empty=%+v hidden=%+v", emptyPage, privatePage)
+	}
+
+	intersection := repository("intersection", "fixture", false)
+	grant(intersection, "visible/allowed/", visibleSelector)
+	asset(intersection, "Visible/allowed/selector-is-case-sensitive")
+	asset(intersection, "visible/Allowed/prefix-is-case-sensitive")
+	asset(intersection, "visible/allowed/final")
+	for i := range 129 {
+		asset(intersection, fmt.Sprintf("visible/aaa/%03d", i))
+	}
+	merged := searchBounded(intersection)
+	if !slices.Equal(searchResultPaths(merged), []string{"visible/allowed/final"}) || merged.Total != 1 || merged.NextCursor != "" {
+		t.Fatalf("selector and prefix should intersect before limiting: %+v", merged)
+	}
+	exact(cli, intersection, 0, 1, "visible/allowed/final")
+
+	multi := []domain.Repository{repository("multi-first", "fixture-multi", false), repository("multi-second", "fixture-multi", false)}
+	slices.SortFunc(multi, func(a, b domain.Repository) int { return strings.Compare(a.ID.String(), b.ID.String()) })
+	var wantRepos, wantPaths []string
+	for _, repo := range multi {
+		grant(repo, "", nil)
+		for _, path := range []string{"a", strings.Repeat("b", 5000)} {
+			asset(repo, path)
+			wantRepos, wantPaths = append(wantRepos, repo.ID.String()), append(wantPaths, path)
+		}
+	}
+	multiQuery := &client.SearchAssetsParams{Format: new("fixture-multi"), CountMode: new("bounded"), Limit: new(1)}
+	var cursorLength int
+	for i, repo := range wantRepos {
+		page, err := cli.SearchAssets(ctx, multiQuery)
+		must(err)
+		if len(page.Items) != 1 || page.Items[0].RepoID != repo || page.Items[0].Path != wantPaths[i] {
+			t.Fatalf("unexpected hit on page %d: %+v", i, page)
+		}
+		if i == len(wantRepos)-1 {
+			if page.NextCursor != "" {
+				t.Fatal("unexpected cursor on last page")
+			}
+			break
+		}
+		if i == 0 {
+			cursorLength = len(page.NextCursor)
+		}
+		if page.NextCursor == "" || len(page.NextCursor) != cursorLength {
+			t.Fatalf("cursor length depends on position: %d vs %d", len(page.NextCursor), cursorLength)
+		}
+		multiQuery.Cursor = &page.NextCursor
+	}
 
 	names := make([]string, 51)
 	for i := range names {
@@ -221,6 +299,34 @@ func TestLiveRepositoryDirectoryAndScopedSearch(t *testing.T) {
 	firstPage := *unpaged
 	firstPage.Offset = new(0)
 	directory(admin, &firstPage, len(names), names[:50]...)
+
+	group, err := pg.CreateRepository(ctx, domain.Repository{
+		Name: "directory-group", Format: "raw", Type: domain.RepoTypeGroup, Online: true, PoolID: pool.ID,
+		MemberIDs: []domain.RepoID{denied.ID, public.ID, whole.ID},
+	})
+	must(err)
+	grant(group, "", nil)
+	groupOnly := &client.ListRepositoriesParams{Type: new("group"), Limit: new(1)}
+	checkMembers := func(who *client.Client, want ...string) {
+		t.Helper()
+		page := directory(who, groupOnly, 1, group.Name)
+		if !slices.Equal(page.Items[0].MemberIDs, want) {
+			t.Fatalf("group members=%v, want %v", page.Items[0].MemberIDs, want)
+		}
+	}
+	checkMembers(cli, public.ID.String(), whole.ID.String())
+	checkMembers(admin, denied.ID.String(), public.ID.String(), whole.ID.String())
+	_, err = pg.UpsertGrant(ctx, domain.Grant{RepoID: group.ID, UserID: &member.ID, Permission: domain.PermAdmin})
+	must(err)
+	checkMembers(cli, denied.ID.String(), public.ID.String(), whole.ID.String())
+
+	// An off-page repository with unusable credentials must never be decoded.
+	offPage := repository("zz-corrupt-credentials", "raw", false)
+	_, err = pg.Pool().Exec(ctx, "UPDATE repositories SET upstream_config=$1::jsonb WHERE id=$2", `"enc:v1:unknown:invalid"`, offPage.ID)
+	must(err)
+	directory(admin, &client.ListRepositoriesParams{Limit: new(1)}, 65, whole.Name)
+	directory(admin, &client.ListRepositoriesParams{Q: new("directory-group")}, 1, group.Name)
+
 }
 
 func searchResultPaths(page api.SearchAssetList) []string {
@@ -229,4 +335,13 @@ func searchResultPaths(page api.SearchAssetList) []string {
 		out = append(out, item.Path)
 	}
 	return out
+}
+
+func tamperSearchCursor(cursor string) string {
+	i := strings.LastIndexByte(cursor, ':') + 1
+	replacement := "A"
+	if cursor[i] == 'A' {
+		replacement = "B"
+	}
+	return cursor[:i] + replacement + cursor[i+1:]
 }

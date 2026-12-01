@@ -169,42 +169,45 @@ func searchCursorScope(actor domain.Principal, q SearchAssetsQuery) string {
 		Format, Repository string
 		Filters            spi.AssetSearchFilters
 	}{actor.UserID, actor.PublishRepoID, actor.Role, actor.Authenticated, q.Format, q.Repository, q.AssetSearchFilters})
-	return fmt.Sprintf("asset-search-cursor/v1/%x", sha256.Sum256(key))
+	return fmt.Sprintf("asset-search-cursor/v2/%x", sha256.Sum256(key))
 }
 
 // A single literal path comparison can be narrowed without evaluating a
 // selector in SQL. All other selector expressions remain application checks.
 var literalSelectorPath = regexp.MustCompile(`^\s*path\s*(=\^|==)\s*(?:"([^"\\]+)"|'([^'\\]+)')\s*$`)
 
-func (k *Kernel) searchPathRules(repo domain.Repository, grants []domain.Grant) []spi.AssetSearchPathRule {
+func (k *Kernel) searchPathRules(repo domain.Repository, grants []domain.Grant) []spi.AssetSearchGrantPath {
 	hasDriver := false
 	if k.formats != nil {
 		_, hasDriver = k.formats.Get(repo.Format)
 	}
-	var rules []spi.AssetSearchPathRule
+	var rules []spi.AssetSearchGrantPath
 	for _, grant := range grants {
 		switch grant.Permission {
 		case domain.PermRead, domain.PermWrite, domain.PermAdmin:
 		default:
 			continue
 		}
+		var rule spi.AssetSearchGrantPath
 		if grant.SelectorID != nil {
 			if match := literalSelectorPath.FindStringSubmatch(grant.SelectorExpression); match != nil {
-				rules = append(rules, spi.AssetSearchPathRule{Value: match[2] + match[3], Canonical: true, Exact: match[1] == "=="})
-				continue
+				rule.Selector = &spi.AssetSearchPathRule{Value: match[2] + match[3], Canonical: true, Exact: match[1] == "=="}
 			}
 		}
 		// A driver may grant access through coordinates derived from the asset
 		// path, even if the stored path itself has a different prefix.
-		if hasDriver || grant.PathPrefix == "" {
+		if !hasDriver && grant.PathPrefix != "" {
+			prefix, wildcard := strings.CutSuffix(grant.PathPrefix, "*")
+			rule.Prefixes = literalGrantRules(prefix, wildcard || strings.HasSuffix(grant.PathPrefix, "/"), false)
+			if strings.Contains(grant.PathPrefix, ".") && !strings.Contains(grant.PathPrefix, "/") {
+				folded := strings.ReplaceAll(prefix, ".", "/")
+				rule.Prefixes = append(rule.Prefixes, literalGrantRules(folded, wildcard || strings.HasSuffix(folded, "/"), true)...)
+			}
+		}
+		if rule.Selector == nil && len(rule.Prefixes) == 0 {
 			return nil
 		}
-		prefix, wildcard := strings.CutSuffix(grant.PathPrefix, "*")
-		rules = append(rules, literalGrantRules(prefix, wildcard || strings.HasSuffix(grant.PathPrefix, "/"), false)...)
-		if strings.Contains(grant.PathPrefix, ".") && !strings.Contains(grant.PathPrefix, "/") {
-			folded := strings.ReplaceAll(prefix, ".", "/")
-			rules = append(rules, literalGrantRules(folded, wildcard || strings.HasSuffix(folded, "/"), true)...)
-		}
+		rules = append(rules, rule)
 	}
 	return rules
 }

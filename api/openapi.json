@@ -12795,7 +12795,6 @@
             "name": "cursor",
             "schema": {
               "description": "Continue a bounded search using the previous nextCursor and identical filters",
-              "maxLength": 8192,
               "type": "string"
             }
           },

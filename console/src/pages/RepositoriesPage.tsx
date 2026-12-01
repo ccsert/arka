@@ -58,6 +58,7 @@ import {
 
 const MIB = 1024 * 1024;
 const PAGE_SIZE = 50;
+const DIRECTORY_QUERY_MAX_LENGTH = 256;
 
 type SortField = 'name' | 'assets' | 'size' | 'quota';
 type SortDir = 'asc' | 'desc';
@@ -79,7 +80,6 @@ export function RepositoriesPage() {
   const [sortField, setSortField] = useState<SortField>('name');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [dialogOpen, setDialogOpen] = useState(() => isAdmin && searchParams.get('create') === '1');
-  const [page, setPage] = useState(0);
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
 
   useEffect(() => {
@@ -92,7 +92,6 @@ export function RepositoriesPage() {
   }, [searchParams, isAdmin]);
 
   const handleFormatChange = (val: string) => {
-    setPage(0);
     const next = new URLSearchParams(searchParams);
     if (val === '__all__') {
       next.delete('format');
@@ -103,7 +102,6 @@ export function RepositoriesPage() {
   };
 
   const toggleSort = (field: SortField) => {
-    setPage(0);
     if (sortField === field) {
       setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
     } else {
@@ -132,10 +130,18 @@ export function RepositoriesPage() {
     direction: sortDir,
   };
   const directoryKey = ['repositories', principal?.userId ?? principal?.username ?? null, principal?.role ?? null, directoryFilters] as const;
+  const paginationKey = hashKey(directoryKey);
+  const [pagination, setPagination] = useState({ key: paginationKey, page: 0 });
+  const page = pagination.key === paginationKey ? pagination.page : 0;
+  if (pagination.key !== paginationKey) {
+    // Reset before the query sees the new filters, including URL navigation.
+    setPagination({ key: paginationKey, page: 0 });
+  }
+  const setPage = (next: number) => setPagination({ key: paginationKey, page: next });
   const repos = useQuery({
     queryKey: [...directoryKey, page],
     placeholderData: (previous, query) =>
-      query && hashKey(query.queryKey.slice(0, -1)) === hashKey(directoryKey) ? previous : undefined,
+      query && hashKey(query.queryKey.slice(0, -1)) === paginationKey ? previous : undefined,
     enabled: !loading && (!hasToken || Boolean(principal)),
     staleTime: 15_000,
     queryFn: async () => unwrap(await listRepositories({
@@ -146,9 +152,10 @@ export function RepositoriesPage() {
   const total = repos.data?.total ?? 0;
   const lastPage = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
   useEffect(() => {
-    if (repos.data && !repos.isPlaceholderData && page > lastPage) setPage(lastPage);
-  }, [repos.data, repos.isPlaceholderData, page, lastPage]);
-  useEffect(() => setPage(0), [formatFilter, query]);
+    if (repos.data && !repos.isPlaceholderData && page > lastPage) {
+      setPagination({ key: paginationKey, page: lastPage });
+    }
+  }, [repos.data, repos.isPlaceholderData, page, lastPage, paginationKey]);
 
   const deleteMut = useMutation({
     mutationFn: async (id: string) => unwrapVoid(await deleteRepository({ path: { id } })),
@@ -211,6 +218,7 @@ export function RepositoriesPage() {
           <TextInput
             value={search}
             onChange={setSearch}
+            maxLength={DIRECTORY_QUERY_MAX_LENGTH}
             clearable
             placeholder={t('common.search')}
             leftIcon={<Search className="h-3.5 w-3.5" />}
@@ -247,18 +255,20 @@ export function RepositoriesPage() {
             ).map((opt) => {
               const active = typeFilter === opt.value;
               return (
-                <button
+                <Button
                   key={opt.value}
                   type="button"
-                  onClick={() => { setTypeFilter(opt.value); setPage(0); }}
-                  className="h-6.5 cursor-pointer whitespace-nowrap rounded px-2 text-xs font-medium transition-colors"
+                  variant="ghost"
+                  size="sm"
+                  aria-pressed={active}
+                  onClick={() => setTypeFilter(opt.value)}
                   style={{
                     backgroundColor: active ? 'var(--bg-active)' : 'transparent',
                     color: active ? 'var(--text-primary)' : 'var(--text-muted)',
                   }}
                 >
                   {opt.label}
-                </button>
+                </Button>
               );
             })}
           </div>
@@ -277,18 +287,20 @@ export function RepositoriesPage() {
             ).map((opt) => {
               const active = accessFilter === opt.value;
               return (
-                <button
+                <Button
                   key={opt.value}
                   type="button"
-                  onClick={() => { setAccessFilter(opt.value); setPage(0); }}
-                  className="h-6.5 cursor-pointer whitespace-nowrap rounded px-2 text-xs font-medium transition-colors"
+                  variant="ghost"
+                  size="sm"
+                  aria-pressed={active}
+                  onClick={() => setAccessFilter(opt.value)}
                   style={{
                     backgroundColor: active ? 'var(--bg-active)' : 'transparent',
                     color: active ? 'var(--text-primary)' : 'var(--text-muted)',
                   }}
                 >
                   {opt.label}
-                </button>
+                </Button>
               );
             })}
           </div>
