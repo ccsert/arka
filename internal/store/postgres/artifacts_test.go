@@ -10,9 +10,17 @@ import (
 )
 
 func TestTouchProxyAssetCacheMatchesObservedVersion(t *testing.T) {
+	dsn := os.Getenv("ARKA_TEST_USAGE_DATABASE_URL")
+	if dsn == "" {
+		dsn = os.Getenv("ARKA_E2E_DATABASE_URL")
+		if dsn == "" {
+			t.Skip("set ARKA_TEST_USAGE_DATABASE_URL or ARKA_E2E_DATABASE_URL to an isolated PostgreSQL database")
+		}
+		t.Setenv("ARKA_TEST_USAGE_DATABASE_URL", dsn)
+	}
 	s, repo, input := usageFixture(t)
 	ctx := t.Context()
-	peer, err := Open(ctx, os.Getenv("ARKA_TEST_USAGE_DATABASE_URL"))
+	peer, err := Open(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

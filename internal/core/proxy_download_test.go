@@ -1,13 +1,17 @@
 package core
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -214,5 +218,191 @@ func TestProxyDownloadStreamsLargeBodyBeyondHeaderTimeout(t *testing.T) {
 	}
 	if writer.Header().Get(proxyDownloadModeHeader) != "streaming" || !bytes.Equal(writer.Body.Bytes(), []byte(prefix+suffix)) {
 		t.Fatalf("progressive response: headers=%v, size=%d", writer.Header(), writer.Body.Len())
+	}
+}
+
+func TestProxyDownloadStoppedTCPReaderReleasesStage(t *testing.T) {
+	const path, prefix = "large", "first bytes"
+	t.Setenv("TMPDIR", t.TempDir())
+	payload := strings.Repeat("artifact", 1<<20)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	release := make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(prefix)+len(payload)))
+		_, _ = io.WriteString(w, prefix)
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+			_, _ = io.WriteString(w, payload)
+		case <-r.Context().Done():
+		}
+	}))
+	defer upstream.Close()
+	defer resume()
+	k, store, _ := newProxyDownloadTestKernel(t, upstream.URL, nil)
+
+	firstDone := make(chan struct{})
+	firstAborted := make(chan bool, 1)
+	downstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(firstDone)
+		defer func() {
+			recovered := recover()
+			firstAborted <- recovered == http.ErrAbortHandler
+			if recovered != nil {
+				panic(recovered)
+			}
+		}()
+		_, _ = k.serveProxyDownload(w, r, store.repo, path, spi.ProxyCacheOptions{}, spi.ServeAssetOptions{}, 750*time.Millisecond)
+	}))
+	downstream.Config.ConnContext = func(ctx context.Context, conn net.Conn) context.Context {
+		if err := conn.(*net.TCPConn).SetWriteBuffer(16 << 10); err != nil {
+			t.Error(err)
+		}
+		return ctx
+	}
+	downstream.Start()
+	defer downstream.Close()
+
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", downstream.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.(*net.TCPConn).SetReadBuffer(16 << 10); err != nil {
+		t.Fatal(err)
+	}
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintf(conn, "GET /%s HTTP/1.1\r\nHost: arka.test\r\n\r\n", path); err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Header.Get(proxyDownloadModeHeader) != "streaming" {
+		t.Fatalf("first response was not streaming: %v", response.Header)
+	}
+	first := make([]byte, len(prefix))
+	if _, err := io.ReadFull(response.Body, first); err != nil || string(first) != prefix {
+		t.Fatalf("initial payload: %q, %v", first, err)
+	}
+
+	secondCtx := &flightWaitContext{Context: ctx, waiting: make(chan struct{})}
+	second := httptest.NewRecorder()
+	secondResult := make(chan proxyFlightResult, 1)
+	go func() {
+		found, err := k.ServeProxyDownload(second, httptest.NewRequestWithContext(secondCtx, http.MethodGet, "/"+path, nil), store.repo, path,
+			spi.ProxyCacheOptions{}, spi.ServeAssetOptions{})
+		secondResult <- proxyFlightResult{found: found, err: err}
+	}()
+	awaitProxyTest(t, ctx, secondCtx.waiting)
+	resume()
+	awaitProxyTest(t, ctx, firstDone)
+	if !awaitProxyTest(t, ctx, firstAborted) {
+		t.Fatal("stopped TCP reader did not cause the progressive response to abort")
+	}
+	result := awaitProxyTest(t, ctx, secondResult)
+	if result.err != nil || !result.found || !bytes.HasPrefix(second.Body.Bytes(), []byte(prefix)) || second.Body.String()[len(prefix):] != payload {
+		t.Fatalf("second response incomplete: found=%v, bytes=%d, err=%v", result.found, second.Body.Len(), result.err)
+	}
+	staged, err := filepath.Glob(filepath.Join(os.TempDir(), "arka-proxy-download-*"))
+	if err != nil || len(staged) != 0 {
+		t.Fatalf("staging files remained: %v, %v", staged, err)
+	}
+}
+
+func TestProxyBodyIdleTimeoutRequiresReadProgress(t *testing.T) {
+	const idle = 500 * time.Millisecond
+	const first, chunk = "first ", "more "
+	for _, tc := range []struct {
+		name   string
+		stream bool
+		stall  bool
+	}{
+		{name: "buffered slow"},
+		{name: "streaming slow", stream: true},
+		{name: "buffered stall", stall: true},
+		{name: "streaming stall", stream: true, stall: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstreamCanceled := make(chan struct{})
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.WriteString(w, first)
+				w.(http.Flusher).Flush()
+				if tc.stall {
+					<-r.Context().Done()
+					close(upstreamCanceled)
+					return
+				}
+				ticker := time.NewTicker(idle / 3)
+				defer ticker.Stop()
+				for range 4 {
+					select {
+					case <-r.Context().Done():
+						return
+					case <-ticker.C:
+						_, _ = io.WriteString(w, chunk)
+						w.(http.Flusher).Flush()
+					}
+				}
+			}))
+			defer upstream.Close()
+			k, store, _ := newProxyDownloadTestKernel(t, upstream.URL, nil)
+			k.proxyCache.readIdleTimeout = idle
+			const path = "body"
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			if tc.stream {
+				handler := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if _, err := k.ServeProxyDownload(w, r, store.repo, path, spi.ProxyCacheOptions{}, spi.ServeAssetOptions{}); err != nil {
+						http.Error(w, err.Error(), http.StatusBadGateway)
+					}
+				}))
+				defer handler.Close()
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, handler.URL+"/"+path, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, err := handler.Client().Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer resp.Body.Close()
+				body, err := io.ReadAll(resp.Body)
+				if tc.stall {
+					if err == nil || string(body) != first {
+						t.Fatalf("stream stalled without abort: %q, %v", body, err)
+					}
+				} else if err != nil || string(body) != first+strings.Repeat(chunk, 4) {
+					t.Fatalf("slow stream failed: %q, %v", body, err)
+				}
+				if resp.Header.Get(proxyDownloadModeHeader) != "streaming" {
+					t.Fatalf("expected streaming response: %v", resp.Header)
+				}
+			} else {
+				asset, found, err := k.ResolveProxyAsset(ctx, store.repo, path, spi.ProxyCacheOptions{})
+				if tc.stall {
+					if found || !errors.Is(err, errProxyReadIdle) {
+						t.Fatalf("stalled response resolved an asset: %+v, %v", asset, err)
+					}
+				} else if err != nil || !found || asset.SizeBytes != int64(len(first)+4*len(chunk)) {
+					t.Fatalf("slow body failed: %+v, %v", asset, err)
+				}
+			}
+			_, err := store.GetAssetByPath(ctx, store.repo.ID, path)
+			if tc.stall {
+				awaitProxyTest(t, ctx, upstreamCanceled)
+				if !domain.IsCode(err, domain.ErrCodeNotFound) {
+					t.Fatalf("stalled response reached the cache: %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

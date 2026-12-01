@@ -2,9 +2,12 @@ package core
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -52,7 +55,7 @@ func TestProxyRevalidationReadsCurrentAssetAfterConditionalUpdateMiss(t *testing
 				revalidate <- r.Header.Get("If-None-Match")
 				select {
 				case <-resume:
-					w.Header().Set("ETag", `"delayed"`)
+					w.Header().Set("ETag", `"old"`)
 					w.WriteHeader(http.StatusNotModified)
 				case <-r.Context().Done():
 				}
@@ -112,7 +115,7 @@ func TestProxyFlightUsesKernelLifetimeAndCancelsWhenUnused(t *testing.T) {
 			defer stopRequest()
 			key := proxyCacheKey{path: "object"}
 			started := make(chan time.Time, 1)
-			flight, _, err := k.joinProxyFlight(requestCtx, key, func(fillCtx context.Context) (domain.Asset, bool, error) {
+			flight, _, err := k.joinProxyFlight(requestCtx, key, func(fillCtx context.Context, _ *proxyFlight) (domain.Asset, bool, error) {
 				deadline, _ := fillCtx.Deadline()
 				started <- deadline
 				<-fillCtx.Done()
@@ -147,5 +150,131 @@ func awaitProxyTest[T any](t *testing.T, ctx context.Context, ch <-chan T) T {
 		t.Fatalf("proxy test timed out: %v", ctx.Err())
 		var zero T
 		return zero
+	}
+}
+
+func TestProxyRevalidationRequiresMatchingSentValidator(t *testing.T) {
+	const path, oldTag = "object", `"old"`
+	tests := []struct {
+		name, cachedETag, responseETag, sentETag string
+		paths                                    []string
+		redirect                                 bool
+	}{
+		{name: "empty stored ETag", responseETag: oldTag},
+		{name: "multiple layouts disable the validator", cachedETag: oldTag, responseETag: oldTag, paths: []string{"layout-a", "layout-b"}},
+		{name: "different response validator", cachedETag: oldTag, responseETag: `"other"`, sentETag: oldTag},
+		{name: "empty response ETag header", cachedETag: oldTag, sentETag: oldTag},
+		{name: "different redirect resource", cachedETag: oldTag, responseETag: oldTag, sentETag: oldTag, redirect: true},
+		{name: "wildcard is not a cached validator", cachedETag: "*", responseETag: oldTag},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			k, store, _, repo := newV02Runtime()
+			headers := make(chan string, 2)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.redirect && r.URL.Path == "/"+path {
+					http.Redirect(w, r, "/different", http.StatusTemporaryRedirect)
+					return
+				}
+				headers <- r.Header.Get("If-None-Match")
+				w.Header().Set("ETag", tc.responseETag)
+				w.WriteHeader(http.StatusNotModified)
+			}))
+			defer upstream.Close()
+			repo.Upstream = &domain.UpstreamConfig{URL: upstream.URL, CacheTTLSeconds: 1}
+			staleAt := time.Now().Add(-time.Hour)
+			old := domain.Asset{ID: domain.NewAssetID(), RepoID: repo.ID, BlobID: domain.NewBlobID(),
+				Path: path, CachedAt: &staleAt, UpstreamETag: tc.cachedETag}
+			store.assets[path] = old
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			_, found, err := k.ResolveProxyAsset(ctx, repo, path, spi.ProxyCacheOptions{UpstreamPaths: tc.paths})
+			if found || !domain.IsCode(err, domain.ErrCodeUpstreamError) {
+				t.Fatalf("unexpected 304 resolved the asset: found=%v, err=%v", found, err)
+			}
+			if sent := awaitProxyTest(t, ctx, headers); sent != tc.sentETag {
+				t.Fatalf("If-None-Match = %q, want %q", sent, tc.sentETag)
+			}
+			saved, err := store.GetAssetByPath(ctx, repo.ID, path)
+			if err != nil || saved != old {
+				t.Fatalf("unexpected 304 changed the stale asset: %+v, %v", saved, err)
+			}
+		})
+	}
+}
+
+func TestAbandonedProxyFlightCannotRestoreNegativeCacheAfterReplacement(t *testing.T) {
+	const path = "object"
+	k, _, _, repo := newV02Runtime()
+	repo.Upstream = &domain.UpstreamConfig{URL: "https://unused.test", NegativeCacheTTLSec: 30}
+	key := proxyCacheKey{repoID: repo.ID, origin: repo.Upstream.URL, path: path}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	leaderCtx, stopLeader := context.WithCancel(ctx)
+	defer stopLeader()
+
+	oldStarted, resumeOld := make(chan struct{}), make(chan struct{})
+	releaseOld := sync.OnceFunc(func() { close(resumeOld) })
+	defer releaseOld()
+	oldResult := make(chan error, 1)
+	go func() {
+		_, _, err := k.ResolveProxyAsset(leaderCtx, repo, path, spi.ProxyCacheOptions{
+			Fetch: func(context.Context, domain.Repository, string) (*spi.UpstreamResponse, error) {
+				close(oldStarted)
+				<-resumeOld
+				return &spi.UpstreamResponse{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+			},
+		})
+		oldResult <- err
+	}()
+	awaitProxyTest(t, ctx, oldStarted)
+	k.proxyCache.mu.Lock()
+	oldFlight := k.proxyCache.flights[key]
+	k.proxyCache.mu.Unlock()
+	stopLeader()
+	if err := awaitProxyTest(t, ctx, oldResult); !errors.Is(err, context.Canceled) {
+		t.Fatalf("first request did not cancel: %v", err)
+	}
+	const content = "new response"
+	_, found, err := k.ResolveProxyAsset(ctx, repo, path, spi.ProxyCacheOptions{
+		Fetch: func(context.Context, domain.Repository, string) (*spi.UpstreamResponse, error) {
+			return &spi.UpstreamResponse{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(content)), ContentLength: int64(len(content))}, nil
+		},
+	})
+	if !found || err != nil {
+		t.Fatalf("replacement did not cache its 200: found=%v, err=%v", found, err)
+	}
+	releaseOld()
+	awaitProxyTest(t, ctx, oldFlight.done)
+	if k.proxyCache.isNegativeCached(key) {
+		t.Fatal("abandoned flight wrote a negative cache entry after its replacement succeeded")
+	}
+}
+
+func TestProxyRevalidationAcceptsHTTP2NotModifiedWithoutResponseETag(t *testing.T) {
+	const path, etag = "object", `W/"version"`
+	k, store, _, repo := newV02Runtime()
+	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 2 || r.Header.Get("If-None-Match") != etag {
+			t.Errorf("upstream got %s with If-None-Match %q", r.Proto, r.Header.Get("If-None-Match"))
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNotModified)
+	}))
+	upstream.EnableHTTP2 = true
+	upstream.StartTLS()
+	defer upstream.Close()
+	k.httpClient = upstream.Client()
+	repo.Upstream = &domain.UpstreamConfig{URL: upstream.URL, CacheTTLSeconds: 1}
+	staleAt := time.Now().Add(-time.Hour)
+	store.assets[path] = domain.Asset{ID: domain.NewAssetID(), RepoID: repo.ID, BlobID: domain.NewBlobID(),
+		Path: path, CachedAt: &staleAt, UpstreamETag: etag}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	asset, found, err := k.ResolveProxyAsset(ctx, repo, path, spi.ProxyCacheOptions{})
+	if err != nil || !found || asset.CachedAt == nil || !asset.CachedAt.After(staleAt) || asset.UpstreamETag != etag {
+		t.Fatalf("valid HTTP/2 304 did not refresh the cache: %+v, found=%v, err=%v", asset, found, err)
 	}
 }

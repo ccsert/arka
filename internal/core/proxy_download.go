@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -19,15 +20,17 @@ import (
 const (
 	proxyDownloadModeHeader   = "X-Arka-Proxy-Download-Mode"
 	proxyDownloadReasonHeader = "X-Arka-Proxy-Download-Reason"
+	proxyDownloadWriteTimeout = 30 * time.Second
 )
 
 // Only the initiating request reads progressive bytes. Other callers wait for
 // the cache publication and apply their own normal download policy.
 type proxyDownload struct {
-	w         http.ResponseWriter
-	opts      spi.ServeAssetOptions
-	canStream bool
-	started   bool
+	w            http.ResponseWriter
+	opts         spi.ServeAssetOptions
+	canStream    bool
+	started      bool
+	writeTimeout time.Duration
 
 	// The worker may update the buffering decision before publishing its result.
 	reason        string
@@ -43,11 +46,15 @@ type proxyDownload struct {
 }
 
 func (k *Kernel) ServeProxyDownload(w http.ResponseWriter, r *http.Request, repo domain.Repository, path string, cacheOpts spi.ProxyCacheOptions, serveOpts spi.ServeAssetOptions) (bool, error) {
+	return k.serveProxyDownload(w, r, repo, path, cacheOpts, serveOpts, proxyDownloadWriteTimeout)
+}
+
+func (k *Kernel) serveProxyDownload(w http.ResponseWriter, r *http.Request, repo domain.Repository, path string, cacheOpts spi.ProxyCacheOptions, serveOpts spi.ServeAssetOptions, writeTimeout time.Duration) (bool, error) {
 	ctx := r.Context()
 	releaseWindow := ReleaseWindow(k, repo)
 	reason := k.proxyBufferReason(ctx, r, repo, cacheOpts, releaseWindow.Minutes)
 	download := &proxyDownload{
-		w: w, opts: serveOpts, canStream: reason == "",
+		w: w, opts: serveOpts, canStream: reason == "", writeTimeout: writeTimeout,
 		reason: reason, releaseWindow: releaseWindow, changed: make(chan struct{}, 1),
 	}
 	defer download.detach()
@@ -213,7 +220,7 @@ func (d *proxyDownload) Write(p []byte) (int, error) {
 }
 
 func (d *proxyDownload) serve(ctx context.Context, done <-chan struct{}) error {
-	writer := flushingDownloadWriter{w: d.w, controller: http.NewResponseController(d.w)}
+	writer := flushingDownloadWriter{w: d.w, controller: http.NewResponseController(d.w), timeout: d.writeTimeout}
 	var buf []byte
 	var sent int64
 	for {
@@ -278,9 +285,16 @@ func (d *proxyDownload) removeStagingFile() {
 type flushingDownloadWriter struct {
 	w          http.ResponseWriter
 	controller *http.ResponseController
+	timeout    time.Duration
 }
 
 func (w flushingDownloadWriter) Write(p []byte) (int, error) {
+	if err := w.controller.SetWriteDeadline(time.Now().Add(w.timeout)); err == nil {
+		// Waiting for later upstream bytes must not consume the next write's budget.
+		defer w.controller.SetWriteDeadline(time.Time{})
+	} else if !errors.Is(err, http.ErrNotSupported) {
+		return 0, err
+	}
 	n, err := w.w.Write(p)
 	if err == nil {
 		err = w.controller.Flush()
