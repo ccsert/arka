@@ -55,7 +55,7 @@ func (s *Store) ListUnreferencedBlobs(ctx context.Context, limit int) ([]domain.
         ORDER BY created_at, id LIMIT $1
       ), pending AS (
         SELECT id, pool_id, sha256, size_bytes, created_at, storage_key, retry_after AS due FROM pending_blob_deletes d
-        WHERE d.retry_after <= now() AND `+blobDeleteOwnerInactive+`
+        WHERE `+blobDeleteDue+` AND `+blobDeleteOwnerInactive+`
         ORDER BY retry_after, created_at, id LIMIT $1
       )
       SELECT id, pool_id, sha256, size_bytes, created_at, COALESCE(storage_key,'') FROM (
@@ -77,13 +77,15 @@ func (s *Store) ListUnreferencedBlobs(ctx context.Context, limit int) ([]domain.
 // A reserved session owns the pending record during storage I/O without holding
 // a database lock or transaction. A later collector can reclaim a dead session's
 // record. The backend start time disambiguates reused PostgreSQL process IDs.
+const blobDeleteDue = `d.retry_after <= now() AND (d.lease_expires_at IS NULL OR d.lease_expires_at <= now())`
+
 const blobDeleteOwnerInactive = `(d.owner_pid IS NULL OR NOT EXISTS (
 	SELECT 1 FROM pg_catalog.pg_stat_activity AS a
 	WHERE a.pid = d.owner_pid
 	  AND (d.owner_started_at IS NULL OR a.backend_start IS NULL OR a.backend_start = d.owner_started_at)
 ))`
 
-func claimBlobDeletion(ctx context.Context, conn *pgx.Conn, blob domain.Blob) (key string, unconfirmed bool, err error) {
+func claimBlobDeletion(ctx context.Context, conn *pgx.Conn, blob domain.Blob) (key string, err error) {
 	err = pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		if err := lockBlob(ctx, tx, blob); err != nil {
 			return err
@@ -91,12 +93,12 @@ func claimBlobDeletion(ctx context.Context, conn *pgx.Conn, blob domain.Blob) (k
 		err := tx.QueryRow(ctx, `
             UPDATE pending_blob_deletes d
             SET owner_pid = pg_backend_pid(), owner_started_at = a.backend_start,
-                needs_recheck = FALSE, gc_claimed = d.gc_claimed OR NOT d.write_unconfirmed
+                needs_recheck = FALSE, gc_claimed = TRUE
             FROM pg_catalog.pg_stat_activity a
-            WHERE d.id = $1 AND d.pool_id = $2 AND d.sha256 = $3 AND d.retry_after <= now()
+            WHERE d.id = $1 AND d.pool_id = $2 AND d.sha256 = $3 AND `+blobDeleteDue+`
               AND a.pid = pg_backend_pid() AND `+blobDeleteOwnerInactive+`
-            RETURNING COALESCE(d.storage_key, d.sha256), d.write_unconfirmed`,
-			blob.ID, blob.PoolID, blob.SHA256).Scan(&key, &unconfirmed)
+            RETURNING COALESCE(d.storage_key, d.sha256)`,
+			blob.ID, blob.PoolID, blob.SHA256).Scan(&key)
 		if err != pgx.ErrNoRows {
 			return err
 		}
@@ -128,10 +130,10 @@ func claimBlobDeletion(ctx context.Context, conn *pgx.Conn, blob domain.Blob) (k
 		}
 		return err
 	})
-	return key, unconfirmed, err
+	return key, err
 }
 
-func (s *Store) CollectBlob(ctx context.Context, blob domain.Blob, exists func(context.Context, string) (bool, error), remove func(context.Context, string) error) (bool, error) {
+func (s *Store) CollectBlob(ctx context.Context, blob domain.Blob, remove func(context.Context, string) error) (bool, error) {
 	// Keep connections available for publication while storage I/O is in flight.
 	if cap(s.advisorySlots) == 0 {
 		return false, domain.StorageError("blob collection requires at least two database connections", nil)
@@ -156,7 +158,7 @@ func (s *Store) CollectBlob(ctx context.Context, blob domain.Blob, exists func(c
 			_ = conn.Hijack().Close(closeCtx)
 		}
 	}()
-	key, unconfirmed, err := claimBlobDeletion(ctx, conn.Conn(), blob)
+	key, err := claimBlobDeletion(ctx, conn.Conn(), blob)
 	if err != nil {
 		return false, domain.Internal("claim blob deletion", err)
 	}
@@ -165,27 +167,10 @@ func (s *Store) CollectBlob(ctx context.Context, blob domain.Blob, exists func(c
 		return false, nil
 	}
 
-	var removeErr error
-	canRemove := !unconfirmed
-	if unconfirmed {
-		canRemove, removeErr = exists(ctx, key)
-		if removeErr == nil && canRemove {
-			// The publisher can still commit while Exists is in flight. Fence
-			// registration with the same pending row before issuing Delete.
-			tag, err := conn.Exec(ctx, `UPDATE pending_blob_deletes SET gc_claimed=TRUE
-                WHERE id=$1 AND owner_pid=pg_backend_pid()`, blob.ID)
-			if err != nil {
-				return false, domain.Internal("fence blob write for reclamation", err)
-			}
-			canRemove = tag.RowsAffected() != 0
-		}
-	}
-	if removeErr == nil && canRemove {
-		removeErr = remove(ctx, key)
-	}
+	removeErr := remove(ctx, key)
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	deleted, err := finishBlobDeletion(finishCtx, conn.Conn(), blob.ID, unconfirmed, removeErr)
+	deleted, err := finishBlobDeletion(finishCtx, conn.Conn(), blob.ID, removeErr)
 	if err != nil {
 		return false, domain.Internal("finalize blob deletion", err)
 	}
@@ -193,16 +178,14 @@ func (s *Store) CollectBlob(ctx context.Context, blob domain.Blob, exists func(c
 	return deleted, removeErr
 }
 
-func finishBlobDeletion(ctx context.Context, conn *pgx.Conn, id domain.BlobID, unconfirmed bool, removeErr error) (bool, error) {
-	if removeErr == nil && !unconfirmed {
+func finishBlobDeletion(ctx context.Context, conn *pgx.Conn, id domain.BlobID, removeErr error) (bool, error) {
+	if removeErr == nil {
 		tag, err := conn.Exec(ctx, `DELETE FROM pending_blob_deletes
 			WHERE id = $1 AND owner_pid = pg_backend_pid() AND NOT needs_recheck`, id)
 		if err != nil || tag.RowsAffected() != 0 {
 			return tag.RowsAffected() != 0, err
 		}
 	}
-	// An unconfirmed put might still write after this Delete. Keep the intent
-	// until the writer positively confirms that its storage call completed.
 	failure := ""
 	if removeErr != nil {
 		failure = "physical blob deletion failed"
@@ -212,9 +195,9 @@ func finishBlobDeletion(ctx context.Context, conn *pgx.Conn, id domain.BlobID, u
 	}
 	_, err := conn.Exec(ctx, `UPDATE pending_blob_deletes
         SET owner_pid = NULL, owner_started_at = NULL,
-            attempt_count = CASE WHEN $2 <> '' OR write_unconfirmed THEN LEAST(attempt_count + 1, 8) ELSE 0 END,
+            attempt_count = CASE WHEN $2 <> '' THEN LEAST(attempt_count + 1, 8) ELSE 0 END,
             last_error = $2,
-            retry_after = CASE WHEN $2 <> '' OR write_unconfirmed
+            retry_after = CASE WHEN $2 <> ''
                 THEN now() + (5 * (1 << LEAST(attempt_count, 8))) * interval '1 second' ELSE now() END
         WHERE id = $1 AND owner_pid = pg_backend_pid()`, id, failure)
 	return false, err
@@ -225,7 +208,7 @@ func finishBlobDeletion(ctx context.Context, conn *pgx.Conn, id domain.BlobID, u
 func (s *Store) EnqueueDueBlobGC(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var due bool
-		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pending_blob_deletes d WHERE d.retry_after<=now() AND `+blobDeleteOwnerInactive+`)
+		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pending_blob_deletes d WHERE `+blobDeleteDue+` AND `+blobDeleteOwnerInactive+`)
     AND NOT EXISTS(SELECT 1 FROM async_jobs WHERE kind='blob_gc' AND status IN ('queued','running'))`).Scan(&due)
 		if err != nil || !due {
 			return err

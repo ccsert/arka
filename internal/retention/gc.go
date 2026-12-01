@@ -309,17 +309,7 @@ func (s *Service) runBlobGC(ctx context.Context, actor domain.Principal, dryRun 
 			}
 			return bs, err
 		}
-		deleted, err := s.retention.CollectBlob(ctx, b, func(ctx context.Context, key string) (bool, error) {
-			bs, err := getStore(ctx)
-			if err != nil {
-				return false, err
-			}
-			exists, err := bs.Exists(ctx, key)
-			if err != nil {
-				return false, domain.StorageError("inspect pending blob bytes", err)
-			}
-			return exists, nil
-		}, func(ctx context.Context, key string) error {
+		deleted, err := s.retention.CollectBlob(ctx, b, func(ctx context.Context, key string) error {
 			bs, err := getStore(ctx)
 			if err != nil {
 				return err

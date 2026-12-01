@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ccsert/arka/internal/auth"
@@ -111,35 +112,91 @@ func (k *Kernel) putAssetBlob(ctx context.Context, bs spi.BlobStore, req spi.Put
 	if !ok {
 		return domain.Blob{}, domain.InvalidState("blob storage does not support immutable object keys")
 	}
+	limited, stopLimit := context.WithTimeout(ctx, spi.BlobWriteMaxDuration)
+	defer stopLimit()
+	writeCtx, stopWrite := context.WithCancelCause(limited)
+	defer stopWrite(nil)
+	leaseCtx, stopLease := context.WithCancel(writeCtx)
+	var heartbeat sync.WaitGroup
+	defer func() { stopLease(); heartbeat.Wait() }()
+
 	var blob domain.Blob
+	var missing *domain.Blob
 	var fresh bool
-	_, err := keyed.PutWithKey(ctx, req.Body, func(digest spi.BlobDigest) (string, error) {
+	_, err := keyed.PutWithKey(writeCtx, req.Body, func(digest spi.BlobDigest) (string, error) {
 		candidate, err := blobForDigest(digest)
 		if err != nil {
 			return "", err
 		}
 		candidate.StorageKey = candidate.SHA256 + strings.ReplaceAll(candidate.ID.String(), "-", "")
-		blob, err = writer.PrepareBlobWrite(ctx, candidate)
-		fresh = err == nil && blob.ID == candidate.ID
-		if !fresh {
+		blob, err = writer.PrepareBlobWrite(writeCtx, candidate, nil)
+		if err != nil {
 			return "", err
 		}
+		if blob.ID != candidate.ID {
+			exists, err := bs.Exists(writeCtx, blob.ObjectKey())
+			if err != nil {
+				return "", domain.StorageError("verify existing blob bytes", err)
+			}
+			if exists {
+				return "", nil
+			}
+			observed := blob
+			missing = &observed
+			blob, err = writer.PrepareBlobWrite(writeCtx, candidate, missing)
+			if err != nil || blob.ID != candidate.ID {
+				return "", err
+			}
+		}
+		fresh = true
+		heartbeat.Go(func() {
+			ticker := time.NewTicker(spi.BlobWriteLease / 3)
+			defer ticker.Stop()
+			if err := renewBlobWriteLease(leaseCtx, writer, candidate.ID, ticker.C); err != nil && leaseCtx.Err() == nil {
+				stopWrite(err)
+			}
+		})
 		return candidate.StorageKey, nil
 	})
+	// Once storage returns, the registration transaction owns the lease check.
+	// Stop the heartbeat before it can mistake a committed intent for a lost lease.
+	stopLease()
+	heartbeat.Wait()
 	if err != nil {
+		// A storage error after handing off the key may still have committed bytes.
+		// The inactive lease and quiet interval let GC resolve that outcome.
+		if cause := context.Cause(writeCtx); cause != nil {
+			return domain.Blob{}, putBlobError(cause)
+		}
 		return domain.Blob{}, putBlobError(err)
 	}
 	if !fresh {
 		return blob, nil
 	}
-	saved, err := writer.CommitBlobWrite(ctx, blob)
+	saved, err := writer.CommitBlobWrite(writeCtx, blob, missing)
 	if err != nil {
-		// A confirmed put must remain collectible even if the request or commit failed.
+		// Storage confirmed the PUT. Release its lease even if registration failed.
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 		_ = writer.ConfirmUnpublishedBlobWrite(cleanup, blob.ID)
 	}
 	return saved, err
+}
+
+func renewBlobWriteLease(ctx context.Context, writer spi.BlobWriteStore, id domain.BlobID, ticks <-chan time.Time) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticks:
+			renewCtx, cancel := context.WithTimeout(ctx, spi.BlobWriteLease/3)
+			err := writer.RenewBlobWriteLease(renewCtx, id)
+			cancel()
+			if err != nil {
+				return err
+			}
+		}
+	}
 }
 
 func putBlobError(err error) error {

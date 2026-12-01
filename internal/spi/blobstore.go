@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/ccsert/arka/internal/domain"
 	"io"
 	"regexp"
 	"sync"
 	"time"
+
+	"github.com/ccsert/arka/internal/domain"
 )
 
 // BlobDigest holds verified cryptographic digests computed in a single streaming pass.
@@ -45,10 +46,18 @@ type KeyedBlobStore interface {
 // BlobWriteStore commits an immutable generation or reuses a live digest. The
 // intent persists before the physical write and remains discoverable on failure.
 type BlobWriteStore interface {
-	PrepareBlobWrite(context.Context, domain.Blob) (domain.Blob, error)
-	CommitBlobWrite(context.Context, domain.Blob) (domain.Blob, error)
+	PrepareBlobWrite(ctx context.Context, candidate domain.Blob, missing *domain.Blob) (domain.Blob, error)
+	RenewBlobWriteLease(context.Context, domain.BlobID) error
+	CommitBlobWrite(ctx context.Context, candidate domain.Blob, missing *domain.Blob) (domain.Blob, error)
 	ConfirmUnpublishedBlobWrite(context.Context, domain.BlobID) error
 }
+
+// Bound physical writes and allow a quiet interval for an ambiguous storage response.
+const (
+	BlobWriteLease        = time.Minute
+	BlobWriteMaxDuration  = 24 * time.Hour
+	BlobWriteCleanupGrace = time.Minute
+)
 
 type BlobObjectKeyLookup interface {
 	LookupBlobObjectKey(context.Context, domain.PoolID, string) (string, error)

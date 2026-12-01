@@ -141,6 +141,9 @@ func (s *Store) PutWithKey(ctx context.Context, r io.Reader, prepare func(spi.Bl
 		cleanup = false
 		return digest, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return spi.BlobDigest{}, err
+	}
 	if err := os.Rename(tmpPath, dst); err != nil {
 		return spi.BlobDigest{}, fmt.Errorf("commit blob rename: %w", err)
 	}

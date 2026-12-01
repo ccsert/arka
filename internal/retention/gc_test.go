@@ -114,7 +114,7 @@ func (f *fakeRetentionStore) ListUnreferencedBlobs(_ context.Context, limit int)
 	return candidates[:min(limit, len(candidates))], nil
 }
 
-func (f *fakeRetentionStore) CollectBlob(ctx context.Context, b domain.Blob, _ func(context.Context, string) (bool, error), remove func(context.Context, string) error) (bool, error) {
+func (f *fakeRetentionStore) CollectBlob(ctx context.Context, b domain.Blob, remove func(context.Context, string) error) (bool, error) {
 	f.opLog = append(f.opLog, "db-claim:"+b.ID.String())
 	if f.referencedIDs[b.ID] {
 		return false, nil
