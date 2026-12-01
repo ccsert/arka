@@ -289,3 +289,82 @@ func TestNpmSearchRejectsMalformedVersionManifest(t *testing.T) {
 		})
 	}
 }
+
+type routedSearchStore struct {
+	*searchRouteStore
+	rule domain.RoutingRule
+}
+
+func (s routedSearchStore) RoutingBinding(context.Context, domain.RepoID) (*domain.RoutingRuleID, int64, error) {
+	return &s.rule.ID, 1, nil
+}
+
+func (s routedSearchStore) ListRoutingRules(context.Context) ([]domain.RoutingRule, error) {
+	return []domain.RoutingRule{s.rule}, nil
+}
+
+func TestNpmProxySearchAppliesRoutingRulesToRepositoryReaders(t *testing.T) {
+	rule := domain.RoutingRule{ID: domain.NewRoutingRuleID(), Name: "deny-versions", Mode: "block",
+		Matchers: []string{`/demo/-/demo-2\.0\.0\.tgz`, `/hidden/-/hidden-1\.0\.0\.tgz`}}
+	repo := domain.Repository{ID: domain.NewRepoID(), PoolID: domain.NewPoolID(), Name: "npm-proxy", Format: "npm",
+		Type: domain.RepoTypeProxy, Online: true, Upstream: &domain.UpstreamConfig{URL: "https://registry.example"},
+		ProxyPolicy: domain.ProxyPolicy{MinimumReleaseAgeMinutes: 60}, RoutingRuleID: &rule.ID}
+	bodies := map[string]string{
+		core.ReleaseEvidencePath(repo, "demo/packument.json"): `{
+			"name":"demo","description":"blocked release description","dist-tags":{"latest":"2.0.0"},
+			"versions":{"1.0.0":{"description":"visible release"},"2.0.0":{"description":"blocked release"}},
+			"time":{"1.0.0":"2000-01-01T00:00:00Z","2.0.0":"2000-01-01T00:00:00Z"}
+		}`,
+		core.ReleaseEvidencePath(repo, "hidden/packument.json"): `{
+			"name":"hidden","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{}},
+			"time":{"1.0.0":"2000-01-01T00:00:00Z"}
+		}`,
+		core.ReleaseEvidencePath(repo, "public/packument.json"): `{
+			"name":"public","description":"public package description","dist-tags":{"latest":"1.0.0"},
+			"versions":{"1.0.0":{}},"time":{"1.0.0":"2000-01-01T00:00:00Z"}
+		}`,
+		"demo/-/demo-2.0.0.tgz": "cached archive",
+	}
+	fixture := &searchRouteStore{repo: repo, grant: domain.Grant{Permission: domain.PermRead}, assets: make(map[string]domain.Asset)}
+	for path, body := range bodies {
+		fixture.assets[path] = domain.Asset{RepoID: repo.ID, Path: path, StorageKey: path, SizeBytes: int64(len(body))}
+		fixture.paths = append(fixture.paths, path)
+	}
+	slices.Sort(fixture.paths)
+	store := routedSearchStore{fixture, rule}
+	formats := spi.NewFormatRegistry()
+	formats.MustRegister(New())
+	kernel := core.NewKernel(core.KernelOptions{
+		Store: store, Formats: formats, Auth: auth.NewService(store, "", 0), DefaultPoolID: repo.PoolID,
+		DefaultBlobStore: &searchRouteBlobs{bodies: bodies},
+	})
+	kernel.ConfigureEgress(func(repo domain.Repository) core.ProxyPolicy { return core.ProxyPolicy(repo.ProxyPolicy) }, nil)
+	t.Cleanup(func() {
+		if err := kernel.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+
+	router := protocol.NewRouter(kernel, nil)
+	principal := domain.Principal{UserID: domain.NewUserID(), Role: domain.RoleMember, Authenticated: true}
+	ctx := auth.WithPrincipal(t.Context(), principal)
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/repository/"+repo.Name+"/"+path, nil))
+		return w
+	}
+	if w := get("demo/-/demo-2.0.0.tgz"); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), rule.Name) {
+		t.Fatalf("blocked tarball download returned %d: %s", w.Code, w.Body.String())
+	}
+	w := get("-/v1/search")
+	var result npmSearchResponse
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+		t.Fatalf("search returned %d: %s", w.Code, w.Body.String())
+	}
+	if result.Total != 2 || len(result.Objects) != 2 ||
+		result.Objects[0].Package.Name != "demo" || result.Objects[0].Package.Version != "1.0.0" ||
+		result.Objects[0].Package.Description != "visible release" ||
+		result.Objects[1].Package.Name != "public" || result.Objects[1].Package.Description != "public package description" {
+		t.Fatalf("search did not apply route visibility to every release: %s", w.Body.String())
+	}
+}

@@ -130,7 +130,7 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 			var doc map[string]json.RawMessage
 			if json.Unmarshal(raw, &doc) == nil && doc != nil {
 				if src.allowed != nil {
-					filtered, err := scopedPackument(pkg, doc, src.allowed)
+					filtered, err := scopedPackument(pkg, doc, src.allowed, false)
 					if err != nil {
 						return nil, err
 					}
@@ -180,7 +180,8 @@ func (d *Driver) searchPackument(ctx context.Context, req spi.ProtocolRequest, r
 	if age.Minutes != 0 {
 		ctx = core.ReleaseEvidenceContext(ctx)
 	}
-	if !member.Full {
+	// Proxy routing rules can restrict a tarball even for a full repository reader.
+	if !member.Full || repo.Type == domain.RepoTypeProxy {
 		if repo.Type == domain.RepoTypeProxy {
 			asset, err = spi.CheckDownloadAllowed(ctx, rt, repo, asset.Path)
 			if err != nil {
@@ -217,7 +218,7 @@ func (d *Driver) searchPackument(ctx context.Context, req spi.ProtocolRequest, r
 	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
 		return nil, domain.Internal("invalid stored npm search packument", err)
 	}
-	doc, err = scopedPackument(pkg, doc, allowed)
+	doc, err = scopedPackument(pkg, doc, allowed, member.Full)
 	if err != nil {
 		return nil, err
 	}
@@ -257,6 +258,9 @@ func (d *Driver) visibleTarballs(ctx context.Context, rt spi.Runtime, m spi.Meta
 		if err != nil {
 			return proxyTarballs{}, 0, err
 		}
+		if asset.SizeBytes > 0 && int64(len(raw)) != asset.SizeBytes {
+			return proxyTarballs{}, 0, domain.StorageError("incomplete stored npm packument", io.ErrUnexpectedEOF)
+		}
 		var doc struct {
 			Versions map[string]map[string]json.RawMessage
 		}
@@ -290,11 +294,12 @@ func (d *Driver) visibleTarballs(ctx context.Context, rt spi.Runtime, m spi.Meta
 	return allowed, catalog.raw, nil
 }
 
-func scopedPackument(pkg string, doc map[string]json.RawMessage, allowed map[string]bool) (map[string]json.RawMessage, error) {
+func scopedPackument(pkg string, doc map[string]json.RawMessage, allowed map[string]bool, preservePackageMetadata bool) (map[string]json.RawMessage, error) {
 	versions, err := readPackumentMap[map[string]json.RawMessage](doc["versions"])
 	if err != nil {
 		return nil, domain.Internal("invalid stored npm packument versions", err)
 	}
+	allVersions := len(versions)
 	_, name := splitScopeAndName(pkg)
 	for version, manifest := range versions {
 		if !allowed[pkg+"/-/"+resolveTarballFilename(name, version, manifest)] {
@@ -311,7 +316,12 @@ func scopedPackument(pkg string, doc map[string]json.RawMessage, allowed map[str
 			delete(tags, tag)
 		}
 	}
-	return map[string]json.RawMessage{"_id": mustMarshalRaw(pkg), "name": mustMarshalRaw(pkg), "versions": mustMarshalRaw(versions), "dist-tags": mustMarshalRaw(tags)}, nil
+	if !preservePackageMetadata || len(versions) != allVersions {
+		doc = map[string]json.RawMessage{"_id": mustMarshalRaw(pkg), "name": mustMarshalRaw(pkg)}
+	}
+	doc["versions"] = mustMarshalRaw(versions)
+	doc["dist-tags"] = mustMarshalRaw(tags)
+	return doc, nil
 }
 
 func parseDistTagsRoute(segs []string) (pkg, tag string, ok bool) {
