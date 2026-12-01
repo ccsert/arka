@@ -10,6 +10,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"os"
 	"path"
 	"strings"
 
@@ -40,7 +41,7 @@ func (d *Driver) serveChartMuseumUpload(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
-		err := r.ParseMultipartForm(8 << 20)
+		err := r.ParseMultipartForm(0)
 		if r.MultipartForm != nil {
 			defer r.MultipartForm.RemoveAll()
 		}
@@ -87,15 +88,39 @@ func chartSizeError(message string) *domain.Error {
 }
 
 func (d *Driver) storeChartArchive(ctx context.Context, repo domain.Repository, body io.Reader, contentType, expectedSHA256 string, rt spi.Runtime) (domain.Asset, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Asset{}, err
+	}
+	file, err := os.CreateTemp(d.archiveTempDir, "arka-helm-chart-*")
+	if err != nil {
+		return domain.Asset{}, domain.StorageError("create Helm chart staging file", err)
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+
 	limit := d.compressedArchiveLimit()
-	raw, err := io.ReadAll(io.LimitReader(body, limit+1))
-	if int64(len(raw)) > limit {
+	n, err := io.Copy(file, io.LimitReader(chartContextReader{ctx, body}, limit+1))
+	var limitErr *http.MaxBytesError
+	if n > limit || errors.As(err, &limitErr) {
 		return domain.Asset{}, chartSizeError("Helm chart archive exceeds the compressed size limit")
 	}
+	if ctx.Err() != nil {
+		return domain.Asset{}, ctx.Err()
+	}
 	if err != nil {
+		var writeErr *os.PathError
+		if errors.As(err, &writeErr) && writeErr.Path == file.Name() {
+			return domain.Asset{}, domain.StorageError("write Helm chart staging file", err)
+		}
 		return domain.Asset{}, domain.InvalidInput(fmt.Sprintf("read Helm chart archive: %v", err))
 	}
-	meta, err := ExtractChartMeta(raw)
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return domain.Asset{}, domain.StorageError("rewind Helm chart staging file", err)
+	}
+	meta, err := extractChartMeta(chartContextReader{ctx, file}, maxChartUnpackedBytes, true)
+	if ctx.Err() != nil {
+		return domain.Asset{}, ctx.Err()
+	}
 	if err != nil {
 		return domain.Asset{}, err
 	}
@@ -108,14 +133,29 @@ func (d *Driver) storeChartArchive(ctx context.Context, repo domain.Repository, 
 	if contentType == "" {
 		contentType = "application/gzip"
 	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return domain.Asset{}, domain.StorageError("rewind Helm chart staging file", err)
+	}
 	return rt.PutAsset(ctx, spi.PutAssetRequest{
 		Repository:     repo,
-		RelPath:        fmt.Sprintf("charts/%s-%s.tgz", meta.Name, meta.Version),
+		RelPath:        chartPath(meta.Name, meta.Version),
 		ContentType:    contentType,
-		Body:           bytes.NewReader(raw),
+		Body:           chartContextReader{ctx, file},
 		Coordinate:     buildCoord(meta),
 		ExpectedSHA256: expectedSHA256,
 	})
+}
+
+type chartContextReader struct {
+	ctx  context.Context
+	body io.Reader
+}
+
+func (r chartContextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.body.Read(p)
 }
 
 // ExtractChartMeta validates the gzipped tar stream and extracts its root Chart.yaml metadata.

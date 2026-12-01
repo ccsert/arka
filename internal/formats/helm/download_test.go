@@ -2,6 +2,7 @@ package helm
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -129,4 +130,179 @@ func upstreamIndex(digestBody []byte, description, reference string) func() (*sp
 
 func upstreamBody(status int, body []byte) *spi.UpstreamResponse {
 	return &spi.UpstreamResponse{StatusCode: status, Body: io.NopCloser(bytes.NewReader(body))}
+}
+
+type chartScopeKey struct{}
+
+type nestedHelmRuntime struct {
+	*mockRuntime
+	repos   map[domain.RepoID]domain.Repository
+	blocked domain.RepoID
+}
+
+func (rt *nestedHelmRuntime) ProtocolAssetContext(ctx context.Context, _ domain.Repository, path string) context.Context {
+	return context.WithValue(ctx, chartScopeKey{}, path)
+}
+
+func (rt *nestedHelmRuntime) ProtocolDiscoveryContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, chartScopeKey{}, "")
+}
+
+func (rt *nestedHelmRuntime) ResolveGroupMembers(ctx context.Context, root domain.Repository, _ domain.Principal) ([]domain.Repository, error) {
+	var members []domain.Repository
+	err := domain.WalkGroup(root, func(id domain.RepoID) (domain.Repository, error) {
+		return rt.repos[id], nil
+	}, func(repo domain.Repository) (bool, error) {
+		return repo.ID != rt.blocked || ctx.Value(chartScopeKey{}) != testChartPath, nil
+	}, func(repo domain.Repository) { members = append(members, repo) })
+	return members, err
+}
+
+func TestGroupIndexSkipsNestedMemberExcludedAtChartPath(t *testing.T) {
+	rt := &nestedHelmRuntime{mockRuntime: newMockRuntime(), repos: make(map[domain.RepoID]domain.Repository)}
+	first := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeProxy, Format: "helm"}
+	second := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeProxy, Format: "helm"}
+	nested := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeGroup, Format: "helm", MemberIDs: []domain.RepoID{first.ID}}
+	root := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeGroup, Format: "helm", MemberIDs: []domain.RepoID{nested.ID, second.ID}}
+	for _, repo := range []domain.Repository{first, second, nested} {
+		rt.repos[repo.ID] = repo
+	}
+	firstBytes := buildChartTgz(t, "widget", "name: widget\nversion: 1.2.3\ndescription: first\n")
+	secondBytes := buildChartTgz(t, "widget", "name: widget\nversion: 1.2.3\ndescription: second\n")
+	rt.repoUpstream[first.ID] = map[string]func() (*spi.UpstreamResponse, error){
+		"index.yaml": upstreamIndex(firstBytes, "first", "first.tgz"),
+		"first.tgz":  func() (*spi.UpstreamResponse, error) { t.Fatal("excluded upstream fetched"); return nil, nil },
+	}
+	rt.repoUpstream[second.ID] = map[string]func() (*spi.UpstreamResponse, error){
+		"index.yaml": upstreamIndex(secondBytes, "second", "second.tgz"),
+		"second.tgz": func() (*spi.UpstreamResponse, error) { return upstreamBody(http.StatusOK, secondBytes), nil },
+	}
+	d := New()
+	req := spi.ProtocolRequest{Repository: root, RelPath: "index.yaml"}
+	warm := indexResponse(d, rt, req, "")
+	if !strings.Contains(warm.Body.String(), "first") {
+		t.Fatalf("initial index = %d %s", warm.Code, warm.Body)
+	}
+	rt.blocked = first.ID
+	index := indexResponse(d, rt, req, warm.Header().Get("ETag"))
+	entries := parseIndexYAML(index.Body.Bytes())["widget"]
+	if index.Code != http.StatusOK || len(entries) != 1 || entries[0].Description != "second" {
+		t.Fatalf("filtered index = %d %s", index.Code, index.Body)
+	}
+	req.RelPath = entries[0].URLs[0]
+	got := indexResponse(d, rt, req, "")
+	if got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), secondBytes) {
+		t.Fatalf("download did not use visible member: %d", got.Code)
+	}
+}
+
+func TestProxyRefreshesFreshCacheWhenIndexDigestChanges(t *testing.T) {
+	rt := newMockRuntime()
+	repo := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeProxy}
+	old := buildChartTgz(t, "widget", "name: widget\nversion: 1.2.3\ndescription: old\n")
+	next := buildChartTgz(t, "widget", "name: widget\nversion: 1.2.3\ndescription: new\n")
+	if _, err := rt.PutAsset(t.Context(), spi.PutAssetRequest{Repository: repo, RelPath: testChartPath, Body: bytes.NewReader(old)}); err != nil {
+		t.Fatal(err)
+	}
+	requests := 0
+	rt.repoUpstream[repo.ID] = map[string]func() (*spi.UpstreamResponse, error){
+		"index.yaml": upstreamIndex(next, "new metadata", "packages/widget.tgz"),
+		"packages/widget.tgz": func() (*spi.UpstreamResponse, error) {
+			requests++
+			return upstreamBody(http.StatusOK, next), nil
+		},
+	}
+	d := New()
+	for range 2 {
+		got := indexResponse(d, rt, spi.ProtocolRequest{Repository: repo, RelPath: testChartPath}, "")
+		if got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), next) {
+			t.Fatalf("download = %d %q", got.Code, got.Body)
+		}
+	}
+	if requests != 1 {
+		t.Fatalf("refresh requests = %d", requests)
+	}
+}
+
+type replacedChartRuntime struct {
+	*mockRuntime
+	replacement domain.Asset
+	body        string
+}
+
+func (rt *replacedChartRuntime) GetAsset(ctx context.Context, repo domain.Repository, path string) (domain.Asset, io.ReadCloser, error) {
+	if path == testChartPath {
+		return rt.replacement, io.NopCloser(strings.NewReader(rt.body)), nil
+	}
+	return rt.mockRuntime.GetAsset(ctx, repo, path)
+}
+
+func TestChartVerifiesAssetReturnedByReadAfterConcurrentReplacement(t *testing.T) {
+	rt := &replacedChartRuntime{mockRuntime: newMockRuntime(), body: "unverified replacement"}
+	rt.replacement = domain.Asset{Path: testChartPath, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(rt.body)))}
+	repo := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeProxy}
+	old := buildChartTgz(t, "widget", "name: widget\nversion: 1.2.3\n")
+	if _, err := rt.PutAsset(t.Context(), spi.PutAssetRequest{Repository: repo, RelPath: testChartPath, Body: bytes.NewReader(old)}); err != nil {
+		t.Fatal(err)
+	}
+	rt.upstream["index.yaml"] = upstreamIndex(old, "selected", "pkg.tgz")
+	got := indexResponse(New(), rt, spi.ProtocolRequest{Repository: repo, RelPath: testChartPath}, "")
+	if got.Code != http.StatusBadRequest || strings.Contains(got.Body.String(), rt.body) {
+		t.Fatalf("concurrent replacement response = %d %q", got.Code, got.Body)
+	}
+}
+
+func TestRedirectedProxyIndexRetainsBaseAndQuotedURL(t *testing.T) {
+	rt := newMockRuntime()
+	repo := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeProxy,
+		Upstream: &domain.UpstreamConfig{URL: "https://charts.example.com/stable"}}
+	body := buildChartTgz(t, "widget", "name: widget\nversion: 1.2.3\n")
+	rt.upstream["index.yaml"] = func() (*spi.UpstreamResponse, error) {
+		index := fmt.Sprintf("entries:\n  widget:\n  - version: 1.2.3\n    digest: %x\n    urls: [\".\\/packages/widget.tgz?versions=1,2\"]\n", sha256.Sum256(body))
+		res := upstreamBody(http.StatusOK, []byte(index))
+		res.URL = "https://charts.example.com/releases/current/index.yaml"
+		res.ETag = `"upstream"`
+		return res, nil
+	}
+	rt.upstream["releases/current/packages/widget.tgz?versions=1,2"] = func() (*spi.UpstreamResponse, error) {
+		return upstreamBody(http.StatusOK, body), nil
+	}
+	req := spi.ProtocolRequest{Repository: repo, RelPath: "index.yaml"}
+	index := indexResponse(New(), rt, req, "")
+	if index.Code != http.StatusOK || !strings.Contains(index.Body.String(), testChartPath) {
+		t.Fatalf("redirected index = %d %s", index.Code, index.Body)
+	}
+	req.RelPath = testChartPath
+	got := indexResponse(New(), rt, req, "")
+	if got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), body) {
+		t.Fatalf("redirect-relative download = %d %q", got.Code, got.Body)
+	}
+}
+
+func TestProxyIndexKeepsAmbiguousChartCoordinatesSeparate(t *testing.T) {
+	rt := newMockRuntime()
+	repo := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeProxy}
+	first := buildChartTgz(t, "widget", "name: widget\nversion: 1.2.3-2.0.0\n")
+	second := buildChartTgz(t, "widget-1.2.3", "name: widget-1.2.3\nversion: 2.0.0\n")
+	index := fmt.Sprintf("entries:\n  widget:\n  - version: 1.2.3-2.0.0\n    urls: [first.tgz]\n    digest: %x\n  widget-1.2.3:\n  - version: 2.0.0\n    urls: [second.tgz]\n    digest: %x\n", sha256.Sum256(first), sha256.Sum256(second))
+	rt.upstream["index.yaml"] = func() (*spi.UpstreamResponse, error) { return upstreamBody(http.StatusOK, []byte(index)), nil }
+	rt.upstream["first.tgz"] = func() (*spi.UpstreamResponse, error) { return upstreamBody(http.StatusOK, first), nil }
+	rt.upstream["second.tgz"] = func() (*spi.UpstreamResponse, error) { return upstreamBody(http.StatusOK, second), nil }
+	d := New()
+	req := spi.ProtocolRequest{Repository: repo, RelPath: "index.yaml"}
+	got := indexResponse(d, rt, req, "")
+	entries := parseIndexYAML(got.Body.Bytes())
+	if got.Code != http.StatusOK || len(entries["widget"]) != 1 || len(entries["widget-1.2.3"]) != 1 {
+		t.Fatalf("collision index = %d %s", got.Code, got.Body)
+	}
+	for _, item := range []struct {
+		name string
+		want []byte
+	}{{"widget", first}, {"widget-1.2.3", second}} {
+		req.RelPath = entries[item.name][0].URLs[0]
+		got := indexResponse(d, rt, req, "")
+		if got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), item.want) {
+			t.Fatalf("%s at %s returned %d %q", item.name, req.RelPath, got.Code, got.Body)
+		}
+	}
 }

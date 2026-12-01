@@ -18,9 +18,10 @@ var chartNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 
 // Driver implements spi.FormatDriver for Helm Chart repositories (index.yaml, PUT /charts/*.tgz, ChartMuseum POST /api/charts, Hosted/Proxy/Group, Nexus 3 compatible).
 type Driver struct {
-	cache        spi.MetadataFileCache
-	proxyIndexes spi.RevisionCache[proxyIndex]
-	archiveLimit int64
+	cache          spi.MetadataFileCache
+	proxyIndexes   spi.RevisionCache[proxyIndex]
+	archiveLimit   int64
+	archiveTempDir string
 }
 
 var _ spi.FormatDriver = (*Driver)(nil)
@@ -107,10 +108,17 @@ func parseHelmRoute(relPath string) (parsedHelmRoute, error) {
 		}
 		return parsedHelmRoute{
 			kind:      routeAPIDeleteChart,
-			cleanPath: fmt.Sprintf("charts/%s-%s.tgz", name, ver),
+			cleanPath: chartPath(name, ver),
 			chartName: name,
 			version:   ver,
 		}, nil
+	}
+
+	if len(segs) == 3 && segs[0] == "charts" && strings.HasSuffix(segs[2], ".tgz") {
+		name, version := segs[1], strings.TrimSuffix(segs[2], ".tgz")
+		if isValidChartName(name) && isValidVersion(version) && chartPath(name, version) == trimmed {
+			return parsedHelmRoute{kind: routeChartFile, cleanPath: trimmed, chartName: name, version: version}, nil
+		}
 	}
 
 	if len(segs) == 2 && segs[0] == "charts" && strings.HasSuffix(segs[1], ".tgz") {
@@ -385,6 +393,15 @@ func parseChartYAML(content string) ChartMeta {
 		}
 	}
 	return meta
+}
+
+func chartPath(name, version string) string {
+	filename := name + "-" + version + ".tgz"
+	n, v := splitChartFilename(filename)
+	if n == name && v == version {
+		return "charts/" + filename
+	}
+	return "charts/" + name + "/" + version + ".tgz"
 }
 
 func splitChartFilename(filename string) (name, version string) {

@@ -143,6 +143,9 @@ func (m *mockRuntime) FetchUpstream(_ context.Context, repo domain.Repository, r
 }
 
 func (m *mockRuntime) FetchUpstreamWithOptions(ctx context.Context, repo domain.Repository, base string, opts spi.UpstreamFetchOptions) (*spi.UpstreamResponse, error) {
+	if opts.Reference == "" {
+		return m.FetchUpstream(ctx, repo, base)
+	}
 	if base != "index.yaml" || !strings.HasPrefix(opts.ResourcePath, "charts/") {
 		return nil, domain.InvalidInput("Helm reference fetch must bind to the chart resource")
 	}

@@ -31,7 +31,11 @@ type indexEntry struct {
 
 func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, rt spi.Runtime) {
 	ctx := r.Context()
-	members, err := spi.MetadataMembers(ctx, rt, req)
+	discovery := ctx
+	if req.Repository.Type == domain.RepoTypeGroup {
+		discovery = spi.ProtocolDiscoveryContext(ctx, rt)
+	}
+	members, err := spi.MetadataMembers(discovery, rt, req)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -79,9 +83,15 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 			return
 		}
 	}
-	file, err := d.cache.File(ctx, key, func() ([]byte, error) {
+	build := func() ([]byte, error) {
 		merged := make(map[string][]indexEntry)
-		seen := make(map[string]bool)
+		group := req.Repository.Type == domain.RepoTypeGroup
+		visible := make(map[string]map[domain.RepoID]int)
+		type winner struct {
+			position int
+			rank     int
+		}
+		winners := make(map[[2]string]winner)
 		for _, src := range sources {
 			var entries map[string][]indexEntry
 			if src.index != nil {
@@ -99,22 +109,76 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 			}
 			for name, list := range entries {
 				for _, entry := range list {
-					key := name + "@" + entry.Version
-					if !seen[key] {
-						merged[name] = append(merged[name], entry)
-						seen[key] = true
+					rank := 0
+					if group {
+						chartPath := entry.URLs[0]
+						ranks, checked := visible[chartPath]
+						if !checked {
+							var err error
+							ranks, err = groupChartRanks(ctx, rt, req, chartPath)
+							if err != nil {
+								return nil, err
+							}
+							visible[chartPath] = ranks
+						}
+						var ok bool
+						if rank, ok = ranks[src.repo.ID]; !ok {
+							continue
+						}
 					}
+					identity := [2]string{name, entry.Version}
+					if previous, ok := winners[identity]; ok {
+						if rank < previous.rank {
+							merged[name][previous.position] = entry
+							winners[identity] = winner{previous.position, rank}
+						}
+						continue
+					}
+					winners[identity] = winner{len(merged[name]), rank}
+					merged[name] = append(merged[name], entry)
 				}
 			}
 		}
 		return renderIndexYAML(merged), nil
-	})
+	}
+	var file spi.MetadataFile
+	if req.Repository.Type == domain.RepoTypeGroup {
+		// Route rules and grants are evaluated for each chart on each request.
+		var data []byte
+		data, err = build()
+		if err == nil {
+			file = spi.NewMetadataFile(data)
+		}
+	} else {
+		file, err = d.cache.File(ctx, key, build)
+	}
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	file.Serve(w, r, "application/x-yaml")
 }
+func groupChartRanks(ctx context.Context, rt spi.Runtime, req spi.ProtocolRequest, chartPath string) (map[domain.RepoID]int, error) {
+	ctx = spi.ProtocolAssetContext(ctx, rt, req.Repository, chartPath)
+	if err := rt.Authorize(ctx, req.Principal, req.Repository, domain.PermRead); err != nil {
+		if domain.IsCode(err, domain.ErrCodeForbidden) || domain.IsCode(err, domain.ErrCodeUnauthorized) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	members, err := rt.ResolveGroupMembers(ctx, req.Repository, req.Principal)
+	if err != nil {
+		return nil, err
+	}
+	ranks := make(map[domain.RepoID]int, len(members))
+	for rank, member := range members {
+		if _, exists := ranks[member.ID]; !exists {
+			ranks[member.ID] = rank
+		}
+	}
+	return ranks, nil
+}
+
 func chartInventory(ctx context.Context, rt spi.Runtime, m spi.MetadataMember, rev *spi.MetadataRevision) ([]domain.Asset, error) {
 	charts, err := m.Inventory(ctx, rt, "charts/", func(p string) bool { return strings.HasSuffix(p, ".tgz") })
 	for _, a := range charts {
@@ -276,19 +340,50 @@ func applyIndexEntryKV(e *indexEntry, kv string, inURLs *bool, urlsIndent *int, 
 		e.Version = val
 	case "urls":
 		if strings.HasPrefix(rawVal, "[") && strings.HasSuffix(rawVal, "]") {
-			inner := strings.TrimSpace(rawVal[1 : len(rawVal)-1])
-			if inner != "" {
-				for _, item := range strings.Split(inner, ",") {
-					if u := unquoteYAMLScalar(strings.TrimSpace(item)); u != "" {
-						e.URLs = append(e.URLs, u)
-					}
-				}
-			}
+			e.URLs = append(e.URLs, splitInlineURLs(rawVal[1:len(rawVal)-1])...)
 		} else {
 			*inURLs = true
 			*urlsIndent = indent
 		}
 	}
+}
+
+func splitInlineURLs(list string) []string {
+	var urls []string
+	var quote byte
+	start := 0
+	for i := 0; i < len(list); i++ {
+		c := list[i]
+		if quote != 0 {
+			if c == '\\' && quote == '"' {
+				i++
+			} else if c == quote {
+				if quote == '\'' && i+1 < len(list) && list[i+1] == quote {
+					i++
+				} else {
+					quote = 0
+				}
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			if strings.TrimSpace(list[start:i]) == "" {
+				quote = c
+			}
+		case ',':
+			if ref := unquoteYAMLScalar(list[start:i]); ref != "" {
+				urls = append(urls, ref)
+			}
+			start = i + 1
+		}
+	}
+	if quote == 0 {
+		if ref := unquoteYAMLScalar(list[start:]); ref != "" {
+			urls = append(urls, ref)
+		}
+	}
+	return urls
 }
 
 func renderIndexYAML(entries map[string][]indexEntry) []byte {
@@ -365,6 +460,10 @@ func yamlQuote(s string) string {
 func unquoteYAMLScalar(s string) string {
 	s = strings.TrimSpace(s)
 	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		var decoded string
+		if json.Unmarshal([]byte(s), &decoded) == nil {
+			return decoded
+		}
 		if u, err := strconv.Unquote(s); err == nil {
 			return u
 		}

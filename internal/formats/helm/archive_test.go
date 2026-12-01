@@ -4,10 +4,13 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -59,9 +62,12 @@ func TestChartUploadsValidateSizeAndIntegrityBeforeStorage(t *testing.T) {
 				t.Run(entry, func(t *testing.T) {
 					d := New()
 					d.archiveLimit = tc.limit
+					d.archiveTempDir = t.TempDir()
+					t.Setenv("TMPDIR", d.archiveTempDir)
 					rt := newMockRuntime()
 					repo := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeHosted}
 					got := runArchiveUpload(t, d, rt, repo, entry, tc.body)
+					assertNoChartStagingFiles(t, d.archiveTempDir)
 					if got != tc.status {
 						t.Fatalf("status = %d, want %d", got, tc.status)
 					}
@@ -76,6 +82,42 @@ func TestChartUploadsValidateSizeAndIntegrityBeforeStorage(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestCancelledChartArchiveCleansStagingFile(t *testing.T) {
+	d := New()
+	d.archiveTempDir = t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	body := cancellingChartReader{cancel: func() {
+		files, err := os.ReadDir(d.archiveTempDir)
+		if err != nil || len(files) != 1 {
+			t.Fatalf("expected an active staging file: %v, %v", files, err)
+		}
+		cancel()
+	}}
+	rt := newMockRuntime()
+	repo := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeHosted}
+	_, err := d.ImportAsset(ctx, rt, repo, testChartPath, "", body, "")
+	if !errors.Is(err, context.Canceled) || len(rt.assets[repo.ID]) != 0 {
+		t.Fatalf("cancelled import stored data or returned the wrong error: %v", err)
+	}
+	assertNoChartStagingFiles(t, d.archiveTempDir)
+}
+
+type cancellingChartReader struct{ cancel context.CancelFunc }
+
+func (r cancellingChartReader) Read(p []byte) (int, error) {
+	r.cancel()
+	return copy(p, "partial chart"), nil
+}
+
+func assertNoChartStagingFiles(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("staging files remain: %v, %v", entries, err)
 	}
 }
 
