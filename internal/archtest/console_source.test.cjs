@@ -78,31 +78,77 @@ function translationKeys(file, issues) {
   return new Set([...zh.keys()].filter(key => en.has(key)));
 }
 
+function constDeclaration(node, checker) {
+  if (!node || !ts.isIdentifier(node)) return undefined;
+  const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+  return declaration && ts.isVariableDeclaration(declaration) &&
+    (declaration.parent.flags & ts.NodeFlags.Const) ? declaration : undefined;
+}
+
 // Follow simple const aliases so a local URL or Request cannot hide a fetch.
-function resolveConst(node, checker, seen = new Set()) {
+function resolveConst(node, checker) {
+  const seen = new Set();
   node = unwrapped(node);
-  while (node && ts.isIdentifier(node)) {
-    const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
-    if (!declaration || !ts.isVariableDeclaration(declaration) ||
-        !(declaration.parent.flags & ts.NodeFlags.Const) || seen.has(declaration)) break;
+  for (let declaration = constDeclaration(node, checker); declaration && !seen.has(declaration);
+       declaration = constDeclaration(node, checker)) {
     seen.add(declaration);
     node = unwrapped(declaration.initializer);
   }
   return node;
 }
 
-function usesNativeFetch(expression, checker) {
-  const callee = resolveConst(expression, checker);
-  if (!callee) return false;
-  if (ts.isIdentifier(callee)) {
-    return callee.text === 'fetch' && !checker.getSymbolAtLocation(callee)?.declarations?.length;
+function globalIdentifier(node, names, checker) {
+  return node && ts.isIdentifier(node) && names.includes(node.text) &&
+    !checker.getSymbolAtLocation(node)?.declarations?.length;
+}
+
+// Return the member and receiver for both property access and const object
+// destructuring, following the actual binding through lexical scopes.
+function accessedMember(expression, checker) {
+  const node = resolveConst(expression, checker);
+  if (!node) return undefined;
+  if (ts.isPropertyAccessExpression(node)) {
+    return { name: node.name.text, receiver: node.expression };
   }
-  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
-  const receiver = unwrapped(callee.expression);
-  const member = ts.isPropertyAccessExpression(callee) ? callee.name.text : stringLiteral(callee.argumentExpression);
-  return member === 'fetch' && ts.isIdentifier(receiver) &&
-    ['window', 'globalThis', 'self'].includes(receiver.text) &&
-    !checker.getSymbolAtLocation(receiver)?.declarations?.length;
+  if (ts.isElementAccessExpression(node)) {
+    return { name: stringLiteral(node.argumentExpression), receiver: node.expression };
+  }
+  if (!ts.isIdentifier(node)) return undefined;
+  const binding = checker.getSymbolAtLocation(node)?.valueDeclaration;
+  if (!binding || !ts.isBindingElement(binding) || binding.dotDotDotToken ||
+      !ts.isObjectBindingPattern(binding.parent)) return undefined;
+  const declaration = binding.parent.parent;
+  if (ts.isVariableDeclaration(declaration) && (declaration.parent.flags & ts.NodeFlags.Const)) {
+    return { name: propertyName(binding.propertyName ?? binding.name), receiver: declaration.initializer };
+  }
+  return undefined;
+}
+
+function usesNativeFetch(expression, checker) {
+  if (globalIdentifier(resolveConst(expression, checker), ['fetch'], checker)) return true;
+  const member = accessedMember(expression, checker);
+  return member?.name === 'fetch' &&
+    globalIdentifier(resolveConst(member.receiver, checker), ['window', 'globalThis', 'self'], checker);
+}
+
+function fromUseI18n(expression, checker) {
+  const node = resolveConst(expression, checker);
+  if (!node || !ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return false;
+  const declaration = checker.getSymbolAtLocation(node.expression)?.declarations?.[0];
+  if (!declaration || !ts.isImportSpecifier(declaration) ||
+      (declaration.propertyName ?? declaration.name).text !== 'useI18n') return false;
+  const specifier = declaration.parent.parent.parent.moduleSpecifier;
+  if (!ts.isStringLiteral(specifier) || !specifier.text.startsWith('.')) return false;
+  const modulePath = path.resolve(path.dirname(node.getSourceFile().fileName), specifier.text);
+  return modulePath === path.join(consoleSrc, 'lib/i18n');
+}
+
+function isSameOriginBase(node, checker) {
+  const origin = accessedMember(node, checker);
+  if (origin?.name !== 'origin') return false;
+  const location = accessedMember(origin.receiver, checker);
+  return location?.name === 'location' &&
+    globalIdentifier(resolveConst(location.receiver, checker), ['window', 'globalThis', 'self'], checker);
 }
 
 function staticURL(node, checker, seen = new Set()) {
@@ -116,13 +162,23 @@ function staticURL(node, checker, seen = new Set()) {
     const right = staticURL(node.right, checker, next);
     return left === undefined || right === undefined ? undefined : left + right;
   }
-  if (ts.isNewExpression(node) && ts.isIdentifier(node.expression)) {
+  if (ts.isTemplateExpression(node)) {
+    let value = node.head.text;
+    for (const span of node.templateSpans) {
+      const substitution = staticURL(span.expression, checker, next);
+      if (substitution === undefined) return undefined;
+      value += substitution + span.literal.text;
+    }
+    return value;
+  }
+  if (ts.isNewExpression(node) && globalIdentifier(node.expression, ['URL', 'Request'], checker)) {
     const [url, base] = node.arguments ?? [];
     if (node.expression.text === 'Request') return staticURL(url, checker, next);
     if (node.expression.text === 'URL') {
       const value = staticURL(url, checker, next);
       if (value === undefined) return undefined;
-      return URL.parse(value, staticURL(base, checker, next))?.href;
+      const origin = isSameOriginBase(base, checker) ? 'https://console.invalid' : staticURL(base, checker, next);
+      return URL.parse(value, origin)?.href;
     }
   }
   return undefined;
@@ -132,19 +188,81 @@ function isProvenNonManagementURL(node, checker) {
   const url = staticURL(node, checker);
   if (!url || !/^(?:https?:)?\//i.test(url)) return false;
   const pathname = URL.parse(url, 'https://console.invalid')?.pathname;
-  return pathname !== undefined && pathname !== '/api/v1' && !pathname.startsWith('/api/v1/');
+  if (pathname === undefined) return false;
+  try {
+    const decoded = path.posix.normalize(decodeURIComponent(pathname));
+    return !/^\/api\/v1(?:\/|$)/i.test(decoded);
+  } catch {
+    return false;
+  }
 }
 
-function isAllowedProtocolDownload(file, call, url, checker) {
-  // Private asset downloads need a Bearer header on a protocol URL supplied
-  // by the server. Whitelist that call's owner and URL, never the whole file.
-  if (file !== 'components/RepositoryBrowser.tsx') return false;
-  const owner = ts.findAncestor(call, node => ts.isVariableDeclaration(node) &&
-    ts.isIdentifier(node.name) && node.name.text === 'downloadPrivateAsset');
-  const target = resolveConst(url, checker);
-  return owner && target && ts.isNewExpression(target) && target.expression.getText() === 'URL' &&
-    target.arguments?.length === 2 && target.arguments[0].getText() === 'detail.downloadPath' &&
-    target.arguments[1].getText() === 'window.location.origin';
+function rejectingCondition(statement) {
+  if (statement && ts.isIfStatement(statement) && ts.isThrowStatement(statement.thenStatement) &&
+      !statement.elseStatement) return unwrapped(statement.expression);
+  return undefined;
+}
+
+function guardsDownloadOrigin(statement, url, checker) {
+  let condition = rejectingCondition(statement);
+  if (condition && ts.isBinaryExpression(condition) &&
+      condition.operatorToken.kind === ts.SyntaxKind.BarBarToken) condition = unwrapped(condition.right);
+  if (!condition || !ts.isBinaryExpression(condition) ||
+      condition.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+      !isSameOriginBase(condition.right, checker)) return false;
+  const origin = accessedMember(condition.left, checker);
+  return origin?.name === 'origin' && constDeclaration(origin.receiver, checker) === url;
+}
+
+// Match the rejecting path guard on the very same URL binding used by fetch.
+function guardsDownloadPath(statement, url, checker) {
+  const condition = rejectingCondition(statement);
+  if (!condition || !ts.isCallExpression(condition)) return false;
+  const test = accessedMember(condition.expression, checker);
+  const pattern = unwrapped(test?.receiver);
+  const [decode] = condition.arguments;
+  if (test?.name !== 'test' || pattern?.kind !== ts.SyntaxKind.RegularExpressionLiteral ||
+      pattern.text !== '/^\\/api(?:\\/|$)/i' || !decode ||
+      !ts.isCallExpression(decode) || !globalIdentifier(decode.expression, ['decodeURIComponent'], checker)) return false;
+  const pathname = accessedMember(decode.arguments[0], checker);
+  return pathname?.name === 'pathname' && constDeclaration(pathname.receiver, checker) === url;
+}
+
+function isAllowedProtocolDownload(file, call, argument, checker) {
+  // The one Bearer-authenticated protocol download must immediately follow
+  // its rejecting guard in the handler's try block.
+  if (file !== 'components/RepositoryBrowser.tsx' || !ts.isAwaitExpression(call.parent)) return false;
+  const response = call.parent.parent;
+  if (!ts.isVariableDeclaration(response) || !ts.isIdentifier(response.name) ||
+      response.name.text !== 'response' || constDeclaration(response.name, checker) !== response) return false;
+  const statement = response.parent.parent;
+  const block = statement.parent;
+  const tryStatement = block.parent;
+  if (!ts.isVariableStatement(statement) || !ts.isBlock(block) ||
+      !ts.isTryStatement(tryStatement) || tryStatement.tryBlock !== block) return false;
+  const body = tryStatement.parent;
+  const handler = body.parent;
+  if (!ts.isBlock(body) || !ts.isArrowFunction(handler) || handler.body !== body) return false;
+  const binding = handler.parent;
+  if (!ts.isVariableDeclaration(binding) || !ts.isIdentifier(binding.name) ||
+      binding.name.text !== 'downloadPrivateAsset' || constDeclaration(binding.name, checker) !== binding) return false;
+  const handlerBlock = binding.parent.parent.parent;
+  const pane = handlerBlock.parent;
+  if (!ts.isFunctionDeclaration(pane) || pane.name?.text !== 'AssetInspectorPane' ||
+      pane.body !== handlerBlock || !ts.isSourceFile(pane.parent)) return false;
+  const url = constDeclaration(argument, checker);
+  const target = url?.initializer;
+  if (!target || url.parent.parent.parent !== block || !ts.isNewExpression(target) ||
+      !globalIdentifier(target.expression, ['URL'], checker) || target.arguments?.length !== 2 ||
+      !isSameOriginBase(target.arguments[1], checker)) return false;
+  const downloadPath = accessedMember(target.arguments[0], checker);
+  if (downloadPath?.name !== 'downloadPath' || !downloadPath.receiver ||
+      !ts.isIdentifier(downloadPath.receiver) || downloadPath.receiver.text !== 'detail') return false;
+  const detail = checker.getSymbolAtLocation(downloadPath.receiver)?.valueDeclaration;
+  if (!detail || !ts.isBindingElement(detail) || !pane.parameters.includes(detail.parent.parent)) return false;
+  const index = block.statements.indexOf(statement);
+  return guardsDownloadOrigin(block.statements[index - 2], url, checker) &&
+    guardsDownloadPath(block.statements[index - 1], url, checker);
 }
 
 function inspectConsoleSource(file, relativePath, checker, keys) {
@@ -153,7 +271,8 @@ function inspectConsoleSource(file, relativePath, checker, keys) {
     if (ts.isCallExpression(node)) {
       const callee = unwrapped(node.expression);
       const firstArg = node.arguments[0];
-      if (ts.isIdentifier(callee) && callee.text === 't') {
+      const translation = accessedMember(callee, checker);
+      if (translation?.name === 't' && fromUseI18n(translation.receiver, checker)) {
         const key = stringLiteral(firstArg);
         if (key !== undefined && !keys.has(key)) {
           issues.push(`${location(firstArg)}: unknown translation key '${key}'`);
@@ -180,7 +299,8 @@ test('Console dictionaries and SDK usage', () => {
   const issues = [];
   const keys = translationKeys(i18n, issues);
   for (const file of program.getSourceFiles()) {
-    issues.push(...inspectConsoleSource(file, path.relative(consoleSrc, file.fileName), checker, keys));
+    const relativePath = path.relative(consoleSrc, file.fileName).split(path.sep).join('/');
+    issues.push(...inspectConsoleSource(file, relativePath, checker, keys));
   }
   assert.deepEqual(issues, [], issues.join('\n'));
 });
@@ -213,15 +333,27 @@ test('translation fixtures catch missing keys, duplicates and unknown literal ca
   assert.match(issues[2], /'enOnly' is missing from zh-CN/);
 
   const page = fixture(`
+    import { useI18n as useTranslations } from '../lib/i18n';
     // t('commented')
     const documentation = "t('quoted')";
-    export const render = (key: string) => <>{t('shared')}{t(key)}{t(
-      "unknown"
-    )}</>;
+    const i18n = useTranslations();
+    const { t: translate } = useTranslations();
+    const alias = translate;
+    export const render = (key: string) => {
+      const t = (request: string) => request;
+      return <>{t('request')}{translate('shared')}{alias(key)}{translate(
+        "unknown"
+      )}{i18n.t('unknownMember')}</>;
+    };
+    function local(useTranslations: () => { t: (request: string) => string }) {
+      const { t } = useTranslations();
+      return t('localRequest');
+    }
   `);
   const references = inspectConsoleSource(page.file, page.relativePath, page.checker, keys);
-  assert.equal(references.length, 1);
+  assert.equal(references.length, 2, references.join('\n'));
   assert.match(references[0], /unknown translation key 'unknown'/);
+  assert.match(references[1], /unknown translation key 'unknownMember'/);
 });
 
 test('fetch fixtures distinguish SDK calls and protocol downloads from management fetches', () => {
@@ -247,14 +379,74 @@ test('fetch fixtures distinguish SDK calls and protocol downloads from managemen
   assert.equal(issues.length, 5, issues.join('\n'));
   for (const issue of issues) assert.match(issue, /raw fetch may target \/api\/v1/);
 
+});
+
+test('fetch follows browser aliases and destructuring while respecting local bindings', () => {
+  const page = fixture(`
+    const { fetch: nativeFetch } = window;
+    nativeFetch('/api/v1/ready');
+    const browser = window;
+    browser.fetch('/api/v1/ready');
+    const { fetch: alias } = browser;
+    alias('/api/v1/ready');
+    function local(window: { fetch: (url: string) => void }) {
+      const browser = window;
+      const { fetch: localFetch } = browser;
+      localFetch('/api/v1/ready');
+      browser.fetch('/api/v1/ready');
+    }
+    const sdk = { fetch(url: string) {} };
+    const { fetch: sdkFetch } = sdk;
+    sdkFetch('/api/v1/ready');
+  `);
+  const issues = inspectConsoleSource(page.file, page.relativePath, page.checker, new Set());
+  assert.deepEqual(issues.map(issue => issue.split(':')[1]), ['3', '5', '7']);
+});
+
+test('fetch resolves static templates and same-origin URL constructors', () => {
+  const page = fixture(`
+    const repo = 'releases';
+    fetch(\`/repository/\${repo}/manifest.json\`);
+    fetch(new URL('/repository/releases/manifest.json', window.location.origin));
+    fetch(\`/api/v1/\${'ready'}\`);
+    fetch(new URL('/api/v1/ready', window.location.origin));
+    fetch(\`/repository/\${unknownPath}/manifest.json\`);
+    fetch(new URL(unknownPath, window.location.origin));
+    fetch(new URL('/%61pi/v1/ready', window.location.origin));
+  `);
+  const issues = inspectConsoleSource(page.file, page.relativePath, page.checker, new Set());
+  assert.deepEqual(issues.map(issue => issue.split(':')[1]), ['5', '6', '7', '8', '9']);
+});
+
+test('only the guarded protocol download call is exempt', () => {
+  const originGuard = "if (!token || url.origin !== window.location.origin) throw new Error('invalid download origin');";
+  const pathGuard = String.raw`if (/^\/api(?:\/|$)/i.test(decodeURIComponent(url.pathname))) throw new Error('invalid protocol path');`;
   const component = fixture(`
-    const downloadPrivateAsset = () => {
-      const url = new URL(detail.downloadPath, window.location.origin);
-      fetch(url);
-    };
+    function AssetInspectorPane({ detail }) {
+      const downloadPrivateAsset = async () => {
+        try {
+          const url = new URL(detail.downloadPath, window.location.origin);
+          ${originGuard}
+          ${pathGuard}
+          const response = await fetch(url);
+          await fetch(url);
+          {
+            const url = new URL(detail.downloadPath, window.location.origin);
+            ${originGuard}
+            ${pathGuard}
+            const response = await fetch(url);
+          }
+        } catch {}
+      };
+    }
     fetch(new URL(detail.downloadPath, window.location.origin));
-    const load = () => fetch('/api/v1/tasks');
   `, 'components/RepositoryBrowser.tsx');
   const calls = inspectConsoleSource(component.file, component.relativePath, component.checker, new Set());
-  assert.equal(calls.length, 2, calls.join('\n'));
+  assert.deepEqual(calls.map(issue => issue.split(':')[1]), ['9', '14', '19']);
+
+  for (const guard of [originGuard, pathGuard]) {
+    const unguarded = fixture(component.file.text.replace(guard, ''), component.relativePath);
+    const rejected = inspectConsoleSource(unguarded.file, unguarded.relativePath, unguarded.checker, new Set());
+    assert.deepEqual(rejected.map(issue => issue.split(':')[1]), ['8', '9', '14', '19']);
+  }
 });

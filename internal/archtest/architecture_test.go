@@ -31,6 +31,7 @@ func TestArchitecturalBoundaries(t *testing.T) {
 		t.Fatalf("discover format names: %v", err)
 	}
 
+	formatPackages := make(map[string][]*ast.File)
 	err = filepath.WalkDir(internalDir, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -130,12 +131,8 @@ func TestArchitecturalBoundaries(t *testing.T) {
 			})
 		}
 
-		// Rule 5: Dispatch through the registry in format-agnostic layers.
 		if isFormatAgnosticPackage(pkgRel) {
-			for _, violation := range formatBranches(file, formatNames) {
-				pos := fset.Position(violation.pos)
-				t.Errorf("EXTENSIBILITY VIOLATION in %s:%d:%d: %s; dispatch via spi.FormatRegistry", relSlash, pos.Line, pos.Column, violation.message)
-			}
+			formatPackages[pkgRel] = append(formatPackages[pkgRel], file)
 		}
 
 		// Rule 7a: Domain entity structs MUST NOT carry HTTP json: tags (use pkg/api DTOs).
@@ -157,6 +154,14 @@ func TestArchitecturalBoundaries(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("walk internal/: %v", err)
+	}
+	// Rule 5: Dispatch through the registry in format-agnostic layers.
+	for _, files := range formatPackages {
+		for _, violation := range formatBranches(files, formatNames) {
+			pos := fset.Position(violation.pos)
+			rel, _ := filepath.Rel(repoRoot, pos.Filename)
+			t.Errorf("EXTENSIBILITY VIOLATION in %s:%d:%d: %s; dispatch via spi.FormatRegistry", filepath.ToSlash(rel), pos.Line, pos.Column, violation.message)
+		}
 	}
 }
 

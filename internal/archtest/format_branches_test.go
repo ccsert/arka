@@ -117,27 +117,140 @@ type formatBranch struct {
 	message string
 }
 
-func formatBranches(file *ast.File, names map[string]bool) []formatBranch {
-	var violations []formatBranch
-	for node := range ast.Preorder(file) {
-		switch expr := node.(type) {
-		case *ast.SwitchStmt:
-			if field, ok := ast.Unparen(expr.Tag).(*ast.SelectorExpr); ok && field.Sel.Name == "Format" {
-				violations = append(violations, formatBranch{field.Pos(), "switch on a Format field is forbidden"})
-			}
-		case *ast.CaseClause:
-			for _, candidate := range expr.List {
-				if name := stringLiteral(candidate); names[name] {
-					violations = append(violations, formatBranch{candidate.Pos(), fmt.Sprintf("hardcoded format switch case %q", name)})
-				}
-			}
-		case *ast.BinaryExpr:
-			if expr.Op != token.EQL && expr.Op != token.NEQ {
+// The parser resolves lexical identifiers within each file. Package-level
+// constants are also indexed by name so references from sibling files resolve.
+func formatConstantExpressions(files []*ast.File) (map[*ast.Object]ast.Expr, map[string]*ast.Object) {
+	values := make(map[*ast.Object]ast.Expr)
+	packageNames := make(map[string]*ast.Object)
+	for _, file := range files {
+		for node := range ast.Preorder(file) {
+			decl, ok := node.(*ast.GenDecl)
+			if !ok || decl.Tok != token.CONST {
 				continue
 			}
-			for _, candidate := range []ast.Expr{expr.X, expr.Y} {
-				if name := stringLiteral(candidate); names[name] {
-					violations = append(violations, formatBranch{candidate.Pos(), fmt.Sprintf("hardcoded format comparison %s %q", expr.Op, name)})
+			var expressions []ast.Expr
+			for _, spec := range decl.Specs {
+				value := spec.(*ast.ValueSpec)
+				if len(value.Values) > 0 {
+					expressions = value.Values
+				}
+				for i, name := range value.Names {
+					if name.Obj != nil && i < len(expressions) {
+						values[name.Obj] = expressions[i]
+						if file.Scope.Lookup(name.Name) == name.Obj {
+							packageNames[name.Name] = name.Obj
+						}
+					}
+				}
+			}
+		}
+	}
+	return values, packageNames
+}
+
+func formatConstantString(expr ast.Expr, values map[*ast.Object]ast.Expr, packageNames map[string]*ast.Object, seen map[*ast.Object]bool) (string, bool) {
+	switch node := ast.Unparen(expr).(type) {
+	case *ast.Ident:
+		obj := node.Obj
+		if obj == nil {
+			obj = packageNames[node.Name]
+		}
+		value, ok := values[obj]
+		if !ok || seen[obj] {
+			return "", false
+		}
+		seen[obj] = true
+		defer delete(seen, obj)
+		return formatConstantString(value, values, packageNames, seen)
+	case *ast.BinaryExpr:
+		if node.Op == token.ADD {
+			left, leftOK := formatConstantString(node.X, values, packageNames, seen)
+			right, rightOK := formatConstantString(node.Y, values, packageNames, seen)
+			return left + right, leftOK && rightOK
+		}
+	case *ast.BasicLit:
+		if node.Kind == token.STRING {
+			value, err := strconv.Unquote(node.Value)
+			return value, err == nil
+		}
+	}
+	return "", false
+}
+
+// A dedicated format input may be a parameter. Other names only qualify when
+// their initializer comes from a Format field or another known format value.
+func formatSource(expr ast.Expr, seen map[*ast.Object]bool) (format, field bool) {
+	switch node := ast.Unparen(expr).(type) {
+	case *ast.SelectorExpr:
+		return node.Sel.Name == "Format", node.Sel.Name == "Format"
+	case *ast.Ident:
+		obj := node.Obj
+		if obj != nil && !seen[obj] {
+			seen[obj] = true
+			switch decl := obj.Decl.(type) {
+			case *ast.AssignStmt:
+				if len(decl.Lhs) == len(decl.Rhs) {
+					for i, lhs := range decl.Lhs {
+						if ident, ok := lhs.(*ast.Ident); ok && ident.Obj == obj {
+							return formatSource(decl.Rhs[i], seen)
+						}
+					}
+				}
+			case *ast.ValueSpec:
+				for i, name := range decl.Names {
+					if name.Obj == obj && i < len(decl.Values) {
+						return formatSource(decl.Values[i], seen)
+					}
+				}
+			}
+		}
+		switch node.Name {
+		case "format", "formatName", "repoFormat", "repositoryFormat":
+			return true, false
+		}
+	}
+	return false, false
+}
+
+func formatBranches(files []*ast.File, names map[string]bool) []formatBranch {
+	values, packageNames := formatConstantExpressions(files)
+	formatName := func(expr ast.Expr) string {
+		value, ok := formatConstantString(expr, values, packageNames, make(map[*ast.Object]bool))
+		if !ok {
+			return ""
+		}
+		return value
+	}
+	var violations []formatBranch
+	for _, file := range files {
+		for node := range ast.Preorder(file) {
+			switch expr := node.(type) {
+			case *ast.SwitchStmt:
+				format, field := formatSource(expr.Tag, make(map[*ast.Object]bool))
+				if field {
+					violations = append(violations, formatBranch{expr.Tag.Pos(), "switch on a Format field is forbidden"})
+				}
+				if !format {
+					continue
+				}
+				for _, stmt := range expr.Body.List {
+					for _, candidate := range stmt.(*ast.CaseClause).List {
+						if name := formatName(candidate); names[name] {
+							violations = append(violations, formatBranch{candidate.Pos(), fmt.Sprintf("hardcoded format switch case %q", name)})
+						}
+					}
+				}
+			case *ast.BinaryExpr:
+				if expr.Op != token.EQL && expr.Op != token.NEQ {
+					continue
+				}
+				for _, operands := range [][2]ast.Expr{{expr.X, expr.Y}, {expr.Y, expr.X}} {
+					if format, _ := formatSource(operands[0], make(map[*ast.Object]bool)); !format {
+						continue
+					}
+					if name := formatName(operands[1]); names[name] {
+						violations = append(violations, formatBranch{operands[1].Pos(), fmt.Sprintf("hardcoded format comparison %s %q", expr.Op, name)})
+					}
 				}
 			}
 		}
@@ -168,39 +281,44 @@ func (*fake) Descriptor() spi.FormatDescriptor {
 		t.Fatalf("unexpected format names: %v", names)
 	}
 	file, err := parser.ParseFile(token.NewFileSet(), "fixture.go", `package example
-func f(format string) bool { return format == "new-format" }`, parser.SkipObjectResolution)
+func f(format string) bool { return format == "new-format" }`, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if violations := formatBranches(file, names); len(violations) != 1 {
+	if violations := formatBranches([]*ast.File{file}, names); len(violations) != 1 {
 		t.Fatalf("newly discovered format must be rejected: %v", violations)
 	}
 }
 
 func TestFormatBranchFixtures(t *testing.T) {
-	names := map[string]bool{"go": true, "swift": true, "terraform": true, "pub": true}
+	names := map[string]bool{"go": true, "swift": true, "terraform": true, "pub": true, "helm": true}
 	tests := []struct {
 		name string
 		body string
 		want []string
 	}{
-		{"multi-value switch case", `switch value { case "swift", "terraform", "group": }`,
+		{"multi-value switch case", `switch format { case "swift", "terraform", "group": }`,
 			[]string{`hardcoded format switch case "swift"`, `hardcoded format switch case "terraform"`}},
-		{"equality in condition", `if value == "pub" { return }`, []string{`hardcoded format comparison == "pub"`}},
-		{"reversed inequality with raw string", "if (`swift`) != value { return }", []string{`hardcoded format comparison != "swift"`}},
-		{"escaped literal in tagless switch", `switch { case value == ("g\x6f"): }`, []string{`hardcoded format comparison == "go"`}},
+		{"equality in condition", `if repo.Format == "pub" { return }`, []string{`hardcoded format comparison == "pub"`}},
+		{"reversed inequality with raw string", "if (`swift`) != repo.Format { return }", []string{`hardcoded format comparison != "swift"`}},
+		{"escaped literal in tagless switch", `switch { case repo.Format == ("g\x6f"): }`, []string{`hardcoded format comparison == "go"`}},
 		{"format field switch", `switch (repo.Format) { case driver.Descriptor().Name: }`, []string{"switch on a Format field is forbidden"}},
+		{"format field initialized in switch", `switch f := repo.Format; f { case driver.Descriptor().Name: }`, []string{"switch on a Format field is forbidden"}},
+		{"local constants and format alias", `const helmFormat = "he" + "lm"; f := repo.Format; alias := f; if helmFormat != alias { return }`, []string{`hardcoded format comparison != "helm"`}},
+		{"constant case", `const swiftFormat = "swift"; switch format { case swiftFormat: }`, []string{`hardcoded format switch case "swift"`}},
+		{"unrelated values with format spelling", `const goAction = "go"; if action == goAction { switch action { case "go": } }`, nil},
+		{"shadowed format alias", `f := repo.Format; { f := action; if f == "go" { return } }`, nil},
 		{"registry dispatch", `registry.Get(repo.Format)`, nil},
 		{"non-format comparison and switch", `if value != "proxy" { switch value { case "hosted", "group": } }`, nil},
 		{"format value is data", `sink("swift"); fmt.Printf("terraform") // value == "pub"`, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			file, err := parser.ParseFile(token.NewFileSet(), "fixture.go", "package example\nfunc f() { "+tt.body+"\n}", parser.SkipObjectResolution)
+			file, err := parser.ParseFile(token.NewFileSet(), "fixture.go", "package example\nfunc f() { "+tt.body+"\n}", 0)
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := formatBranches(file, names)
+			got := formatBranches([]*ast.File{file}, names)
 			if len(got) != len(tt.want) {
 				t.Fatalf("violations = %v, want %v", got, tt.want)
 			}
@@ -210,6 +328,40 @@ func TestFormatBranchFixtures(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestFormatBranchConstantsFromSiblingFiles(t *testing.T) {
+	fset := token.NewFileSet()
+	var files []*ast.File
+	for _, src := range []string{
+		`package fixture
+		const (
+			helmFormat string = prefix + "helm"
+			repeated
+		)
+		const prefix = ""`,
+		`package fixture
+		func bad(format string) {
+			switch format { case repeated: }
+			if format == helmFormat {}
+		}
+		func good(action string, helmFormat string) {
+			if action == repeated {}
+			if repo.Format == helmFormat {}
+		}`,
+	} {
+		file, err := parser.ParseFile(fset, "fixture.go", src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, file)
+	}
+	got := formatBranches(files, map[string]bool{"helm": true})
+	if len(got) != 2 ||
+		got[0].message != `hardcoded format switch case "helm"` ||
+		got[1].message != `hardcoded format comparison == "helm"` {
+		t.Fatalf("unexpected violations: %v", got)
 	}
 }
 
