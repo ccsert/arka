@@ -64,7 +64,8 @@ func (s *Store) TouchProxyAssetCache(ctx context.Context, observed domain.Asset,
 		UPDATE assets
 		SET cached_at = GREATEST(cached_at, $5), upstream_etag = COALESCE(NULLIF($6, ''), upstream_etag)
 		WHERE id = $1 AND blob_id = $2 AND upstream_etag = $3 AND cached_at = $4
-		RETURNING `+assetColumns, observed.ID, observed.BlobID, observed.UpstreamETag, observed.CachedAt, cachedAt, etag))
+		  AND upstream_source_url_hash = $7
+		RETURNING `+assetColumns, observed.ID, observed.BlobID, observed.UpstreamETag, observed.CachedAt, cachedAt, etag, observed.UpstreamSourceURLHash))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Asset{}, false, nil
 	}
@@ -83,10 +84,10 @@ func upsertAsset(ctx context.Context, db rowQuerier, asset domain.Asset) (domain
 		asset.ID = domain.NewAssetID()
 	}
 	out, err := scanAsset(db.QueryRow(ctx, `
-		INSERT INTO assets (id, repo_id, artifact_id, blob_id, path, content_type, size_bytes, sha256, sha1, md5, upstream_etag, cached_at, sha512, uploader, uploader_ip, origin)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, COALESCE(NULLIF($16, ''), 'upload'))`+assetConflictReturning, asset.ID, asset.RepoID, asset.ArtifactID, asset.BlobID, asset.Path, asset.ContentType,
+		INSERT INTO assets (id, repo_id, artifact_id, blob_id, path, content_type, size_bytes, sha256, sha1, md5, upstream_etag, cached_at, sha512, uploader, uploader_ip, origin, upstream_source_url_hash)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, COALESCE(NULLIF($16, ''), 'upload'), $17)`+assetConflictReturning, asset.ID, asset.RepoID, asset.ArtifactID, asset.BlobID, asset.Path, asset.ContentType,
 		asset.SizeBytes, asset.SHA256, asset.SHA1, asset.MD5, asset.UpstreamETag, asset.CachedAt,
-		asset.SHA512, asset.Uploader, asset.UploaderIP, asset.Origin))
+		asset.SHA512, asset.Uploader, asset.UploaderIP, asset.Origin, asset.UpstreamSourceURLHash))
 	if err != nil {
 		return domain.Asset{}, domain.Internal("upsert asset", err)
 	}
@@ -103,6 +104,7 @@ const assetConflictReturning = `
 			sha1 = EXCLUDED.sha1,
 			md5 = EXCLUDED.md5,
 			upstream_etag = EXCLUDED.upstream_etag,
+			upstream_source_url_hash = EXCLUDED.upstream_source_url_hash,
 			cached_at = EXCLUDED.cached_at,
 			sha512 = EXCLUDED.sha512,
 			uploader = EXCLUDED.uploader,
@@ -112,12 +114,12 @@ const assetConflictReturning = `
 		RETURNING ` + assetColumns
 
 const assetColumns = "id, repo_id, artifact_id, blob_id, path, content_type, size_bytes, sha256, sha1, md5, upstream_etag, cached_at, created_at, updated_at" +
-	", sha512, uploader, uploader_ip, origin, download_count, last_downloaded_at"
+	", sha512, uploader, uploader_ip, origin, download_count, last_downloaded_at, upstream_source_url_hash"
 
 func scanAsset(row pgx.Row) (a domain.Asset, err error) {
 	err = row.Scan(&a.ID, &a.RepoID, &a.ArtifactID, &a.BlobID, &a.Path, &a.ContentType,
 		&a.SizeBytes, &a.SHA256, &a.SHA1, &a.MD5, &a.UpstreamETag, &a.CachedAt, &a.CreatedAt, &a.UpdatedAt,
-		&a.SHA512, &a.Uploader, &a.UploaderIP, &a.Origin, &a.DownloadCount, &a.LastDownloadedAt)
+		&a.SHA512, &a.Uploader, &a.UploaderIP, &a.Origin, &a.DownloadCount, &a.LastDownloadedAt, &a.UpstreamSourceURLHash)
 	return a, err
 }
 

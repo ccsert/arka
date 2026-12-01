@@ -189,7 +189,7 @@ func TestKernelProxyCacheTTLRevalidationAndStale(t *testing.T) {
 	repo.Upstream = &domain.UpstreamConfig{URL: upstream.URL, CacheTTLSeconds: 3600, MetadataCacheTTLSec: 60, NegativeCacheTTLSec: 10}
 	old := now.Add(-2 * time.Minute)
 	for _, path := range []string{"release", "index"} {
-		store.assets[path] = domain.Asset{Path: path, SHA256: "original", UpstreamETag: `"upstream"`, CachedAt: &old}
+		store.assets[path] = domain.Asset{Path: path, SHA256: "original", UpstreamETag: `"upstream"`, UpstreamSourceURLHash: proxySourceURLHash(upstream.URL + "/" + path), CachedAt: &old}
 	}
 	resolve := func(path string, mutable, wantFound bool) domain.Asset {
 		t.Helper()

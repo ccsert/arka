@@ -122,26 +122,27 @@ type Artifact struct {
 
 // Asset is a concrete addressable file path inside /repository/{repo}/{path}.
 type Asset struct {
-	ID               AssetID
-	RepoID           RepoID
-	ArtifactID       *ArtifactID
-	BlobID           BlobID
-	Path             string
-	ContentType      string
-	SizeBytes        int64
-	SHA256           string
-	SHA512           string
-	Uploader         string
-	UploaderIP       string
-	Origin           string
-	DownloadCount    int64
-	LastDownloadedAt *time.Time
-	SHA1             string
-	MD5              string
-	UpstreamETag     string
-	CachedAt         *time.Time
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	ID                    AssetID
+	RepoID                RepoID
+	ArtifactID            *ArtifactID
+	BlobID                BlobID
+	Path                  string
+	ContentType           string
+	SizeBytes             int64
+	SHA256                string
+	SHA512                string
+	Uploader              string
+	UploaderIP            string
+	Origin                string
+	DownloadCount         int64
+	LastDownloadedAt      *time.Time
+	SHA1                  string
+	MD5                   string
+	UpstreamETag          string
+	UpstreamSourceURLHash string
+	CachedAt              *time.Time
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
 }
 
 // User represents a local or federated identity.

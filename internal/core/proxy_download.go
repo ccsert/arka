@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -53,6 +52,9 @@ func (k *Kernel) serveProxyDownload(w http.ResponseWriter, r *http.Request, repo
 	ctx := r.Context()
 	releaseWindow := ReleaseWindow(k, repo)
 	reason := k.proxyBufferReason(ctx, r, repo, cacheOpts, releaseWindow.Minutes)
+	if reason == "" && http.NewResponseController(w).SetWriteDeadline(time.Time{}) != nil {
+		reason = "write_deadline_unavailable"
+	}
 	download := &proxyDownload{
 		w: w, opts: serveOpts, canStream: reason == "", writeTimeout: writeTimeout,
 		reason: reason, releaseWindow: releaseWindow, changed: make(chan struct{}, 1),
@@ -289,12 +291,11 @@ type flushingDownloadWriter struct {
 }
 
 func (w flushingDownloadWriter) Write(p []byte) (int, error) {
-	if err := w.controller.SetWriteDeadline(time.Now().Add(w.timeout)); err == nil {
-		// Waiting for later upstream bytes must not consume the next write's budget.
-		defer w.controller.SetWriteDeadline(time.Time{})
-	} else if !errors.Is(err, http.ErrNotSupported) {
+	if err := w.controller.SetWriteDeadline(time.Now().Add(w.timeout)); err != nil {
 		return 0, err
 	}
+	// Waiting for later upstream bytes must not consume the next write's budget.
+	defer w.controller.SetWriteDeadline(time.Time{})
 	n, err := w.w.Write(p)
 	if err == nil {
 		err = w.controller.Flush()

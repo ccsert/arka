@@ -159,6 +159,9 @@ func (k *Kernel) recordAsset(ctx context.Context, req spi.PutAssetRequest, blob 
 		UpstreamETag: req.UpstreamETag,
 		CachedAt:     cachedAt,
 	}
+	if req.IsProxyCache {
+		asset.UpstreamSourceURLHash, _ = ctx.Value(proxySourceURLHashKey{}).(string)
+	}
 	if store, ok := k.store.(spi.QuotaAwareArtifactStore); ok {
 		var saved domain.Asset
 		var projected int64
@@ -367,7 +370,7 @@ func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relP
 	var spanErr error
 	defer func() { end(spanErr) }()
 
-	targetURL := strings.TrimRight(repo.Upstream.URL, "/") + "/" + strings.TrimLeft(relPath, "/")
+	targetURL := proxyUpstreamURL(repo.Upstream.URL, relPath)
 	client := k.httpClient
 	credentials := true
 	if opts.Reference != "" {
@@ -383,8 +386,19 @@ func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relP
 		spanErr = err
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, opts.Method, targetURL, opts.Body)
+	if validator, ok := ctx.Value(proxyValidatorKey{}).(*proxyValidator); ok {
+		checkRedirect := client.CheckRedirect
+		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if req.URL.String() != validator.url {
+				req.Header.Del("If-None-Match")
+			}
+			return checkRedirect(req, via)
+		}
+	}
+	requestCtx, cancelRequest := context.WithCancel(ctx)
+	req, err := http.NewRequestWithContext(requestCtx, opts.Method, targetURL, opts.Body)
 	if err != nil {
+		cancelRequest()
 		spanErr = domain.UpstreamError("build upstream request", err)
 		return nil, spanErr
 	}
@@ -407,6 +421,7 @@ func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relP
 	start := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
+		cancelRequest()
 		k.metrics.ObserveProxyUpstream(repo.Format, 599, time.Since(start))
 		spanErr = domain.UpstreamError("upstream request failed", err)
 		return nil, spanErr
@@ -419,7 +434,7 @@ func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relP
 		ContentType:   resp.Header.Get("Content-Type"),
 		ContentLength: resp.ContentLength,
 		ETag:          resp.Header.Get("ETag"),
-		Body:          resp.Body,
+		Body:          newProxyIdleBody(resp.Body, k.proxyCache.readIdleTimeout, cancelRequest),
 	}, nil
 }
 

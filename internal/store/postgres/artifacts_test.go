@@ -28,6 +28,7 @@ func TestTouchProxyAssetCacheMatchesObservedVersion(t *testing.T) {
 
 	oldTime := time.Now().UTC().Truncate(time.Microsecond).Add(-2 * time.Hour)
 	input.Path = "cache"
+	input.UpstreamSourceURLHash = "original-source"
 	input.UpstreamETag, input.CachedAt, input.Origin = `"original"`, &oldTime, "proxy_cache"
 	original, err := s.UpsertAsset(ctx, input)
 	if err != nil {
@@ -40,7 +41,7 @@ func TestTouchProxyAssetCacheMatchesObservedVersion(t *testing.T) {
 	refreshed, touched, err := s.TouchProxyAssetCache(ctx, original, refreshedAt, "")
 	if err != nil || !touched || refreshed.CachedAt == nil || !refreshed.CachedAt.Equal(refreshedAt) ||
 		refreshed.UpstreamETag != original.UpstreamETag || !refreshed.UpdatedAt.Equal(original.UpdatedAt) ||
-		refreshed.BlobID != original.BlobID || refreshed.DownloadCount != 1 || refreshed.LastDownloadedAt == nil {
+		refreshed.BlobID != original.BlobID || refreshed.UpstreamSourceURLHash != input.UpstreamSourceURLHash || refreshed.DownloadCount != 1 || refreshed.LastDownloadedAt == nil {
 		t.Fatalf("refresh should only change cache metadata: touched = %v, asset = %+v, err = %v", touched, refreshed, err)
 	}
 	current, touched, err := s.TouchProxyAssetCache(ctx, refreshed, oldTime, `"updated"`)
@@ -70,14 +71,22 @@ func TestTouchProxyAssetCacheMatchesObservedVersion(t *testing.T) {
 	}
 	assertMiss(refreshed) // ETag changed with the same blob and cache timestamp.
 
+	differentSource := current
+	differentSource.UpstreamSourceURLHash = "different-source"
+	differentSource, err = peer.UpsertAsset(ctx, differentSource)
+	if err != nil || differentSource.UpstreamSourceURLHash != "different-source" {
+		t.Fatalf("updated source did not round-trip: asset = %+v, err = %v", differentSource, err)
+	}
+	assertMiss(current) // Source changed with the same blob, ETag and timestamp.
+
 	replacementAt := refreshedAt.Add(time.Minute)
-	replacement := current
+	replacement := differentSource
 	replacement.CachedAt = &replacementAt
 	replacement, err = peer.UpsertAsset(ctx, replacement)
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertMiss(current) // A new 200 had the same ETag and bytes.
+	assertMiss(differentSource) // A new 200 had the same ETag and bytes.
 
 	withNewBlob := replacement
 	withNewBlob.BlobID = newBlob.ID

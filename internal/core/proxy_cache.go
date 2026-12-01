@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net"
@@ -266,24 +268,23 @@ func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, 
 			return domain.Asset{}, false, nil
 		}
 
-		fetchCtx, cancelFetch := context.WithCancel(ctx)
-		defer cancelFetch()
-		fetchOpts := spi.UpstreamFetchOptions{Headers: opts.Headers, ResourcePath: relPath}
-		// A custom fetch or a fallback layout cannot prove which representation it validated.
-		if hasCached && opts.Fetch == nil && len(opts.UpstreamPaths) <= 1 && validProxyETag(cached.UpstreamETag) {
-			fetchOpts.IfNoneMatch = cached.UpstreamETag
-		}
+		fetchOpts := spi.UpstreamFetchOptions{Headers: proxyFetchHeaders(opts.Headers), ResourcePath: relPath}
 		var validator proxyValidator
 		up, err := spi.FetchProxyUpstream(relPath, opts, func(path string) (*spi.UpstreamResponse, error) {
 			if opts.Fetch != nil {
-				if err := k.authorizeProxyPath(fetchCtx, repo, relPath); err != nil {
+				if err := k.authorizeProxyPath(ctx, repo, relPath); err != nil {
 					return nil, err
 				}
-				return opts.Fetch(fetchCtx, repo, path)
+				return opts.Fetch(ctx, repo, path)
 			}
-			requestCtx := fetchCtx
-			if fetchOpts.IfNoneMatch != "" && repo.Upstream != nil {
-				requestCtx = validator.trace(fetchCtx, repo.Upstream.URL, path, fetchOpts.IfNoneMatch)
+			requestCtx := ctx
+			// Fallback layouts and legacy cache entries may have a different source.
+			if hasCached && repo.Upstream != nil && len(opts.UpstreamPaths) <= 1 && validProxyETag(cached.UpstreamETag) {
+				target, parseErr := url.Parse(proxyUpstreamURL(repo.Upstream.URL, path))
+				if parseErr == nil && cached.UpstreamSourceURLHash == proxySourceURLHash(target.String()) {
+					fetchOpts.IfNoneMatch = cached.UpstreamETag
+					requestCtx = validator.trace(ctx, target.String(), cached.UpstreamETag)
+				}
 			}
 			return k.fetchUpstream(requestCtx, repo, path, fetchOpts)
 		})
@@ -342,12 +343,12 @@ func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, 
 			return domain.Asset{}, false, nil
 		}
 
-		up.Body = newProxyIdleBody(up.Body, k.proxyCache.readIdleTimeout, cancelFetch)
+		storeCtx := context.WithValue(ctx, proxySourceURLHashKey{}, proxySourceURLHash(up.URL))
 		var stored domain.Asset
 		if download != nil && download.canStream {
-			stored, err = k.stageProxyResponse(ctx, repo, relPath, opts, up, download)
+			stored, err = k.stageProxyResponse(storeCtx, repo, relPath, opts, up, download)
 		} else {
-			stored, err = spi.StoreProxyResponse(ctx, k, repo, relPath, opts, up)
+			stored, err = spi.StoreProxyResponse(storeCtx, k, repo, relPath, opts, up)
 		}
 		if err != nil {
 			return domain.Asset{}, false, err
@@ -384,6 +385,31 @@ func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, 
 	return asset, found, err
 }
 
+type proxySourceURLHashKey struct{}
+type proxyValidatorKey struct{}
+
+func proxyUpstreamURL(origin, path string) string {
+	return strings.TrimRight(origin, "/") + "/" + strings.TrimLeft(path, "/")
+}
+
+func proxySourceURLHash(source string) string {
+	if source == "" {
+		return ""
+	}
+	digest := sha256.Sum256([]byte(source))
+	return hex.EncodeToString(digest[:])
+}
+
+func proxyFetchHeaders(headers http.Header) http.Header {
+	clean := headers.Clone()
+	for key := range clean {
+		if strings.EqualFold(key, "If-None-Match") || strings.EqualFold(key, "If-Modified-Since") {
+			delete(clean, key)
+		}
+	}
+	return clean
+}
+
 // proxyValidator tracks the header actually written by the transport. A
 // redirected URL has its own validators, even if the origin is unchanged.
 type proxyValidator struct {
@@ -394,12 +420,9 @@ type proxyValidator struct {
 	matched      bool
 }
 
-func (v *proxyValidator) trace(ctx context.Context, origin, path, etag string) context.Context {
-	target, err := url.Parse(strings.TrimRight(origin, "/") + "/" + strings.TrimLeft(path, "/"))
-	if err != nil {
-		return ctx
-	}
-	v.url, v.etag = target.String(), etag
+func (v *proxyValidator) trace(ctx context.Context, target, etag string) context.Context {
+	v.url, v.etag = target, etag
+	ctx = context.WithValue(ctx, proxyValidatorKey{}, v)
 	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		WroteHeaderField: func(key string, values []string) {
 			if !strings.EqualFold(key, "If-None-Match") {
@@ -456,6 +479,11 @@ type proxyIdleBody struct {
 
 func newProxyIdleBody(body io.ReadCloser, timeout time.Duration, cancel context.CancelFunc) *proxyIdleBody {
 	return &proxyIdleBody{ReadCloser: body, timeout: timeout, cancel: cancel, expired: make(chan struct{})}
+}
+
+func (b *proxyIdleBody) Close() error {
+	defer b.cancel()
+	return b.ReadCloser.Close()
 }
 
 func (b *proxyIdleBody) Read(p []byte) (int, error) {

@@ -72,6 +72,8 @@ type firstProxyDownloadWriter struct {
 	rejectWrite <-chan struct{}
 }
 
+func (*firstProxyDownloadWriter) SetWriteDeadline(time.Time) error { return nil }
+
 func (w *firstProxyDownloadWriter) Write(p []byte) (int, error) {
 	if w.Body.Len() == 0 {
 		close(w.firstWrite)
@@ -322,12 +324,15 @@ func TestProxyBodyIdleTimeoutRequiresReadProgress(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		stream bool
+		custom bool
 		stall  bool
 	}{
 		{name: "buffered slow"},
 		{name: "streaming slow", stream: true},
 		{name: "buffered stall", stall: true},
 		{name: "streaming stall", stream: true, stall: true},
+		{name: "custom fetch slow", custom: true},
+		{name: "custom fetch stall", custom: true, stall: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			upstreamCanceled := make(chan struct{})
@@ -385,7 +390,23 @@ func TestProxyBodyIdleTimeoutRequiresReadProgress(t *testing.T) {
 					t.Fatalf("expected streaming response: %v", resp.Header)
 				}
 			} else {
-				asset, found, err := k.ResolveProxyAsset(ctx, store.repo, path, spi.ProxyCacheOptions{})
+				var opts spi.ProxyCacheOptions
+				if tc.custom {
+					opts.Fetch = func(ctx context.Context, repo domain.Repository, path string) (*spi.UpstreamResponse, error) {
+						up, err := k.FetchUpstream(ctx, repo, path)
+						if err != nil {
+							return nil, err
+						}
+						defer up.Body.Close()
+						payload, err := io.ReadAll(up.Body)
+						if err != nil {
+							return nil, err
+						}
+						up.Body = io.NopCloser(bytes.NewReader(payload))
+						return up, nil
+					}
+				}
+				asset, found, err := k.ResolveProxyAsset(ctx, store.repo, path, opts)
 				if tc.stall {
 					if found || !errors.Is(err, errProxyReadIdle) {
 						t.Fatalf("stalled response resolved an asset: %+v, %v", asset, err)
@@ -404,5 +425,39 @@ func TestProxyBodyIdleTimeoutRequiresReadProgress(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+type proxyBufferedRecorder struct {
+	*httptest.ResponseRecorder
+	beforeHeader func()
+}
+
+func (w *proxyBufferedRecorder) WriteHeader(status int) {
+	w.beforeHeader()
+	w.ResponseRecorder.WriteHeader(status)
+}
+
+func TestProxyDownloadBuffersWriterWithoutDeadlineSupport(t *testing.T) {
+	const path, payload = "artifact", "verified content"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, payload)
+	}))
+	defer upstream.Close()
+	k, store, _ := newProxyDownloadTestKernel(t, upstream.URL, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	recorder := &proxyBufferedRecorder{ResponseRecorder: httptest.NewRecorder(), beforeHeader: func() {
+		saved, err := store.GetAssetByPath(ctx, store.repo.ID, path)
+		if err != nil || saved.SizeBytes != int64(len(payload)) {
+			t.Fatalf("response began before cache publication: %+v, %v", saved, err)
+		}
+	}}
+	found, err := k.ServeProxyDownload(recorder, httptest.NewRequestWithContext(ctx, http.MethodGet, "/"+path, nil),
+		store.repo, path, spi.ProxyCacheOptions{}, spi.ServeAssetOptions{})
+	if err != nil || !found || recorder.Body.String() != payload ||
+		recorder.Header().Get(proxyDownloadModeHeader) != "buffered" ||
+		recorder.Header().Get(proxyDownloadReasonHeader) != "write_deadline_unavailable" {
+		t.Fatalf("wrong fallback response: found=%v, err=%v, headers=%v, body=%q", found, err, recorder.Header(), recorder.Body.String())
 	}
 }
