@@ -431,7 +431,7 @@ func escapeLabel(v string) string {
 }
 
 // InstrumentBlobStore records latency and errors while preserving optional
-// download and generation inventory capabilities.
+// download, upload staging and generation inventory capabilities.
 func InstrumentBlobStore(bs spi.BlobStore, m *Metrics, tr *Tracer) spi.BlobStore {
 	if bs == nil || (m == nil && tr == nil) {
 		return bs
@@ -442,43 +442,18 @@ func InstrumentBlobStore(bs spi.BlobStore, m *Metrics, tr *Tracer) spi.BlobStore
 	base := &instrumentedBlobStore{inner: bs, metrics: m, tracer: tr}
 	p, hasPresign := bs.(spi.PresignableBlobStore)
 	rg, hasRange := bs.(spi.RangeBlobStore)
-	inventory, hasInventory := bs.(spi.GenerationObjectInventory)
+	var observed observedBlobStore = base
 	switch {
 	case hasPresign && hasRange:
-		wrapped := &instrumentedFullBlobStore{instrumentedBlobStore: base, presign: p, ranged: rg}
-		if hasInventory {
-			return &struct {
-				*instrumentedFullBlobStore
-				spi.GenerationObjectInventory
-			}{wrapped, inventory}
-		}
-		return wrapped
+		observed = &instrumentedFullBlobStore{instrumentedBlobStore: base, presign: p, ranged: rg}
 	case hasPresign:
-		wrapped := &instrumentedPresignBlobStore{instrumentedBlobStore: base, presign: p}
-		if hasInventory {
-			return &struct {
-				*instrumentedPresignBlobStore
-				spi.GenerationObjectInventory
-			}{wrapped, inventory}
-		}
-		return wrapped
+		observed = &instrumentedPresignBlobStore{instrumentedBlobStore: base, presign: p}
 	case hasRange:
-		wrapped := &instrumentedRangeBlobStore{instrumentedBlobStore: base, ranged: rg}
-		if hasInventory {
-			return &struct {
-				*instrumentedRangeBlobStore
-				spi.GenerationObjectInventory
-			}{wrapped, inventory}
-		}
-		return wrapped
-	case hasInventory:
-		return &struct {
-			*instrumentedBlobStore
-			spi.GenerationObjectInventory
-		}{base, inventory}
-	default:
-		return base
+		observed = &instrumentedRangeBlobStore{instrumentedBlobStore: base, ranged: rg}
 	}
+	inventory, _ := bs.(spi.GenerationObjectInventory)
+	staging, _ := bs.(spi.StagingStore)
+	return withStorageCapabilities(observed, inventory, staging)
 }
 
 type instrumentedBlobStore struct {

@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	partTimeout    = 2 * time.Minute
-	cleanupTimeout = time.Minute
-	listPageSize   = int32(1000)
+	partTimeout     = 2 * time.Minute
+	cleanupTimeout  = time.Minute
+	listPageSize    = int32(1000)
+	maxListingPages = 10_000
 )
 
 func (s *Store) stagingPrefix(id domain.UploadID) string {
@@ -63,8 +64,9 @@ func (s *Store) ClearParts(ctx context.Context, id domain.UploadID) error {
 	ctx, cancel := context.WithTimeout(ctx, cleanupTimeout)
 	defer cancel()
 	prefix := s.stagingPrefix(id)
-	for marker := ""; ; {
-		page, err := s.listPage(ctx, prefix, marker)
+	var cursor listingCursor
+	for range maxListingPages {
+		page, err := s.listPage(ctx, prefix, cursor.marker)
 		if err != nil {
 			return err
 		}
@@ -87,16 +89,18 @@ func (s *Store) ClearParts(ctx context.Context, id domain.UploadID) error {
 				removed = true
 			}
 		}
-		next, err := nextMarker(page, marker)
-		if err != nil || next == "" {
+		if page.NextMarker == nil || *page.NextMarker == "" {
+			return nil
+		}
+		if err := cursor.advance(*page.NextMarker); err != nil {
 			return err
 		}
-		// A continuation marker can refer to an entry just deleted.
-		marker = next
+		// Deletion starts a new listing with a fresh cursor history.
 		if removed {
-			marker = ""
+			cursor = listingCursor{}
 		}
 	}
+	return errListingPageLimit
 }
 
 func (s *Store) listPage(ctx context.Context, prefix, marker string) (container.ListBlobsFlatResponse, error) {
@@ -108,14 +112,23 @@ func (s *Store) listPage(ctx context.Context, prefix, marker string) (container.
 	return page, backendError("list blobs", err)
 }
 
-func nextMarker(page container.ListBlobsFlatResponse, previous string) (string, error) {
-	if page.NextMarker == nil || *page.NextMarker == "" {
-		return "", nil
+var errListingPageLimit = domain.StorageError("Azure Blob listing exceeded the page limit", nil)
+
+type listingCursor struct {
+	marker string
+	seen   map[string]struct{}
+}
+
+func (c *listingCursor) advance(marker string) error {
+	if _, duplicate := c.seen[marker]; duplicate {
+		return domain.StorageError("Azure Blob listing repeated a continuation marker", nil)
 	}
-	if *page.NextMarker == previous {
-		return "", domain.StorageError("Azure Blob listing did not advance", nil)
+	if c.seen == nil {
+		c.seen = make(map[string]struct{})
 	}
-	return *page.NextMarker, nil
+	c.seen[marker] = struct{}{}
+	c.marker = marker
+	return nil
 }
 
 var _ spi.StagingStore = (*Store)(nil)

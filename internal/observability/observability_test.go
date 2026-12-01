@@ -7,10 +7,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 )
 
@@ -266,7 +268,23 @@ func (f testInventory) WalkGenerationObjects(ctx context.Context, before time.Ti
 	return f(ctx, before, visit)
 }
 
-func TestInstrumentBlobStorePreservesGenerationInventoryBoundary(t *testing.T) {
+type testStaging struct {
+	action func(context.Context, domain.UploadID, domain.UploadID, []byte) error
+}
+
+func (s testStaging) WritePart(ctx context.Context, upload, part domain.UploadID, data []byte) error {
+	return s.action(ctx, upload, part, data)
+}
+
+func (s testStaging) OpenPart(ctx context.Context, upload, part domain.UploadID) (io.ReadCloser, error) {
+	return nil, s.action(ctx, upload, part, nil)
+}
+
+func (s testStaging) ClearParts(ctx context.Context, upload domain.UploadID) error {
+	return s.action(ctx, upload, domain.UploadID{}, nil)
+}
+
+func TestInstrumentBlobStoreCapabilityMatrix(t *testing.T) {
 	ctx := t.Context()
 	cutoff := time.Now()
 	object := spi.GenerationObject{Key: strings.Repeat("a", 96), SizeBytes: 42}
@@ -277,54 +295,118 @@ func TestInstrumentBlobStorePreservesGenerationInventoryBoundary(t *testing.T) {
 		}
 		return visit(object)
 	})
+	upload, part := domain.NewUploadID(), domain.NewUploadID()
+	var calls []string
+	var zero domain.UploadID
+	stage := testStaging{func(gotCtx context.Context, gotUpload, gotPart domain.UploadID, data []byte) error {
+		if gotCtx != ctx || gotUpload != upload || (gotPart != part && gotPart != zero) {
+			t.Fatal("instrumentation changed staging arguments")
+		}
+		switch {
+		case gotPart == zero:
+			calls = append(calls, "clear")
+		case data != nil:
+			calls = append(calls, string(data))
+		default:
+			calls = append(calls, "open")
+		}
+		return stop
+	}}
 	for _, tt := range []struct {
-		name                string
-		without, with       spi.BlobStore
-		wantSign, rangeRead bool
+		name                                   string
+		raw                                    spi.BlobStore
+		presign, rangeRead, inventory, staging bool
 	}{
-		{"base", testBlob{}, struct {
+		{"base", testBlob{}, false, false, false, false},
+		{"base+inventory", struct {
 			testBlob
 			testInventory
-		}{testBlob{}, inventory}, false, false},
-		{"presign", testBlobWithPresign{}, struct {
+		}{testBlob{}, inventory}, false, false, true, false},
+		{"base+staging", struct {
+			testBlob
+			testStaging
+		}{testBlob{}, stage}, false, false, false, true},
+		{"base+inventory+staging", struct {
+			testBlob
+			testInventory
+			testStaging
+		}{testBlob{}, inventory, stage}, false, false, true, true},
+		{"presign", testBlobWithPresign{}, true, false, false, false},
+		{"presign+inventory", struct {
 			testBlobWithPresign
 			testInventory
-		}{testBlobWithPresign{}, inventory}, true, false},
-		{"range", testBlobWithRange{}, struct {
+		}{testBlobWithPresign{}, inventory}, true, false, true, false},
+		{"presign+staging", struct {
+			testBlobWithPresign
+			testStaging
+		}{testBlobWithPresign{}, stage}, true, false, false, true},
+		{"presign+inventory+staging", struct {
+			testBlobWithPresign
+			testInventory
+			testStaging
+		}{testBlobWithPresign{}, inventory, stage}, true, false, true, true},
+		{"range", testBlobWithRange{}, false, true, false, false},
+		{"range+inventory", struct {
 			testBlobWithRange
 			testInventory
-		}{testBlobWithRange{}, inventory}, false, true},
-		{"presign and range", testBlobWithBoth{}, struct {
+		}{testBlobWithRange{}, inventory}, false, true, true, false},
+		{"range+staging", struct {
+			testBlobWithRange
+			testStaging
+		}{testBlobWithRange{}, stage}, false, true, false, true},
+		{"range+inventory+staging", struct {
+			testBlobWithRange
+			testInventory
+			testStaging
+		}{testBlobWithRange{}, inventory, stage}, false, true, true, true},
+		{"presign+range", testBlobWithBoth{}, true, true, false, false},
+		{"presign+range+inventory", struct {
 			testBlobWithBoth
 			testInventory
-		}{testBlobWithBoth{}, inventory}, true, true},
+		}{testBlobWithBoth{}, inventory}, true, true, true, false},
+		{"presign+range+staging", struct {
+			testBlobWithBoth
+			testStaging
+		}{testBlobWithBoth{}, stage}, true, true, false, true},
+		{"presign+range+inventory+staging", struct {
+			testBlobWithBoth
+			testInventory
+			testStaging
+		}{testBlobWithBoth{}, inventory, stage}, true, true, true, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := NewMetrics()
-			if _, ok := InstrumentBlobStore(tt.without, m, nil).(spi.GenerationObjectInventory); ok {
-				t.Fatal("wrapped backend advertised an unsupported inventory")
-			}
-			wrapped := InstrumentBlobStore(tt.with, m, nil)
+			wrapped := InstrumentBlobStore(tt.raw, m, nil)
 			if InstrumentBlobStore(wrapped, m, nil) != wrapped {
-				t.Fatal("wrapping inventory must be idempotent")
+				t.Fatal("instrumentation should be idempotent")
 			}
 			_, sign := wrapped.(spi.PresignableBlobStore)
 			_, rangeRead := wrapped.(spi.RangeBlobStore)
-			if sign != tt.wantSign || rangeRead != tt.rangeRead {
-				t.Fatalf("download capabilities = presign:%v range:%v", sign, rangeRead)
+			walk, hasInventory := wrapped.(spi.GenerationObjectInventory)
+			staging, hasStaging := wrapped.(spi.StagingStore)
+			if sign != tt.presign || rangeRead != tt.rangeRead || hasInventory != tt.inventory || hasStaging != tt.staging {
+				t.Fatalf("capabilities = presign:%v range:%v inventory:%v staging:%v", sign, rangeRead, hasInventory, hasStaging)
 			}
-			walk, ok := wrapped.(spi.GenerationObjectInventory)
-			if !ok {
-				t.Fatal("wrapped backend lost its inventory")
-			}
-			err := walk.WalkGenerationObjects(ctx, cutoff, func(got spi.GenerationObject) error {
-				if got != object {
-					t.Fatalf("object = %+v, want %+v", got, object)
+			if hasInventory {
+				err := walk.WalkGenerationObjects(ctx, cutoff, func(got spi.GenerationObject) error {
+					if got != object {
+						t.Fatalf("object = %+v, want %+v", got, object)
+					}
+					return stop
+				})
+				if !errors.Is(err, stop) {
+					t.Fatalf("inventory error = %v, want %v", err, stop)
 				}
-				return stop
-			})
-			if !errors.Is(err, stop) {
-				t.Fatalf("inventory error = %v, want %v", err, stop)
+			}
+			if hasStaging {
+				calls = nil
+				writeErr := staging.WritePart(ctx, upload, part, []byte("write"))
+				_, openErr := staging.OpenPart(ctx, upload, part)
+				clearErr := staging.ClearParts(ctx, upload)
+				if !errors.Is(writeErr, stop) || !errors.Is(openErr, stop) || !errors.Is(clearErr, stop) ||
+					!slices.Equal(calls, []string{"write", "open", "clear"}) {
+					t.Fatalf("staging calls = %v, errors = %v / %v / %v", calls, writeErr, openErr, clearErr)
+				}
 			}
 		})
 	}

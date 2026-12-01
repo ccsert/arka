@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -245,5 +246,59 @@ func TestAzureStagingAndInventoryHonorCancellation(t *testing.T) {
 				t.Fatalf("operation error = %v", err)
 			}
 		})
+	}
+}
+
+func TestAzureListingsRejectNonAdjacentMarkerCycles(t *testing.T) {
+	for _, name := range []string{"generations", "staging"} {
+		t.Run(name, func(t *testing.T) {
+			var requests atomic.Int32
+			markers := map[string]string{"": "A", "A": "B", "B": "A"}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				next := markers[r.URL.Query().Get("marker")]
+				if requests.Add(1) > int32(len(markers)) {
+					next = ""
+				}
+				w.Header().Set("Content-Type", "application/xml")
+				fmt.Fprintf(w, "<EnumerationResults><Blobs/><NextMarker>%s</NextMarker></EnumerationResults>", next)
+			}))
+			defer server.Close()
+			b, err := New(testConfig(server.URL + "/arkatest"))
+			requireNoError(t, err)
+			switch name {
+			case "generations":
+				err = b.(spi.GenerationObjectInventory).WalkGenerationObjects(t.Context(), time.Now(), func(spi.GenerationObject) error {
+					return errors.New("unexpected generation")
+				})
+			case "staging":
+				err = b.(spi.StagingStore).ClearParts(t.Context(), domain.NewUploadID())
+			}
+			if err == nil || !strings.Contains(err.Error(), "repeated a continuation marker") || requests.Load() != 3 {
+				t.Fatalf("pagination error = %v after %d requests", err, requests.Load())
+			}
+		})
+	}
+}
+
+func TestAzureInventorySkipsDirectoriesAndKeepsEmptyBlobs(t *testing.T) {
+	emptyKey, directoryKey := strings.Repeat("a", 96), strings.Repeat("b", 96)
+	modified := time.Now().UTC().Add(-time.Hour).Format(http.TimeFormat)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		fmt.Fprintf(w, `<EnumerationResults><Blobs>
+			<Blob><Name>%s/blobs/aa/aa/%s</Name><Properties><ResourceType>file</ResourceType><Content-Length>0</Content-Length><Last-Modified>%s</Last-Modified></Properties></Blob>
+			<Blob><Name>%s/blobs/bb/bb/%s</Name><Properties><ResourceType>directory</ResourceType><Content-Length>0</Content-Length><Last-Modified>%s</Last-Modified></Properties></Blob>
+			</Blobs><NextMarker/></EnumerationResults>`, testPrefix, emptyKey, modified, testPrefix, directoryKey, modified)
+	}))
+	defer server.Close()
+	b, err := New(testConfig(server.URL + "/arkatest"))
+	requireNoError(t, err)
+	var visited []spi.GenerationObject
+	requireNoError(t, b.(spi.GenerationObjectInventory).WalkGenerationObjects(t.Context(), time.Now(), func(object spi.GenerationObject) error {
+		visited = append(visited, object)
+		return nil
+	}))
+	if want := []spi.GenerationObject{{Key: emptyKey, SizeBytes: 0}}; !slices.Equal(visited, want) {
+		t.Fatalf("inventory = %v, want %v", visited, want)
 	}
 }

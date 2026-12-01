@@ -10,10 +10,11 @@ import (
 
 func (s *Store) WalkGenerationObjects(ctx context.Context, before time.Time, visit func(spi.GenerationObject) error) error {
 	prefix := s.withPrefix("blobs/")
-	for marker := ""; ; {
+	var cursor listingCursor
+	for range maxListingPages {
 		// Bound each request while allowing the caller to control the full scan.
 		pageCtx, cancel := context.WithTimeout(ctx, partTimeout)
-		page, err := s.listPage(pageCtx, prefix, marker)
+		page, err := s.listPage(pageCtx, prefix, cursor.marker)
 		cancel()
 		if err != nil {
 			return err
@@ -32,7 +33,7 @@ func (s *Store) WalkGenerationObjects(ctx context.Context, before time.Time, vis
 				}
 				name, _ := s.name(key)
 				p := object.Properties
-				if *object.Name != name || p.LastModified == nil || p.LastModified.IsZero() ||
+				if (p.ResourceType != nil && *p.ResourceType == "directory") || *object.Name != name || p.LastModified == nil || p.LastModified.IsZero() ||
 					!p.LastModified.Before(before) || p.ContentLength == nil || *p.ContentLength < 0 {
 					continue
 				}
@@ -41,12 +42,14 @@ func (s *Store) WalkGenerationObjects(ctx context.Context, before time.Time, vis
 				}
 			}
 		}
-		next, err := nextMarker(page, marker)
-		if err != nil || next == "" {
+		if page.NextMarker == nil || *page.NextMarker == "" {
+			return nil
+		}
+		if err := cursor.advance(*page.NextMarker); err != nil {
 			return err
 		}
-		marker = next
 	}
+	return errListingPageLimit
 }
 
 var _ spi.GenerationObjectInventory = (*Store)(nil)

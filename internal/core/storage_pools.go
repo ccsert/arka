@@ -377,13 +377,11 @@ func (k *Kernel) TestStoragePool(ctx context.Context, actor domain.Principal, id
 }
 
 func (k *Kernel) cacheBlobStore(raw spi.BlobStore, updated time.Time) cachedBlobStore {
-	staging, _ := raw.(spi.StagingStore)
 	redirect, _ := raw.(spi.InternalRedirectBlobStore)
-	return cachedBlobStore{store: observability.InstrumentBlobStore(raw, k.metrics, k.tracer), staging: staging, redirect: redirect, updatedAt: updated, checkedAt: time.Now()}
+	return cachedBlobStore{store: observability.InstrumentBlobStore(raw, k.metrics, k.tracer), redirect: redirect, updatedAt: updated, checkedAt: time.Now()}
 }
 
 type cachedBlobStore struct {
-	staging              spi.StagingStore
 	redirect             spi.InternalRedirectBlobStore
 	store                spi.BlobStore
 	updatedAt, checkedAt time.Time
