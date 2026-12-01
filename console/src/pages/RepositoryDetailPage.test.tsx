@@ -20,8 +20,17 @@ const settingsLoad = vi.hoisted(() => {
   return { gate, resolve, attempts: 0 };
 });
 
+const securityLoad = vi.hoisted(() => ({ attempts: 0 }));
+
 vi.mock('../lib/auth', () => ({
   useAuth: () => ({ principal: { authenticated: true, role: 'admin' } }),
+}));
+
+vi.mock('../components/RepositorySecurityTab', () => ({
+  get RepositorySecurityTab() {
+    securityLoad.attempts++;
+    throw new Error('Security chunk unavailable');
+  },
 }));
 
 vi.mock('./repositories/RepositorySettingsTab', async () => {
@@ -220,6 +229,32 @@ it('keeps assets visible when a departed tab fails to load and retries the tab i
   await click(button('Retry'));
   await waitForUI(() => expect(container.textContent).toContain('Settings recovered'));
   expect(settingsLoad.attempts).toBe(2);
+});
+
+it('offers a page reload when a tab still fails after retry and keeps repository navigation usable', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {});
+  await renderPage();
+  await selectTab('security');
+  await waitForUI(() => expect(button('Reload page')).toBeDefined());
+  expect(securityLoad.attempts).toBe(1);
+
+  await click(button('Retry'));
+  await waitForUI(() => {
+    expect(securityLoad.attempts).toBe(2);
+    expect(button('Reload page')).toBeDefined();
+  });
+  expect(reload).not.toHaveBeenCalled();
+
+  await selectTab('assets');
+  await waitForUI(() => expect(button('Delete')).toBeDefined());
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+
+  await selectTab('security');
+  await waitForUI(() => expect(button('Reload page')).toBeDefined());
+  expect(container.textContent).toContain('Repository a');
+  await click(button('Reload page'));
+  expect(reload).toHaveBeenCalledTimes(1);
 });
 
 it('announces a saved retention age above the input default within its spinbutton range', async () => {

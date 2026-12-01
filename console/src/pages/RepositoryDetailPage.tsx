@@ -60,6 +60,7 @@ function LazyRepositoryTab<Props>({
               setPanel(() => lazy(load));
               reset();
             }}
+            onReload={() => window.location.reload()}
           />
         </div>
       </Tabs.Content>
