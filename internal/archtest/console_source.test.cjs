@@ -87,17 +87,30 @@ function constDeclaration(node, checker) {
     (declaration.parent.flags & ts.NodeFlags.Const) ? declaration : undefined;
 }
 
-// Record simple assignments by symbol. A write in a separate branch cannot
-// prove a browser binding was replaced on every path to the call.
+// Index assignments by symbol, including object destructuring assignments.
 function collectBindingWrites(file, checker) {
   const writes = new Map();
+  function record(target, assignment, member) {
+    const symbol = ts.isShorthandPropertyAssignment(target)
+      ? checker.getShorthandAssignmentValueSymbol(target)
+      : ts.isIdentifier(target) ? checker.getSymbolAtLocation(target) : undefined;
+    if (!symbol?.valueDeclaration) return;
+    if (!writes.has(symbol)) writes.set(symbol, []);
+    writes.get(symbol).push({ assignment, member });
+  }
   function visit(node) {
-    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-        ts.isIdentifier(node.left) && ts.isExpressionStatement(node.parent)) {
-      const symbol = checker.getSymbolAtLocation(node.left);
-      if (symbol) {
-        if (!writes.has(symbol)) writes.set(symbol, []);
-        writes.get(symbol).push(node);
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      const target = unwrapped(node.left);
+      if (ts.isObjectLiteralExpression(target)) {
+        for (const property of target.properties) {
+          if (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) {
+            const member = propertyName(property.name);
+            const binding = ts.isPropertyAssignment(property) ? unwrapped(property.initializer) : property;
+            if (member !== undefined) record(binding, node, member);
+          }
+        }
+      } else {
+        record(target, node);
       }
     }
     ts.forEachChild(node, visit);
@@ -106,39 +119,50 @@ function collectBindingWrites(file, checker) {
   return writes;
 }
 
-function bindingValue(node, checker, writes) {
-  if (!node || !ts.isIdentifier(node)) return undefined;
-  const symbol = checker.getSymbolAtLocation(node);
-  const declaration = symbol?.valueDeclaration;
-  const immutable = constDeclaration(node, checker);
-  if (immutable) return immutable.initializer;
-  if (!writes || !declaration) return undefined;
-  const assignments = writes.get(symbol) ?? [];
-  for (let i = assignments.length - 1; i >= 0; i--) {
-    const assignment = assignments[i];
-    const block = assignment.parent.parent;
-    if (assignment.end < node.getStart() && assignment.pos >= declaration.end &&
-        (ts.isBlock(block) || ts.isSourceFile(block)) && ts.findAncestor(node, ancestor => ancestor === block)) {
-      return assignment.right;
-    }
-  }
-  return ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined;
+function functionScope(node) {
+  return ts.findAncestor(node, ts.isFunctionLike) ?? node.getSourceFile();
 }
 
-function resolveBinding(node, checker, writes) {
-  const seen = new Set();
-  node = unwrapped(node);
-  while (node && !seen.has(node)) {
-    const value = bindingValue(node, checker, writes);
-    if (!value) break;
-    seen.add(node);
-    node = unwrapped(value);
+// An earlier assignment in a conditional branch is a possible source. Only
+// an assignment on the straight-line path to the use replaces earlier values.
+function* possibleBindings(node, checker, writes) {
+  const symbol = checker.getSymbolAtLocation(node);
+  const declaration = symbol?.valueDeclaration;
+  if (!declaration) return;
+  const assignments = writes.get(symbol) ?? [];
+  const scope = functionScope(declaration);
+  for (let i = assignments.length - 1; i >= 0; i--) {
+    const { assignment, member } = assignments[i];
+    if (assignment.end > node.getStart() || assignment.pos < declaration.end) continue;
+    const assignmentScope = functionScope(assignment);
+    if (assignmentScope !== scope && !ts.findAncestor(node, ancestor => ancestor === assignmentScope)) continue;
+    yield { value: assignment.right, member };
+    let expression = assignment;
+    while (ts.isParenthesizedExpression(expression.parent)) expression = expression.parent;
+    if (ts.isExpressionStatement(expression.parent)) {
+      for (let block = expression.parent.parent; block && (ts.isBlock(block) || ts.isSourceFile(block)); block = block.parent) {
+        if (ts.findAncestor(node, ancestor => ancestor === block)) return;
+      }
+    }
   }
-  return node;
+  if (ts.isVariableDeclaration(declaration) && declaration.initializer) {
+    yield { value: declaration.initializer };
+  } else if (ts.isBindingElement(declaration) && !declaration.dotDotDotToken &&
+             ts.isObjectBindingPattern(declaration.parent) && ts.isVariableDeclaration(declaration.parent.parent)) {
+    const member = propertyName(declaration.propertyName ?? declaration.name);
+    if (member !== undefined) yield { value: declaration.parent.parent.initializer, member };
+  }
 }
 
 function resolveConst(node, checker) {
-  return resolveBinding(node, checker);
+  const seen = new Set();
+  node = unwrapped(node);
+  for (let declaration = constDeclaration(node, checker); declaration && !seen.has(declaration);
+       declaration = constDeclaration(node, checker)) {
+    seen.add(declaration);
+    node = unwrapped(declaration.initializer);
+  }
+  return node;
 }
 
 function globalIdentifier(node, names, checker) {
@@ -148,8 +172,8 @@ function globalIdentifier(node, names, checker) {
 
 // Return the member and receiver for both property access and object
 // destructuring, following the actual binding through lexical scopes.
-function accessedMember(expression, checker, writes) {
-  const node = resolveBinding(expression, checker, writes);
+function accessedMember(expression, checker) {
+  const node = resolveConst(expression, checker);
   if (!node) return undefined;
   if (ts.isPropertyAccessExpression(node)) {
     return { name: node.name.text, receiver: node.expression };
@@ -162,17 +186,31 @@ function accessedMember(expression, checker, writes) {
   if (!binding || !ts.isBindingElement(binding) || binding.dotDotDotToken ||
       !ts.isObjectBindingPattern(binding.parent)) return undefined;
   const declaration = binding.parent.parent;
-  if (ts.isVariableDeclaration(declaration) && (writes || (declaration.parent.flags & ts.NodeFlags.Const))) {
+  if (ts.isVariableDeclaration(declaration) && (declaration.parent.flags & ts.NodeFlags.Const)) {
     return { name: propertyName(binding.propertyName ?? binding.name), receiver: declaration.initializer };
   }
   return undefined;
 }
 
 function usesNativeFetch(expression, checker, writes) {
-  if (globalIdentifier(resolveBinding(expression, checker, writes), ['fetch'], checker)) return true;
-  const member = accessedMember(expression, checker, writes);
-  return member?.name === 'fetch' &&
-    globalIdentifier(resolveBinding(member.receiver, checker, writes), ['window', 'globalThis', 'self'], checker);
+  function hasNativeSource(node, names, seen) {
+    node = unwrapped(node);
+    if (!node || seen.has(node)) return false;
+    if (globalIdentifier(node, names, checker)) return true;
+    const next = new Set(seen).add(node);
+    const expectsFetch = names[0] === 'fetch';
+    const browserNames = ['window', 'globalThis', 'self'];
+    if (ts.isIdentifier(node)) {
+      for (const { value, member } of possibleBindings(node, checker, writes)) {
+        if (member === undefined && hasNativeSource(value, names, next)) return true;
+        if (expectsFetch && member === 'fetch' && hasNativeSource(value, browserNames, next)) return true;
+      }
+      return false;
+    }
+    const member = expectsFetch && accessedMember(node, checker);
+    return member?.name === 'fetch' && hasNativeSource(member.receiver, browserNames, next);
+  }
+  return hasNativeSource(expression, ['fetch'], new Set());
 }
 
 function fromUseI18n(expression, checker) {
@@ -490,6 +528,39 @@ test('fetch follows mutable global aliases until a local reassignment', () => {
   `);
   const issues = inspectConsoleSource(page.file, page.relativePath, page.checker, new Set());
   assert.deepEqual(issues.map(issue => issue.split(':')[1]), ['4', '9', '13', '20', '22']);
+});
+
+test('fetch considers writes in the declaring function before the call', () => {
+  const page = fixture(`
+    function nested() {
+      let browser;
+      { browser = window; }
+      browser.fetch('/api/v1/ready');
+    }
+    function conditional() {
+      let browser = sdk;
+      if (enabled) { browser = window; }
+      browser.fetch('/api/v1/ready');
+    }
+    function destructured() {
+      let invoke;
+      ({ fetch: invoke } = globalThis);
+      invoke('/api/v1/ready');
+    }
+    function unrelated() {
+      let browser = sdk;
+      { let browser; browser = window; }
+      browser.fetch('/api/v1/ready');
+      browser = window;
+    }
+    function shorthand() {
+      let fetch;
+      ({ fetch } = globalThis);
+      fetch('/api/v1/ready');
+    }
+  `);
+  const issues = inspectConsoleSource(page.file, page.relativePath, page.checker, new Set());
+  assert.deepEqual(issues.map(issue => issue.split(':')[1]), ['5', '10', '15', '26']);
 });
 
 test('fetch resolves static templates and same-origin URL constructors', () => {
