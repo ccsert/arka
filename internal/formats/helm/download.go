@@ -155,6 +155,7 @@ func (d *Driver) serveChartDownload(w http.ResponseWriter, r *http.Request, req 
 			}
 		}
 
+		deliveryDigest := digest
 		if member.Repository.Type == domain.RepoTypeHosted {
 			asset, lookupErr := hostedChartAsset(ctx, rt, member.Repository, route)
 			if lookupErr != nil && !chartUnavailable(lookupErr) {
@@ -168,10 +169,14 @@ func (d *Driver) serveChartDownload(w http.ResponseWriter, r *http.Request, req 
 			if lookupErr != nil {
 				continue
 			}
+			if digest != "" && !strings.EqualFold(digest, asset.SHA256) {
+				continue
+			}
 			candidate.path = asset.Path
+			deliveryDigest = asset.SHA256
 		}
 
-		err := serveChartCandidate(w, r, rt, route, candidate, digest)
+		err := serveChartCandidate(w, r, rt, route, candidate, deliveryDigest)
 		if err == nil {
 			return
 		}

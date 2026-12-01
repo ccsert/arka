@@ -17,6 +17,8 @@ import (
 	"github.com/ccsert/arka/internal/spi"
 )
 
+const helmIndexRevision = "helm-index-v2"
+
 type indexEntry struct {
 	APIVersion  string
 	AppVersion  string
@@ -39,7 +41,7 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 		writeError(w, err)
 		return
 	}
-	rev := spi.NewMetadataRevision(req.Repository, "helm-index-v1")
+	rev := spi.NewMetadataRevision(req.Repository, helmIndexRevision)
 	type source struct {
 		repo   domain.Repository
 		charts []domain.Asset

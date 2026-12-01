@@ -505,3 +505,40 @@ func TestHostedAndGroupIndexesPreferCanonicalPathWithinMember(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupPinsHostedFallbackDigestWhenProxyChartIsUnavailable(t *testing.T) {
+	name, version := "widget-1.2.3", "2.0.0"
+	chart := buildChartTgz(t, name, "name: widget-1.2.3\nversion: 2.0.0\n")
+	digest := fmt.Sprintf("%x", sha256.Sum256(chart))
+	for _, tc := range []struct {
+		name, upstreamDigest   string
+		wantStatus, deliveries int
+	}{
+		{"no index digest", "", http.StatusOK, 1},
+		{"matching index digest", digest, http.StatusOK, 1},
+		{"conflicting index digest", strings.Repeat("a", 64), http.StatusNotFound, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := &legacyHostedDeliveryRuntime{mockRuntime: newMockRuntime()}
+			hosted := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeHosted}
+			proxy := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeProxy}
+			group := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeGroup}
+			rt.groupMap[group.ID] = []domain.Repository{proxy, hosted}
+			_, err := rt.PutAsset(t.Context(), spi.PutAssetRequest{Repository: hosted, RelPath: legacyChartPath(name, version),
+				Body: bytes.NewReader(chart), Coordinate: buildCoord(ChartMeta{Name: name, Version: version})})
+			if err != nil {
+				t.Fatal(err)
+			}
+			index := fmt.Sprintf("entries:\n  %s:\n  - version: %s\n    urls: [missing.tgz]\n    digest: %q\n", name, version, tc.upstreamDigest)
+			rt.upstream["index.yaml"] = func() (*spi.UpstreamResponse, error) {
+				return upstreamBody(http.StatusOK, []byte(index)), nil
+			}
+			req := spi.ProtocolRequest{Repository: group, RelPath: chartPath(name, version)}
+			got := indexResponse(New(), rt, req, "")
+			if got.Code != tc.wantStatus || rt.delivered != tc.deliveries ||
+				got.Code == http.StatusOK && !bytes.Equal(got.Body.Bytes(), chart) {
+				t.Fatalf("download status = %d, deliveries = %d, body = %q", got.Code, rt.delivered, got.Body.Bytes())
+			}
+		})
+	}
+}

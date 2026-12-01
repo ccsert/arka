@@ -129,3 +129,27 @@ func TestPersistedGenerationAfterRestart(t *testing.T) {
 		t.Fatal(got.Code, got.Header())
 	}
 }
+
+func TestHostedIndexRegeneratesV1Snapshot(t *testing.T) {
+	d, rt, req, path := indexFixture(t)
+	rev := spi.NewMetadataRevision(req.Repository, "helm-index-v1")
+	rev.Repository(req.Repository)
+	if _, err := chartInventory(t.Context(), rt, spi.MaintenanceMetadataMember(req.Repository), rev); err != nil {
+		t.Fatal(err)
+	}
+	const legacyIndex = "apiVersion: v1\nentries:\n  demo:\n  - version: 1\n    urls: [old-path.tgz]\n  - version: 1\n    urls: [duplicate.tgz]\n"
+	old, err := rt.PutAsset(t.Context(), spi.PutAssetRequest{Repository: req.Repository, RelPath: req.RelPath,
+		UpstreamETag: rev.Key(), Body: strings.NewReader(legacyIndex)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := indexResponse(d, rt, req, strconv.Quote(old.SHA256))
+	entries := parseIndexYAML(got.Body.Bytes())["demo"]
+	if got.Code != 200 || len(entries) != 1 || len(entries[0].URLs) != 1 || entries[0].URLs[0] != path {
+		t.Fatalf("index with v1 snapshot present = %d %s", got.Code, got.Body)
+	}
+	if n := rt.archives.Load(); n != 1 {
+		t.Fatalf("opened %d archives while rebuilding v1 snapshot", n)
+	}
+}

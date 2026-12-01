@@ -300,7 +300,7 @@ func (k *Kernel) GetAssetArtifact(ctx context.Context, repo domain.Repository, a
 	if err := k.authorizeProxyPath(ctx, repo, asset.Path); err != nil {
 		return domain.Artifact{}, err
 	}
-	if err := k.authorizeProtocolRead(ctx, repo, asset.Path, nil); err != nil {
+	if err := k.auth.AuthorizeRepositoryScope(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead, k.AssetScope(repo, asset.Path, nil)); err != nil {
 		return domain.Artifact{}, err
 	}
 	return k.store.GetArtifactByID(ctx, repo.ID, *asset.ArtifactID)
