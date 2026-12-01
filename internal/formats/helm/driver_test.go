@@ -72,6 +72,10 @@ func (m *mockRuntime) PutAsset(_ context.Context, req spi.PutAssetRequest) (doma
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
+	if req.Coordinate != nil {
+		id := domain.NewArtifactID()
+		asset.ArtifactID = &id
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.assets[req.Repository.ID] == nil {
@@ -99,6 +103,17 @@ func (m *mockRuntime) HeadAsset(_ context.Context, repo domain.Repository, relPa
 		return domain.Asset{}, domain.NotFound("not found")
 	}
 	return obj.asset, nil
+}
+
+func (m *mockRuntime) GetAssetArtifact(_ context.Context, repo domain.Repository, asset domain.Asset) (domain.Artifact, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	obj := m.assets[repo.ID][asset.Path]
+	if obj.coord == nil || asset.ArtifactID == nil || obj.asset.ArtifactID == nil || *asset.ArtifactID != *obj.asset.ArtifactID {
+		return domain.Artifact{}, domain.NotFound("artifact not found")
+	}
+	return domain.Artifact{ID: *asset.ArtifactID, RepoID: repo.ID,
+		Name: obj.coord.Name, Version: obj.coord.Version, Attributes: obj.coord.Attributes}, nil
 }
 
 func (m *mockRuntime) DeleteAsset(_ context.Context, repo domain.Repository, relPath string) error {

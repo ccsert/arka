@@ -20,7 +20,7 @@ func (d *Driver) ReindexRepository(ctx context.Context, rt spi.Runtime, repo dom
 	if err != nil {
 		return spi.ReindexResult{}, err
 	}
-	entries, err := d.collectHostedEntries(ctx, repo, rt, charts)
+	entries, err := d.collectHostedEntries(ctx, repo, rt, charts, false)
 	if err != nil {
 		return spi.ReindexResult{}, err
 	}

@@ -101,7 +101,7 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 				entries = index.entries
 			} else {
 				var err error
-				entries, err = d.collectHostedEntries(ctx, src.repo, rt, src.charts)
+				entries, err = d.collectHostedEntries(ctx, src.repo, rt, src.charts, group)
 				if err != nil {
 					return nil, err
 				}
@@ -190,12 +190,27 @@ func chartInventory(ctx context.Context, rt spi.Runtime, m spi.MetadataMember, r
 	}
 	return charts, err
 }
-func (d *Driver) collectHostedEntries(ctx context.Context, repo domain.Repository, rt spi.Runtime, charts []domain.Asset) (map[string][]indexEntry, error) {
+func (d *Driver) collectHostedEntries(ctx context.Context, repo domain.Repository, rt spi.Runtime, charts []domain.Asset, group bool) (map[string][]indexEntry, error) {
 	entries := make(map[string][]indexEntry)
+	positions := make(map[[2]string]int)
 	for _, a := range charts {
-		meta, err := d.hostedChartMeta(ctx, rt, repo, a)
-		if err != nil {
-			return nil, err
+		var meta ChartMeta
+		if group && path.Dir(a.Path) == "charts" && (a.ArtifactID != nil || ambiguousChartFilename(path.Base(a.Path))) {
+			artifact, found, err := hostedChartArtifact(ctx, rt, repo, a)
+			if err != nil {
+				return nil, err
+			}
+			if !found {
+				continue
+			}
+			_ = json.Unmarshal(artifact.Attributes, &meta)
+			meta.Name, meta.Version = artifact.Name, artifact.Version
+		} else {
+			var err error
+			meta, err = d.hostedChartMeta(ctx, rt, repo, a)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if meta.Name == "" || meta.Version == "" {
 			name, ver := splitChartFilename(path.Base(a.Path))
@@ -216,7 +231,7 @@ func (d *Driver) collectHostedEntries(ctx context.Context, repo domain.Repositor
 		if created.IsZero() {
 			created = time.Unix(0, 0)
 		}
-		entries[meta.Name] = append(entries[meta.Name], indexEntry{
+		entry := indexEntry{
 			APIVersion:  meta.APIVersion,
 			AppVersion:  meta.AppVersion,
 			Created:     created.UTC().Format(time.RFC3339),
@@ -225,7 +240,16 @@ func (d *Driver) collectHostedEntries(ctx context.Context, repo domain.Repositor
 			Name:        meta.Name,
 			URLs:        []string{a.Path},
 			Version:     meta.Version,
-		})
+		}
+		identity := [2]string{meta.Name, meta.Version}
+		if previous, exists := positions[identity]; exists {
+			if a.Path == chartPath(meta.Name, meta.Version) {
+				entries[meta.Name][previous] = entry
+			}
+			continue
+		}
+		positions[identity] = len(entries[meta.Name])
+		entries[meta.Name] = append(entries[meta.Name], entry)
 	}
 	return entries, nil
 }

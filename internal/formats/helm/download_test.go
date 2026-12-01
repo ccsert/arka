@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -371,7 +373,7 @@ func TestGroupPublishesDistinctRoutesForLegacyHostedAndProxy(t *testing.T) {
 	proxyBody := buildChartTgz(t, "widget", "name: widget\nversion: 1.2.3-2.0.0\n")
 	hostedBody := buildChartTgz(t, "widget-1.2.3", "name: widget-1.2.3\nversion: 2.0.0\n")
 	sharedPath := "charts/widget-1.2.3-2.0.0.tgz"
-	if _, err := rt.PutAsset(t.Context(), spi.PutAssetRequest{Repository: hosted, RelPath: sharedPath, Body: bytes.NewReader(hostedBody)}); err != nil {
+	if _, err := rt.PutAsset(t.Context(), spi.PutAssetRequest{Repository: hosted, RelPath: sharedPath, Body: bytes.NewReader(hostedBody), Coordinate: buildCoord(ChartMeta{Name: "widget-1.2.3", Version: "2.0.0"})}); err != nil {
 		t.Fatal(err)
 	}
 	index := fmt.Sprintf("entries:\n  widget:\n  - version: 1.2.3-2.0.0\n    urls: [source.tgz]\n    digest: %x\n", sha256.Sum256(proxyBody))
@@ -395,6 +397,111 @@ func TestGroupPublishesDistinctRoutesForLegacyHostedAndProxy(t *testing.T) {
 		got := indexResponse(New(), rt, req, "")
 		if got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), item.want) {
 			t.Fatalf("%s returned %d %q", item.url, got.Code, got.Body)
+		}
+	}
+}
+
+type legacyHostedDeliveryRuntime struct {
+	*mockRuntime
+	opened      int
+	delivered   int
+	quarantined bool
+}
+
+func (rt *legacyHostedDeliveryRuntime) GetAsset(ctx context.Context, repo domain.Repository, relPath string) (domain.Asset, io.ReadCloser, error) {
+	rt.opened++
+	return rt.mockRuntime.GetAsset(ctx, repo, relPath)
+}
+
+func (rt *legacyHostedDeliveryRuntime) ServeAsset(w http.ResponseWriter, r *http.Request, repo domain.Repository, relPath string, opts spi.ServeAssetOptions) error {
+	rt.delivered++
+	asset, err := rt.HeadAsset(r.Context(), repo, relPath)
+	if err != nil {
+		return err
+	}
+	if opts.ExpectedSHA256 != asset.SHA256 {
+		return domain.ChecksumMismatch("delivery did not receive the chosen asset digest")
+	}
+	if rt.quarantined {
+		w.Header().Set("X-Arka-Error-Code", string(domain.ErrCodeQuarantined))
+		return domain.Quarantined("fixture is quarantined")
+	}
+	return spi.ServeAsset(w, r, rt.mockRuntime, repo, relPath, opts)
+}
+
+func TestLegacyHostedGroupDelegatesWithoutOpeningBlob(t *testing.T) {
+	rt := &legacyHostedDeliveryRuntime{mockRuntime: newMockRuntime()}
+	hosted := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeHosted}
+	group := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeGroup}
+	rt.groupMap[group.ID] = []domain.Repository{hosted}
+	name, version := "widget-1.2.3", "2.0.0"
+	asset, err := rt.PutAsset(t.Context(), spi.PutAssetRequest{Repository: hosted, RelPath: legacyChartPath(name, version),
+		Body: bytes.NewReader(buildChartTgz(t, name, "name: widget-1.2.3\nversion: 2.0.0\n")), Coordinate: buildCoord(ChartMeta{Name: name, Version: version})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	relPath := chartPath(name, version)
+	for _, tc := range []struct {
+		method, etag string
+		quarantined  bool
+		want         int
+	}{
+		{http.MethodHead, "", false, http.StatusOK},
+		{http.MethodGet, fmt.Sprintf("%q", asset.SHA256), false, http.StatusNotModified},
+		{http.MethodGet, "", true, http.StatusForbidden},
+	} {
+		rt.quarantined = tc.quarantined
+		req := httptest.NewRequest(tc.method, "/"+relPath, nil)
+		req.Header.Set("If-None-Match", tc.etag)
+		rec := httptest.NewRecorder()
+		New().Serve(rec, req, spi.ProtocolRequest{Repository: group, RelPath: relPath}, rt)
+		if rec.Code != tc.want {
+			t.Fatalf("%s: status %d, want %d (%s)", tc.method, rec.Code, tc.want, rec.Body)
+		}
+		if tc.quarantined && rec.Header().Get("X-Arka-Error-Code") != string(domain.ErrCodeQuarantined) {
+			t.Fatal("missing delivery quarantine header")
+		}
+	}
+	if rt.opened != 0 || rt.delivered != 3 {
+		t.Fatalf("blob opens = %d, delegated deliveries = %d", rt.opened, rt.delivered)
+	}
+}
+
+func TestHostedAndGroupIndexesPreferCanonicalPathWithinMember(t *testing.T) {
+	rt := newMockRuntime()
+	hosted := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeHosted}
+	group := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeGroup}
+	rt.groupMap[group.ID] = []domain.Repository{hosted}
+	name, version := "widget-1.2.3", "2.0.0"
+	meta := ChartMeta{Name: name, Version: version}
+	legacy, canonical := legacyChartPath(name, version), chartPath(name, version)
+	legacyBody := buildChartTgz(t, name, "name: widget-1.2.3\nversion: 2.0.0\ndescription: legacy\n")
+	canonicalBody := buildChartTgz(t, name, "name: widget-1.2.3\nversion: 2.0.0\ndescription: canonical\n")
+	if legacy == canonical {
+		t.Fatal("fixture requires two storage paths")
+	}
+	for _, item := range []struct {
+		path string
+		body []byte
+	}{{legacy, legacyBody}, {canonical, canonicalBody}} {
+		if _, err := rt.PutAsset(t.Context(), spi.PutAssetRequest{Repository: hosted, RelPath: item.path,
+			Body: bytes.NewReader(item.body), Coordinate: buildCoord(meta)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, repo := range []domain.Repository{hosted, group} {
+		d := New()
+		req := spi.ProtocolRequest{Repository: repo, RelPath: "index.yaml"}
+		res := indexResponse(d, rt, req, "")
+		entries := parseIndexYAML(res.Body.Bytes())[name]
+		if res.Code != http.StatusOK || len(entries) != 1 || entries[0].Digest != fmt.Sprintf("%x", sha256.Sum256(canonicalBody)) ||
+			!slices.Equal(entries[0].URLs, []string{canonical}) {
+			t.Fatalf("%s index = %d %s", repo.Type, res.Code, res.Body)
+		}
+		req.RelPath = entries[0].URLs[0]
+		dl := indexResponse(d, rt, req, "")
+		if dl.Code != http.StatusOK || !bytes.Equal(dl.Body.Bytes(), canonicalBody) {
+			t.Fatalf("%s download = %d %q", repo.Type, dl.Code, dl.Body)
 		}
 	}
 }

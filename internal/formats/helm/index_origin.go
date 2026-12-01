@@ -14,25 +14,55 @@ import (
 )
 
 const indexBasePrefix = "# arka-helm-index-base-v1: "
-const maxIndexBaseBytes = 8 << 10
+const indexOriginPrefix = "# arka-helm-index-origin-v2: "
+const queryOriginMarker = "query "
+const maxIndexOriginBytes = 8 << 10
 
-// UpstreamETag remains the upstream validator. The cached index's first line
-// stores just the public origin and directory, committed with the YAML body.
-func indexBase(rawURL string) string {
+// UpstreamETag remains the HTTP validator. The cached index records its
+// sanitized final address with the YAML body, including the index filename.
+func cleanIndexURL(rawURL string) (string, bool) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", false
+	}
+	hadQuery := u.ForceQuery || u.RawQuery != ""
+	u.User = nil
+	u.ForceQuery, u.RawQuery = false, ""
+	u.Fragment, u.RawFragment = "", ""
+	safeURL := u.String()
+	if len(safeURL)+len(indexOriginPrefix)+len(queryOriginMarker)+1 > maxIndexOriginBytes {
+		return "", false
+	}
+	return safeURL, hadQuery
+}
+
+func cachedIndexOrigin(index string) (string, bool) {
+	line, _, _ := strings.Cut(index, "\n")
+	origin, ok := strings.CutPrefix(line, indexOriginPrefix)
+	if !ok {
+		return "", false
+	}
+	origin, hadQuery := strings.CutPrefix(origin, queryOriginMarker)
+	if safe, _ := cleanIndexURL(origin); safe == origin {
+		return origin, hadQuery
+	}
+	return "", false
+}
+
+func indexBase(rawURL string) string {
+	origin, _ := cleanIndexURL(rawURL)
+	if origin == "" {
 		return ""
 	}
-	directory := u.ResolveReference(&url.URL{Path: "./"})
-	directory.User = nil
-	base := directory.String()
-	if len(base)+len(indexBasePrefix)+1 > maxIndexBaseBytes {
-		return ""
-	}
-	return base
+	return spi.ResolveUpstreamReference(origin, "./")
 }
 
 func cachedIndexBase(index string) string {
+	if origin, _ := cachedIndexOrigin(index); origin != "" {
+		return indexBase(origin)
+	}
+	// The previous cache format stored only the directory. It still resolves
+	// chart links correctly, but cannot verify a final index URL on 304.
 	line, _, _ := strings.Cut(index, "\n")
 	if base, ok := strings.CutPrefix(line, indexBasePrefix); ok && indexBase(base) == base {
 		return base
@@ -74,7 +104,7 @@ func fetchProxyIndex(ctx context.Context, rt spi.Runtime, repo domain.Repository
 	if err != nil {
 		return nil, err
 	}
-	if up.StatusCode == http.StatusNotModified && !indexBaseUnchanged(ctx, rt, repo, asset, relPath, up.URL) {
+	if up.StatusCode == http.StatusNotModified && !indexOriginUnchanged(ctx, rt, repo, asset, up.URL) {
 		up.Body.Close()
 		up, err = fetchHelmUpstream(ctx, rt, repo, relPath, spi.UpstreamFetchOptions{})
 		if err != nil {
@@ -86,7 +116,11 @@ func fetchProxyIndex(ctx context.Context, rt spi.Runtime, repo domain.Repository
 		}
 	}
 	if up.StatusCode == http.StatusOK {
-		prefix := indexBasePrefix + indexBase(up.URL) + "\n"
+		origin, hadQuery := cleanIndexURL(up.URL)
+		if hadQuery {
+			origin = queryOriginMarker + origin
+		}
+		prefix := indexOriginPrefix + origin + "\n"
 		up.Body = struct {
 			io.Reader
 			io.Closer
@@ -95,10 +129,9 @@ func fetchProxyIndex(ctx context.Context, rt spi.Runtime, repo domain.Repository
 	return up, nil
 }
 
-func indexBaseUnchanged(ctx context.Context, rt spi.Runtime, repo domain.Repository, asset domain.Asset, relPath, finalURL string) bool {
-	// A redirected or query-bearing URL may change while keeping the same
-	// directory. Revalidate it with a fresh body since only the directory is stored.
-	if repo.Upstream == nil || finalURL != strings.TrimRight(repo.Upstream.URL, "/")+"/"+relPath ||
+func indexOriginUnchanged(ctx context.Context, rt spi.Runtime, repo domain.Repository, asset domain.Asset, finalURL string) bool {
+	final, hadQuery := cleanIndexURL(finalURL)
+	if final == "" || hadQuery || asset.ID.IsZero() ||
 		strings.HasPrefix(asset.UpstreamETag, "helm-index-origin-v1:") {
 		return false
 	}
@@ -107,6 +140,10 @@ func indexBaseUnchanged(ctx context.Context, rt spi.Runtime, repo domain.Reposit
 		return false
 	}
 	defer rc.Close()
-	line, err := bufio.NewReaderSize(rc, maxIndexBaseBytes).ReadSlice('\n')
-	return err == nil && cachedIndexBase(string(line)) == indexBase(finalURL)
+	line, err := bufio.NewReaderSize(rc, maxIndexOriginBytes).ReadSlice('\n')
+	if err != nil {
+		return false
+	}
+	cached, cachedHadQuery := cachedIndexOrigin(string(line))
+	return !cachedHadQuery && cached == final
 }

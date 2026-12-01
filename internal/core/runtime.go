@@ -292,6 +292,20 @@ func (k *Kernel) HeadAsset(ctx context.Context, repo domain.Repository, relPath 
 	return k.store.GetAssetByPath(ctx, repo.ID, relPath)
 }
 
+// GetAssetArtifact reads the catalog identity linked by an asset snapshot.
+func (k *Kernel) GetAssetArtifact(ctx context.Context, repo domain.Repository, asset domain.Asset) (domain.Artifact, error) {
+	if asset.RepoID != repo.ID || asset.ArtifactID == nil {
+		return domain.Artifact{}, domain.NotFound("asset artifact not found")
+	}
+	if err := k.authorizeProxyPath(ctx, repo, asset.Path); err != nil {
+		return domain.Artifact{}, err
+	}
+	if err := k.authorizeProtocolRead(ctx, repo, asset.Path, nil); err != nil {
+		return domain.Artifact{}, err
+	}
+	return k.store.GetArtifactByID(ctx, repo.ID, *asset.ArtifactID)
+}
+
 func (k *Kernel) DeleteAsset(ctx context.Context, repo domain.Repository, relPath string) error {
 	if err := k.authorizeAssetMutation(ctx, repo, relPath, nil); err != nil {
 		return err

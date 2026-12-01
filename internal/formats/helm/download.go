@@ -156,7 +156,7 @@ func (d *Driver) serveChartDownload(w http.ResponseWriter, r *http.Request, req 
 		}
 
 		if member.Repository.Type == domain.RepoTypeHosted {
-			asset, lookupErr := d.hostedChartAsset(ctx, rt, member.Repository, route)
+			asset, lookupErr := hostedChartAsset(ctx, rt, member.Repository, route)
 			if lookupErr != nil && !chartUnavailable(lookupErr) {
 				writeError(w, lookupErr)
 				return

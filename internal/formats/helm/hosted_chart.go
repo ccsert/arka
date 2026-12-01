@@ -25,7 +25,7 @@ func (d *Driver) hostedChartMeta(ctx context.Context, rt spi.Runtime, repo domai
 	})
 }
 
-func (d *Driver) hostedChartAsset(ctx context.Context, rt spi.Runtime, repo domain.Repository, route parsedHelmRoute) (domain.Asset, error) {
+func hostedChartAsset(ctx context.Context, rt spi.Runtime, repo domain.Repository, route parsedHelmRoute) (domain.Asset, error) {
 	paths := []string{route.cleanPath}
 	if route.chartName != "" && route.version != "" {
 		if legacy := legacyChartPath(route.chartName, route.version); legacy != route.cleanPath {
@@ -40,18 +40,33 @@ func (d *Driver) hostedChartAsset(ctx context.Context, rt spi.Runtime, repo doma
 		if err != nil {
 			return asset, err
 		}
-		if storedPath != route.cleanPath || ambiguousChartFilename(route.filename) {
-			meta, err := d.hostedChartMeta(ctx, rt, repo, asset)
+		if storedPath != route.cleanPath || route.chartName != "" && route.filename != "" &&
+			(asset.ArtifactID != nil || ambiguousChartFilename(route.filename)) {
+			artifact, found, err := hostedChartArtifact(ctx, rt, repo, asset)
 			if err != nil {
 				return asset, err
 			}
-			if meta.Name != route.chartName || meta.Version != route.version {
+			if !found || artifact.Name != route.chartName || artifact.Version != route.version {
 				continue
 			}
 		}
 		return asset, nil
 	}
 	return domain.Asset{}, domain.NotFound("hosted Helm chart not found")
+}
+
+func hostedChartArtifact(ctx context.Context, rt spi.Runtime, repo domain.Repository, asset domain.Asset) (domain.Artifact, bool, error) {
+	if asset.ArtifactID == nil {
+		return domain.Artifact{}, false, nil
+	}
+	catalog, ok := rt.(interface {
+		GetAssetArtifact(context.Context, domain.Repository, domain.Asset) (domain.Artifact, error)
+	})
+	if !ok {
+		return domain.Artifact{}, false, domain.InvalidState("Helm artifact catalog unavailable")
+	}
+	artifact, err := catalog.GetAssetArtifact(ctx, repo, asset)
+	return artifact, err == nil, err
 }
 
 func ambiguousChartFilename(filename string) bool {
