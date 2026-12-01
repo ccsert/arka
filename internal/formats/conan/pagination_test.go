@@ -21,10 +21,11 @@ import (
 type paginationStore struct {
 	spi.Store
 	spi.RBACGrantStore
-	repo   domain.Repository
-	paths  []string
-	grants []domain.Grant
-	pages  int
+	repo     domain.Repository
+	paths    []string
+	grants   []domain.Grant
+	pages    int
+	nextPage func() error
 }
 
 func (s *paginationStore) GetRepository(context.Context, domain.RepoID) (domain.Repository, error) {
@@ -44,6 +45,9 @@ func (s *paginationStore) ScanAssetsAfter(_ context.Context, id domain.RepoID, p
 		return nil, fmt.Errorf("unexpected page size %d", limit)
 	}
 	s.pages++
+	if after != "" && s.nextPage != nil {
+		return nil, s.nextPage()
+	}
 	start := sort.Search(len(s.paths), func(i int) bool { return s.paths[i] >= prefix && s.paths[i] > after })
 	var page []domain.Asset
 	for _, p := range s.paths[start:min(len(s.paths), start+limit)] {
@@ -120,5 +124,54 @@ func TestHostedSearchRevisionsAndFilesPaginateVisibleAssets(t *testing.T) {
 	_, private := listed.Files["zz-private"]
 	if !visible || private {
 		t.Fatalf("visible=%t private=%t", visible, private)
+	}
+}
+
+type paginationGroupRuntime struct {
+	*core.Kernel
+	member domain.Repository
+}
+
+func (r paginationGroupRuntime) ResolveGroupMembers(context.Context, domain.Repository, domain.Principal) ([]domain.Repository, error) {
+	return []domain.Repository{r.member}, nil
+}
+
+func TestMetadataEndpointsRejectSecondPageFailures(t *testing.T) {
+	repo := domain.Repository{ID: domain.NewRepoID(), Format: "conan", Type: domain.RepoTypeHosted, Online: true, AnonymousRead: true}
+	addressed := domain.Repository{ID: domain.NewRepoID(), Format: repo.Format, Type: domain.RepoTypeGroup, Online: true, AnonymousRead: true}
+
+	for _, route := range []string{"v2/conans/search", "v2/conans/demo/1.0/_/_/revisions", "v2/conans/demo/1.0/_/_/latest", "v2/conans/demo/1.0/_/_/revisions/r1/files"} {
+		for _, failure := range []struct {
+			name   string
+			err    error
+			status int
+		}{
+			{"storage", domain.StorageError("second page unavailable", nil), http.StatusServiceUnavailable},
+			{"partial not found", domain.NotFound("repository vanished"), http.StatusServiceUnavailable},
+			{"canceled", context.Canceled, http.StatusInternalServerError},
+		} {
+			t.Run(route+"/"+failure.name, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				store := &paginationStore{repo: repo, nextPage: func() error {
+					if failure.err == context.Canceled {
+						cancel()
+						return nil
+					}
+					return failure.err
+				}}
+				for i := range 250 {
+					store.paths = append(store.paths, fmt.Sprintf("conans/demo/1.0/_/_/revisions/r1/files/part-%03d", i))
+				}
+				k := core.NewKernel(core.KernelOptions{Store: store, Auth: auth.NewService(store, "", 0)})
+				t.Cleanup(func() { _ = k.Shutdown(context.Background()) })
+				rec := httptest.NewRecorder()
+				New().Serve(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/"+route, nil),
+					spi.ProtocolRequest{Repository: addressed, RelPath: route}, paginationGroupRuntime{Kernel: k, member: repo})
+				if rec.Code != failure.status || store.pages != 2 {
+					t.Fatalf("GET %s: status %d, pages %d, body %s", route, rec.Code, store.pages, rec.Body.String())
+				}
+			})
+		}
 	}
 }

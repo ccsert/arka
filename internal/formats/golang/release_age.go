@@ -66,6 +66,9 @@ func matureVersions(ctx context.Context, rt spi.Runtime, repo domain.Repository,
 func matureLatest(ctx context.Context, rt spi.Runtime, repo domain.Repository, module string, age core.ReleaseAge) ([]byte, error) {
 	// Pseudo-versions are permitted at @latest even if the version list is empty.
 	raw, err := spi.ReadProxyAsset(core.ReleaseEvidenceContext(ctx), rt, repo, module+"/@latest", spi.ProxyCacheOptions{Mutable: true, ContentType: "application/json", MaxBytes: 1 << 20})
+	if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+		return nil, err
+	}
 	var latest versionInfo
 	if err == nil && json.Unmarshal(raw, &latest) == nil {
 		info, e := matureInfo(ctx, rt, repo, module, latest.Version, age)

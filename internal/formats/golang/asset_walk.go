@@ -41,7 +41,9 @@ func walkVisibleAssets(ctx context.Context, rt spi.Runtime, repo domain.Reposito
 		}
 	}
 
-	return walker.WalkRepositoryAssets(ctx, repo.ID, prefix, func(a domain.Asset) error {
+	var scanned bool
+	err := walker.WalkRepositoryAssets(ctx, repo.ID, prefix, func(a domain.Asset) error {
+		scanned = true
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -50,4 +52,11 @@ func walkVisibleAssets(ctx context.Context, rt spi.Runtime, repo domain.Reposito
 		}
 		return visit(a)
 	})
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if scanned && domain.IsCode(err, domain.ErrCodeNotFound) {
+		return domain.StorageError("repository asset scan ended before all pages were read", err)
+	}
+	return err
 }

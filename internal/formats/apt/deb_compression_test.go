@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net/http"
@@ -114,4 +115,45 @@ func TestAPTRejectsOversizedCompressedControl(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAPTControlMemberDeclaredLength(t *testing.T) {
+	const fields = "Package: native\nVersion: 1.2-3\nArchitecture: amd64\n"
+	member := func(name string, declared int, data []byte) io.Reader {
+		header := fmt.Sprintf("!<arch>\n%-16s%-12d%-6d%-6d%-8o%-10d\x60\n", name+"/", 0, 0, 0, 0644, declared)
+		return io.MultiReader(strings.NewReader(header), bytes.NewReader(data))
+	}
+
+	for _, name := range []string{"control.tar.gz", "control.tar.xz", "control.tar.zst"} {
+		t.Run(name, func(t *testing.T) {
+			var compressed []byte
+			if name == "control.tar.gz" {
+				compressed = tarGzip(t, "./control", fields)
+			} else {
+				compressed = compressedControlTar(t, name, fields, 0)
+			}
+			if _, err := readDeb(member(name, len(compressed)+1, compressed), ""); err == nil || !strings.Contains(err.Error(), "truncated Debian ar control member") {
+				t.Fatalf("declared length larger than input: %v", err)
+			}
+			if _, err := readDeb(member(name, len(compressed)-1, compressed), ""); !domain.IsCode(err, domain.ErrCodeInvalidInput) {
+				t.Fatalf("declared length too small for the compressed payload: %v", err)
+			}
+			if _, err := readDeb(member(name, maxControlArchiveBytes+1, nil), ""); err == nil || !strings.Contains(err.Error(), "16 MiB member size limit") {
+				t.Fatalf("declared length 1 byte above the limit: %v", err)
+			}
+		})
+	}
+
+	t.Run("exact member limit", func(t *testing.T) {
+		const name = "control.tar.zst"
+		data := make([]byte, maxControlArchiveBytes)
+		n := copy(data, compressedControlTar(t, name, fields, 0))
+		// A skippable Zstandard frame fills the member without increasing the decoded tar size.
+		binary.LittleEndian.PutUint32(data[n:], 0x184D2A50)
+		binary.LittleEndian.PutUint32(data[n+4:], uint32(len(data)-n-8))
+		got, err := readDeb(member(name, len(data), data), "")
+		if err != nil || got["package"] != "native" {
+			t.Fatalf("member at 16 MiB: %v, %v", got, err)
+		}
+	})
 }

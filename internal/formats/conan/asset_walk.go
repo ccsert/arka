@@ -41,7 +41,9 @@ func walkVisibleAssets(ctx context.Context, rt spi.Runtime, repo domain.Reposito
 		}
 	}
 
-	return walker.WalkRepositoryAssets(ctx, repo.ID, prefix, func(a domain.Asset) error {
+	var scanned bool
+	err := walker.WalkRepositoryAssets(ctx, repo.ID, prefix, func(a domain.Asset) error {
+		scanned = true
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -50,4 +52,35 @@ func walkVisibleAssets(ctx context.Context, rt spi.Runtime, repo domain.Reposito
 		}
 		return visit(a)
 	})
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if scanned && domain.IsCode(err, domain.ErrCodeNotFound) {
+		return domain.StorageError("repository asset scan ended before all pages were read", err)
+	}
+	return err
+}
+
+func collectAssetMembers(ctx context.Context, req spi.ProtocolRequest, rt spi.Runtime, collectLocal, collectProxy func(domain.Repository) error) error {
+	members := []domain.Repository{req.Repository}
+	if req.Repository.Type == domain.RepoTypeGroup {
+		var err error
+		members, err = rt.ResolveGroupMembers(ctx, req.Repository, req.Principal)
+		if err != nil {
+			return err
+		}
+	}
+	for _, member := range members {
+		var err error
+		switch member.Type {
+		case domain.RepoTypeHosted:
+			err = collectLocal(member)
+		case domain.RepoTypeProxy:
+			err = collectProxy(member)
+		}
+		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+			return err
+		}
+	}
+	return ctx.Err()
 }

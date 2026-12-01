@@ -87,12 +87,26 @@ func readDeb(r io.Reader, filename string) (control, error) {
 		}
 		name := strings.TrimSuffix(strings.TrimSpace(string(header[:16])), "/")
 		size, err := strconv.ParseInt(strings.TrimSpace(string(header[48:58])), 10, 64)
-		if err != nil || size < 0 || size > maxControlArchiveBytes || strings.HasPrefix(name, "data.tar") {
+		if err != nil || size < 0 || strings.HasPrefix(name, "data.tar") {
 			break
 		}
 		switch name {
 		case "control.tar", "control.tar.gz", "control.tar.xz", "control.tar.zst":
-			return readControlTar(io.LimitReader(r, size), name)
+			if size > maxControlArchiveBytes {
+				return nil, domain.InvalidInput("Debian control archive exceeds the 16 MiB member size limit")
+			}
+			member := &io.LimitedReader{R: r, N: size}
+			fields, err := readControlTar(member, name)
+			if err != nil {
+				return nil, err
+			}
+			if member.N != 0 {
+				return nil, domain.InvalidInput("truncated Debian ar control member")
+			}
+			return fields, nil
+		}
+		if size > maxControlArchiveBytes {
+			break
 		}
 		if _, err := io.CopyN(io.Discard, r, size+size%2); err != nil {
 			break

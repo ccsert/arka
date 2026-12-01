@@ -616,13 +616,15 @@ func (d *Driver) collectRevisions(ctx context.Context, req spi.ProtocolRequest, 
 		})
 	}
 
-	collectProxy := func(repo domain.Repository) {
-		_ = collectLocal(repo)
+	collectProxy := func(repo domain.Repository) error {
+		if err := collectLocal(repo); err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+			return err
+		}
 		raw, err := spi.ReadProxyAsset(ctx, rt, repo, upstreamRevsPath, spi.ProxyCacheOptions{
 			Mutable: true, ContentType: "application/json", MaxBytes: 4 << 20,
 		})
 		if err != nil {
-			return
+			return err
 		}
 		var resp revisionsResponse
 		if err := json.Unmarshal(raw, &resp); err == nil {
@@ -631,28 +633,11 @@ func (d *Driver) collectRevisions(ctx context.Context, req spi.ProtocolRequest, 
 				addRev(item.Revision, ts, item.Time)
 			}
 		}
+		return nil
 	}
 
-	switch req.Repository.Type {
-	case domain.RepoTypeHosted:
-		if err := collectLocal(req.Repository); err != nil {
-			return nil, err
-		}
-	case domain.RepoTypeProxy:
-		collectProxy(req.Repository)
-	case domain.RepoTypeGroup:
-		members, err := rt.ResolveGroupMembers(ctx, req.Repository, req.Principal)
-		if err != nil {
-			return nil, err
-		}
-		for _, m := range members {
-			switch m.Type {
-			case domain.RepoTypeHosted:
-				_ = collectLocal(m)
-			case domain.RepoTypeProxy:
-				collectProxy(m)
-			}
-		}
+	if err := collectAssetMembers(ctx, req, rt, collectLocal, collectProxy); err != nil {
+		return nil, err
 	}
 
 	if len(revTimes) == 0 {
@@ -697,13 +682,15 @@ func (d *Driver) serveFilesList(w http.ResponseWriter, r *http.Request, req spi.
 		})
 	}
 
-	collectProxy := func(repo domain.Repository) {
-		_ = collectLocal(repo)
+	collectProxy := func(repo domain.Repository) error {
+		if err := collectLocal(repo); err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+			return err
+		}
 		raw, err := spi.ReadProxyAsset(ctx, rt, repo, parsed.upstreamPath, spi.ProxyCacheOptions{
 			Mutable: true, ContentType: "application/json", MaxBytes: 4 << 20,
 		})
 		if err != nil {
-			return
+			return err
 		}
 		var resp filesListResponse
 		if err := json.Unmarshal(raw, &resp); err == nil {
@@ -711,30 +698,12 @@ func (d *Driver) serveFilesList(w http.ResponseWriter, r *http.Request, req spi.
 				files[fname] = struct{}{}
 			}
 		}
+		return nil
 	}
 
-	switch req.Repository.Type {
-	case domain.RepoTypeHosted:
-		if err := collectLocal(req.Repository); err != nil {
-			writeError(w, err)
-			return
-		}
-	case domain.RepoTypeProxy:
-		collectProxy(req.Repository)
-	case domain.RepoTypeGroup:
-		members, err := rt.ResolveGroupMembers(ctx, req.Repository, req.Principal)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		for _, m := range members {
-			switch m.Type {
-			case domain.RepoTypeHosted:
-				_ = collectLocal(m)
-			case domain.RepoTypeProxy:
-				collectProxy(m)
-			}
-		}
+	if err := collectAssetMembers(ctx, req, rt, collectLocal, collectProxy); err != nil {
+		writeError(w, err)
+		return
 	}
 
 	if len(files) == 0 {
@@ -759,23 +728,28 @@ func (d *Driver) serveSearch(w http.ResponseWriter, r *http.Request, req spi.Pro
 		})
 	}
 
-	collectProxy := func(repo domain.Repository) {
-		_ = collectLocal(repo)
+	collectProxy := func(repo domain.Repository) error {
+		if err := collectLocal(repo); err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+			return err
+		}
 		upPath := "v2/conans/search"
 		if query != "" {
 			upPath += "?q=" + url.QueryEscape(query)
 		}
 		up, err := rt.FetchUpstream(ctx, repo, upPath)
 		if err != nil {
-			return
+			return err
 		}
 		defer up.Body.Close()
+		if up.StatusCode == http.StatusNotFound {
+			return domain.NotFound("upstream Conan search not found")
+		}
 		if up.StatusCode != http.StatusOK {
-			return
+			return domain.UpstreamError(fmt.Sprintf("upstream Conan search returned HTTP %d", up.StatusCode), nil)
 		}
 		raw, err := io.ReadAll(io.LimitReader(up.Body, 4<<20))
 		if err != nil {
-			return
+			return err
 		}
 		var resp searchResponse
 		if err := json.Unmarshal(raw, &resp); err == nil {
@@ -785,30 +759,12 @@ func (d *Driver) serveSearch(w http.ResponseWriter, r *http.Request, req spi.Pro
 				}
 			}
 		}
+		return nil
 	}
 
-	switch req.Repository.Type {
-	case domain.RepoTypeHosted:
-		if err := collectLocal(req.Repository); err != nil {
-			writeError(w, err)
-			return
-		}
-	case domain.RepoTypeProxy:
-		collectProxy(req.Repository)
-	case domain.RepoTypeGroup:
-		members, err := rt.ResolveGroupMembers(ctx, req.Repository, req.Principal)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		for _, m := range members {
-			switch m.Type {
-			case domain.RepoTypeHosted:
-				_ = collectLocal(m)
-			case domain.RepoTypeProxy:
-				collectProxy(m)
-			}
-		}
+	if err := collectAssetMembers(ctx, req, rt, collectLocal, collectProxy); err != nil {
+		writeError(w, err)
+		return
 	}
 
 	results := make([]string, 0, len(refSet))

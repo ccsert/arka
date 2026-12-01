@@ -3,6 +3,7 @@ package maven
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -20,10 +21,11 @@ import (
 type paginationStore struct {
 	spi.Store
 	spi.RBACGrantStore
-	repo   domain.Repository
-	paths  []string
-	grants []domain.Grant
-	pages  int
+	repo     domain.Repository
+	paths    []string
+	grants   []domain.Grant
+	pages    int
+	nextPage func() error
 }
 
 func (s *paginationStore) GetRepository(context.Context, domain.RepoID) (domain.Repository, error) {
@@ -43,6 +45,9 @@ func (s *paginationStore) ScanAssetsAfter(_ context.Context, id domain.RepoID, p
 		return nil, fmt.Errorf("unexpected page size %d", limit)
 	}
 	s.pages++
+	if after != "" && s.nextPage != nil {
+		return nil, s.nextPage()
+	}
 	start := sort.Search(len(s.paths), func(i int) bool { return s.paths[i] >= prefix && s.paths[i] > after })
 	var page []domain.Asset
 	for _, p := range s.paths[start:min(len(s.paths), start+limit)] {
@@ -91,5 +96,102 @@ func TestHostedMetadataPaginatesVisibleAssets(t *testing.T) {
 	meta, err := ParseMavenMetadata(body)
 	if err != nil || !slices.Equal(meta.Versioning.Versions, []string{"1.0.0", "2.0.0"}) || meta.Versioning.Latest != "2.0.0" {
 		t.Fatalf("unexpected metadata (%v): %s", err, body)
+	}
+}
+
+type reindexRuntime struct {
+	*core.Kernel
+	blobs *mockMavenRuntime
+}
+
+func (r reindexRuntime) GetAsset(ctx context.Context, repo domain.Repository, p string) (domain.Asset, io.ReadCloser, error) {
+	return r.blobs.GetAsset(ctx, repo, p)
+}
+
+func (r reindexRuntime) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.Asset, error) {
+	return r.blobs.PutAsset(ctx, req)
+}
+
+func TestReindexedMetadataHidesUnauthorizedVersions(t *testing.T) {
+	const prefix = "com/acme/demo/"
+	const metadata = prefix + "maven-metadata.xml"
+	repo := domain.Repository{ID: domain.NewRepoID(), Format: "maven", Type: domain.RepoTypeHosted, Online: true}
+	store := &paginationStore{repo: repo, paths: []string{prefix + "1.0/demo-1.0.pom", prefix + "2.0/demo-2.0.pom"}}
+	for _, p := range []string{metadata, prefix + "1.0/"} {
+		store.grants = append(store.grants, domain.Grant{Permission: domain.PermRead, PathPrefix: p})
+	}
+
+	d := New()
+	reg := spi.NewFormatRegistry()
+	reg.MustRegister(d)
+	rt := reindexRuntime{
+		Kernel: core.NewKernel(core.KernelOptions{Store: store, Formats: reg, Auth: auth.NewService(store, "", 0)}),
+		blobs:  newMockMavenRuntime(),
+	}
+	t.Cleanup(func() { _ = rt.Shutdown(context.Background()) })
+	res, err := d.ReindexRepository(t.Context(), rt, repo)
+	if err != nil || res.ArtifactsIndexed != 2 {
+		t.Fatalf("reindex: %+v, %v", res, err)
+	}
+	raw := rt.blobs.assets[repo.ID][metadata].data
+	saved, err := ParseMavenMetadata(raw)
+	if err != nil || saved.Versioning.Latest != "2.0" {
+		t.Fatalf("fixture metadata did not include 2.0: %s (%v)", raw, err)
+	}
+
+	p := domain.Principal{UserID: domain.NewUserID(), Authenticated: true}
+	ctx := rt.ProtocolAssetContext(auth.WithPrincipal(t.Context(), p), repo, metadata)
+	rec := httptest.NewRecorder()
+	d.Serve(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/"+metadata, nil),
+		spi.ProtocolRequest{Repository: repo, Principal: p, RelPath: metadata}, rt)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET metadata: %d %s", rec.Code, rec.Body.String())
+	}
+	got, err := ParseMavenMetadata(rec.Body.Bytes())
+	if err != nil || !slices.Equal(got.Versioning.Versions, []string{"1.0"}) || got.Versioning.Latest != "1.0" || got.Versioning.Release != "1.0" {
+		t.Fatalf("unexpected scoped metadata: %s (%v)", rec.Body.String(), err)
+	}
+}
+
+func TestMetadataEndpointsRejectSecondPageFailures(t *testing.T) {
+	repo := domain.Repository{ID: domain.NewRepoID(), Format: "maven", Type: domain.RepoTypeHosted, Online: true, AnonymousRead: true}
+	addressed := repo
+
+	for _, route := range []string{"com/acme/demo/maven-metadata.xml"} {
+		for _, failure := range []struct {
+			name   string
+			err    error
+			status int
+		}{
+			{"storage", domain.StorageError("second page unavailable", nil), http.StatusServiceUnavailable},
+			{"partial not found", domain.NotFound("repository vanished"), http.StatusServiceUnavailable},
+			{"canceled", context.Canceled, http.StatusInternalServerError},
+		} {
+			t.Run(route+"/"+failure.name, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				store := &paginationStore{repo: repo, nextPage: func() error {
+					if failure.err == context.Canceled {
+						cancel()
+						return nil
+					}
+					return failure.err
+				}}
+				for i := range 250 {
+					store.paths = append(store.paths, fmt.Sprintf("com/acme/demo/1.0/demo-1.0-%03d.pom", i))
+				}
+				k := core.NewKernel(core.KernelOptions{Store: store, Auth: auth.NewService(store, "", 0)})
+				t.Cleanup(func() { _ = k.Shutdown(context.Background()) })
+				rt := reindexRuntime{Kernel: k, blobs: newMockMavenRuntime()}
+				rt.blobs.putWithTime(repo, route, "application/xml",
+					[]byte("<metadata><versioning><versions><version>1.0</version></versions></versioning></metadata>"), time.Unix(1, 0))
+				rec := httptest.NewRecorder()
+				New().Serve(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/"+route, nil),
+					spi.ProtocolRequest{Repository: addressed, RelPath: route}, rt)
+				if rec.Code != failure.status || store.pages != 2 {
+					t.Fatalf("GET %s: status %d, pages %d, body %s", route, rec.Code, store.pages, rec.Body.String())
+				}
+			})
+		}
 	}
 }
