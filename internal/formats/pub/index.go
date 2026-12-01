@@ -116,7 +116,7 @@ func (*Driver) ReindexRepository(ctx context.Context, rt spi.Runtime, repo domai
 	var result spi.ReindexResult
 	err := hostedVersions(ctx, rt, repo, "packages/", func(asset domain.Asset, coord *spi.Coordinate, item versionInfo) error {
 		result.ArtifactsIndexed++
-		if err := saveVersion(ctx, rt, repo, asset, coord, item.Pubspec); err != nil {
+		if err := saveVersionWithTime(ctx, rt, repo, asset, coord, item.Pubspec, item.Published); err != nil {
 			return err
 		}
 		result.MetadataUpdated++

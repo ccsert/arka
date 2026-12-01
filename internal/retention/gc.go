@@ -57,9 +57,8 @@ func NewService(
 func (s *Service) SetLocker(locker spi.LeaseStore) { s.locker = locker }
 
 type semanticRuntime interface {
-	domain.Publisher
 	Formats() *spi.FormatRegistry
-	PutAsset(context.Context, spi.PutAssetRequest) (domain.Asset, error)
+	WithPreparedPublication(context.Context, domain.RepoID, []spi.PutAssetRequest, func(context.Context) error) error
 }
 
 func (s *Service) SetSemanticRuntime(rt semanticRuntime) { s.semantic = rt }

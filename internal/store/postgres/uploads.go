@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"errors"
+	"time"
+
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/jackc/pgx/v5"
 )
@@ -49,9 +51,17 @@ func (s *Store) MutateUpload(ctx context.Context, id domain.UploadID, fn func(*d
 		if err = fn(&u); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, "UPDATE upload_sessions SET offset_bytes=$2,parts_json=$3,sha256_state=$4,digest=$5,cancelled=$6,updated_at=now(),expires_at=now()+interval '24 hours' WHERE id=$1 AND offset_bytes=$7 AND EXISTS (SELECT 1 FROM repositories WHERE id=upload_sessions.repo_id AND repo_type='hosted' AND write_policy<>'deny')", id, u.Offset, u.Parts, u.HashState, u.Digest, u.Cancelled, oldOffset)
+		tag, err := tx.Exec(ctx, "UPDATE upload_sessions SET offset_bytes=$2,parts_json=$3,sha256_state=$4,digest=$5,cancelled=$6,updated_at=clock_timestamp(),expires_at=clock_timestamp()+interval '24 hours' WHERE id=$1 AND offset_bytes=$7 AND expires_at>clock_timestamp() AND EXISTS (SELECT 1 FROM repositories WHERE id=upload_sessions.repo_id AND repo_type='hosted' AND write_policy<>'deny')", id, u.Offset, u.Parts, u.HashState, u.Digest, u.Cancelled, oldOffset)
 		if err == nil && tag.RowsAffected() != 1 {
-			// The row lock holds the offset stable. Only the repository check can now fail.
+			// The row lock holds the offset stable. A policy change or expiration
+			// can still invalidate the write while its callback was running.
+			var now time.Time
+			if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+				return err
+			}
+			if !u.ExpiresAt.After(now) {
+				return domain.NotFound("upload session not found")
+			}
 			return domain.WritesDenied()
 		}
 		return err

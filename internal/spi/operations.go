@@ -101,6 +101,7 @@ func IsPendingBlobGC(ctx context.Context) bool {
 }
 
 type WebhookJobPayload struct {
+	EventID     WebhookEventID   `json:"eventId,omitzero"`
 	WebhookID   domain.WebhookID `json:"webhookId"`
 	EventAction string           `json:"eventAction"`
 	Payload     json.RawMessage  `json:"payload"`

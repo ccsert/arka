@@ -1,0 +1,47 @@
+package spi
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type WebhookEventID struct{ uuid.UUID }
+
+func NewWebhookEventID() WebhookEventID { return WebhookEventID{uuid.New()} }
+func (id WebhookEventID) IsZero() bool  { return id.UUID == uuid.Nil }
+
+// WebhookOutbox persists matched deliveries as durable jobs.
+type WebhookOutbox interface {
+	EnqueueWebhookEvent(context.Context, WebhookEventID, string, string, json.RawMessage) error
+}
+
+// PublicationOutbox enqueues an event through the active publication transaction.
+type PublicationOutbox interface {
+	EnqueuePublicationEvent(context.Context, Event) error
+}
+
+type WebhookEventPayload struct {
+	Action       string          `json:"action"`
+	Actor        string          `json:"actor"`
+	ResourceType string          `json:"resourceType"`
+	ResourceID   string          `json:"resourceId"`
+	Outcome      string          `json:"outcome"`
+	RequestID    string          `json:"requestId,omitempty"`
+	Detail       json.RawMessage `json:"detail,omitempty"`
+	OccurredAt   time.Time       `json:"occurredAt"`
+}
+
+func MarshalWebhookEvent(ev Event) ([]byte, error) {
+	occurred := ev.OccurredAt
+	if occurred.IsZero() {
+		occurred = time.Now().UTC()
+	}
+	return json.Marshal(WebhookEventPayload{
+		Action: ev.Action, Actor: ev.Actor, ResourceType: ev.ResourceType,
+		ResourceID: ev.ResourceID, Outcome: ev.Outcome, RequestID: ev.RequestID,
+		Detail: ev.Detail, OccurredAt: occurred,
+	})
+}

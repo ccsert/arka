@@ -313,3 +313,75 @@ func TestDispatcherReplayDelivery(t *testing.T) {
 		t.Fatalf("expected 2 total delivery records after replay, got %d", len(all))
 	}
 }
+
+type pausedAttemptPersistence struct {
+	*memWebhookStore
+	entered, resume chan struct{}
+}
+
+func (s *pausedAttemptPersistence) InsertWebhookDelivery(ctx context.Context, d domain.WebhookDelivery) error {
+	close(s.entered)
+	select {
+	case <-s.resume:
+		return s.memWebhookStore.InsertWebhookDelivery(ctx, d)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestShutdownCancelsAndDrainsInFlightDelivery(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+
+	store := &pausedAttemptPersistence{memWebhookStore: newMemWebhookStore(), entered: make(chan struct{}), resume: make(chan struct{})}
+	hook, err := store.CreateWebhook(ctx, domain.Webhook{URL: server.URL, Enabled: true, Events: []string{"*"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatcher := NewDispatcher(store, server.Client())
+	dispatcher.dispatchEvent(ctx, spi.Event{Action: "asset.published"})
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	returned := make(chan error, 1)
+	go func() { returned <- dispatcher.Shutdown(stopped) }()
+	select {
+	case <-store.entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	select {
+	case err := <-returned:
+		t.Fatalf("shutdown returned before the database attempt completed: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(store.resume)
+	select {
+	case err := <-returned:
+		if err != context.Canceled {
+			t.Fatalf("shutdown should report the caller cancellation: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	attempts, err := store.ListWebhookDeliveries(ctx, hook.ID, 10)
+	if err != nil || len(attempts) != 1 || attempts[0].Success {
+		t.Fatalf("expected the canceled attempt to be recorded: %+v, %v", attempts, err)
+	}
+}

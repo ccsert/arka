@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,50 +41,11 @@ func (k *Kernel) IssueProtocolSession(ctx context.Context, principal domain.Prin
 }
 
 func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.Asset, error) {
-	if err := req.Repository.CheckWrite(); err != nil {
-		return domain.Asset{}, err
-	}
-	if !req.IsProxyCache {
-		if err := k.authorizeAssetMutation(ctx, req.Repository, req.RelPath, req.Coordinate); err != nil {
-			return domain.Asset{}, err
-		}
-	}
-	bs, err := k.blobStoreForPool(ctx, req.Repository.PoolID)
+	prepared, err := k.PrepareAsset(ctx, req)
 	if err != nil {
 		return domain.Asset{}, err
 	}
-	blob, err := k.putAssetBlob(ctx, bs, req)
-	if err != nil {
-		return domain.Asset{}, err
-	}
-
-	if req.IsProxyCache {
-		if err := k.authorizeProxyPath(ctx, req.Repository, req.RelPath); err != nil {
-			return domain.Asset{}, err
-		}
-	}
-
-	// A reused generation can be reclaimed before the new reference is written.
-	// Verify the physical address before creating a reference;
-	// if GC claims this row after the check, the asset's FK rejects the stale ID.
-	exists, err := bs.Exists(ctx, blob.ObjectKey())
-	if err != nil {
-		return domain.Asset{}, domain.StorageError("verify published blob bytes", err)
-	}
-	if !exists {
-		return domain.Asset{}, domain.Conflict("blob changed during publication, retry the upload")
-	}
-
-	if auth.AssetOriginFrom(ctx) == "migration" || req.IsProxyCache {
-		return k.recordAsset(ctx, req, blob)
-	}
-	var saved domain.Asset
-	err = k.runPublication(ctx, req.Repository.ID, true, func(ctx context.Context) error {
-		var err error
-		saved, err = k.recordAsset(ctx, req, blob)
-		return err
-	})
-	return saved, err
+	return prepared(ctx)
 }
 func (k *Kernel) putAssetBlob(ctx context.Context, bs spi.BlobStore, req spi.PutAssetRequest) (domain.Blob, error) {
 	blobForDigest := func(d spi.BlobDigest) (domain.Blob, error) {
@@ -325,7 +287,7 @@ func (k *Kernel) recordAsset(ctx context.Context, req spi.PutAssetRequest, blob 
 			})
 		}
 		if err == nil {
-			k.publishAsset(ctx, req, saved)
+			err = k.publishAsset(ctx, req, saved)
 		}
 		return saved, err
 	}
@@ -337,19 +299,36 @@ func (k *Kernel) recordAsset(ctx context.Context, req spi.PutAssetRequest, blob 
 	}
 	saved, err := k.store.UpsertAsset(ctx, asset)
 	if err == nil {
-		k.publishAsset(ctx, req, saved)
+		err = k.publishAsset(ctx, req, saved)
 	}
 	return saved, err
 }
 
-func (k *Kernel) publishAsset(ctx context.Context, req spi.PutAssetRequest, asset domain.Asset) {
-	afterPublication(ctx, true, func(ctx context.Context) { k.assetCommitted(ctx, req, asset) })
-}
-func (k *Kernel) assetCommitted(ctx context.Context, req spi.PutAssetRequest, asset domain.Asset) {
-	updateMigrationInventory(ctx, asset.RepoID, asset.Path, &asset)
-	k.emit(ctx, auth.PrincipalFrom(ctx), "asset.published", "asset", asset.ID.String(), "success", spi.AssetPublishedDetail{
+func (k *Kernel) publishAsset(ctx context.Context, req spi.PutAssetRequest, asset domain.Asset) error {
+	detail, err := json.Marshal(spi.AssetPublishedDetail{
 		RepoID: asset.RepoID, AssetID: asset.ID, Path: asset.Path, SHA256: asset.SHA256, Format: req.Repository.Format, IsProxyCache: req.IsProxyCache,
 	})
+	if err != nil {
+		return err
+	}
+	ev := spi.Event{
+		ID: spi.NewWebhookEventID(), Action: "asset.published", Actor: auth.PrincipalFrom(ctx).Username,
+		ResourceType: "asset", ResourceID: asset.ID.String(), Outcome: "success", RequestID: auth.RequestIDFrom(ctx),
+		Detail: detail, OccurredAt: time.Now().UTC(),
+	}
+	if outbox, ok := k.store.(spi.PublicationOutbox); ok {
+		if err := outbox.EnqueuePublicationEvent(ctx, ev); err != nil {
+			return err
+		}
+		ev.WebhookPersisted = true
+	}
+	afterPublication(ctx, true, func(ctx context.Context) {
+		updateMigrationInventory(ctx, asset.RepoID, asset.Path, &asset)
+		if k.events != nil {
+			k.events.Publish(ctx, ev)
+		}
+	})
+	return nil
 }
 
 func (k *Kernel) SignClearsign(ctx context.Context, repo domain.Repository, data []byte) ([]byte, bool, error) {

@@ -26,7 +26,7 @@ type RepositoryOperations interface {
 }
 
 type Webhooks interface {
-	DeliverQueued(context.Context, domain.WebhookID, string, json.RawMessage) (domain.WebhookDelivery, error)
+	DeliverQueued(context.Context, spi.WebhookJobPayload) (domain.WebhookDelivery, error)
 }
 
 type RetentionPolicies interface {
@@ -271,7 +271,10 @@ func (w *Worker) execute(ctx context.Context, job domain.AsyncJob) (json.RawMess
 		if err := json.Unmarshal(job.Payload, &input); err != nil {
 			return nil, err
 		}
-		delivery, err := w.opts.Webhooks.DeliverQueued(ctx, input.WebhookID, input.EventAction, input.Payload)
+		if input.EventID.IsZero() {
+			input.EventID = spi.WebhookEventID{UUID: job.ID.UUID}
+		}
+		delivery, err := w.opts.Webhooks.DeliverQueued(ctx, input)
 		return encodeResult(struct {
 			DeliveryID string `json:"deliveryId"`
 			StatusCode int    `json:"statusCode"`
