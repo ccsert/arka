@@ -195,7 +195,7 @@ func (k *Kernel) authorizeDirectoryCandidates(ctx context.Context, actor domain.
 		return nil, nil, err
 	}
 	platformAdmin := slices.Contains(caps, domain.CapRepoAdmin)
-	admin := actor.Authenticated && actor.Role == domain.RoleAdmin
+	admin := auth.RequireAdmin(actor) == nil
 	visible := make([]domain.Repository, 0, len(all))
 	full := make(map[domain.RepoID]bool)
 	for _, repo := range all {

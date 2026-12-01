@@ -53,19 +53,33 @@ func (k *Kernel) Capabilities(ctx context.Context, p domain.Principal) ([]string
 	if !p.Authenticated {
 		return []string{}, nil
 	}
+	var caps []string
 	if p.Role == domain.RoleAdmin {
-		return domain.PlatformCapabilities(), nil
+		caps = domain.PlatformCapabilities()
+	} else if !p.UserID.IsZero() {
+		if authority, ok := k.store.(interface {
+			UserCapabilities(context.Context, domain.UserID) ([]string, error)
+		}); ok {
+			var err error
+			caps, err = authority.UserCapabilities(ctx, p.UserID)
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
-	if p.UserID.IsZero() {
+	if len(caps) == 0 {
 		return []string{}, nil
 	}
-	authority, ok := k.store.(interface {
-		UserCapabilities(context.Context, domain.UserID) ([]string, error)
-	})
-	if !ok {
-		return []string{}, nil
+	if p.APITokenPermission == "" {
+		return caps, nil
 	}
-	return authority.UserCapabilities(ctx, p.UserID)
+	filtered := make([]string, 0, len(caps))
+	for _, cap := range caps {
+		if auth.APITokenAllowsCapability(p, cap) {
+			filtered = append(filtered, cap)
+		}
+	}
+	return filtered, nil
 }
 func (k *Kernel) RequireCapability(ctx context.Context, p domain.Principal, cap string) error {
 	if err := auth.RequireAdmin(p); err == nil || cap == "" || !p.Authenticated {

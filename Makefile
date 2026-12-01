@@ -32,9 +32,9 @@ test-e2e:
 	@ARKA_E2E_DATABASE_URL=$${ARKA_E2E_DATABASE_URL:-postgres://arka:arka-dev-password@localhost:5439/arka?sslmode=disable} go test -race -v ./internal/e2e/...
 	@ARKA_E2E_DATABASE_URL=$${ARKA_E2E_DATABASE_URL:-postgres://arka:arka-dev-password@localhost:5439/arka?sslmode=disable} \
 	ARKA_TEST_DATABASE_URL=$${ARKA_TEST_DATABASE_URL:-$${ARKA_E2E_DATABASE_URL:-postgres://arka:arka-dev-password@localhost:5439/arka?sslmode=disable}} \
-	go test -race -v ./internal/store/postgres -run '^(TestLiveBlob|TestTouchProxyAssetCache)'
+	go test -race -v ./internal/store/postgres -run '^(TestLiveBlob|TestTouchProxyAssetCache|TestScopedSearchNarrowsCandidatesBeforeAuthorization|TestLiveScopedSearchUsesPathIndexRange)'
 	@ARKA_E2E_DATABASE_URL=$${ARKA_E2E_DATABASE_URL:-postgres://arka:arka-dev-password@localhost:5439/arka?sslmode=disable} \
-	go test -race -v ./internal/httpapi -run '^TestLiveAssetEvidence'
+	go test -race -v ./internal/httpapi -run '^(TestLiveAssetEvidence|TestLiveRepositoryDirectoryAndScopedSearch)'
 
 test-console-e2e:
 	@./scripts/verify-console-e2e.sh

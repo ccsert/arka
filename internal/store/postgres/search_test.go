@@ -139,8 +139,10 @@ func TestLiveScopedSearchUsesPathIndexRange(t *testing.T) {
 	type planNode struct {
 		Kind      string     `json:"Node Type"`
 		Relation  string     `json:"Relation Name"`
+		IndexName string     `json:"Index Name"`
 		IndexCond string     `json:"Index Cond"`
 		Rows      int        `json:"Actual Rows"`
+		Loops     int        `json:"Actual Loops"`
 		Removed   int        `json:"Rows Removed by Filter"`
 		Plans     []planNode `json:"Plans"`
 	}
@@ -151,7 +153,8 @@ func TestLiveScopedSearchUsesPathIndexRange(t *testing.T) {
 	var rangeScan bool
 	var inspect func(planNode)
 	inspect = func(node planNode) {
-		if node.Relation == "assets" && (node.Kind == "Seq Scan" || node.Rows+node.Removed > 129) {
+		scanned := node.Rows*max(node.Loops, 1) + node.Removed
+		if (node.Relation == "assets" || strings.Contains(node.IndexName, "assets")) && (node.Kind == "Seq Scan" || scanned > 129) {
 			t.Fatalf("candidate lookup scanned private rows: %s", result)
 		}
 		if strings.Contains(node.IndexCond, "repo_id") && strings.Contains(node.IndexCond, "path ~>=~") && strings.Contains(node.IndexCond, "path ~<~") {

@@ -27,6 +27,7 @@
             "type": "string"
           },
           "scopes": {
+            "description": "Stored token scopes. An empty list inherits the owner's permissions. Native publication tokens store their repository ID here.",
             "items": {
               "type": "string"
             },
@@ -1585,7 +1586,13 @@
             "type": "string"
           },
           "scopes": {
+            "description": "Optional permission ceiling. The highest scope applies: read permits reads, write also permits artifact mutations, and admin also permits management operations. The owner must still be authorized. Omit or use an empty list to inherit all owner permissions. Scoped tokens cannot manage credentials or exchange for an unscoped protocol session.",
             "items": {
+              "enum": [
+                "read",
+                "write",
+                "admin"
+              ],
               "type": "string"
             },
             "type": [

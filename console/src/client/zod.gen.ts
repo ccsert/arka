@@ -326,7 +326,11 @@ export const zCreateApiTokenRequest = z.object({
     $schema: z.string().url().readonly().optional(),
     expiresInDays: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(3650)).optional(),
     name: z.string().min(1).max(64),
-    scopes: z.array(z.string()).nullish()
+    scopes: z.array(z.enum([
+        'read',
+        'write',
+        'admin'
+    ])).nullish()
 });
 
 export const zCreateApiTokenResponse = z.object({
@@ -2208,7 +2212,11 @@ export const zContentSelectorListWritable = z.object({
 export const zCreateApiTokenRequestWritable = z.object({
     expiresInDays: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(3650)).optional(),
     name: z.string().min(1).max(64),
-    scopes: z.array(z.string()).nullish()
+    scopes: z.array(z.enum([
+        'read',
+        'write',
+        'admin'
+    ])).nullish()
 });
 
 export const zCreateApiTokenResponseWritable = z.object({

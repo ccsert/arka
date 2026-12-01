@@ -11,6 +11,9 @@ export type ApiToken = {
     lastUsedAt?: string;
     name: string;
     revokedAt?: string;
+    /**
+     * Stored token scopes. An empty list inherits the owner's permissions. Native publication tokens store their repository ID here.
+     */
     scopes: Array<string> | null;
     tokenPrefix: string;
     userId: string;
@@ -452,7 +455,10 @@ export type CreateApiTokenRequest = {
     readonly $schema?: string;
     expiresInDays?: number;
     name: string;
-    scopes?: Array<string> | null;
+    /**
+     * Optional permission ceiling. The highest scope applies: read permits reads, write also permits artifact mutations, and admin also permits management operations. The owner must still be authorized. Omit or use an empty list to inherit all owner permissions. Scoped tokens cannot manage credentials or exchange for an unscoped protocol session.
+     */
+    scopes?: Array<'read' | 'write' | 'admin'> | null;
 };
 
 export type CreateApiTokenResponse = {
@@ -2719,7 +2725,10 @@ export type ContentSelectorListWritable = {
 export type CreateApiTokenRequestWritable = {
     expiresInDays?: number;
     name: string;
-    scopes?: Array<string> | null;
+    /**
+     * Optional permission ceiling. The highest scope applies: read permits reads, write also permits artifact mutations, and admin also permits management operations. The owner must still be authorized. Omit or use an empty list to inherit all owner permissions. Scoped tokens cannot manage credentials or exchange for an unscoped protocol session.
+     */
+    scopes?: Array<'read' | 'write' | 'admin'> | null;
 };
 
 export type CreateApiTokenResponseWritable = {
