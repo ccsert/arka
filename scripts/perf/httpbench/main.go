@@ -188,16 +188,20 @@ type report struct {
 	Results        []result         `json:"results"`
 }
 
-func run(ctx context.Context, cfg config, token, dsn string, output io.Writer) error {
+func newHTTPClient(timeout time.Duration) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	// Wait for the HTTP peer to accept a large body, within the request deadline.
-	transport.ExpectContinueTimeout = cfg.Timeout
-	client := &http.Client{
-		Timeout:   cfg.Timeout,
+	// Keep most of the request deadline available for transferring the body.
+	transport.ExpectContinueTimeout = min(time.Second, timeout/4)
+	return &http.Client{
+		Timeout:   timeout,
 		Transport: transport,
 		// A redirect can measure the wrong backend and forward a publish request.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+}
+
+func run(ctx context.Context, cfg config, token, dsn string, output io.Writer) error {
+	client := newHTTPClient(cfg.Timeout)
 	defer client.CloseIdleConnections()
 	target := requester{client: client, token: token, base: cfg.Target}
 	runner, err := captureRunner(ctx)

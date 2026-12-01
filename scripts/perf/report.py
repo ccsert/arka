@@ -1,21 +1,15 @@
 """Summaries and paired before/after comparisons (Python standard library)."""
 import json
-import math
 from pathlib import Path
 
 
-# The original Baseline A and the first provenance-aware runner measured the
-# same workloads. Translate only these known historical hashes.
-BASELINE_WORKLOAD_HASH = "4ea262adeea40843870105bd00ea6d96d833db3ef6991192946ecd519ce457be"
+# Translate historical hashes that covered the unchanged measurement commands.
+# The intermediate hash that omitted those commands cannot certify compatibility.
+BASELINE_WORKLOAD_HASH = "f8aade77fd60a0b86390f77853b489502ab60a430f90f1d7ead36f8b579f3b35"
 LEGACY_SUITE_HASHES = {
     "3618687d4231a38d40456c246a885d9af2dc05a1238bf4cfe504e6ea323bf691": BASELINE_WORKLOAD_HASH,
     "9742817ea49e77b1ee1e4f896b46d308ffa86bbb63e805cff748154c6639d553": BASELINE_WORKLOAD_HASH,
 }
-
-
-def percentiles(samples):
-    ordered = sorted(samples)
-    return {f"p{p}_ms": ordered[math.ceil(len(ordered)*p/100)-1] for p in (50, 95, 99)}
 
 
 def save(prefix, data, markdown):

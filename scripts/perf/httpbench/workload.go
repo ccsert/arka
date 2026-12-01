@@ -11,6 +11,7 @@ import (
 	randv2 "math/rand/v2"
 	"net/http"
 	"net/http/httptrace"
+	"net/textproto"
 	"slices"
 	"strings"
 	"sync"
@@ -20,7 +21,9 @@ import (
 
 const overlapMethod = "A small PUT must fit entirely within a continuous large-upload window. " +
 	"A large PUT counts after request headers are written and the transport first reads body bytes, " +
-	"until final response headers arrive or the request fails. This observes the client-facing HTTP connection."
+	"ending at the first response byte or request failure. An informational response resumes the window " +
+	"after its headers are parsed. After an informational response the transport closes the window at final headers. " +
+	"This observes the client-facing HTTP connection."
 
 type result struct {
 	Name         string  `json:"name"`
@@ -73,16 +76,26 @@ func (t requester) request(ctx context.Context, method, path, etag string, size 
 		req.ContentLength = size
 		req.Header.Set("Content-Type", "application/octet-stream")
 	}
-	transfer, tracked := body.(*uploadTransfer)
-	if tracked {
+	client := t.client
+	if transfer, tracked := body.(*uploadTransfer); tracked {
 		req.Header.Set("Expect", "100-continue")
-		trace := &httptrace.ClientTrace{WroteHeaders: transfer.wroteHeaders}
+		trace := &httptrace.ClientTrace{
+			WroteHeaders:         transfer.wroteHeaders,
+			GotFirstResponseByte: transfer.firstResponseByte,
+			Got1xxResponse:       transfer.informationalResponse,
+		}
 		req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
+		defer transfer.finish()
+
+		uploadClient := *client
+		transport := uploadClient.Transport
+		if transport == nil {
+			transport = http.DefaultTransport
+		}
+		uploadClient.Transport = uploadTransport{transport}
+		client = &uploadClient
 	}
-	resp, err := t.client.Do(req)
-	if tracked {
-		transfer.finish()
-	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -197,14 +210,30 @@ func (f *flights) snapshot() flightState {
 	return f.state
 }
 
-// The transport can call its header hook and read the body on different goroutines.
+type uploadTransport struct{ http.RoundTripper }
+
+func (t uploadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.RoundTripper.RoundTrip(req)
+	// httptrace only signals the first response byte once. If it signaled an
+	// informational response, this is the next hook that can see final headers.
+	if upload, ok := req.Body.(*uploadTransfer); ok {
+		upload.finish()
+	}
+	return resp, err
+}
+
+// The transport can call its hooks and read the body on different goroutines.
 type uploadTransfer struct {
 	io.Reader
-	flights                                    *flights
-	mu                                         sync.Mutex
-	headersWritten, bodyRead, active, finished bool
-	firstBodyRead                              sync.Once
+	flights                          *flights
+	mu                               sync.Mutex
+	headersWritten, bodyRead, active bool
+	responsePending, finished        bool
+	informational                    int
+	firstBodyRead, closeWindow       sync.Once
 }
+
+func (*uploadTransfer) Close() error { return nil }
 
 func (u *uploadTransfer) Read(buf []byte) (int, error) {
 	n, err := u.Reader.Read(buf)
@@ -227,20 +256,58 @@ func (u *uploadTransfer) wroteHeaders() {
 }
 
 func (u *uploadTransfer) startIfReady() {
-	if u.headersWritten && u.bodyRead && !u.active && !u.finished {
+	if u.headersWritten && u.bodyRead && !u.active && !u.responsePending && !u.finished {
 		u.flights.start()
 		u.active = true
 	}
 }
 
-func (u *uploadTransfer) finish() {
+func (u *uploadTransfer) firstResponseByte() {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	u.responsePending = true
+	u.stopActive()
+}
+
+func (u *uploadTransfer) informationalResponse(_ int, _ textproto.MIMEHeader) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.informational++
+	// Registering Got1xxResponse resets the standard transport's aggregate
+	// header limit on each informational response. Bound the sequence here.
+	if u.informational > 16 {
+		return errors.New("too many informational responses to large upload")
+	}
+	u.responsePending = false
+	u.startIfReady()
+	return nil
+}
+
+func (u *uploadTransfer) stopActive() {
 	if u.active {
 		u.flights.end()
 		u.active = false
 	}
-	u.finished = true
+}
+
+func (u *uploadTransfer) finish() {
+	u.closeWindow.Do(func() {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		u.finished = true
+		u.stopActive()
+	})
+}
+
+func (f *flights) sample(op func() error) (time.Duration, error) {
+	flight := f.snapshot()
+	start := time.Now()
+	err := op()
+	elapsed := time.Since(start)
+	if !flight.overlaps(f.snapshot()) {
+		return 0, err
+	}
+	return elapsed, err
 }
 
 func mixedUpload(ctx context.Context, target requester, cfg config) ([]result, string, error) {
@@ -288,14 +355,9 @@ func mixedUpload(ctx context.Context, target requester, cfg config) ([]result, s
 	}
 	started := time.Now()
 	small, err := measure(ctx, cfg.Workers, cfg.Requests, func(ctx context.Context, i int) (time.Duration, error) {
-		flight := active.snapshot()
-		start := time.Now()
-		err := publish(ctx, "small", int64(i), cfg.SmallBytes)
-		elapsed := time.Since(start)
-		if !flight.overlaps(active.snapshot()) {
-			return 0, err
-		}
-		return elapsed, err
+		return active.sample(func() error {
+			return publish(ctx, "small", int64(i), cfg.SmallBytes)
+		})
 	})
 	elapsed := time.Since(started)
 	close(stop)

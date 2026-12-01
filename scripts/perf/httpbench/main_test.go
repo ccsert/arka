@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/http/httputil"
 	"net/url"
 	"os"
@@ -184,6 +185,118 @@ func TestMixedUploadExcludesSmallRequestsWhileProxyDelaysLargeTransfer(t *testin
 	if len(got) != 2 || got[0].Requests != requests || got[0].Samples != requests-2 ||
 		got[0].P99MS <= 0 || got[1].Samples != 1 || small.Load() != requests {
 		t.Fatalf("result=%+v small=%d", got, small.Load())
+	}
+}
+
+func TestLargeUploadWithoutContinue(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		earlyFinal bool
+	}{
+		{name: "sends-entire-body-without-100"},
+		{name: "early-final-excludes-five-small-requests", earlyFinal: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			const size = 1 << 20
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			var active flights
+			var smallCount atomic.Int32
+			firstResponse, smallDone := make(chan struct{}), make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/large" {
+					checkBody(t, r, 1024)
+					smallCount.Add(1)
+					w.WriteHeader(http.StatusCreated)
+					return
+				}
+				if r.Header.Get("Expect") != "100-continue" || r.ContentLength != size {
+					t.Errorf("expected gated upload of %d bytes, got %s and %d", size, r.Header.Get("Expect"), r.ContentLength)
+				}
+				// Read the socket directly to bypass httptest's automatic 100 Continue.
+				conn, wire, err := http.NewResponseController(w).Hijack()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer conn.Close()
+				_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
+				remaining := int64(size)
+				if test.earlyFinal {
+					if _, err := wire.ReadByte(); err != nil {
+						t.Errorf("read first large body byte: %v", err)
+						return
+					}
+					remaining--
+					if active.snapshot().count != 1 {
+						t.Error("large upload must be active before sending final response")
+					}
+					_, _ = wire.WriteString("HTTP/1.1 201 Created\r\n")
+					if err := wire.Flush(); err != nil {
+						t.Error(err)
+						return
+					}
+					// Hold the rest of the final headers so Do cannot return yet.
+					select {
+					case <-smallDone:
+					case <-ctx.Done():
+						return
+					}
+				}
+				if n, err := io.CopyN(io.Discard, wire, remaining); err != nil {
+					t.Errorf("received %d of %d remaining bytes: %v", n, remaining, err)
+					return
+				}
+				if !test.earlyFinal {
+					_, _ = wire.WriteString("HTTP/1.1 201 Created\r\n")
+				}
+				_, _ = wire.WriteString("Content-Length: 0\r\nConnection: close\r\n\r\n")
+				if err := wire.Flush(); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			client := newHTTPClient(2 * time.Second)
+			defer client.CloseIdleConnections()
+			target := requester{client: client, base: server.URL}
+			trace := &httptrace.ClientTrace{GotFirstResponseByte: func() { close(firstResponse) }}
+			largeCtx := httptrace.WithClientTrace(ctx, trace)
+			largeDone := make(chan error, 1)
+			go func() {
+				body := &uploadTransfer{Reader: strings.NewReader(strings.Repeat("a", size)), flights: &active}
+				_, err := target.request(largeCtx, http.MethodPut, "/large", "", size, body, http.StatusCreated, nil)
+				largeDone <- err
+			}()
+			if test.earlyFinal {
+				select {
+				case <-firstResponse:
+				case <-ctx.Done():
+					t.Fatal("client did not see the final response")
+				}
+				samples, err := measure(ctx, 1, 5, func(ctx context.Context, _ int) (time.Duration, error) {
+					return active.sample(func() error {
+						body := strings.NewReader(strings.Repeat("b", 1024))
+						_, err := target.request(ctx, http.MethodPut, "/small", "", 1024, body, http.StatusCreated, nil)
+						return err
+					})
+				})
+				close(smallDone)
+				if err != nil || smallCount.Load() != 5 || len(samples) != 0 {
+					t.Fatalf("small requests=%d overlapping samples=%d error=%v", smallCount.Load(), len(samples), err)
+				}
+			}
+			select {
+			case err := <-largeDone:
+				if err != nil {
+					t.Fatalf("large upload without 100 Continue: %v", err)
+				}
+			case <-ctx.Done():
+				t.Fatal("large upload did not complete")
+			}
+			if active.snapshot().count != 0 {
+				t.Fatal("large upload remained active after completion")
+			}
+		})
 	}
 }
 
