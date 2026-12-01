@@ -2,13 +2,65 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/jackc/pgx/v5"
 )
 
 const poolColumns = "id, name, driver, config, is_default, created_at, updated_at"
+const poolWriteLock = "storage_pools:write"
+const poolDeleteGuardLock = "storage_pools:legacy-delete"
+
+var errPoolDeleteGuardBusy = errors.New("storage pool GC coordination lock is busy")
+
+type storagePoolLocation struct {
+	ID       domain.PoolID
+	Driver   string
+	Config   json.RawMessage
+	Identity string
+}
+
+func (s *Store) resolvePoolIdentity(pool storagePoolLocation) (string, error) {
+	config, err := s.revealJSON(poolConfig, pool.ID.String(), pool.Config)
+	if err != nil {
+		return "", err
+	}
+	return s.blobStores.BackendIdentity(pool.Driver, config), nil
+}
+
+// RefreshPoolBackendIdentities serializes with pool writes. Recheck existing
+// fingerprints as well, since a configured directory can be moved or retargeted.
+func (s *Store) RefreshPoolBackendIdentities(ctx context.Context) error {
+	if s.blobStores == nil {
+		return nil
+	}
+	return s.startupPoolTransaction(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id, driver, config, backend_identity FROM storage_pools
+			WHERE backend_identity <> '' OR config <> '{}'::jsonb FOR UPDATE`)
+		if err != nil {
+			return err
+		}
+		pools, err := pgx.CollectRows(rows, pgx.RowToStructByPos[storagePoolLocation])
+		if err != nil {
+			return err
+		}
+		for _, pool := range pools {
+			identity, err := s.resolvePoolIdentity(pool)
+			if err != nil {
+				return err
+			}
+			if identity != pool.Identity {
+				if _, err := tx.Exec(ctx, "UPDATE storage_pools SET backend_identity = $2 WHERE id = $1", pool.ID, identity); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
 
 func (s *Store) scanPool(row pgx.Row) (domain.StoragePool, error) {
 	var p domain.StoragePool
@@ -34,8 +86,17 @@ func (s *Store) poolTransaction(ctx context.Context, fn func(pgx.Tx) error) erro
 		return domain.Internal("begin storage pool transaction", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('storage_pools:write', 0))"); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", poolWriteLock); err != nil {
 		return domain.Internal("lock storage pools", err)
+	}
+	var locked bool
+	if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))", poolDeleteGuardLock).Scan(&locked); err != nil {
+		return domain.Internal("coordinate storage pool change with blob deletion", err)
+	}
+	if !locked {
+		conflict := domain.Conflict("legacy blob deletion is in progress, retry the storage pool change")
+		conflict.Cause = errPoolDeleteGuardBusy
+		return conflict
 	}
 	if err := fn(tx); err != nil {
 		return err
@@ -46,8 +107,34 @@ func (s *Store) poolTransaction(ctx context.Context, fn func(pgx.Tx) error) erro
 	return nil
 }
 
+// Startup can briefly overlap a collector from another replica. Retry only
+// the explicit GC lock conflict after releasing the failed transaction.
+func (s *Store) startupPoolTransaction(ctx context.Context, fn func(pgx.Tx) error) error {
+	deadline := time.Now().Add(5 * time.Second)
+	for delay := 25 * time.Millisecond; ; delay = min(2*delay, 250*time.Millisecond) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := s.poolTransaction(ctx, fn)
+		if !errors.Is(err, errPoolDeleteGuardBusy) {
+			return err
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return err
+		}
+		timer := time.NewTimer(min(delay, remaining))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
 func (s *Store) EnsureDefaultPool(ctx context.Context, pool domain.StoragePool) (out domain.StoragePool, err error) {
-	err = s.poolTransaction(ctx, func(tx pgx.Tx) error {
+	err = s.startupPoolTransaction(ctx, func(tx pgx.Tx) error {
 		out, err = s.scanPool(tx.QueryRow(ctx, "SELECT "+poolColumns+" FROM storage_pools WHERE is_default LIMIT 1"))
 		if !domain.IsCode(err, domain.ErrCodeNotFound) {
 			return err
@@ -63,10 +150,12 @@ func (s *Store) insertPool(ctx context.Context, tx pgx.Tx, pool domain.StoragePo
 	if pool.ID.IsZero() {
 		pool.ID = domain.NewPoolID()
 	}
+	config := ensureJSON(pool.Config)
 	return s.scanPool(tx.QueryRow(ctx, `
-		INSERT INTO storage_pools (id, name, driver, config, is_default)
-		VALUES ($1, $2, $3, $4::jsonb, $5) RETURNING `+poolColumns,
-		pool.ID, pool.Name, pool.Driver, s.seal(poolConfig, pool.ID.String(), string(ensureJSON(pool.Config))), pool.IsDefault))
+		INSERT INTO storage_pools (id, name, driver, config, is_default, backend_identity)
+		VALUES ($1, $2, $3, $4::jsonb, $5, $6) RETURNING `+poolColumns,
+		pool.ID, pool.Name, pool.Driver, s.seal(poolConfig, pool.ID.String(), string(config)), pool.IsDefault,
+		s.blobStores.BackendIdentity(pool.Driver, config)))
 }
 
 func clearOtherDefaults(ctx context.Context, tx pgx.Tx, id domain.PoolID) error {
@@ -106,9 +195,11 @@ func (s *Store) UpdatePool(ctx context.Context, pool domain.StoragePool) (out do
 				return err
 			}
 		}
+		config := ensureJSON(pool.Config)
 		out, err = s.scanPool(tx.QueryRow(ctx, `
-			UPDATE storage_pools SET name = $2, config = $3::jsonb, is_default = $4, updated_at = NOW()
-			WHERE id = $1 RETURNING `+poolColumns, pool.ID, pool.Name, s.seal(poolConfig, pool.ID.String(), string(ensureJSON(pool.Config))), pool.IsDefault))
+			UPDATE storage_pools SET name = $2, config = $3::jsonb, is_default = $4, backend_identity = $5, updated_at = NOW()
+			WHERE id = $1 RETURNING `+poolColumns, pool.ID, pool.Name,
+			s.seal(poolConfig, pool.ID.String(), string(config)), pool.IsDefault, s.blobStores.BackendIdentity(current.Driver, config)))
 		return err
 	})
 	return out, err

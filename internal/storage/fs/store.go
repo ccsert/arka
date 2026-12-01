@@ -224,7 +224,33 @@ func (s *Store) Delete(ctx context.Context, sha256Hex string) error {
 	if err != nil {
 		return err
 	}
-	err = os.Remove(p)
+	if spi.BlobDeletionIdentity(ctx) == "" {
+		err = os.Remove(p)
+	} else {
+		// Pin the directory across verification and unlink. If its configured
+		// path is retargeted during removal, this handle cannot follow it.
+		root, err := os.OpenRoot(s.root)
+		if err != nil {
+			return spi.CheckBlobDeletionIdentity(ctx, "")
+		}
+		defer root.Close()
+		info, err := root.Stat(".")
+		if err != nil {
+			return spi.CheckBlobDeletionIdentity(ctx, "")
+		}
+		if err := spi.CheckBlobDeletionIdentity(ctx, directoryIdentity(info)); err != nil {
+			return err
+		}
+		return removeFromRoot(root, sha256Hex)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func removeFromRoot(root *os.Root, key string) error {
+	err := root.Remove(filepath.Join(key[:2], key[2:4], key))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
