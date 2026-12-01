@@ -137,6 +137,9 @@ func (s *Service) UsesGrantStore(store spi.RBACGrantStore) bool {
 
 // RepositoryAccess loads grants once for callers that must filter multiple resources.
 func (s *Service) RepositoryAccess(ctx context.Context, p domain.Principal, repo domain.Repository, perm domain.Permission) (func(ResourceScope) bool, error) {
+	if !APITokenAllows(p, perm) {
+		return nil, domain.Forbidden("API token scope does not permit the repository operation")
+	}
 	if len(repo.GroupAncestors) == 0 {
 		return s.repositoryAccess(ctx, p, repo, perm)
 	}

@@ -289,7 +289,9 @@ func (s *Service) RefreshPrincipal(ctx context.Context, actor domain.Principal) 
 	if err != nil {
 		return domain.Principal{}, err
 	}
-	return s.resolveEffectivePrincipal(ctx, user, actor.AuthMethod)
+	p, err := s.resolveEffectivePrincipal(ctx, user, actor.AuthMethod)
+	p.APITokenPermission = actor.APITokenPermission
+	return p, err
 }
 
 // AuthenticateRequest resolves Bearer tokens, Basic Auth, and native repository API tokens.
@@ -376,6 +378,11 @@ func (s *Service) authenticateAPIToken(ctx context.Context, r *http.Request, raw
 			return domain.Principal{}, domain.Unauthorized("invalid publication token")
 		}
 		p.AuthMethod = "repository_publish"
+	} else {
+		p.APITokenPermission, err = ParseAPITokenScopes(tok.Scopes)
+		if err != nil {
+			return domain.Principal{}, domain.Unauthorized("invalid stored API token scopes")
+		}
 	}
 	_ = s.store.TouchAPIToken(ctx, tok.ID)
 	return p, nil
@@ -397,6 +404,9 @@ func RequireAdmin(p domain.Principal) error {
 	}
 	if p.Role != domain.RoleAdmin {
 		return domain.Forbidden("admin role required")
+	}
+	if !APITokenAllows(p, domain.PermAdmin) {
+		return domain.Forbidden("API token requires admin scope")
 	}
 	return nil
 }

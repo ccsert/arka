@@ -62,8 +62,12 @@ func (rt *Router) serveDistributionToken(w http.ResponseWriter, r *http.Request,
 	var expires time.Time
 	var err error
 	if principal.Authenticated {
+		if principal.APITokenPermission != "" || !principal.PublishRepoID.IsZero() {
+			writeDistributionUnauthorized(w, `Basic realm="Arka"`)
+			return
+		}
 		user, lookupErr := rt.kernel.Store().GetUser(r.Context(), principal.UserID)
-		if lookupErr != nil || user.Disabled || !principal.PublishRepoID.IsZero() {
+		if lookupErr != nil || user.Disabled {
 			writeDistributionUnauthorized(w, `Basic realm="Arka"`)
 			return
 		}

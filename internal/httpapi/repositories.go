@@ -134,11 +134,13 @@ func (s *Server) registerRepositoryRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		repo.AllowedActions, err = s.kernel.RepositoryActions(ctx, auth.PrincipalFrom(ctx), repo)
+		principal := auth.PrincipalFrom(ctx)
+		repo.AllowedActions, err = s.kernel.RepositoryActions(ctx, principal, repo)
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		if !slices.Contains(repo.AllowedActions, "admin") && !slices.Contains(repo.AllowedActions, "read") {
+		repo.AllowedActions = scopedRepositoryActions(principal, repo.AllowedActions)
+		if !repositoryActionsPermitDetails(repo.AllowedActions) {
 			return nil, toAPIError(ctx, domain.Forbidden("repository read permission required"))
 		}
 		var cnt, bytes int64
