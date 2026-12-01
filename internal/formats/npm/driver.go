@@ -285,9 +285,15 @@ func (d *Driver) serveSearch(w http.ResponseWriter, r *http.Request, req spi.Pro
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	ctx := r.Context()
+	ctx := spi.ProtocolDiscoveryContext(r.Context(), rt)
 	if err := rt.Authorize(ctx, req.Principal, req.Repository, domain.PermRead); err != nil {
 		writeDomainError(w, err)
+		return
+	}
+
+	walker, ok := rt.(spi.RepositoryAssetWalker)
+	if !ok {
+		writeDomainError(w, domain.InvalidState("npm search requires paged asset traversal"))
 		return
 	}
 
@@ -308,57 +314,55 @@ func (d *Driver) serveSearch(w http.ResponseWriter, r *http.Request, req spi.Pro
 		}
 	}
 
-	var repos []domain.Repository
-	switch req.Repository.Type {
-	case domain.RepoTypeHosted, domain.RepoTypeProxy:
-		repos = []domain.Repository{req.Repository}
-	case domain.RepoTypeGroup:
-		members, err := rt.ResolveGroupMembers(ctx, req.Repository, req.Principal)
-		if err != nil {
-			writeDomainError(w, err)
-			return
-		}
-		repos = members
+	members, err := spi.MetadataMembers(ctx, rt, req)
+	if err != nil {
+		writeDomainError(w, err)
+		return
 	}
 
 	seen := make(map[string]struct{})
 	matched := make([]npmSearchObject, 0)
-
-	for _, target := range repos {
-		assets, err := rt.ListAssets(ctx, target.ID, "", 5000)
-		if err != nil {
-			continue
-		}
-		for _, asset := range assets {
-			if !strings.HasSuffix(asset.Path, "/packument.json") {
-				continue
+	for _, member := range members {
+		// The same key as package reads selects only evidence for the current upstream.
+		suffix := packumentKey(rt, member.Repository, "")
+		err := walker.WalkRepositoryAssets(ctx, member.Repository.ID, "", func(asset domain.Asset) error {
+			if err := ctx.Err(); err != nil {
+				return err
 			}
-			pkgPath := strings.TrimSuffix(asset.Path, "/packument.json")
-			if _, exists := seen[pkgPath]; exists {
-				continue
+			pkg, ok := strings.CutSuffix(asset.Path, suffix)
+			if !ok || pkg == "" {
+				return nil
 			}
-			raw, err := d.loadLocalPackument(ctx, target, pkgPath, rt)
-			if err != nil || len(raw) == 0 {
-				continue
+			if _, exists := seen[pkg]; exists {
+				return nil
 			}
-			if age := core.ReleaseWindow(rt, target); age.Minutes != 0 {
-				raw, err = filterReleases(raw, pkgPath, age)
-				if err != nil {
-					continue
-				}
+			raw, err := d.searchPackument(ctx, req, rt, member, pkg, asset)
+			if searchAssetInvisible(err) {
+				return nil
 			}
-			summary, ok := extractSearchPackage(pkgPath, raw)
+			if err != nil {
+				return err
+			}
+			summary, ok := extractSearchPackage(pkg, raw)
 			if !ok {
-				continue
+				return domain.Internal("invalid stored npm search packument", nil)
 			}
-			seen[pkgPath] = struct{}{}
-			if queryText != "" && !matchesSearchQuery(summary, queryText) {
-				continue
+			seen[pkg] = struct{}{}
+			if queryText == "" || matchesSearchQuery(summary, queryText) {
+				matched = append(matched, npmSearchObject{Package: summary})
 			}
-			matched = append(matched, npmSearchObject{Package: summary})
+			return nil
+		})
+		if err != nil {
+			writeDomainError(w, err)
+			return
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		writeDomainError(w, err)
+		return
+	}
 	sort.Slice(matched, func(i, j int) bool {
 		return matched[i].Package.Name < matched[j].Package.Name
 	})
@@ -381,11 +385,15 @@ func (d *Driver) serveSearch(w http.ResponseWriter, r *http.Request, req spi.Pro
 		Total:   total,
 		Time:    time.Now().UTC().Format(time.RFC3339),
 	})
+	if err := ctx.Err(); err != nil {
+		writeDomainError(w, err)
+		return
+	}
 	writeJSONBytes(w, r, respBody)
 }
 
 func extractSearchPackage(fallbackName string, raw []byte) (npmSearchPackage, bool) {
-	var doc struct {
+	var doc *struct {
 		Name        string                     `json:"name"`
 		Description string                     `json:"description"`
 		Keywords    []string                   `json:"keywords"`
@@ -394,21 +402,26 @@ func extractSearchPackage(fallbackName string, raw []byte) (npmSearchPackage, bo
 		Versions    map[string]json.RawMessage `json:"versions"`
 		Time        map[string]string          `json:"time"`
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
 		return npmSearchPackage{}, false
+	}
+	for _, manifest := range doc.Versions {
+		if !isPackumentVersion(manifest) {
+			return npmSearchPackage{}, false
+		}
 	}
 	name := strings.TrimSpace(doc.Name)
 	if name == "" {
 		name = fallbackName
 	}
 	version := strings.TrimSpace(doc.DistTags["latest"])
-	if version == "" && len(doc.Versions) > 0 {
-		keys := make([]string, 0, len(doc.Versions))
-		for k := range doc.Versions {
-			keys = append(keys, k)
+	if version == "" {
+		for candidate := range doc.Versions {
+			order := spi.ComparePackageSemver(candidate, version)
+			if version == "" || order > 0 || order == 0 && candidate > version {
+				version = candidate
+			}
 		}
-		sort.Strings(keys)
-		version = keys[len(keys)-1]
 	}
 
 	desc := strings.TrimSpace(doc.Description)

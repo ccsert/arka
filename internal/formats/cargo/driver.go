@@ -1,12 +1,7 @@
 package cargo
 
 import (
-	"bufio"
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,11 +13,6 @@ import (
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
-)
-
-const (
-	maxMetadataLen = 4 << 20   // 4 MiB
-	maxCrateLen    = 256 << 20 // 256 MiB
 )
 
 var crateNameRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
@@ -390,226 +380,6 @@ func (d *Driver) serveConfig(w http.ResponseWriter, r *http.Request, req spi.Pro
 	writeJSONBytes(w, r, http.StatusOK, raw)
 }
 
-type publishDep struct {
-	Name               string   `json:"name"`
-	VersionReq         string   `json:"version_req"`
-	Features           []string `json:"features"`
-	Optional           bool     `json:"optional"`
-	DefaultFeatures    bool     `json:"default_features"`
-	Target             *string  `json:"target"`
-	Kind               string   `json:"kind"`
-	Registry           *string  `json:"registry,omitempty"`
-	ExplicitNameInToml *string  `json:"explicit_name_in_toml,omitempty"`
-}
-
-type publishMetadata struct {
-	Name        string              `json:"name"`
-	Vers        string              `json:"vers"`
-	Deps        []publishDep        `json:"deps"`
-	Features    map[string][]string `json:"features"`
-	Features2   map[string][]string `json:"features2,omitempty"`
-	Description string              `json:"description,omitempty"`
-	License     string              `json:"license,omitempty"`
-	Links       *string             `json:"links,omitempty"`
-	RustVersion *string             `json:"rust_version,omitempty"`
-}
-
-type indexDep struct {
-	Name            string   `json:"name"`
-	Req             string   `json:"req"`
-	Features        []string `json:"features"`
-	Optional        bool     `json:"optional"`
-	DefaultFeatures bool     `json:"default_features"`
-	Target          *string  `json:"target"`
-	Kind            string   `json:"kind"`
-	Registry        *string  `json:"registry,omitempty"`
-	Package         *string  `json:"package,omitempty"`
-}
-
-type indexEntry struct {
-	Name        string              `json:"name"`
-	Vers        string              `json:"vers"`
-	Deps        []indexDep          `json:"deps"`
-	Cksum       string              `json:"cksum"`
-	Features    map[string][]string `json:"features"`
-	Features2   map[string][]string `json:"features2,omitempty"`
-	Yanked      bool                `json:"yanked"`
-	Links       *string             `json:"links,omitempty"`
-	V           int                 `json:"v,omitempty"`
-	RustVersion *string             `json:"rust_version,omitempty"`
-}
-
-func (d *Driver) servePublish(w http.ResponseWriter, r *http.Request, repo domain.Repository, rt spi.Runtime) {
-	ctx := r.Context()
-
-	var metaLen uint32
-	if err := binary.Read(r.Body, binary.LittleEndian, &metaLen); err != nil {
-		writeCargoError(w, http.StatusBadRequest, "failed to read metadata length from publish frame")
-		return
-	}
-	if metaLen == 0 || metaLen > maxMetadataLen {
-		writeCargoError(w, http.StatusBadRequest, fmt.Sprintf("invalid metadata length %d", metaLen))
-		return
-	}
-
-	metaBytes := make([]byte, metaLen)
-	if _, err := io.ReadFull(r.Body, metaBytes); err != nil {
-		writeCargoError(w, http.StatusBadRequest, "truncated metadata in publish frame")
-		return
-	}
-
-	var meta publishMetadata
-	if err := json.Unmarshal(metaBytes, &meta); err != nil {
-		writeCargoError(w, http.StatusBadRequest, fmt.Sprintf("invalid metadata JSON: %v", err))
-		return
-	}
-	if !isValidCrateName(meta.Name) {
-		writeCargoError(w, http.StatusBadRequest, fmt.Sprintf("invalid crate name %q", meta.Name))
-		return
-	}
-	if !isValidVersion(meta.Vers) {
-		writeCargoError(w, http.StatusBadRequest, fmt.Sprintf("invalid crate version %q", meta.Vers))
-		return
-	}
-
-	var crateLen uint32
-	if err := binary.Read(r.Body, binary.LittleEndian, &crateLen); err != nil {
-		writeCargoError(w, http.StatusBadRequest, "failed to read crate tarball length from publish frame")
-		return
-	}
-	if crateLen == 0 || crateLen > maxCrateLen {
-		writeCargoError(w, http.StatusBadRequest, fmt.Sprintf("invalid crate length %d", crateLen))
-		return
-	}
-
-	crateBytes := make([]byte, crateLen)
-	if _, err := io.ReadFull(r.Body, crateBytes); err != nil {
-		writeCargoError(w, http.StatusBadRequest, "truncated crate tarball in publish frame")
-		return
-	}
-
-	sum := sha256.Sum256(crateBytes)
-	cksum := hex.EncodeToString(sum[:])
-
-	cratePath := fmt.Sprintf("crates/%s/%s/%s-%s.crate", meta.Name, meta.Vers, meta.Name, meta.Vers)
-	coord := buildCoord(meta.Name, meta.Vers, meta.Description, meta.License)
-	asset, err := rt.PutAsset(ctx, spi.PutAssetRequest{
-		Repository:     repo,
-		RelPath:        cratePath,
-		ContentType:    "application/gzip",
-		Body:           bytes.NewReader(crateBytes),
-		Coordinate:     coord,
-		ExpectedSHA256: cksum,
-	})
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	if asset.SHA256 != "" {
-		cksum = asset.SHA256
-	}
-
-	sparsePath, err := SparseIndexPath(meta.Name)
-	if err != nil {
-		writeCargoError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	indexAssetPath := "index/" + sparsePath
-
-	existingEntries, err := d.readLocalIndexEntries(ctx, repo, indexAssetPath, rt)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-
-	newEntry := buildIndexEntry(meta, cksum)
-	updated := false
-	for i := range existingEntries {
-		if existingEntries[i].Vers == newEntry.Vers {
-			existingEntries[i] = newEntry
-			updated = true
-			break
-		}
-	}
-	if !updated {
-		existingEntries = append(existingEntries, newEntry)
-	}
-
-	jsonlBytes, err := marshalIndexEntries(existingEntries)
-	if err != nil {
-		writeCargoError(w, http.StatusInternalServerError, "failed to encode sparse index")
-		return
-	}
-
-	if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{
-		Repository:  repo,
-		RelPath:     indexAssetPath,
-		ContentType: "text/plain; charset=utf-8",
-		Body:        bytes.NewReader(jsonlBytes),
-	}); err != nil {
-		writeError(w, err)
-		return
-	}
-
-	resp := struct {
-		Warnings struct {
-			InvalidCategories []string `json:"invalid_categories"`
-			InvalidBadges     []string `json:"invalid_badges"`
-			Other             []string `json:"other"`
-		} `json:"warnings"`
-	}{}
-	resp.Warnings.InvalidCategories = []string{}
-	resp.Warnings.InvalidBadges = []string{}
-	resp.Warnings.Other = []string{}
-	raw, _ := json.Marshal(resp)
-	writeJSONBytes(w, r, http.StatusOK, raw)
-}
-
-func (d *Driver) serveYankToggle(w http.ResponseWriter, r *http.Request, repo domain.Repository, parsed parsedCargoRoute, yanked bool, rt spi.Runtime) {
-	ctx := r.Context()
-	indexAssetPath := "index/" + parsed.sparsePath
-
-	entries, err := d.readLocalIndexEntries(ctx, repo, indexAssetPath, rt)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	if len(entries) == 0 {
-		writeCargoError(w, http.StatusNotFound, fmt.Sprintf("crate %q not found", parsed.crateName))
-		return
-	}
-
-	found := false
-	for i := range entries {
-		if entries[i].Vers == parsed.version {
-			entries[i].Yanked = yanked
-			found = true
-			break
-		}
-	}
-	if !found {
-		writeCargoError(w, http.StatusNotFound, fmt.Sprintf("crate %s@%s not found", parsed.crateName, parsed.version))
-		return
-	}
-
-	jsonlBytes, err := marshalIndexEntries(entries)
-	if err != nil {
-		writeCargoError(w, http.StatusInternalServerError, "failed to encode sparse index")
-		return
-	}
-	if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{
-		Repository:  repo,
-		RelPath:     indexAssetPath,
-		ContentType: "text/plain; charset=utf-8",
-		Body:        bytes.NewReader(jsonlBytes),
-	}); err != nil {
-		writeError(w, err)
-		return
-	}
-
-	writeJSONBytes(w, r, http.StatusOK, []byte(`{"ok":true}`))
-}
-
 func (d *Driver) serveCrateDownload(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, parsed parsedCargoRoute, rt spi.Runtime) {
 	ctx := r.Context()
 	storedPath := parsed.cleanPath
@@ -670,9 +440,16 @@ func (d *Driver) serveSparseIndex(w http.ResponseWriter, r *http.Request, req sp
 			var entries []indexEntry
 			switch m.Type {
 			case domain.RepoTypeHosted:
-				entries, _ = d.readLocalIndexEntries(ctx, m, indexAssetPath, rt)
+				entries, err = d.readLocalIndexEntries(ctx, m, indexAssetPath, rt)
 			case domain.RepoTypeProxy:
-				entries = d.readOrFetchProxyIndexEntries(ctx, m, indexAssetPath, sparsePath, rt)
+				entries, err = d.readOrFetchProxyIndexEntries(ctx, m, indexAssetPath, sparsePath, rt)
+			}
+			if domain.IsCode(err, domain.ErrCodeNotFound) || domain.IsCode(err, domain.ErrCodeForbidden) {
+				continue
+			}
+			if err != nil {
+				writeError(w, err)
+				return
 			}
 			for _, e := range entries {
 				if _, exists := seenVers[e.Vers]; !exists {
@@ -722,34 +499,18 @@ func (d *Driver) tryProxyIndex(w http.ResponseWriter, r *http.Request, repo doma
 	}) == nil
 }
 
-func (d *Driver) readOrFetchProxyIndexEntries(ctx context.Context, repo domain.Repository, indexAssetPath, sparsePath string, rt spi.Runtime) []indexEntry {
+func (d *Driver) readOrFetchProxyIndexEntries(ctx context.Context, repo domain.Repository, indexAssetPath, sparsePath string, rt spi.Runtime) ([]indexEntry, error) {
 	raw, err := spi.ReadProxyAsset(ctx, rt, repo, indexAssetPath, sparseIndexProxyOptions(sparsePath))
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return parseIndexEntries(raw)
+	return parseIndexEntries(raw, path.Base(indexAssetPath))
 }
 
 func sparseIndexProxyOptions(sparsePath string) spi.ProxyCacheOptions {
 	return spi.ProxyCacheOptions{
-		Mutable: true, UpstreamPaths: []string{sparsePath}, ContentType: "text/plain; charset=utf-8", MaxBytes: 8 << 20,
+		Mutable: true, UpstreamPaths: []string{sparsePath}, ContentType: "text/plain; charset=utf-8", MaxBytes: maxSparseIndexBytes,
 	}
-}
-
-func (d *Driver) readLocalIndexEntries(ctx context.Context, repo domain.Repository, indexAssetPath string, rt spi.Runtime) ([]indexEntry, error) {
-	_, rc, err := rt.GetAsset(ctx, repo, indexAssetPath)
-	if err != nil {
-		if domain.IsCode(err, domain.ErrCodeNotFound) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	defer rc.Close()
-	raw, err := io.ReadAll(io.LimitReader(rc, 8<<20))
-	if err != nil {
-		return nil, err
-	}
-	return parseIndexEntries(raw), nil
 }
 
 func (d *Driver) serveLocal(w http.ResponseWriter, r *http.Request, repo domain.Repository, cleanPath string, rt spi.Runtime) {
@@ -783,91 +544,6 @@ index = "sparse+%s"`, endpoint),
 }
 
 // --- Helpers ---
-
-func buildIndexEntry(meta publishMetadata, cksum string) indexEntry {
-	deps := make([]indexDep, 0, len(meta.Deps))
-	for _, dep := range meta.Deps {
-		feats := dep.Features
-		if feats == nil {
-			feats = []string{}
-		}
-		kind := dep.Kind
-		if kind == "" {
-			kind = "normal"
-		}
-		entryDep := indexDep{
-			Name:            dep.Name,
-			Req:             dep.VersionReq,
-			Features:        feats,
-			Optional:        dep.Optional,
-			DefaultFeatures: dep.DefaultFeatures,
-			Target:          dep.Target,
-			Kind:            kind,
-			Registry:        dep.Registry,
-		}
-		if dep.ExplicitNameInToml != nil && *dep.ExplicitNameInToml != "" {
-			pkg := dep.Name
-			entryDep.Name = *dep.ExplicitNameInToml
-			entryDep.Package = &pkg
-		}
-		deps = append(deps, entryDep)
-	}
-	feats := meta.Features
-	if feats == nil {
-		feats = map[string][]string{}
-	}
-	entry := indexEntry{
-		Name:        meta.Name,
-		Vers:        meta.Vers,
-		Deps:        deps,
-		Cksum:       cksum,
-		Features:    feats,
-		Features2:   meta.Features2,
-		Yanked:      false,
-		Links:       meta.Links,
-		RustVersion: meta.RustVersion,
-	}
-	if len(meta.Features2) > 0 {
-		entry.V = 2
-	}
-	return entry
-}
-
-func parseIndexEntries(raw []byte) []indexEntry {
-	var out []indexEntry
-	scanner := bufio.NewScanner(bytes.NewReader(raw))
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		var e indexEntry
-		if err := json.Unmarshal([]byte(line), &e); err == nil && e.Name != "" && e.Vers != "" {
-			out = append(out, e)
-		}
-	}
-	return out
-}
-
-func marshalIndexEntries(entries []indexEntry) ([]byte, error) {
-	var buf bytes.Buffer
-	for _, e := range entries {
-		if e.Deps == nil {
-			e.Deps = []indexDep{}
-		}
-		if e.Features == nil {
-			e.Features = map[string][]string{}
-		}
-		line, err := json.Marshal(e)
-		if err != nil {
-			return nil, err
-		}
-		buf.Write(line)
-		buf.WriteByte('\n')
-	}
-	return buf.Bytes(), nil
-}
 
 func isValidCrateName(name string) bool {
 	return name != "" && len(name) <= 64 && crateNameRe.MatchString(name)

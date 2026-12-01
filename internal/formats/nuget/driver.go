@@ -165,33 +165,41 @@ func storePackageWithSpec(ctx context.Context, rt spi.Runtime, repo domain.Repos
 	}
 	coord := packageCoordinate(m)
 	pkg, specPath := flatPackagePath(coord.Name, coord.Version), flatNuspecPath(coord.Name, coord.Version)
-	existing, err := rt.HeadAsset(ctx, repo, pkg)
-	if err == nil && !strings.EqualFold(existing.SHA256, digest) {
-		return domain.Asset{}, domain.Conflict("NuGet package version already exists")
-	}
-	if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+	var asset domain.Asset
+	err = spi.WithRepositoryAssetLock(ctx, rt, repo, pkg, func(ctx context.Context) error {
+		existing, err := rt.HeadAsset(ctx, repo, pkg)
+		if err == nil && !strings.EqualFold(existing.SHA256, digest) {
+			return domain.Conflict("NuGet package version already exists")
+		}
+		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+			return err
+		}
+		writeSpec := true
+		if preserveSpec {
+			_, err := rt.HeadAsset(ctx, repo, specPath)
+			if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+				return err
+			}
+			writeSpec = err != nil
+		}
+		if writeSpec {
+			if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: specPath,
+				ContentType: "application/xml", Coordinate: coord, Body: bytes.NewReader(spec)}); err != nil {
+				return err
+			}
+		}
+		if existing.Path != "" {
+			asset = existing
+			return nil
+		}
+		asset, err = rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: pkg, ContentType: "application/octet-stream",
+			Coordinate: coord, Body: io.NewSectionReader(f, 0, size), ExpectedSHA256: digest})
+		return err
+	})
+	if err != nil {
 		return domain.Asset{}, err
 	}
-	writeSpec := true
-	if preserveSpec {
-		_, err := rt.HeadAsset(ctx, repo, specPath)
-		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
-			return domain.Asset{}, err
-		}
-		writeSpec = err != nil
-	}
-	if writeSpec {
-		if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: specPath,
-			ContentType: "application/xml", Coordinate: coord, Body: bytes.NewReader(spec)}); err != nil {
-			return domain.Asset{}, err
-		}
-	}
-
-	if existing.Path != "" {
-		return existing, nil
-	}
-	return rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: pkg, ContentType: "application/octet-stream",
-		Coordinate: coord, Body: io.NewSectionReader(f, 0, size), ExpectedSHA256: digest})
+	return asset, nil
 }
 
 func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, rt spi.Runtime) {
@@ -225,7 +233,11 @@ func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 			return
 		}
 		if isDelete {
-			writeError(w, deletePackage(w, r, rt, req.Repository, strings.ToLower(segments[3]), normalizeVersion(segments[4])))
+			if err := deletePackage(ctx, rt, req.Repository, strings.ToLower(segments[3]), normalizeVersion(segments[4])); err != nil {
+				writeError(w, err)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		body, err := uploadBody(w, r)
@@ -269,24 +281,26 @@ func isRegistrationPath(p string) bool {
 	return len(parts) == 3 || len(parts) == 4 && parts[3] == "catalog.json"
 }
 
-func deletePackage(w http.ResponseWriter, r *http.Request, rt spi.Runtime, repo domain.Repository, id, ver string) error {
+func deletePackage(ctx context.Context, rt spi.Runtime, repo domain.Repository, id, ver string) error {
 	if !packageID.MatchString(id) || ver == "" {
 		return domain.InvalidInput("invalid NuGet package ID or version")
 	}
-	found := false
-	for _, p := range []string{flatPackagePath(id, ver), flatNuspecPath(id, ver)} {
-		err := rt.DeleteAsset(r.Context(), repo, p)
-		if err == nil {
-			found = true
-		} else if !domain.IsCode(err, domain.ErrCodeNotFound) {
-			return err
+	pkg := flatPackagePath(id, ver)
+	return spi.WithRepositoryAssetLock(ctx, rt, repo, pkg, func(ctx context.Context) error {
+		found := false
+		for _, p := range []string{pkg, flatNuspecPath(id, ver)} {
+			err := rt.DeleteAsset(ctx, repo, p)
+			if err == nil {
+				found = true
+			} else if !domain.IsCode(err, domain.ErrCodeNotFound) {
+				return err
+			}
 		}
-	}
-	if !found {
-		return domain.NotFound("NuGet package not found")
-	}
-	w.WriteHeader(http.StatusNoContent)
-	return nil
+		if !found {
+			return domain.NotFound("NuGet package not found")
+		}
+		return nil
+	})
 }
 
 func repositories(ctx context.Context, req spi.ProtocolRequest, rt spi.Runtime) ([]domain.Repository, error) {

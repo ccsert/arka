@@ -361,12 +361,23 @@ func (s *base64String) check(b []byte) (int, error) {
 }
 
 func (d *Driver) publish(ctx context.Context, req spi.ProtocolRequest, pkg, scope, pkgName string, rt spi.Runtime, incoming map[string]json.RawMessage, attachments map[string]attachment, source *os.File) error {
-	return domain.Publish(ctx, rt, req.Repository.ID, func(ctx context.Context) error {
-		// Parse incoming versions
-		incomingVersions := make(map[string]map[string]json.RawMessage)
-		if rawVers, ok := incoming["versions"]; ok && len(rawVers) > 0 {
-			if err := json.Unmarshal(rawVers, &incomingVersions); err != nil {
-				return domain.InvalidInput("invalid versions payload")
+	incomingVersions, incomingTags, err := validatePublishMetadata(incoming)
+	if err != nil {
+		return err
+	}
+	packumentPath := pkg + "/packument.json"
+	return spi.WithRepositoryAssetLock(ctx, rt, req.Repository, packumentPath, func(ctx context.Context) error {
+		existing, err := d.loadStoredPackument(ctx, req.Repository, pkg, rt)
+		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+			return err
+		}
+
+		if len(incomingTags) != 0 {
+			storedVersions, _ := readPackumentMap[json.RawMessage](existing["versions"])
+			for _, target := range incomingTags {
+				if incomingVersions[target] == nil && !isPackumentVersion(storedVersions[target]) {
+					return domain.InvalidInput(fmt.Sprintf("version %q does not exist for package %q", target, pkg))
+				}
 			}
 		}
 
@@ -486,25 +497,15 @@ func (d *Driver) publish(ctx context.Context, req spi.ProtocolRequest, pkg, scop
 		incoming["name"] = mustMarshalRaw(pkg)
 		incoming["versions"] = mustMarshalRaw(incomingVersions)
 
-		// Load existing packument if present and merge.
-		packumentPath := pkg + "/packument.json"
 		merged := incoming
-		if _, rc, err := rt.GetAsset(ctx, req.Repository, packumentPath); err == nil {
-			existingBytes, readErr := io.ReadAll(rc)
-			_ = rc.Close()
-			if readErr == nil {
-				var existing map[string]json.RawMessage
-				if json.Unmarshal(existingBytes, &existing) == nil && existing != nil {
-					merged = mergePackuments(existing, incoming, true)
-				}
-			}
+		if existing != nil {
+			merged = mergePackuments(existing, incoming, true)
 		}
 
-		// Update time metadata.
 		nowISO := time.Now().UTC().Format(time.RFC3339Nano)
-		timeMap := make(map[string]string)
-		if rawTime, ok := merged["time"]; ok {
-			_ = json.Unmarshal(rawTime, &timeMap)
+		timeMap, err := readPackumentMap[string](merged["time"])
+		if err != nil {
+			return domain.InvalidInput("invalid packument time metadata")
 		}
 		if _, ok := timeMap["created"]; !ok {
 			timeMap["created"] = nowISO
@@ -517,9 +518,9 @@ func (d *Driver) publish(ctx context.Context, req spi.ProtocolRequest, pkg, scop
 		}
 		merged["time"] = mustMarshalRaw(timeMap)
 
-		packumentBytes, err := json.Marshal(merged)
+		packumentBytes, err := encodeStoredPackument(merged)
 		if err != nil {
-			return domain.Internal("serialize packument", err)
+			return err
 		}
 
 		_, err = rt.PutAsset(ctx, spi.PutAssetRequest{
@@ -534,4 +535,32 @@ func (d *Driver) publish(ctx context.Context, req spi.ProtocolRequest, pkg, scop
 
 		return nil
 	})
+}
+
+// All metadata that affects the merge must be valid before any attachment is written.
+func validatePublishMetadata(doc map[string]json.RawMessage) (map[string]map[string]json.RawMessage, map[string]string, error) {
+	versions, err := readPackumentMap[map[string]json.RawMessage](doc["versions"])
+	if err != nil || bytes.Equal(bytes.TrimSpace(doc["versions"]), []byte("null")) {
+		return nil, nil, domain.InvalidInput("invalid versions payload")
+	}
+	for version, manifest := range versions {
+		if version == "" || manifest == nil {
+			return nil, nil, domain.InvalidInput("invalid version manifest")
+		}
+	}
+	var tags map[string]string
+	if raw, supplied := doc["dist-tags"]; supplied {
+		if err := json.Unmarshal(raw, &tags); err != nil || tags == nil {
+			return nil, nil, domain.InvalidInput("invalid dist-tags payload")
+		}
+		for _, target := range tags {
+			if strings.TrimSpace(target) == "" {
+				return nil, nil, domain.InvalidInput("dist-tag targets must be non-empty strings")
+			}
+		}
+	}
+	if _, err := readPackumentMap[string](doc["time"]); err != nil {
+		return nil, nil, domain.InvalidInput("invalid packument time metadata")
+	}
+	return versions, tags, nil
 }

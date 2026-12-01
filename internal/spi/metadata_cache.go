@@ -237,6 +237,7 @@ func (m MetadataMember) visible(ctx context.Context, rt Runtime, path string) (b
 // Inventory takes the authorization and quarantine decisions before cache lookup.
 // Renderers iterate this same slice; a second unscoped walk could render a different view.
 func (m MetadataMember) Inventory(ctx context.Context, rt Runtime, prefix string, include func(string) bool) ([]domain.Asset, error) {
+	ctx = WithoutRoutingQuery(ctx, rt)
 	var assets []domain.Asset
 	err := WalkRepositoryAssets(ctx, rt, m.Repository.ID, prefix, func(a domain.Asset) error {
 		if !strings.HasPrefix(a.Path, prefix) || include != nil && !include(a.Path) {
@@ -260,6 +261,7 @@ func (m MetadataMember) Inventory(ctx context.Context, rt Runtime, prefix string
 // ProxyEntryVisible checks an advertised upstream resource before it has a
 // local blob, and rechecks the guard for entries which are already cached.
 func (m MetadataMember) ProxyEntryVisible(ctx context.Context, rt Runtime, path string) (bool, error) {
+	ctx = WithoutRoutingQuery(ctx, rt)
 	if ok, err := m.visible(ctx, rt, path); err != nil || !ok {
 		return false, err
 	}
