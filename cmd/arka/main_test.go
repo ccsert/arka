@@ -103,12 +103,18 @@ func TestShutdownWaitsForCanceledRequestsAndWorkerBeforePostgres(t *testing.T) {
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)
-		lifecycle.shutdown(25*time.Millisecond, 25*time.Millisecond)
+		lifecycle.shutdown(200*time.Millisecond, 25*time.Millisecond, 39*time.Second)
 	}()
 	t.Cleanup(func() { wait(shutdownDone, "test shutdown cleanup") })
+	select {
+	case <-workerStarted:
+	case <-httpCanceled:
+		t.Fatal("HTTP drain timed out before worker shutdown started")
+	case <-time.After(3 * time.Second):
+		t.Fatal("worker shutdown did not start")
+	}
 	wait(httpCanceled, "HTTP cancellation")
 	wait(metricsCanceled, "metrics cancellation")
-	wait(workerStarted, "worker shutdown")
 
 	for _, conn := range connections {
 		if err := conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
@@ -131,11 +137,92 @@ func TestShutdownWaitsForCanceledRequestsAndWorkerBeforePostgres(t *testing.T) {
 	wait(shutdownDone, "complete shutdown")
 }
 
+func TestShutdownKeepsPostgresOpenWhileOnlyWorkerIsRunning(t *testing.T) {
+	workerCleanup, finishWorker := context.WithCancel(t.Context())
+	defer finishWorker()
+	workerDone, kernelDone, poolClosed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	lifecycle := serverLifecycle{
+		http: &http.Server{}, metrics: &http.Server{},
+		worker: func(ctx context.Context) error {
+			defer close(workerDone)
+			return waitForShutdown(ctx, workerCleanup.Done())
+		},
+		kernel: func(context.Context) error {
+			close(kernelDone)
+			return nil
+		},
+		postgres: func() {
+			defer close(poolClosed)
+			select {
+			case <-workerDone:
+			default:
+				t.Error("PostgreSQL close began before worker cleanup finished")
+			}
+		},
+	}
+	serveErrors := make(chan error, 2)
+	client := &http.Client{Timeout: time.Second}
+	for _, server := range []*http.Server{lifecycle.http, lifecycle.metrics} {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = server.Close() })
+		server.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		})
+		lifecycle.serve(server, listener, serveErrors)
+		resp, err := client.Get("http://" + listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("handler returned HTTP %d", resp.StatusCode)
+		}
+	}
+	shutdownDone := make(chan struct{})
+	go func() {
+		defer close(shutdownDone)
+		// The short dependency budget starts kernel shutdown while the worker remains blocked.
+		lifecycle.shutdown(time.Second, time.Second, 2*time.Second)
+	}()
+	t.Cleanup(func() {
+		finishWorker()
+		select {
+		case <-shutdownDone:
+		case <-time.After(3 * time.Second):
+			t.Error("test shutdown cleanup did not finish")
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err := waitForShutdown(ctx, kernelDone); err != nil {
+		t.Fatal("kernel shutdown did not finish", err)
+	}
+	select {
+	case <-poolClosed:
+		t.Fatal("PostgreSQL closed while the worker was still cleaning up")
+	case <-workerDone:
+		t.Fatal("worker cleanup ended before it was released")
+	case <-time.After(30 * time.Millisecond):
+	}
+	finishWorker()
+	if err := waitForShutdown(ctx, poolClosed); err != nil {
+		t.Fatal("PostgreSQL did not close after the worker exited", err)
+	}
+	if err := waitForShutdown(ctx, shutdownDone); err != nil {
+		t.Fatal("shutdown did not finish", err)
+	}
+}
+
 func TestDatabaseUsersCanDrainUntilHardDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	lifecycle := serverLifecycle{}
-	lifecycle.drainDatabaseUsers(ctx, make(chan struct{}))
+	workerDone := make(chan struct{})
+	close(workerDone)
+	lifecycle.drainDatabaseUsers(ctx, make(chan struct{}), workerDone)
 	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		t.Fatal("shutdown stopped waiting for database users before the hard deadline")
 	}

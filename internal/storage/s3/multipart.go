@@ -104,7 +104,7 @@ func (s *Store) putMultipart(ctx context.Context, key string, f io.ReaderAt, chu
 	}
 	defer func() {
 		if err != nil {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
 			err = errors.Join(err, s.abortMultipart(cleanup, key, uploadID))
 		}

@@ -156,7 +156,7 @@ func runServer() error {
 		return err
 	}
 	lifecycle := serverLifecycle{postgres: pgStore.Close}
-	defer lifecycle.shutdown(cfg.ShutdownTimeout, 2*time.Second)
+	defer lifecycle.shutdown(cfg.ShutdownTimeout, 2*time.Second, 39*time.Second)
 
 	if err := pgStore.Migrate(ctx); err != nil {
 		return fmt.Errorf("apply migrations: %w", err)
@@ -436,24 +436,23 @@ func (s *serverLifecycle) stopRequests() <-chan struct{} {
 	return s.requestsDone
 }
 
-func (s *serverLifecycle) shutdown(httpBudget, metricsBudget time.Duration) {
+func (s *serverLifecycle) shutdown(httpBudget, metricsBudget, dependencyBudget time.Duration) {
 	// Keep the full sequence within the 45-second Pod termination period.
-	dependencyCtx, cancel := context.WithTimeout(context.Background(), 39*time.Second)
+	dependencyCtx, cancel := context.WithTimeout(context.Background(), dependencyBudget)
 	defer cancel()
+	worker := s.startShutdown(dependencyCtx, "job worker and scheduler", s.worker)
 	shutdownPhase("HTTP", httpBudget, func(ctx context.Context) error { return shutdownHTTP(ctx, s.http) })
 	shutdownPhase("metrics HTTP", metricsBudget, func(ctx context.Context) error { return shutdownHTTP(ctx, s.metrics) })
 	requests := s.stopRequests()
 	// Serve exits when its listener closes, while handlers may still be cleaning up.
 	s.serving.Wait()
-	s.drainDatabaseUsers(dependencyCtx, requests)
+	s.drainDatabaseUsers(dependencyCtx, requests, worker)
 	shutdownPhase("tracer", 2*time.Second, s.tracer)
 	shutdownPhase("PostgreSQL", 3*time.Second, s.closePostgres)
 }
 
-func (s *serverLifecycle) drainDatabaseUsers(ctx context.Context, requests <-chan struct{}) {
+func (s *serverLifecycle) drainDatabaseUsers(ctx context.Context, requests, worker <-chan struct{}) {
 	// Let each stage use the remaining deadline while reserving time to start later stages.
-	// At the default listener timeouts, the worker gets at least 16 seconds before webhooks start.
-	worker := s.startShutdown(ctx, "job worker and scheduler", s.worker)
 	waitBeforeNextStage(ctx, worker, 6*time.Second)
 	webhooks := s.startShutdown(ctx, "webhooks", s.webhooks)
 	waitBeforeNextStage(ctx, webhooks, 4*time.Second)
