@@ -218,7 +218,7 @@ func TestManifestPutGetHeadAndTagsList(t *testing.T) {
 	}
 
 	// Verify both digest and tag assets exist with expected coordinate.
-	if _, ok := rt.assets[repo.ID]["manifests/sha256/"+manifestHex]; !ok {
+	if _, ok := rt.assets[repo.ID][tagAliasPath("team/service", manifestHex)]; !ok {
 		t.Fatal("expected digest manifest asset")
 	}
 	tagObj, ok := rt.assets[repo.ID]["manifests/tags/team/service/v1.0.0"]

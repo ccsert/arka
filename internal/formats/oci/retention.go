@@ -12,8 +12,6 @@ import (
 	"github.com/ccsert/arka/internal/spi"
 )
 
-const retentionManifestLimit = 16 << 20
-
 type manifestReferences struct {
 	manifests []string
 	blobs     []string
@@ -32,34 +30,53 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 	plan := spi.RetentionPlan{Summary: domain.RetentionSemanticSummary{Grouping: d.RetentionGrouping()}}
 	images := make(map[string]map[string]*manifestVersion)
 	byDigest := make(map[string]domain.Asset)
-	manifestRows := make(map[string]domain.Asset)
+	var aliases []domain.Asset
+	roots := make(map[string][]string)
+	var protectedRoots []string
+	protect := func(image, digest string) {
+		roots[image] = append(roots[image], digest)
+		protectedRoots = append(protectedRoots, digest)
+	}
 	blobs := make(map[string]domain.Asset)
+	complete := true
 	for _, asset := range input.Assets {
-		if rest, ok := strings.CutPrefix(asset.Path, "manifests/tags/"); ok {
-			sep := strings.LastIndexByte(rest, '/')
-			if sep > 0 && sha256HexRe.MatchString(asset.SHA256) {
-				addManifestVersion(images, rest[:sep], asset)
-				byDigest[asset.SHA256] = asset
+		if key, ok := parseManifestKey(asset.Path); ok {
+			if key.kind == deletedDigestSuffix {
+				continue
 			}
-		} else if digest, ok := strings.CutPrefix(asset.Path, "manifests/sha256/"); ok && digest == asset.SHA256 {
-			byDigest[digest], manifestRows[digest] = asset, asset
+			if !sha256HexRe.MatchString(asset.SHA256) || key.digest != "" && key.digest != asset.SHA256 {
+				complete = false
+				continue
+			}
+			byDigest[asset.SHA256] = asset
+			if key.kind == tagManifestPrefix {
+				addManifestVersion(images, key.image, asset)
+				continue
+			}
+			// Only assets with positive derivation evidence can be swept.
+			if key.kind == tagAliasSegment && input.Eligible(asset) {
+				aliases = append(aliases, asset)
+			} else {
+				protect(key.image, asset.SHA256)
+			}
 		} else if digest, ok := strings.CutPrefix(asset.Path, "blobs/"); ok && digest == asset.SHA256 {
 			blobs[digest] = asset
 		}
 	}
 
 	retainedRoots, removedRoots := make(map[string]bool), make(map[string]bool)
-	for _, versions := range images {
-		selectManifestVersions(versions, input, &plan, retainedRoots, removedRoots)
+	for image, versions := range images {
+		selectManifestVersions(versions, input, &plan, func(digest string) {
+			retainedRoots[digest] = true
+			protect(image, digest)
+		}, removedRoots)
 	}
-	if len(removedRoots) == 0 {
+	if len(removedRoots) == 0 && len(aliases) == 0 {
 		plan.Summary.RetainedGroups = int64(len(retainedRoots))
 		return plan, nil
 	}
 
 	graph := make(map[string]manifestReferences, len(byDigest))
-	children := make(map[string]bool)
-	complete := true
 	for digest, asset := range byDigest {
 		refs, valid, err := readManifestReferences(ctx, input, asset)
 		if err != nil {
@@ -69,7 +86,6 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 			complete = false
 		}
 		for _, child := range refs.manifests {
-			children[child] = true
 			if _, known := byDigest[child]; !known {
 				complete = false
 			}
@@ -77,21 +93,11 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 		graph[digest] = refs
 	}
 
-	protectedRoots := make([]string, 0, len(retainedRoots))
-	for digest := range retainedRoots {
-		protectedRoots = append(protectedRoots, digest)
-	}
-	for digest, asset := range manifestRows {
-		// Independent digest publications, and excluded manifests, are roots as well.
-		if !input.Eligible(asset) || !children[digest] && !removedRoots[digest] && !retainedRoots[digest] {
-			protectedRoots = append(protectedRoots, digest)
-		}
-	}
 	protected := manifestReachable(graph, protectedRoots)
-	removedTags := make([]string, 0, len(removedRoots))
+	candidates := make([]string, 0, len(removedRoots)+len(aliases))
 	for digest := range removedRoots {
-		removedTags = append(removedTags, digest)
-		if protected[digest] || !complete {
+		candidates = append(candidates, digest)
+		if protected.manifests[digest] || !complete {
 			retainedRoots[digest] = true
 		} else {
 			plan.Summary.DeletedGroups++
@@ -102,25 +108,40 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 		// An opaque or missing manifest may refer to any stored dependency.
 		return plan, nil
 	}
-	removed := manifestReachable(graph, removedTags)
-	for digest, asset := range manifestRows {
-		if removed[digest] && !protected[digest] && input.Eligible(asset) {
+	// A digest can be pullable under several image names. Its shared blobs
+	// remain protected, while each named alias has its own reachable roots.
+	unscoped := manifestReachable(graph, roots[""])
+	protectedImages := make(map[string]map[string]bool)
+	for _, asset := range aliases {
+		key, _ := parseManifestKey(asset.Path)
+		keep := protected.manifests[asset.SHA256]
+		if keep && key.image != "" && !unscoped.manifests[asset.SHA256] {
+			imageReach, computed := protectedImages[key.image]
+			if !computed {
+				imageReach = manifestReachable(graph, roots[key.image]).manifests
+				protectedImages[key.image] = imageReach
+			}
+			keep = imageReach[asset.SHA256]
+		}
+		if !keep {
 			plan.Delete = append(plan.Delete, asset)
+			candidates = append(candidates, asset.SHA256)
 		}
 	}
+	removed := manifestReachable(graph, candidates)
 	removedLayers := make(map[string]bool)
 	for digest, refs := range graph {
-		if removed[digest] {
+		if removed.manifests[digest] {
 			for _, layer := range refs.layers {
 				removedLayers[layer] = true
 			}
 		}
 	}
 	for digest, asset := range blobs {
-		if removed[digest] && protected[digest] && removedLayers[digest] {
+		if removed.blobs[digest] && protected.blobs[digest] && removedLayers[digest] {
 			plan.Summary.ProtectedSharedLayers++
 		}
-		if removed[digest] && !protected[digest] && input.Eligible(asset) {
+		if removed.blobs[digest] && !protected.blobs[digest] && input.Eligible(asset) {
 			plan.Delete = append(plan.Delete, asset)
 		}
 	}
@@ -148,7 +169,7 @@ func addManifestVersion(images map[string]map[string]*manifestVersion, image str
 	version.tags = append(version.tags, asset)
 }
 
-func selectManifestVersions(versions map[string]*manifestVersion, input spi.RetentionInput, plan *spi.RetentionPlan, retained, removed map[string]bool) {
+func selectManifestVersions(versions map[string]*manifestVersion, input spi.RetentionInput, plan *spi.RetentionPlan, retain func(string), removed map[string]bool) {
 	ordered := make([]*manifestVersion, 0, len(versions))
 	for _, version := range versions {
 		ordered = append(ordered, version)
@@ -161,7 +182,7 @@ func selectManifestVersions(versions map[string]*manifestVersion, input spi.Rete
 	})
 	for i, version := range ordered {
 		if i < input.KeepLastVersions {
-			retained[version.digest] = true
+			retain(version.digest)
 			continue
 		}
 		for _, tag := range version.tags {
@@ -169,7 +190,7 @@ func selectManifestVersions(versions map[string]*manifestVersion, input spi.Rete
 				plan.Delete = append(plan.Delete, tag)
 				removed[version.digest] = true
 			} else {
-				retained[version.digest] = true
+				retain(version.digest)
 			}
 		}
 	}
@@ -181,7 +202,7 @@ type referenceDescriptor struct {
 
 func readManifestReferences(ctx context.Context, input spi.RetentionInput, asset domain.Asset) (manifestReferences, bool, error) {
 	var refs manifestReferences
-	if asset.SizeBytes > retentionManifestLimit {
+	if asset.SizeBytes > maxManifestBytes {
 		return refs, false, nil
 	}
 	r, err := input.Open(ctx, asset)
@@ -189,7 +210,7 @@ func readManifestReferences(ctx context.Context, input spi.RetentionInput, asset
 		return refs, false, err
 	}
 	defer r.Close()
-	raw, err := io.ReadAll(io.LimitReader(r, retentionManifestLimit+1))
+	raw, err := io.ReadAll(io.LimitReader(r, maxManifestBytes+1))
 	if err != nil {
 		return refs, false, err
 	}
@@ -201,7 +222,7 @@ func readManifestReferences(ctx context.Context, input spi.RetentionInput, asset
 		Blobs         []referenceDescriptor `json:"blobs"`
 		Layers        []referenceDescriptor `json:"layers"`
 	}
-	if len(raw) > retentionManifestLimit || json.Unmarshal(raw, &data) != nil || data.SchemaVersion != 2 {
+	if len(raw) > maxManifestBytes || json.Unmarshal(raw, &data) != nil || data.SchemaVersion != 2 {
 		return refs, false, nil
 	}
 	valid := true
@@ -226,23 +247,28 @@ func readManifestReferences(ctx context.Context, input spi.RetentionInput, asset
 	return refs, valid, nil
 }
 
-func manifestReachable(graph map[string]manifestReferences, stack []string) map[string]bool {
-	marked := make(map[string]bool)
-	visited := make(map[string]bool)
+type reachableManifestObjects struct {
+	manifests map[string]bool
+	blobs     map[string]bool
+}
+
+func manifestReachable(graph map[string]manifestReferences, stack []string) reachableManifestObjects {
+	stack = append([]string(nil), stack...)
+	marked := reachableManifestObjects{manifests: make(map[string]bool), blobs: make(map[string]bool)}
 	for len(stack) > 0 {
 		digest := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		if visited[digest] {
+		if marked.manifests[digest] {
 			continue
 		}
-		visited[digest], marked[digest] = true, true
+		marked.manifests[digest] = true
 		refs := graph[digest]
 		stack = append(stack, refs.manifests...)
 		for _, blob := range refs.blobs {
-			marked[blob] = true
+			marked.blobs[blob] = true
 		}
 		for _, layer := range refs.layers {
-			marked[layer] = true
+			marked.blobs[layer] = true
 		}
 	}
 	return marked

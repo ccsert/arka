@@ -62,11 +62,13 @@ func (d *Driver) ParsePath(relPath string) (string, *spi.Coordinate, error) {
 	}
 	cleanPath := path.Clean(trimmed)
 
-	// manifests/tags/{imageName...}/{tag}
-	if len(segs) >= 4 && segs[0] == "manifests" && segs[1] == "tags" {
-		imageName := strings.Join(segs[2:len(segs)-1], "/")
-		tag := segs[len(segs)-1]
-		return cleanPath, buildCoord(imageName, tag), nil
+	if key, ok := parseManifestKey(cleanPath); ok && key.image != "" {
+		return cleanPath, buildCoord(key.image, key.ref), nil
+	}
+	if rest, ok := strings.CutPrefix(cleanPath, "v2/"); ok {
+		if route, err := parseV2Route(rest); err == nil && route.kind == routeTagsList {
+			return cleanPath, buildCoord(route.imageName, ""), nil
+		}
 	}
 
 	return cleanPath, nil, nil
@@ -115,6 +117,7 @@ const (
 	routeBlobs
 	routeManifests
 	routeTagsList
+	routeCatalog
 )
 
 type ociRoute struct {
@@ -127,6 +130,9 @@ func parseV2Route(restPath string) (ociRoute, error) {
 	clean := strings.Trim(restPath, "/")
 	if clean == "" {
 		return ociRoute{kind: routeVersionCheck}, nil
+	}
+	if clean == "_catalog" {
+		return ociRoute{kind: routeCatalog}, nil
 	}
 	if strings.Contains(clean, "\\") {
 		return ociRoute{}, domain.InvalidInput("invalid backslash in oci path")
@@ -243,7 +249,7 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 	case routeManifests:
 		switch r.Method {
 		case http.MethodGet, http.MethodHead:
-			if err := rt.Authorize(r.Context(), principal, repo, domain.PermRead); err != nil {
+			if err := rt.Authorize(spi.ProtocolDiscoveryContext(r.Context(), rt), principal, repo, domain.PermRead); err != nil {
 				writeDomainOCIErrorWithChallenge(w, err, baseURL, pullScope)
 				return
 			}
@@ -262,7 +268,13 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 				writeOCIError(w, http.StatusBadRequest, "MANIFEST_INVALID", "invalid manifest reference")
 				return
 			}
-			if err := rt.DeleteAsset(r.Context(), repo, assetPath); err != nil {
+			var err error
+			if digest, ok := parseSHA256Digest(route.ref); ok {
+				err = deleteManifestDigest(r.Context(), rt, repo, principal, route.imageName, digest)
+			} else {
+				err = rt.DeleteAsset(r.Context(), repo, assetPath)
+			}
+			if err != nil {
 				writeDomainOCIErrorWithChallenge(w, err, baseURL, pushScope)
 				return
 			}
@@ -272,17 +284,18 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 			writeOCIError(w, http.StatusMethodNotAllowed, "UNSUPPORTED", "method not allowed")
 		}
 
-	case routeTagsList:
+	case routeTagsList, routeCatalog:
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
 			writeOCIError(w, http.StatusMethodNotAllowed, "UNSUPPORTED", "method not allowed")
 			return
 		}
+		r = r.WithContext(spi.ProtocolDiscoveryContext(r.Context(), rt))
 		if err := rt.Authorize(r.Context(), principal, repo, domain.PermRead); err != nil {
 			writeDomainOCIErrorWithChallenge(w, err, baseURL, pullScope)
 			return
 		}
-		d.handleTagsList(w, r, repo, principal, route.imageName, rt)
+		d.handleListing(w, r, repo, principal, route.imageName, rt)
 
 	default:
 		writeOCIError(w, http.StatusNotFound, "UNSUPPORTED", "unknown OCI v2 endpoint")

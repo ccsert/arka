@@ -125,7 +125,7 @@ func (k *Kernel) proxyBufferReason(ctx context.Context, r *http.Request, repo do
 	if reason := k.proxyStreamPolicyReason(ctx, repo, releaseAge); reason != "" {
 		return reason
 	}
-	if opts.Mutable || opts.MaxBytes > 0 || opts.InspectCoordinate != nil || opts.Fetch != nil {
+	if opts.Mutable || opts.MaxBytes > 0 || opts.InspectCoordinate != nil || opts.PreparePayload != nil || opts.Fetch != nil {
 		return "content_validation_required"
 	}
 	if r.Method != http.MethodGet {

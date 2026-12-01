@@ -489,7 +489,17 @@ func (k *Kernel) FetchUpstreamWithOptions(ctx context.Context, repo domain.Repos
 	if resource == "" {
 		resource = relPath
 	}
-	if err := k.authorizeProtocolRead(ctx, repo, resource, nil); err != nil {
+	if opts.Discovery {
+		switch opts.Method {
+		case "", http.MethodGet, http.MethodHead:
+		default:
+			return nil, domain.InvalidInput("proxy discovery requires a read method")
+		}
+		scope := auth.ResourceScope{RepoDiscoveryOnly: true}
+		if err := k.auth.AuthorizeRepositoryScope(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead, scope); err != nil {
+			return nil, err
+		}
+	} else if err := k.authorizeProtocolRead(ctx, repo, resource, nil); err != nil {
 		return nil, err
 	}
 	return k.fetchUpstream(ctx, repo, relPath, opts)
