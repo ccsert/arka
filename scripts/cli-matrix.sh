@@ -1,54 +1,129 @@
 #!/usr/bin/env bash
+# Test functions are dispatched by client name; cleanup runs through EXIT traps.
+# shellcheck disable=SC2329
 set -Eeuo pipefail
 umask 077
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(cd "$script_dir/.." && pwd)"
 clients=auto
 mode=local
 all_clients=(raw maven npm pypi oci go cargo helm conan)
-for arg in "$@"; do
-  case "$arg" in
-    --clients=*) clients=${arg#*=} ;;
-    --mode=*) mode=${arg#*=} ;;
+report_json='' report_md='' strict=false
+while (($#)); do
+  case "$1" in
+    --clients=*) clients=${1#*=} ;;
+    --mode=*) mode=${1#*=} ;;
+    --fail-on-missing-tool) strict=true ;;
+    --report-json|--report-md)
+      [[ ${2:-} && $2 != --* ]] || { echo "Expected a path after $1" >&2; exit 2; }
+      if [[ $1 == --report-json ]]; then report_json=$2; else report_md=$2; fi
+      shift ;;
     -h|--help)
       cat <<'USAGE'
 Usage: scripts/cli-matrix.sh [--clients=auto|all|raw,maven,npm,pypi,oci,go,cargo,helm,conan] [--mode=local|docker]
+       [--fail-on-missing-tool] [--report-json FILE] [--report-md FILE]
 With ARKA_URL set, run against that server using ARKA_MATRIX_USER/PASSWORD.
 Otherwise start bin/arka against ARKA_DATABASE_URL and ARKA_S3_ENDPOINT on a free port.
 Presigning defaults to true; set ARKA_STORAGE_PRESIGN_REDIRECT=false to test streaming.
 Set ARKA_MATRIX_MAVEN_CENTRAL to use a Maven Central mirror.
 Docker uses host networking by default; set ARKA_MATRIX_DOCKER_NETWORK plus database and
 RustFS addresses reachable on that network when running on a Compose network.
+Markdown is also appended to GITHUB_STEP_SUMMARY when set.
 USAGE
       exit 0 ;;
-    *) printf 'Unknown argument: %s\n' "$arg" >&2; exit 2 ;;
+    *) printf 'Unknown argument: %s\n' "$1" >&2; exit 2 ;;
   esac
+  shift
 done
+case $mode in
+  local) ;;
+  docker) [[ $clients != auto ]] || clients=all ;;
+  *) echo "Unknown mode: $mode" >&2; exit 2 ;;
+esac
+
+if [[ $clients == auto || $clients == all ]]; then
+  requested=("${all_clients[@]}")
+else
+  IFS=, read -r -a requested <<< "$clients"
+fi
+formats=()
+seen=,
+for client_name in "${requested[@]}"; do
+  case "$client_name" in
+    curl) client_name=raw ;;
+    mvn) client_name=maven ;;
+    pip|twine) client_name=pypi ;;
+    crane) client_name=oci ;;
+  esac
+  [[ $client_name && " ${all_clients[*]} " == *" $client_name "* ]] || {
+    echo "Unknown client: $client_name" >&2; exit 2;
+  }
+  if [[ $seen != *",$client_name,"* ]]; then
+    formats+=("$client_name")
+    seen+="$client_name,"
+  fi
+done
+if [[ $seen == , ]]; then echo 'No clients selected' >&2; exit 2; fi
+format_csv=$(IFS=,; echo "${formats[*]}")
+report_dir=${ARKA_CLI_MATRIX_ROWS_DIR:-}
+if [[ ! $report_dir ]]; then
+  command -v python3 >/dev/null || { echo 'Required reporting tool missing: python3' >&2; exit 2; }
+  report_dir=$(mktemp -d)
+  report_args=()
+  if [[ $report_json ]]; then report_args+=(--report-json "$report_json"); fi
+  if [[ $report_md ]]; then report_args+=(--report-md "$report_md"); fi
+  owns_report=true
+else
+  owns_report=false
+fi
+rows="$report_dir/fast.tsv"
+if "$owns_report"; then : >"$rows"; fi
+
+record() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$rows"; }
+finish() {
+  local rc=$1
+  if "$owns_report"; then
+    python3 "$script_dir/cli-matrix-report.py" --name 'Fast 9 Real Clients' \
+      --rows-dir "$report_dir" --wave "fast=$format_csv" "${report_args[@]+"${report_args[@]}"}" || rc=1
+    rm -rf "$report_dir"
+  fi
+  exit "$rc"
+}
+trap 'finish "$?"' EXIT
 
 if [[ $mode == docker ]]; then
+  if ! command -v docker >/dev/null; then
+    for name in "${formats[@]}"; do record "$name" MISSING_TOOL 'Required tool missing: docker'; done
+    exit 2
+  fi
   image=arka-cli-matrix:local
   docker build -t "$image" -f "$root/scripts/cli-matrix.Dockerfile" "$root/scripts"
-  [[ $clients != auto ]] || clients=all
-  exec docker run --rm --init --network "${ARKA_MATRIX_DOCKER_NETWORK:-host}" \
+  docker_args=()
+  if "$strict"; then docker_args+=(--fail-on-missing-tool); fi
+  docker run --rm --init --network "${ARKA_MATRIX_DOCKER_NETWORK:-host}" \
     -e ARKA_URL -e ARKA_DATABASE_URL -e ARKA_S3_ENDPOINT -e ARKA_S3_REGION \
     -e ARKA_S3_ACCESS_KEY -e ARKA_S3_SECRET_KEY -e ARKA_S3_PUBLIC_ENDPOINT \
     -e ARKA_MATRIX_USER -e ARKA_MATRIX_PASSWORD -e ARKA_MATRIX_MAVEN_CENTRAL \
-    -e ARKA_STORAGE_PRESIGN_REDIRECT \
-    -v "$root:/source:ro" "$image" bash -ec '
+    -e ARKA_STORAGE_PRESIGN_REDIRECT -e ARKA_CLI_MATRIX_ROWS_DIR=/matrix-results \
+    -v "$report_dir:/matrix-results" -v "$root:/source:ro" "$image" bash -ec '
       if [[ -z ${ARKA_URL:-} ]]; then
         cd /source
         # The mounted checkout can belong to a different UID than the container user.
         go build -buildvcs=false -o /tmp/arka ./cmd/arka
         export ARKA_MATRIX_BIN=/tmp/arka
       fi
-      exec /source/scripts/cli-matrix.sh "--clients=$1"
-    ' matrix "$clients"
+      exec /source/scripts/cli-matrix.sh "$@"
+    ' matrix "--clients=$format_csv" "${docker_args[@]+"${docker_args[@]}"}"
+  exit
 fi
-[[ $mode == local ]] || { echo "Unknown mode: $mode" >&2; exit 2; }
 
 have() { command -v "$1" >/dev/null; }
 for tool in curl jq python3; do
-  have "$tool" || { echo "Required tool missing: $tool" >&2; exit 2; }
+  if ! have "$tool"; then
+    for name in "${formats[@]}"; do record "$name" MISSING_TOOL "Required tool missing: $tool"; done
+    exit 2
+  fi
 done
 client_available() {
   case "$1" in
@@ -66,31 +141,17 @@ client_available() {
   esac
 }
 
-requested=()
-if [[ $clients == auto || $clients == all ]]; then
-  requested=("${all_clients[@]}")
-else
-  IFS=, read -r -a requested <<< "$clients"
-fi
 selected=()
-for client_name in "${requested[@]}"; do
-  case "$client_name" in
-    curl) client_name=raw ;;
-    mvn) client_name=maven ;;
-    pip|twine) client_name=pypi ;;
-    crane) client_name=oci ;;
-  esac
-  [[ " ${selected[*]} " == *" $client_name "* && -n $client_name ]] && continue
+missing=false
+for client_name in "${formats[@]}"; do
   if client_available "$client_name"; then
     selected+=("$client_name")
-  elif [[ $clients == auto ]]; then
-    printf 'SKIP %-6s (client or fixture dependencies unavailable)\n' "$client_name"
   else
-    printf 'Unknown or unavailable client: %s\n' "$client_name" >&2
-    exit 2
+    record "$client_name" MISSING_TOOL 'Client or fixture dependencies unavailable'
+    missing=true
   fi
 done
-[[ ${#selected[@]} -gt 0 ]] || { echo 'No clients selected' >&2; exit 2; }
+[[ ${#selected[@]} -gt 0 ]] || exit 2
 
 work="$(mktemp -d)"
 suffix="mx$(python3 -c 'import secrets; print(secrets.token_hex(5))')"
@@ -171,7 +232,7 @@ for key in ET.parse(sys.argv[1]).findall(".//{*}Contents/{*}Key"):
     tail -60 "$work/arka.log" >&2
   fi
   rm -rf "$work"
-  exit "$status"
+  finish "$status"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -547,21 +608,23 @@ PY
   [[ $(cat "$package_dir/matrix.txt") == "$suffix" ]]
 }
 
-failures=()
+result=0
+if "$missing" && { "$strict" || [[ $clients != auto ]]; }; then result=2; fi
 for client_name in "${selected[@]}"; do
   printf '\n=== %s ===\n' "$client_name"
   mkdir "$work/$client_name"
   # The background subshell keeps errexit enabled while the caller collects every result.
   (cd "$work/$client_name"; "test_$client_name") &
   if wait "$!"; then
-    printf 'PASS %s\n' "$client_name"
+    record "$client_name" PASS 'Client assertions passed'
   else
-    failures+=("$client_name")
-    printf 'FAIL %s\n' "$client_name" >&2
+    rc=$?
+    case $rc in
+      77) record "$client_name" SKIPPED 'Client fixture unavailable' ;;
+      127) record "$client_name" MISSING_TOOL 'A command required by this client was not found' ;;
+      *) record "$client_name" FAIL "Client exited with status $rc" ;;
+    esac
+    result=1
   fi
 done
-if (( ${#failures[@]} )); then
-  printf '\nFailed clients: %s\n' "${failures[*]}" >&2
-  exit 1
-fi
-printf '\nPassed %d client cases: %s\n' "${#selected[@]}" "${selected[*]}"
+exit "$result"

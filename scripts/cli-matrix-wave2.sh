@@ -4,10 +4,12 @@
 set -euo pipefail
 umask 077
 
-all=go,cargo,helm,nuget,rubygems,apt,rpm,conan,alpine,composer,pub,ohpm
+root=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=scripts/cli-matrix-formats.sh
+source "$root/scripts/cli-matrix-formats.sh"
 usage() {
   cat <<EOF
-用法：$0 --base-url URL [--formats $all] [--docker-clients]
+用法：$0 --base-url URL [--formats $wave2] [--docker-clients]
        [--report-json FILE] [--report-md FILE]
 在专用测试实例创建临时 Hosted 仓库（匿名读取、认证上传），退出时删除仓库和短期 Token。
 宿主需要 bash、curl、python3、jq。容器模式默认 host 网络，客户端必须能访问 ARKA_BASE_URL。
@@ -16,7 +18,7 @@ ARKA_MATRIX_IMAGE_<大写格式> 可指定已装客户端的镜像；OHPM 还支
 指向已解包的官方 ohpm 目录（含 bin/pm-cli.js）。退出码 0=全过，1=失败，2=缺依赖或参数错误。
 EOF
 }
-base='' selected=$all docker_clients=false json='' md=''
+base='' selected=$wave2 docker_clients=false json='' md=''
 while (($#)); do
   case "$1" in
     --base-url|--formats|--report-json|--report-md)
@@ -31,18 +33,16 @@ while (($#)); do
     *) usage >&2; exit 2 ;;
   esac
 done
-[[ $base =~ ^https?://([a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(:[0-9]+)?$ && $selected != *, ]] || { usage >&2; exit 2; }
+if [[ ! $base =~ ^https?://([a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(:[0-9]+)?$ ]] ||
+   ! matrix_validate_formats "$wave2" "$selected"; then
+  usage >&2
+  exit 2
+fi
 IFS=, read -ra formats <<< "$selected"
-seen=,
-for fmt in "${formats[@]}"; do
-  [[ -n $fmt && ,$all, == *",$fmt,"* && $seen != *",$fmt,"* ]] || { usage >&2; exit 2; }
-  seen+="$fmt,"
-done
 for tool in curl python3 jq; do
   command -v "$tool" >/dev/null || { echo "缺少控制端依赖 $tool" >&2; exit 2; }
 done
 
-root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 run_id="w2$(python3 -c 'import secrets; print(secrets.token_hex(5))')"
 user=${ARKA_MATRIX_USER:-admin}
@@ -68,7 +68,8 @@ clean() {
 trap clean EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-skip() { echo "SKIPPED $*" >&2; exit 77; }
+skip() { echo "$*" >&2; exit 77; }
+missing_tool() { echo "$*" >&2; exit 78; }
 phase() { echo "== $*" >&2; }
 put() { curl --fail-with-body -sS --max-time 60 -H "Authorization: Bearer $token" -T "$1" "$url/$2"; }
 get() { curl -fsSL --max-time 45 "$url/$1"; }
@@ -87,7 +88,7 @@ client() {
 }
 
 prepare_client() {
-  local var arch archive expected actual
+  local var arch archive expected actual rc tool
   mounts=()
   case "$fmt" in
     go) image=golang:1.26.9-alpine; required=go ;;
@@ -106,32 +107,35 @@ prepare_client() {
   var="ARKA_MATRIX_IMAGE_$(printf %s "$fmt" | tr '[:lower:]' '[:upper:]')"
   image=${!var:-$image}
   if "$docker_clients"; then
-    command -v docker >/dev/null || skip '缺少 Docker'
-    docker info >/dev/null 2>&1 || skip 'Docker daemon 不可用'
+    command -v docker >/dev/null || missing_tool '缺少 Docker'
+    docker info >/dev/null || return 1
     if ! docker image inspect "$image" >/dev/null 2>&1; then
-      docker pull "$image" || skip "拉取 $image 失败"
+      docker pull "$image"
     fi
     if [[ $fmt == helm ]] && ! client 'command -v helm' >/dev/null; then
       arch=$(client 'uname -m')
-      case "$arch" in aarch64|arm64) arch=arm64 ;; x86_64) arch=amd64 ;; *) skip "Helm 未配置架构 $arch" ;; esac
+      case "$arch" in aarch64|arm64) arch=arm64 ;; x86_64) arch=amd64 ;; *) missing_tool "Helm 未配置架构 $arch" ;; esac
       archive="helm-v3.19.0-linux-$arch.tar.gz"
-      curl -fsSL --max-time 90 "https://get.helm.sh/$archive" -o helm.tgz || skip 'Helm 官方归档不可用'
-      expected=$(curl -fsSL --max-time 30 "https://get.helm.sh/$archive.sha256sum") || skip 'Helm 校验文件不可用'
+      curl -fsSL --max-time 90 "https://get.helm.sh/$archive" -o helm.tgz || missing_tool 'Helm 官方归档不可用'
+      expected=$(curl -fsSL --max-time 30 "https://get.helm.sh/$archive.sha256sum") || missing_tool 'Helm 校验文件不可用'
       actual=$(python3 -c 'import hashlib; print(hashlib.sha256(open("helm.tgz","rb").read()).hexdigest())')
       [[ $actual == "${expected%% *}" ]] || { echo 'Helm 归档 SHA-256 不符' >&2; exit 1; }
       tar -xzOf helm.tgz "linux-$arch/helm" >bin/helm
       chmod +x bin/helm
     elif [[ $fmt == conan ]] && ! client 'command -v conan' >/dev/null; then
-      client 'python -m venv venv && venv/bin/python -m pip -q install conan==2.22.2 && ln -s ../venv/bin/conan bin/conan' || skip 'Conan 2 工具安装失败'
+      client 'python -m venv venv && venv/bin/python -m pip -q install conan==2.22.2 && ln -s ../venv/bin/conan bin/conan' || missing_tool 'Conan 2 工具安装失败'
     elif [[ $fmt == ohpm && -n ${ARKA_MATRIX_OHPM_HOME:-} ]]; then
-      [[ -f $ARKA_MATRIX_OHPM_HOME/bin/pm-cli.js ]] || skip 'OHPM 工具目录缺少 bin/pm-cli.js'
+      [[ -f $ARKA_MATRIX_OHPM_HOME/bin/pm-cli.js ]] || missing_tool 'OHPM 工具目录缺少 bin/pm-cli.js'
       mounts=(-v "$ARKA_MATRIX_OHPM_HOME:/opt/ohpm:ro")
       printf '#!/bin/sh\nexec node /opt/ohpm/bin/pm-cli.js "$@"\n' >bin/ohpm
       chmod +x bin/ohpm
     fi
   fi
   for tool in $required; do
-    client "command -v $tool" >/dev/null || skip "缺少 $tool 客户端或容器未能启动"
+    rc=0
+    client "command -v $tool || exit 127" >/dev/null || rc=$?
+    if ((rc == 127)); then missing_tool "缺少 $tool 客户端"; fi
+    if ((rc)); then return "$rc"; fi
   done
   case "$fmt" in
     go) client 'go version' ;; helm) client 'helm version --short' ;;
@@ -390,6 +394,7 @@ for fmt in "${formats[@]}"; do
   case $rc in
     0) status=PASS; reason='发布、真实客户端读取和内容校验通过' ;;
     77) status=SKIPPED; reason=$(tail -1 "$log"); [[ $result == 1 ]] || result=2 ;;
+    78|127) status=MISSING_TOOL; reason=$(tail -1 "$log"); [[ $result == 1 ]] || result=2 ;;
     *) status=FAIL; reason="exit $rc"; result=1 ;;
   esac
   # Redact credentials before writing any client diagnostics to reports or stderr.

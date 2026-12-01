@@ -4,16 +4,26 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: '23 3 * * 1'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      full:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: cli-matrix-${{ github.ref }}
-  cancel-in-progress: true
+  group: cli-matrix-${{ inputs.full && 'release' || github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && !inputs.full) }}
 
 jobs:
   cli-matrix:
+    name: Fast 9 Real Clients
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && !inputs.full)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -39,8 +49,20 @@ jobs:
           make test-e2e
           make test-s3
 
-      - name: Run all real clients
-        run: make test-cli-matrix CLI_MATRIX_ARGS='--mode=docker --clients=all'
+      - name: Run Fast 9 Real Clients
+        run: |
+          mkdir -p "$RUNNER_TEMP/cli-matrix-fast"
+          scripts/cli-matrix.sh --mode=docker --clients=all --fail-on-missing-tool \
+            --report-json "$RUNNER_TEMP/cli-matrix-fast/summary.json" \
+            --report-md "$RUNNER_TEMP/cli-matrix-fast/summary.md"
+
+      - name: Upload fast client coverage
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cli-matrix-fast
+          path: ${{ runner.temp }}/cli-matrix-fast
+          if-no-files-found: ignore
 
       - name: Service logs on failure
         if: failure()
@@ -49,3 +71,73 @@ jobs:
       - name: Stop services
         if: always()
         run: docker compose down -v
+
+  select-formats:
+    name: Select changed format shards
+    if: github.event_name == 'pull_request' && !inputs.full
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.paths.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select formats from PR paths
+        id: paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          shards=$(git diff --name-only -z --no-renames "$BASE_SHA...$HEAD_SHA" | scripts/cli-matrix-shards.sh)
+          printf 'shards=%s\n' "$shards" >> "$GITHUB_OUTPUT"
+
+  format-shard:
+    name: Format shard (${{ matrix.wave }})
+    needs: select-formats
+    if: fromJSON(needs.select-formats.outputs.shards).include[0] != null
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select-formats.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Provision the official OHPM client
+        if: contains(matrix.formats, 'ohpm')
+        continue-on-error: true
+        run: scripts/cli-matrix-setup-ohpm.sh "$RUNNER_TEMP/arka-ohpm"
+      - name: Verify selected formats
+        env:
+          WAVE: ${{ matrix.wave }}
+          FORMATS: ${{ matrix.formats }}
+        run: scripts/cli-matrix-all.sh --wave "$WAVE" --formats "$FORMATS" --report-dir "$RUNNER_TEMP/cli-matrix"
+      - name: Upload format shard coverage
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cli-matrix-${{ matrix.wave }}
+          path: ${{ runner.temp }}/cli-matrix
+
+  full:
+    name: Full 26-Format Matrix
+    if: inputs.full || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Provision the official OHPM client
+        continue-on-error: true
+        run: scripts/cli-matrix-setup-ohpm.sh "$RUNNER_TEMP/arka-ohpm"
+      - name: Verify all 26 formats (strict)
+        run: scripts/cli-matrix-all.sh --wave all --report-dir "$RUNNER_TEMP/cli-matrix"
+      - name: Upload full client coverage
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cli-matrix-full
+          path: ${{ runner.temp }}/cli-matrix

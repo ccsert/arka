@@ -447,7 +447,11 @@ for format in "${formats[@]}"; do
     $2 ~ "^/repository/" name "-" || (name=="terraform" && $2=="/.well-known/terraform.json") {print}
   ' >>"$log" || true
   status=PASS
-  if ((rc)); then status=FAIL; result=1; fi
+  case $rc in
+    0) ;;
+    127) status=MISSING_TOOL; result=1 ;;
+    *) status=FAIL; result=1 ;;
+  esac
   MATRIX_SECRET=$token python3 - "$format" "$status" "$rc" "$log" >>"$work/results" <<'PY'
 import base64, json, os, pathlib, re, sys
 fmt, status, rc, log = sys.argv[1:]
