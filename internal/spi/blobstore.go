@@ -2,10 +2,14 @@ package spi
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -103,6 +107,37 @@ type InternalRedirectBlobStore interface {
 
 // BlobStoreFactory constructs a BlobStore from pool JSON configuration.
 type BlobStoreFactory func(ctx context.Context, config json.RawMessage) (BlobStore, error)
+
+// BlobBackendIdentity fingerprints a driver and its physical location. Callers
+// must supply only location components, never credentials or a raw pool config.
+func BlobBackendIdentity(driver string, location ...string) string {
+	encoded, _ := json.Marshal(append([]string{driver}, location...))
+	return fmt.Sprintf("%x", sha256.Sum256(encoded))
+}
+
+// BlobEndpointIdentity normalizes an HTTP endpoint with no embedded credentials
+// or request parameters. Drivers normalize the path according to their routing.
+func BlobEndpointIdentity(u *url.URL) string {
+	if u == nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery ||
+		u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	host, port := strings.ToLower(u.Hostname()), u.Port()
+	if (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
+		port = ""
+	}
+	switch {
+	case port != "":
+		host = net.JoinHostPort(host, port)
+	case strings.Contains(host, ":"):
+		host = "[" + host + "]"
+	}
+	path := u.EscapedPath()
+	if path != "" && !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return u.Scheme + "://" + host + path
+}
 
 // BlobStoreRegistry maps storage driver names ("fs", "s3") to factories.
 type BlobStoreRegistry struct {

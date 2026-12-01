@@ -72,35 +72,57 @@ func Factory(_ context.Context, raw json.RawMessage) (spi.BlobStore, error) {
 	return store, nil
 }
 
-func New(cfg Config) (spi.BlobStore, error) {
+func storageLocation(cfg Config) (*url.URL, string, error) {
 	if !accountName.MatchString(cfg.AccountName) || !containerName.MatchString(cfg.Container) ||
 		strings.Contains(cfg.Container, "--") {
-		return nil, errors.New("invalid Azure Blob accountName or container")
+		return nil, "", errors.New("invalid Azure Blob accountName or container")
 	}
 	prefix := strings.TrimSuffix(cfg.Prefix, "/")
 	if prefix != "" {
 		for segment := range strings.SplitSeq(prefix, "/") {
 			if !prefixSegment.MatchString(segment) {
-				return nil, errors.New("invalid Azure Blob prefix")
+				return nil, "", errors.New("invalid Azure Blob prefix")
 			}
 		}
 	}
 	if len(prefix) > 900 {
-		return nil, errors.New("Azure Blob prefix is too long")
+		return nil, "", errors.New("Azure Blob prefix is too long")
 	}
 	if cfg.Endpoint == "" {
 		cfg.Endpoint = "https://" + cfg.AccountName + ".blob.core.windows.net"
 	}
 	u, err := url.Parse(cfg.Endpoint)
 	if err != nil || u.User != nil || u.Hostname() == "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return nil, errors.New("invalid Azure Blob endpoint")
+		return nil, "", errors.New("invalid Azure Blob endpoint")
 	}
 	ip := net.ParseIP(u.Hostname())
 	local := u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
 	if u.Scheme != "https" && !(local && u.Scheme == "http" && cfg.AuthMode != "default_credential") {
-		return nil, errors.New("Azure Blob endpoint requires HTTPS outside a loopback emulator")
+		return nil, "", errors.New("Azure Blob endpoint requires HTTPS outside a loopback emulator")
 	}
-	u = u.JoinPath(cfg.Container)
+	return u.JoinPath(cfg.Container), prefix, nil
+}
+
+func BackendIdentity(raw json.RawMessage) string {
+	var cfg Config
+	if json.Unmarshal(raw, &cfg) != nil {
+		return ""
+	}
+	u, prefix, err := storageLocation(cfg)
+	if err != nil {
+		return ""
+	}
+	if endpoint := spi.BlobEndpointIdentity(u); endpoint != "" {
+		return spi.BlobBackendIdentity("azure_blob", cfg.AccountName, endpoint, prefix)
+	}
+	return ""
+}
+
+func New(cfg Config) (spi.BlobStore, error) {
+	u, prefix, err := storageLocation(cfg)
+	if err != nil {
+		return nil, err
+	}
 	// Do not forward storage credentials on redirects. SDK errors may contain SAS URLs.
 	opts := &container.ClientOptions{ClientOptions: policy.ClientOptions{Transport: &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

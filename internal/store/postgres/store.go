@@ -59,7 +59,10 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return s.upgradeCredentials(ctx, rotate)
+	if err := s.upgradeCredentials(ctx, rotate); err != nil {
+		return err
+	}
+	return s.backfillPoolBackendIdentities(ctx)
 }
 
 func (s *Store) Health(ctx context.Context) error {

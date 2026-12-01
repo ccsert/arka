@@ -1,0 +1,260 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ccsert/arka/internal/core"
+	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
+	"github.com/ccsert/arka/internal/storage/fs"
+	"github.com/ccsert/arka/internal/storage/s3"
+)
+
+func TestLiveBlobGCSharedEncryptedBackends(t *testing.T) {
+	dsn := blobTestDSN()
+	if dsn == "" {
+		t.Skip("set ARKA_TEST_USAGE_DATABASE_URL or ARKA_TEST_DATABASE_URL to an isolated PostgreSQL database")
+	}
+	ctx := t.Context()
+	store, err := Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	if err := store.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("FS", func(t *testing.T) {
+		base := t.TempDir()
+		root, alias := filepath.Join(base, "physical"), filepath.Join(base, "alias")
+		if err := os.Mkdir(root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(root, alias); err != nil {
+			t.Fatal(err)
+		}
+		testSharedLegacyBackend(t, store, "fs", fs.Factory, fs.Config{RootDir: root}, fs.Config{RootDir: alias})
+	})
+	t.Run("RustFS", func(t *testing.T) {
+		endpoint := os.Getenv("ARKA_TEST_S3_ENDPOINT")
+		if endpoint == "" {
+			endpoint = os.Getenv("ARKA_RUSTFS_ENDPOINT")
+		}
+		if endpoint == "" {
+			t.Skip("set ARKA_TEST_S3_ENDPOINT or ARKA_RUSTFS_ENDPOINT for the live RustFS case")
+		}
+		access, secret := os.Getenv("ARKA_TEST_S3_ACCESS_KEY"), os.Getenv("ARKA_TEST_S3_SECRET_KEY")
+		if access == "" {
+			access = "arka-rustfs"
+		}
+		if secret == "" {
+			secret = "arka-rustfs-dev-password"
+		}
+		first := s3.Config{Endpoint: endpoint, Region: "us-east-1", Bucket: "arka-gc-" + domain.NewBlobID().String(),
+			PathStyle: true, AccessKey: access, SecretKey: secret}
+		second := first
+		second.Endpoint = strings.TrimRight(endpoint, "/") + "/"
+		testSharedLegacyBackend(t, store, "s3", s3.Factory, first, second)
+	})
+}
+
+func testSharedLegacyBackend(t *testing.T, store *Store, driver string, factory spi.BlobStoreFactory, firstConfig, secondConfig any) {
+	t.Helper()
+	ctx := t.Context()
+	firstPool, firstRepo := sharedBackendRepository(t, store, driver, firstConfig)
+	secondPool, secondRepo := sharedBackendRepository(t, store, driver, secondConfig)
+	identity := assertEncryptedBackendIdentity(t, store, firstPool.ID)
+	if other := assertEncryptedBackendIdentity(t, store, secondPool.ID); other != identity {
+		t.Fatal("equivalent pool locations produced different fingerprints")
+	}
+
+	registry := spi.NewBlobStoreRegistry()
+	registry.MustRegister(driver, factory)
+	kernel := newBlobTestKernel(t, core.KernelOptions{Store: store, BlobStores: registry})
+	first, err := kernel.ResolveBlobStore(ctx, firstPool.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := kernel.ResolveBlobStore(ctx, secondPool.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		retry   bool
+		unknown domain.PoolID
+	}{
+		{name: "first_claim"},
+		{name: "pending_retry", retry: true},
+		{name: "first_claim_unbackfilled_current", unknown: firstPool.ID},
+		{name: "first_claim_unbackfilled_peer", unknown: secondPool.ID},
+		{name: "pending_retry_unbackfilled_current", retry: true, unknown: firstPool.ID},
+		{name: "pending_retry_unbackfilled_peer", retry: true, unknown: secondPool.ID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			payload := "shared legacy object for " + t.Name()
+			digest, err := first.Put(ctx, strings.NewReader(payload))
+			if err != nil {
+				t.Fatal(err)
+			}
+			original := attachLegacyAsset(t, store, firstRepo, digest)
+			if err := store.DeleteAssetByPath(ctx, firstRepo.ID, digest.SHA256); err != nil {
+				t.Fatal(err)
+			}
+			if tc.retry {
+				unavailable := errors.New("injected storage failure")
+				collected, err := store.CollectBlob(ctx, original, func(_ context.Context, key string) error {
+					if key != digest.SHA256 {
+						t.Errorf("physical key = %q, want %q", key, digest.SHA256)
+					}
+					return unavailable
+				})
+				if collected || !errors.Is(err, unavailable) {
+					t.Fatalf("creating retry: collected=%t err=%v", collected, err)
+				}
+				makeBlobDue(t, store, original.ID)
+			}
+
+			survivor := attachLegacyAsset(t, store, secondRepo, digest)
+			assertDownload := func() {
+				t.Helper()
+				_, body, err := kernel.GetAsset(ctx, secondRepo, digest.SHA256)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer body.Close()
+				got, err := io.ReadAll(body)
+				if err != nil || string(got) != payload {
+					t.Fatalf("surviving download: got %q, error %v", got, err)
+				}
+			}
+			remove := func(ctx context.Context, key string) error {
+				t.Errorf("GC attempted to delete shared or unidentified key %q", key)
+				return first.Delete(ctx, key)
+			}
+			if !tc.unknown.IsZero() {
+				// Reproduce the default of migration 0027 before the application
+				// has backfilled this real, encrypted pool.
+				if _, err := store.pool.Exec(ctx, "UPDATE storage_pools SET backend_identity='' WHERE id=$1", tc.unknown); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if _, err := store.pool.Exec(context.Background(), "UPDATE storage_pools SET backend_identity=$2 WHERE id=$1", tc.unknown, identity); err != nil {
+						t.Error(err)
+					}
+				})
+				if collected, err := store.CollectBlob(ctx, original, remove); collected || err != nil {
+					t.Fatalf("unknown backend: collected=%t err=%v", collected, err)
+				}
+				var deferred bool
+				if err := store.pool.QueryRow(ctx, `SELECT owner_pid IS NULL AND retry_after > now()
+					FROM pending_blob_deletes WHERE id=$1`, original.ID).Scan(&deferred); err != nil || !deferred {
+					t.Fatalf("pending deletion was not deferred: %t %v", deferred, err)
+				}
+				assertDownload()
+				if err := store.Migrate(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if backfilled := assertEncryptedBackendIdentity(t, store, tc.unknown); backfilled != identity {
+					t.Fatal("backfill changed the backend fingerprint")
+				}
+				makeBlobDue(t, store, original.ID)
+			}
+
+			if collected, err := store.CollectBlob(ctx, original, remove); !collected || err != nil {
+				t.Fatalf("shared backend: collected=%t err=%v", collected, err)
+			}
+			var remaining bool
+			if err := store.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM blobs WHERE id=$1)
+				OR EXISTS (SELECT FROM pending_blob_deletes WHERE id=$1)`, original.ID).Scan(&remaining); err != nil || remaining {
+				t.Fatalf("original metadata survived GC: %t %v", remaining, err)
+			}
+			assertDownload()
+
+			if err := store.DeleteAssetByPath(ctx, secondRepo.ID, digest.SHA256); err != nil {
+				t.Fatal(err)
+			}
+			if collected, err := store.CollectBlob(ctx, survivor, second.Delete); !collected || err != nil {
+				t.Fatalf("last pool should reclaim the physical object: collected=%t err=%v", collected, err)
+			}
+			if exists, err := first.Exists(ctx, digest.SHA256); exists || err != nil {
+				t.Fatalf("physical object after last deletion: exists=%t err=%v", exists, err)
+			}
+		})
+	}
+}
+
+func sharedBackendRepository(t *testing.T, store *Store, driver string, config any) (domain.StoragePool, domain.Repository) {
+	t.Helper()
+	raw, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	name := domain.NewRepoID().String()
+	pool, err := store.CreatePool(ctx, domain.StoragePool{Name: name, Driver: driver, Config: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, query := range []string{
+			"DELETE FROM blobs WHERE pool_id=$1",
+			"DELETE FROM pending_blob_deletes WHERE pool_id=$1",
+			"DELETE FROM storage_pools WHERE id=$1",
+		} {
+			if _, err := store.pool.Exec(context.Background(), query, pool.ID); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	repo, err := store.CreateRepository(ctx, domain.Repository{
+		Name: name, PoolID: pool.ID, Type: domain.RepoTypeHosted, Format: "fixture", Online: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.DeleteRepository(context.Background(), repo.ID); err != nil {
+			t.Error(err)
+		}
+	})
+	return pool, repo
+}
+
+func assertEncryptedBackendIdentity(t *testing.T, store *Store, pool domain.PoolID) string {
+	t.Helper()
+	var identity, configType string
+	err := store.pool.QueryRow(t.Context(), "SELECT backend_identity, jsonb_typeof(config) FROM storage_pools WHERE id=$1", pool).
+		Scan(&identity, &configType)
+	if err != nil || len(identity) != 64 || configType != "string" {
+		t.Fatalf("expected encrypted pool config and a SHA-256 fingerprint: length=%d jsonType=%q err=%v", len(identity), configType, err)
+	}
+	return identity
+}
+
+func attachLegacyAsset(t *testing.T, store *Store, repo domain.Repository, digest spi.BlobDigest) domain.Blob {
+	t.Helper()
+	ctx := t.Context()
+	blob, err := store.UpsertBlob(ctx, domain.Blob{
+		PoolID: repo.PoolID, SHA256: digest.SHA256, SHA512: digest.SHA512,
+		SHA1: digest.SHA1, MD5: digest.MD5, SizeBytes: digest.SizeBytes,
+	})
+	if err != nil || blob.StorageKey != "" {
+		t.Fatalf("register legacy digest: key=%q err=%v", blob.StorageKey, err)
+	}
+	if _, err := store.UpsertAsset(ctx, domain.Asset{RepoID: repo.ID, BlobID: blob.ID, Path: digest.SHA256,
+		SHA256: digest.SHA256, SHA512: digest.SHA512, SHA1: digest.SHA1, MD5: digest.MD5, SizeBytes: digest.SizeBytes}); err != nil {
+		t.Fatal(err)
+	}
+	return blob
+}

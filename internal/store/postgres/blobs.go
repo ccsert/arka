@@ -86,75 +86,94 @@ const blobDeleteOwnerInactive = `(d.owner_pid IS NULL OR NOT EXISTS (
 	  AND (d.owner_started_at IS NULL OR a.backend_start IS NULL OR a.backend_start = d.owner_started_at)
 ))`
 
+// A second legacy row can still acquire an asset, so preserve its physical
+// object even if it is currently orphaned. A configured but unidentified pool
+// may share the same backend and cannot be ruled out.
+func legacyBlobDeletionProtection(ctx context.Context, tx pgx.Tx, blob domain.Blob) (shared, unknown bool, err error) {
+	// Serialize legacy claims for the digest so two collectors cannot each
+	// discard their row while assuming the other will clean up the object.
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", "legacy-blob-gc:"+blob.SHA256); err != nil {
+		return false, false, err
+	}
+	err = tx.QueryRow(ctx, `
+		SELECT COALESCE(bool_or(p.backend_identity <> '' AND p.backend_identity = peer.backend_identity), FALSE),
+		       (p.backend_identity = '' AND p.config <> '{}'::jsonb)
+		           OR COALESCE(bool_or(peer.backend_identity = '' AND peer.config <> '{}'::jsonb), FALSE)
+		FROM storage_pools p
+		LEFT JOIN (
+			SELECT sp.backend_identity, sp.config
+			FROM blobs b JOIN storage_pools sp ON sp.id = b.pool_id
+			WHERE b.sha256 = $2 AND b.storage_key IS NULL AND b.pool_id <> $1
+		) peer ON TRUE
+		WHERE p.id = $1
+		GROUP BY p.id`, blob.PoolID, blob.SHA256).Scan(&shared, &unknown)
+	return shared, unknown, err
+}
+
+func queueOrphanForDeletion(ctx context.Context, tx pgx.Tx, blob domain.Blob) (string, error) {
+	// Skip concurrent FK writers. A fresh snapshot after locking the blob
+	// sees references that committed while the candidate was being selected.
+	var id domain.BlobID
+	if err := tx.QueryRow(ctx, `SELECT id FROM blobs WHERE id = $1 AND pool_id = $2 AND sha256 = $3
+		FOR UPDATE SKIP LOCKED`, blob.ID, blob.PoolID, blob.SHA256).Scan(&id); err != nil {
+		return "", err
+	}
+	var storageKey string
+	err := tx.QueryRow(ctx, `
+		WITH orphan AS (
+			DELETE FROM blobs WHERE id = $1
+			AND NOT EXISTS (SELECT 1 FROM assets WHERE blob_id = $1)
+			RETURNING id, pool_id, sha256, size_bytes, created_at, storage_key
+		)
+		INSERT INTO pending_blob_deletes (id, pool_id, sha256, size_bytes, created_at, storage_key)
+		SELECT * FROM orphan RETURNING COALESCE(storage_key, '')`, id).Scan(&storageKey)
+	return storageKey, err
+}
+
 func claimBlobDeletion(ctx context.Context, conn *pgx.Conn, blob domain.Blob) (key string, collectedWithoutIO bool, err error) {
 	err = pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		if err := lockBlob(ctx, tx, blob); err != nil {
 			return err
 		}
-		err := tx.QueryRow(ctx, `
-            UPDATE pending_blob_deletes d
-            SET owner_pid = pg_backend_pid(), owner_started_at = a.backend_start,
-                needs_recheck = FALSE, gc_claimed = TRUE
-            FROM pg_catalog.pg_stat_activity a
-            WHERE d.id = $1 AND d.pool_id = $2 AND d.sha256 = $3 AND `+blobDeleteDue+`
-              AND a.pid = pg_backend_pid() AND `+blobDeleteOwnerInactive+`
-            RETURNING COALESCE(d.storage_key, d.sha256)`,
-			blob.ID, blob.PoolID, blob.SHA256).Scan(&key)
-		if err != pgx.ErrNoRows {
-			return err
-		}
-
-		// Skip concurrent FK writers. A fresh snapshot after locking the blob
-		// sees references that committed while the candidate was being selected.
-		var id domain.BlobID
-		err = tx.QueryRow(ctx, `SELECT id FROM blobs WHERE id = $1 AND pool_id = $2 AND sha256 = $3
-			FOR UPDATE SKIP LOCKED`, blob.ID, blob.PoolID, blob.SHA256).Scan(&id)
+		var storageKey string
+		err := tx.QueryRow(ctx, `SELECT COALESCE(d.storage_key, '') FROM pending_blob_deletes d
+			WHERE d.id = $1 AND d.pool_id = $2 AND d.sha256 = $3 AND `+blobDeleteDue+`
+			AND `+blobDeleteOwnerInactive+` FOR UPDATE`, blob.ID, blob.PoolID, blob.SHA256).Scan(&storageKey)
 		if err == pgx.ErrNoRows {
-			return nil
+			storageKey, err = queueOrphanForDeletion(ctx, tx, blob)
+			if err == pgx.ErrNoRows {
+				return nil
+			}
 		}
 		if err != nil {
 			return err
 		}
-		var removedOrphan bool
-		err = tx.QueryRow(ctx, `
-			WITH orphan AS (
-				DELETE FROM blobs WHERE id = $1
-				AND NOT EXISTS (SELECT 1 FROM assets WHERE blob_id = $1)
-				RETURNING id, pool_id, sha256, size_bytes, created_at, storage_key
-			), pending AS (
-				INSERT INTO pending_blob_deletes (id, pool_id, sha256, size_bytes, created_at, storage_key, owner_pid, owner_started_at, gc_claimed)
-				SELECT o.*, pg_backend_pid(), (SELECT backend_start
-					FROM pg_catalog.pg_stat_activity WHERE pid = pg_backend_pid()), TRUE
-				FROM orphan o
-				WHERE o.storage_key IS NOT NULL
-				   OR NOT EXISTS (
-					   SELECT 1
-					   FROM blobs b2
-					   JOIN storage_pools p1 ON p1.id = o.pool_id
-					   JOIN storage_pools p2 ON p2.id = b2.pool_id
-					   WHERE b2.pool_id <> o.pool_id
-					     AND b2.storage_key IS NULL
-					     AND b2.sha256 = o.sha256
-					     AND p1.driver = p2.driver
-					     AND (
-					       (NULLIF(p1.config->>'rootDir', '') IS NOT NULL AND p1.config->>'rootDir' = p2.config->>'rootDir')
-					       OR (NULLIF(p1.config->>'bucket', '') IS NOT NULL AND p1.config->>'bucket' = p2.config->>'bucket'
-					           AND COALESCE(p1.config->>'endpoint', '') = COALESCE(p2.config->>'endpoint', ''))
-					       OR (NULLIF(p1.config->>'container', '') IS NOT NULL AND p1.config->>'container' = p2.config->>'container'
-					           AND COALESCE(p1.config->>'accountName', '') = COALESCE(p2.config->>'accountName', '')
-					           AND COALESCE(p1.config->>'prefix', '') = COALESCE(p2.config->>'prefix', ''))
-					     )
-				   )
-				RETURNING COALESCE(storage_key, sha256) AS key
-			)
-			SELECT COALESCE((SELECT key FROM pending), ''), EXISTS (SELECT 1 FROM orphan)
-		`, id).Scan(&key, &removedOrphan)
-		if err == pgx.ErrNoRows {
-			return nil
+
+		if storageKey == "" {
+			shared, unknown, err := legacyBlobDeletionProtection(ctx, tx, blob)
+			if err != nil {
+				return err
+			}
+			switch {
+			case shared:
+				_, err := tx.Exec(ctx, "DELETE FROM pending_blob_deletes WHERE id = $1", blob.ID)
+				collectedWithoutIO = err == nil
+				return err
+			case unknown:
+				_, err := tx.Exec(ctx, `UPDATE pending_blob_deletes
+					SET owner_pid = NULL, owner_started_at = NULL, retry_after = now() + interval '5 minutes'
+					WHERE id = $1`, blob.ID)
+				return err
+			}
+			storageKey = blob.SHA256
 		}
-		if err == nil && removedOrphan && key == "" {
-			collectedWithoutIO = true
-		}
+
+		_, err = tx.Exec(ctx, `UPDATE pending_blob_deletes
+			SET owner_pid = pg_backend_pid(),
+			    owner_started_at = (SELECT backend_start FROM pg_catalog.pg_stat_activity WHERE pid = pg_backend_pid()),
+			    needs_recheck = FALSE, gc_claimed = TRUE
+			WHERE id = $1`, blob.ID)
+		key = storageKey
 		return err
 	})
 	return key, collectedWithoutIO, err
