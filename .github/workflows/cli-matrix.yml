@@ -85,11 +85,13 @@ jobs:
           persist-credentials: false
       - name: Select formats from PR paths
         id: paths
+        shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          shards=$(git diff --name-only -z --no-renames "$BASE_SHA...$HEAD_SHA" | scripts/cli-matrix-shards.sh)
+          set -euo pipefail
+          shards=$(scripts/cli-matrix-shards.sh "$BASE_SHA" "$HEAD_SHA")
           printf 'shards=%s\n' "$shards" >> "$GITHUB_OUTPUT"
 
   format-shard:

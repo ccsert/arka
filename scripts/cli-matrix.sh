@@ -30,6 +30,7 @@ Set ARKA_MATRIX_MAVEN_CENTRAL to use a Maven Central mirror.
 Docker uses host networking by default; set ARKA_MATRIX_DOCKER_NETWORK plus database and
 RustFS addresses reachable on that network when running on a Compose network.
 Markdown is also appended to GITHUB_STEP_SUMMARY when set.
+Strict mode requires every selected client to pass.
 USAGE
       exit 0 ;;
     *) printf 'Unknown argument: %s\n' "$1" >&2; exit 2 ;;
@@ -73,6 +74,7 @@ if [[ ! $report_dir ]]; then
   report_args=()
   if [[ $report_json ]]; then report_args+=(--report-json "$report_json"); fi
   if [[ $report_md ]]; then report_args+=(--report-md "$report_md"); fi
+  if "$strict"; then report_args+=(--require-complete); fi
   owns_report=true
 else
   owns_report=false
@@ -82,11 +84,13 @@ if "$owns_report"; then : >"$rows"; fi
 
 record() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$rows"; }
 finish() {
-  local rc=$1
+  local rc=$1 report_rc=0
+  trap - EXIT
   if "$owns_report"; then
     python3 "$script_dir/cli-matrix-report.py" --name 'Fast 9 Real Clients' \
-      --rows-dir "$report_dir" --wave "fast=$format_csv" "${report_args[@]+"${report_args[@]}"}" || rc=1
-    rm -rf "$report_dir"
+      --rows-dir "$report_dir" --wave "fast=$format_csv" "${report_args[@]+"${report_args[@]}"}" || report_rc=$?
+    rm -rf "$report_dir" || report_rc=$?
+    if ((rc == 0 && report_rc != 0)); then rc=1; fi
   fi
   exit "$rc"
 }
@@ -101,6 +105,19 @@ if [[ $mode == docker ]]; then
   docker build -t "$image" -f "$root/scripts/cli-matrix.Dockerfile" "$root/scripts"
   docker_args=()
   if "$strict"; then docker_args+=(--fail-on-missing-tool); fi
+  stop_docker() {
+    local signal=$1 status=$2 pid=${!:-}
+    trap '' INT TERM
+    if [[ $pid ]]; then
+      kill -s "$signal" "$pid" 2>/dev/null || true
+      wait "$pid" || true
+    fi
+    exit "$status"
+  }
+  trap 'stop_docker INT 130' INT
+  trap 'stop_docker TERM 143' TERM
+  # With job control enabled, an asynchronous Docker client inherits a usable SIGINT disposition.
+  set -m
   docker run --rm --init --network "${ARKA_MATRIX_DOCKER_NETWORK:-host}" \
     -e ARKA_URL -e ARKA_DATABASE_URL -e ARKA_S3_ENDPOINT -e ARKA_S3_REGION \
     -e ARKA_S3_ACCESS_KEY -e ARKA_S3_SECRET_KEY -e ARKA_S3_PUBLIC_ENDPOINT \
@@ -114,8 +131,11 @@ if [[ $mode == docker ]]; then
         export ARKA_MATRIX_BIN=/tmp/arka
       fi
       exec /source/scripts/cli-matrix.sh "$@"
-    ' matrix "--clients=$format_csv" "${docker_args[@]+"${docker_args[@]}"}"
-  exit
+    ' matrix "--clients=$format_csv" "${docker_args[@]+"${docker_args[@]}"}" &
+  docker_pid=$!
+  set +m
+  wait "$docker_pid" || exit "$?"
+  exit 0
 fi
 
 have() { command -v "$1" >/dev/null; }
@@ -188,15 +208,15 @@ s3() {
 }
 
 cleanup() {
-  local status=$?
+  local status=$? cleanup_failed=0
   trap - EXIT
   set +e
   if [[ -n $admin_token ]]; then
     while IFS= read -r repo_id; do
-      api -X DELETE "$url/api/v1/repositories/$repo_id" >/dev/null || status=1
+      api -X DELETE "$url/api/v1/repositories/$repo_id" >/dev/null || cleanup_failed=1
     done < <(awk '{ rows[NR]=$0 } END { for (i=NR; i>0; i--) print rows[i] }' "$repo_ids")
     if [[ -s $work/token-id ]]; then
-      api -X DELETE "$url/api/v1/tokens/$(cat "$work/token-id")" >/dev/null || status=1
+      api -X DELETE "$url/api/v1/tokens/$(cat "$work/token-id")" >/dev/null || cleanup_failed=1
     fi
   fi
   if [[ -n $server_pid ]]; then
@@ -206,28 +226,29 @@ cleanup() {
   if [[ -n $schema ]]; then
     pg -q -c "DROP SCHEMA IF EXISTS $schema CASCADE" >"$work/postgres-cleanup.log" 2>&1 || {
       cat "$work/postgres-cleanup.log" >&2
-      status=1
+      cleanup_failed=1
     }
   fi
   if [[ -n $bucket ]]; then
     # The bucket belongs to this invocation. Its contents include uploads abandoned mid-test.
     local bucket_url="$s3_endpoint/$bucket" result
-    result=$(s3 -o "$work/s3-list.xml" -w '%{http_code}' "$bucket_url?list-type=2") || status=1
+    result=$(s3 -o "$work/s3-list.xml" -w '%{http_code}' "$bucket_url?list-type=2") || cleanup_failed=1
     if [[ $result == 200 ]]; then
       python3 -c '
 import sys, urllib.parse, xml.etree.ElementTree as ET
 for key in ET.parse(sys.argv[1]).findall(".//{*}Contents/{*}Key"):
     print(urllib.parse.quote(key.text, safe="/"))
-' "$work/s3-list.xml" >"$work/s3-keys" || status=1
+' "$work/s3-list.xml" >"$work/s3-keys" || cleanup_failed=1
       while IFS= read -r key; do
-        s3 --fail -X DELETE "$bucket_url/$key" >/dev/null || status=1
+        s3 --fail -X DELETE "$bucket_url/$key" >/dev/null || cleanup_failed=1
       done <"$work/s3-keys"
-      s3 --fail -X DELETE "$bucket_url" >/dev/null || status=1
+      s3 --fail -X DELETE "$bucket_url" >/dev/null || cleanup_failed=1
     elif [[ $result != 404 ]]; then
       echo "Could not list temporary RustFS bucket (HTTP $result)" >&2
-      status=1
+      cleanup_failed=1
     fi
   fi
+  if ((status == 0)); then status=$cleanup_failed; fi
   if [[ $status != 0 && -s $work/arka.log ]]; then
     tail -60 "$work/arka.log" >&2
   fi

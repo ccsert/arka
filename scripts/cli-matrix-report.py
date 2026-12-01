@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Render the expected matrix cases and their TSV results."""
 import argparse
-import html
 import json
 import os
 from pathlib import Path
+from string import punctuation
 
 STATUSES = ("passed", "failed", "skipped", "missing_tool")
 TSV_STATUS = dict(zip(("PASS", "FAIL", "SKIPPED", "MISSING_TOOL"), STATUSES))
+# CommonMark renders these entities as text after parsing the surrounding syntax.
+MARKDOWN_TEXT = {ord(char): f"&#{ord(char)};" for char in punctuation}
 
 
 def collect(directory, waves):
@@ -37,7 +39,7 @@ def markdown(report):
         "| Wave | Format | Status | Detail |", "| --- | --- | --- | --- |",
     ]
     for row in report["results"]:
-        detail = html.escape(row["reason"]).replace("|", "&#124;")
+        detail = row["reason"].translate(MARKDOWN_TEXT)
         lines.append(f"| {row['wave']} | {row['format']} | {row['status']} | {detail} |")
     return "\n".join(lines) + "\n"
 
@@ -65,7 +67,7 @@ def main():
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with Path(summary).open("a") as out:
             out.write(rendered + "\n")
-    return int(args.require_complete and counts["passed"] != len(results))
+    return int(counts["failed"] > 0 or (args.require_complete and counts["passed"] != len(results)))
 
 
 if __name__ == "__main__":
