@@ -1,7 +1,6 @@
-import { useRepositoryDirectory } from '../lib/repositoryQueries';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { hashKey, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDown,
   ArrowUp,
@@ -19,6 +18,7 @@ import {
   createRepository,
   deleteRepository,
   listFormats,
+  listRepositories,
   listStoragePools,
 } from '../client/sdk.gen';
 import { Button } from '../components/ui/Button';
@@ -34,11 +34,12 @@ import { NumberInput } from '../components/ui/NumberInput';
 import { AppSelect } from '../components/ui/Select';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { AppSwitch } from '../components/ui/Switch';
-import { TableSkeleton } from '../components/ui/TableSkeleton';
+import { ListSkeleton, TableSkeleton } from '../components/ui/TableSkeleton';
 import { useToast } from '../components/ui/Toast';
 import { WritePolicyBadge, WritePolicySelector } from '../components/ui/WritePolicyBadge';
 import { formatBytes, unwrap, unwrapVoid } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { useDebouncedValue } from '../lib/hooks';
 import { useI18n } from '../lib/i18n';
 import { buildCreateRepositoryWritePolicy, type WritePolicy } from '../lib/m1Payloads';
 import { hasRepoAction, isPlatformAdmin } from '../lib/m2Payloads';
@@ -56,33 +57,32 @@ import {
 } from '../lib/m4Payloads';
 
 const MIB = 1024 * 1024;
+const PAGE_SIZE = 50;
+const DIRECTORY_QUERY_MAX_LENGTH = 256;
 
 type SortField = 'name' | 'assets' | 'size' | 'quota';
 type SortDir = 'asc' | 'desc';
 
 export function RepositoriesPage() {
   const { t } = useI18n();
-  const { principal } = useAuth();
+  const { principal, loading, hasToken } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const isAdmin = isPlatformAdmin(principal);
 
-  const [formatFilter, setFormatFilter] = useState(() => searchParams.get('format') || '__all__');
+  const formatFilter = searchParams.get('format') || '__all__';
   const [typeFilter, setTypeFilter] = useState<'all' | 'hosted' | 'proxy' | 'group'>('all');
   const [accessFilter, setAccessFilter] = useState<'all' | 'public' | 'private'>('all');
   const [search, setSearch] = useState('');
+  const query = useDebouncedValue(search.trim(), 250);
   const [sortField, setSortField] = useState<SortField>('name');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [dialogOpen, setDialogOpen] = useState(() => isAdmin && searchParams.get('create') === '1');
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
 
   useEffect(() => {
-    const qpFormat = searchParams.get('format');
-    if (qpFormat && qpFormat !== formatFilter) {
-      setFormatFilter(qpFormat);
-    }
     if (searchParams.get('create') === '1') {
       if (isAdmin) setDialogOpen(true);
       const next = new URLSearchParams(searchParams);
@@ -92,7 +92,6 @@ export function RepositoriesPage() {
   }, [searchParams, isAdmin]);
 
   const handleFormatChange = (val: string) => {
-    setFormatFilter(val);
     const next = new URLSearchParams(searchParams);
     if (val === '__all__') {
       next.delete('format');
@@ -122,7 +121,41 @@ export function RepositoriesPage() {
     queryFn: async () => unwrap(await listStoragePools()),
   });
 
-  const repos = useRepositoryDirectory();
+  const directoryFilters = {
+    q: query || undefined,
+    format: formatFilter === '__all__' ? undefined : formatFilter,
+    type: typeFilter === 'all' ? undefined : typeFilter,
+    access: accessFilter === 'all' ? undefined : accessFilter,
+    sort: sortField,
+    direction: sortDir,
+  };
+  const directoryKey = ['repositories', principal?.userId ?? principal?.username ?? null, principal?.role ?? null, directoryFilters] as const;
+  const paginationKey = hashKey(directoryKey);
+  const [pagination, setPagination] = useState({ key: paginationKey, page: 0 });
+  const page = pagination.key === paginationKey ? pagination.page : 0;
+  if (pagination.key !== paginationKey) {
+    // Reset before the query sees the new filters, including URL navigation.
+    setPagination({ key: paginationKey, page: 0 });
+  }
+  const setPage = (next: number) => setPagination({ key: paginationKey, page: next });
+  const repos = useQuery({
+    queryKey: [...directoryKey, page],
+    placeholderData: (previous, query) =>
+      query && hashKey(query.queryKey.slice(0, -1)) === paginationKey ? previous : undefined,
+    enabled: !loading && (!hasToken || Boolean(principal)),
+    staleTime: 15_000,
+    queryFn: async () => unwrap(await listRepositories({
+      query: { ...directoryFilters, limit: PAGE_SIZE, offset: page * PAGE_SIZE },
+    })),
+  });
+  const repoList = repos.isPlaceholderData ? [] : repos.data?.items ?? [];
+  const total = repos.data?.total ?? 0;
+  const lastPage = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
+  useEffect(() => {
+    if (repos.data && !repos.isPlaceholderData && page > lastPage) {
+      setPagination({ key: paginationKey, page: lastPage });
+    }
+  }, [repos.data, repos.isPlaceholderData, page, lastPage, paginationKey]);
 
   const deleteMut = useMutation({
     mutationFn: async (id: string) => unwrapVoid(await deleteRepository({ path: { id } })),
@@ -134,57 +167,7 @@ export function RepositoriesPage() {
     onError: (err) => toast.apiError(err),
   });
 
-  const allRepos = repos.data?.items ?? [];
   const formatList = formats.data?.items ?? [];
-
-  const countByFormat = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const r of allRepos) {
-      map.set(r.format, (map.get(r.format) ?? 0) + 1);
-    }
-    return map;
-  }, [allRepos]);
-
-  const repoList = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const filtered = allRepos.filter((r) => {
-      if (formatFilter !== '__all__' && r.format !== formatFilter) return false;
-      if (typeFilter !== 'all' && r.type !== typeFilter) return false;
-      if (accessFilter === 'public' && !r.anonymousRead) return false;
-      if (accessFilter === 'private' && r.anonymousRead) return false;
-      if (!q) return true;
-      return (
-        r.name.toLowerCase().includes(q) ||
-        r.format.toLowerCase().includes(q) ||
-        r.type.toLowerCase().includes(q) ||
-        (r.description ?? '').toLowerCase().includes(q)
-      );
-    });
-
-    const factor = sortDir === 'asc' ? 1 : -1;
-    return [...filtered].sort((a, b) => {
-      switch (sortField) {
-        case 'assets':
-          return (a.assetCount - b.assetCount) * factor || a.name.localeCompare(b.name);
-        case 'size':
-          return (a.totalBytes - b.totalBytes) * factor || a.name.localeCompare(b.name);
-        case 'quota': {
-          const qa = a.quotaBytes > 0 ? a.quotaUsagePercent : -1;
-          const qb = b.quotaBytes > 0 ? b.quotaUsagePercent : -1;
-          return (qa - qb) * factor || a.name.localeCompare(b.name);
-        }
-        case 'name':
-        default:
-          return a.name.localeCompare(b.name) * factor;
-      }
-    });
-  }, [allRepos, formatFilter, typeFilter, accessFilter, search, sortField, sortDir]);
-
-  const [page, setPage] = useState(0);
-  const pageSize = 50;
-  const lastPage = Math.max(0, Math.ceil(repoList.length / pageSize) - 1);
-  const currentPage = Math.min(page, lastPage);
-  useEffect(() => setPage(0), [formatFilter, typeFilter, accessFilter, search, sortField, sortDir]);
 
   const hasActiveFilters =
     formatFilter !== '__all__' || typeFilter !== 'all' || accessFilter !== 'all' || search.trim() !== '';
@@ -235,6 +218,7 @@ export function RepositoriesPage() {
           <TextInput
             value={search}
             onChange={setSearch}
+            maxLength={DIRECTORY_QUERY_MAX_LENGTH}
             clearable
             placeholder={t('common.search')}
             leftIcon={<Search className="h-3.5 w-3.5" />}
@@ -247,10 +231,10 @@ export function RepositoriesPage() {
             onValueChange={handleFormatChange}
             className="w-48"
             options={[
-              { value: '__all__', label: `${t('common.allFormats')} (${allRepos.length})` },
+              { value: '__all__', label: t('common.allFormats') },
               ...formatList.map((f) => ({
                 value: f.name,
-                label: `${f.displayName} (${countByFormat.get(f.name) ?? 0})`,
+                label: f.displayName,
                 icon: <FormatIcon format={f.name} size="sm" />,
               })),
             ]}
@@ -271,18 +255,20 @@ export function RepositoriesPage() {
             ).map((opt) => {
               const active = typeFilter === opt.value;
               return (
-                <button
+                <Button
                   key={opt.value}
                   type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-pressed={active}
                   onClick={() => setTypeFilter(opt.value)}
-                  className="h-6.5 cursor-pointer whitespace-nowrap rounded px-2 text-xs font-medium transition-colors"
                   style={{
                     backgroundColor: active ? 'var(--bg-active)' : 'transparent',
                     color: active ? 'var(--text-primary)' : 'var(--text-muted)',
                   }}
                 >
                   {opt.label}
-                </button>
+                </Button>
               );
             })}
           </div>
@@ -301,18 +287,20 @@ export function RepositoriesPage() {
             ).map((opt) => {
               const active = accessFilter === opt.value;
               return (
-                <button
+                <Button
                   key={opt.value}
                   type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-pressed={active}
                   onClick={() => setAccessFilter(opt.value)}
-                  className="h-6.5 cursor-pointer whitespace-nowrap rounded px-2 text-xs font-medium transition-colors"
                   style={{
                     backgroundColor: active ? 'var(--bg-active)' : 'transparent',
                     color: active ? 'var(--text-primary)' : 'var(--text-muted)',
                   }}
                 >
                   {opt.label}
-                </button>
+                </Button>
               );
             })}
           </div>
@@ -320,7 +308,7 @@ export function RepositoriesPage() {
 
         <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
           <span className="tabular-nums whitespace-nowrap">
-            {t('repos.showingCount', { shown: repoList.length, total: allRepos.length })}
+            {t('repos.showingCount', { shown: repoList.length, total })}
           </span>
           {hasActiveFilters && (
             <Button size="sm" variant="ghost" onClick={clearFilters}>
@@ -386,7 +374,7 @@ export function RepositoriesPage() {
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {repos.isLoading ? (
+              {(repos.isPending || repos.isPlaceholderData) ? (
                 <TableSkeleton rows={6} columns={7} />
               ) : repoList.length === 0 ? (
                 <tr>
@@ -410,7 +398,7 @@ export function RepositoriesPage() {
                   </td>
                 </tr>
               ) : (
-                repoList.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map((repo) => {
+                repoList.map((repo) => {
                   const fullEndpoint = `${window.location.origin}/repository/${repo.name}/`;
                   return (
                     <tr key={repo.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -548,9 +536,9 @@ export function RepositoriesPage() {
           </table>
           {lastPage > 0 && (
             <div className="flex items-center justify-end gap-3 px-4 py-2 text-xs">
-              <Button size="sm" variant="secondary" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>{t('search.prev')}</Button>
-              <span aria-live="polite">{currentPage + 1} / {lastPage + 1}</span>
-              <Button size="sm" variant="secondary" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>{t('search.next')}</Button>
+              <Button size="sm" variant="secondary" disabled={repos.isPlaceholderData || page === 0} onClick={() => setPage(page - 1)}>{t('search.prev')}</Button>
+              <span aria-live="polite">{page + 1} / {lastPage + 1}</span>
+              <Button size="sm" variant="secondary" disabled={repos.isPlaceholderData || page >= lastPage} onClick={() => setPage(page + 1)}>{t('search.next')}</Button>
             </div>
           )}
         </div>
@@ -567,7 +555,6 @@ export function RepositoriesPage() {
             driver: p.driver,
             isDefault: p.isDefault,
           }))}
-          existingRepos={allRepos}
           initialFormat={formatFilter !== '__all__' ? formatFilter : undefined}
           onCreated={() => {
             setDialogOpen(false);
@@ -631,7 +618,6 @@ function CreateRepositoryModal({
   onOpenChange,
   formats,
   pools,
-  existingRepos,
   initialFormat,
   onCreated,
 }: {
@@ -639,7 +625,6 @@ function CreateRepositoryModal({
   onOpenChange: (open: boolean) => void;
   formats: { name: string; displayName: string }[];
   pools: { id: string; name: string; driver: string; isDefault: boolean }[];
-  existingRepos: { id: string; name: string; format: string; type: string }[];
   initialFormat?: string;
   onCreated: () => void;
 }) {
@@ -666,6 +651,12 @@ function CreateRepositoryModal({
   const [aptValiditySeconds, setAptValiditySeconds] = useState(0);
   const [formatConfigError, setFormatConfigError] = useState('');
   const [memberIds, setMemberIds] = useState<string[]>([]);
+  const { principal } = useAuth();
+  const members = useQuery({
+    queryKey: ['repositories', principal?.userId ?? principal?.username ?? null, principal?.role ?? null, 'group-members', format],
+    enabled: open && type === 'group',
+    queryFn: async () => unwrap(await listRepositories({ query: { format, skipStats: true } })),
+  });
 
   useEffect(() => {
     if (initialFormat) setFormat(initialFormat);
@@ -739,7 +730,7 @@ function CreateRepositoryModal({
     },
   });
 
-  const eligibleMembers = existingRepos.filter((r) => r.format === format);
+  const eligibleMembers = members.data?.items ?? [];
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -1064,11 +1055,17 @@ function CreateRepositoryModal({
             <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
               {t('repos.nestedGroupHint')}
             </p>
-            <GroupMemberOrderEditor
-              eligibleMembers={eligibleMembers}
-              memberIds={memberIds}
-              onChange={setMemberIds}
-            />
+            {members.isError ? (
+              <ErrorState compact error={members.error} onRetry={() => void members.refetch()} />
+            ) : members.isPending ? (
+              <ListSkeleton rows={2} />
+            ) : (
+              <GroupMemberOrderEditor
+                eligibleMembers={eligibleMembers}
+                memberIds={memberIds}
+                onChange={setMemberIds}
+              />
+            )}
           </div>
         )}
 
@@ -1098,7 +1095,7 @@ function CreateRepositoryModal({
           <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
             {t('common.cancel')}
           </Button>
-          <Button type="submit" variant="primary" disabled={createMut.isPending}>
+          <Button type="submit" variant="primary" disabled={createMut.isPending || (type === 'group' && !members.isSuccess)}>
             {createMut.isPending ? t('common.creating') : t('common.create')}
           </Button>
         </div>

@@ -3,6 +3,7 @@ package postgres
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -22,6 +23,8 @@ type assetSearchSQL struct {
 	with       string // defines visible repositories (and, for members, the policy summary)
 	needsScope string
 	filters    spi.AssetSearchFilters
+	source     string
+	pathFilter string
 }
 
 func (q *assetSearchSQL) arg(v any) string {
@@ -84,10 +87,121 @@ func coordinateContains(p string) string {
 	return "(lower(c.namespace) LIKE " + p + " OR lower(c.name) LIKE " + p + " OR lower(c.version) LIKE " + p + ")"
 }
 
+func (q *assetSearchSQL) base() string {
+	if q.source == "" {
+		return searchBase
+	}
+	return " FROM " + q.source + " a JOIN visible r ON r.id=a.repo_id"
+}
+
+func (q *assetSearchSQL) restrictPaths(scopes []spi.AssetSearchScope) {
+	var unrestricted []domain.RepoID
+	var branches []string
+	for _, scope := range scopes {
+		if len(scope.Paths) == 0 {
+			unrestricted = append(unrestricted, scope.Repository)
+			continue
+		}
+		var rules []string
+		for _, grant := range scope.Paths {
+			var conditions []string
+			if grant.Selector != nil {
+				conditions = append(conditions, q.pathRule(*grant.Selector))
+			}
+			if len(grant.Prefixes) > 0 {
+				prefixes := make([]string, 0, len(grant.Prefixes))
+				for _, rule := range grant.Prefixes {
+					prefixes = append(prefixes, q.pathRule(rule))
+				}
+				conditions = append(conditions, "("+strings.Join(prefixes, " OR ")+")")
+			}
+			if len(conditions) == 0 {
+				conditions = append(conditions, "true")
+			}
+			rules = append(rules, "("+strings.Join(conditions, " AND ")+")")
+		}
+		branches = append(branches, "(a.repo_id="+q.arg(scope.Repository)+" AND ("+strings.Join(rules, " OR ")+"))")
+	}
+	if len(branches) == 0 {
+		return
+	}
+	if len(unrestricted) > 0 {
+		branches = append(branches, "a.repo_id=ANY("+q.arg(unrestricted)+"::uuid[])")
+	}
+	q.pathFilter = "(" + strings.Join(branches, " OR ") + ")"
+}
+
+func (q *assetSearchSQL) pathRule(rule spi.AssetSearchPathRule) string {
+	value := rule.Value
+	if rule.DotStyle {
+		path := "ltrim(a.path,'/')"
+		if rule.Canonical {
+			path = "'/' || " + path
+		}
+		path = "replace(" + path + `,'.','/') COLLATE "C"`
+		if rule.Exact {
+			return path + "=" + q.arg(value)
+		}
+		return "starts_with(" + path + "," + q.arg(value) + ")"
+	}
+	if rule.Canonical {
+		// Selector paths have exactly one leading slash after normalization.
+		if !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") {
+			return "false"
+		}
+		value = value[1:]
+	}
+	if value == "" {
+		if rule.Exact {
+			return `(a.path COLLATE "C"='' OR (` + q.indexedPathPrefix("/") + ` AND ltrim(a.path,'/') COLLATE "C"=''))`
+		}
+		return "true"
+	}
+
+	// Most rows have zero or one leading slash. Legacy paths can have more;
+	// scan only their slash range before applying the normalization.
+	var plain, single, repeated string
+	if rule.Exact {
+		plain = q.indexedPathExact(value)
+		single = q.indexedPathExact("/" + value)
+		repeated = `ltrim(a.path,'/') COLLATE "C"=` + q.arg(value)
+	} else {
+		plain = q.indexedPathPrefix(value)
+		single = q.indexedPathPrefix("/" + value)
+		repeated = `starts_with(ltrim(a.path,'/') COLLATE "C",` + q.arg(value) + ")"
+	}
+	return "(" + plain + " OR " + single + " OR (" + q.indexedPathPrefix("//") + " AND " + repeated + "))"
+}
+
+func (q *assetSearchSQL) indexedPathExact(value string) string {
+	return "(" + q.indexedPathPrefix(value) + ` AND a.path COLLATE "C"=` + q.arg(value) + ")"
+}
+
+func (q *assetSearchSQL) indexedPathPrefix(prefix string) string {
+	// These comparisons use the existing text_pattern_ops B-tree without
+	// depending on the database collation or a constant LIKE pattern.
+	lower := "a.path ~>=~ " + q.arg(prefix)
+	runes := []rune(prefix)
+	for i := len(runes) - 1; i >= 0; i-- {
+		if runes[i] == unicode.MaxRune {
+			continue
+		}
+		runes[i]++
+		if runes[i] == 0xD800 {
+			runes[i] = 0xE000
+		}
+		return "(" + lower + " AND a.path ~<~ " + q.arg(string(runes[:i+1])) + ")"
+	}
+	return lower
+}
+
 func (q *assetSearchSQL) direct(columns string) string {
 	f := q.filters
-	query := "SELECT " + columns + searchBase + " LEFT " + coordinateJoin
+	query := "SELECT " + columns + q.base() + " LEFT " + coordinateJoin
 	var clauses []string
+	if q.pathFilter != "" {
+		clauses = append(clauses, q.pathFilter)
+	}
 	for _, v := range []struct{ column, value string }{
 		{"a.sha256", f.SHA256}, {"a.sha1", f.SHA1}, {"a.md5", f.MD5},
 		{"c.namespace", f.Namespace}, {"c.name", f.Name}, {"c.version", f.Version},
@@ -111,12 +225,16 @@ func (q *assetSearchSQL) keys() string {
 		return q.direct(searchKeys)
 	}
 	p := "lower(" + q.arg("%"+treeLikeEscape.Replace(q.filters.Query)+"%") + ")"
-	keys := "SELECT " + searchKeys + searchBase
+	keys := "SELECT " + searchKeys + q.base()
 	noPath := "lower(a.path) NOT LIKE " + p
-	return keys + " WHERE lower(a.path) LIKE " + p +
-		" UNION ALL " + keys + " WHERE lower(r.name) LIKE " + p + " AND " + noPath +
+	pathGuard := ""
+	if q.pathFilter != "" {
+		pathGuard = " AND " + q.pathFilter
+	}
+	return keys + " WHERE lower(a.path) LIKE " + p + pathGuard +
+		" UNION ALL " + keys + " WHERE lower(r.name) LIKE " + p + " AND " + noPath + pathGuard +
 		" UNION ALL " + keys + " " + coordinateJoin + " WHERE " + coordinateText + " LIKE " + p + " AND " + coordinateContains(p) +
-		" AND lower(r.name) NOT LIKE " + p + " AND " + noPath
+		" AND lower(r.name) NOT LIKE " + p + " AND " + noPath + pathGuard
 }
 
 func (q *assetSearchSQL) fullPage(limit, offset int) string {

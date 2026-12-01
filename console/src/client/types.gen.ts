@@ -1785,7 +1785,18 @@ export type SearchAssetList = {
      */
     readonly $schema?: string;
     items: Array<SearchAssetItem> | null;
+    /**
+     * Continue a bounded search even if this page contains no items
+     */
+    nextCursor?: string;
+    /**
+     * Exact visible match count by default. In bounded mode, the number of items in this page
+     */
     total: number;
+    /**
+     * False for bounded search; omitted for default exact search
+     */
+    totalExact?: boolean;
 };
 
 export type SecurityPolicy = {
@@ -3483,7 +3494,18 @@ export type ScannerStatusWritable = {
 
 export type SearchAssetListWritable = {
     items: Array<SearchAssetItem> | null;
+    /**
+     * Continue a bounded search even if this page contains no items
+     */
+    nextCursor?: string;
+    /**
+     * Exact visible match count by default. In bounded mode, the number of items in this page
+     */
     total: number;
+    /**
+     * False for bounded search; omitted for default exact search
+     */
+    totalExact?: boolean;
 };
 
 export type SecurityPolicyWritable = {
@@ -5304,6 +5326,34 @@ export type ListRepositoriesData = {
          * Filter by repository type
          */
         type?: '' | 'hosted' | 'proxy' | 'group';
+        /**
+         * Case-insensitive substring in the name, format, type or description
+         */
+        q?: string;
+        /**
+         * Filter by anonymous read access
+         */
+        access?: '' | 'public' | 'private';
+        /**
+         * Page size. Omitting limit and offset returns all matching repositories
+         */
+        limit?: number;
+        /**
+         * Visible repositories to skip. Defaults to a page size of 50 when limit is omitted
+         */
+        offset?: number;
+        /**
+         * Sort by name or visible repository usage
+         */
+        sort?: '' | 'name' | 'assets' | 'size' | 'quota';
+        /**
+         * Sort direction, ascending by default
+         */
+        direction?: '' | 'asc' | 'desc';
+        /**
+         * Skip repository usage fields, leaving their values zero
+         */
+        skipStats?: boolean;
     };
     url: '/api/v1/repositories';
 };
@@ -6478,6 +6528,14 @@ export type SearchAssetsData = {
         sha1?: string;
         md5?: string;
         limit?: number;
+        /**
+         * Exact by default. Bounded pages walk by repository UUID and asset path with fixed scan limits and return a page count with a continuation cursor
+         */
+        countMode?: '' | 'exact' | 'bounded';
+        /**
+         * Continue a bounded search using the previous nextCursor and identical filters
+         */
+        cursor?: string;
         offset?: number;
     };
     url: '/api/v1/search';

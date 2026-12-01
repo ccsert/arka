@@ -5892,9 +5892,18 @@
               "null"
             ]
           },
+          "nextCursor": {
+            "description": "Continue a bounded search even if this page contains no items",
+            "type": "string"
+          },
           "total": {
+            "description": "Exact visible match count by default. In bounded mode, the number of items in this page",
             "format": "int64",
             "type": "integer"
+          },
+          "totalExact": {
+            "description": "False for bounded search; omitted for default exact search",
+            "type": "boolean"
           }
         },
         "required": [
@@ -10539,6 +10548,99 @@
               ],
               "type": "string"
             }
+          },
+          {
+            "description": "Case-insensitive substring in the name, format, type or description",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "Case-insensitive substring in the name, format, type or description",
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter by anonymous read access",
+            "explode": false,
+            "in": "query",
+            "name": "access",
+            "schema": {
+              "description": "Filter by anonymous read access",
+              "enum": [
+                "",
+                "public",
+                "private"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size. Omitting limit and offset returns all matching repositories",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "description": "Page size. Omitting limit and offset returns all matching repositories",
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Visible repositories to skip. Defaults to a page size of 50 when limit is omitted",
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "description": "Visible repositories to skip. Defaults to a page size of 50 when limit is omitted",
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Sort by name or visible repository usage",
+            "explode": false,
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "description": "Sort by name or visible repository usage",
+              "enum": [
+                "",
+                "name",
+                "assets",
+                "size",
+                "quota"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort direction, ascending by default",
+            "explode": false,
+            "in": "query",
+            "name": "direction",
+            "schema": {
+              "description": "Sort direction, ascending by default",
+              "enum": [
+                "",
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Skip repository usage fields, leaving their values zero",
+            "explode": false,
+            "in": "query",
+            "name": "skipStats",
+            "schema": {
+              "description": "Skip repository usage fields, leaving their values zero",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -12669,6 +12771,31 @@
               "maximum": 200,
               "minimum": 1,
               "type": "integer"
+            }
+          },
+          {
+            "description": "Exact by default. Bounded pages walk by repository UUID and asset path with fixed scan limits and return a page count with a continuation cursor",
+            "explode": false,
+            "in": "query",
+            "name": "countMode",
+            "schema": {
+              "description": "Exact by default. Bounded pages walk by repository UUID and asset path with fixed scan limits and return a page count with a continuation cursor",
+              "enum": [
+                "",
+                "exact",
+                "bounded"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Continue a bounded search using the previous nextCursor and identical filters",
+            "explode": false,
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "description": "Continue a bounded search using the previous nextCursor and identical filters",
+              "type": "string"
             }
           },
           {

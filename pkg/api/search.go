@@ -13,6 +13,8 @@ type SearchAssetsInput struct {
 	SHA1      string `query:"sha1"`
 	MD5       string `query:"md5"`
 	Limit     int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
+	CountMode string `query:"countMode" enum:",exact,bounded" doc:"Exact by default. Bounded pages walk by repository UUID and asset path with fixed scan limits and return a page count with a continuation cursor"`
+	Cursor    string `query:"cursor" doc:"Continue a bounded search using the previous nextCursor and identical filters"`
 	Offset    int    `query:"offset" default:"0" minimum:"0"`
 }
 
@@ -37,6 +39,8 @@ type SearchAssetItem struct {
 }
 
 type SearchAssetList struct {
-	Items []SearchAssetItem `json:"items"`
-	Total int64             `json:"total"`
+	Items      []SearchAssetItem `json:"items"`
+	Total      int64             `json:"total" doc:"Exact visible match count by default. In bounded mode, the number of items in this page"`
+	TotalExact *bool             `json:"totalExact,omitempty" doc:"False for bounded search; omitted for default exact search"`
+	NextCursor string            `json:"nextCursor,omitempty" doc:"Continue a bounded search even if this page contains no items"`
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -207,14 +208,47 @@ func (s *Store) GetRepositoryByName(ctx context.Context, name string) (domain.Re
 	return s.scanRepository(ctx, row)
 }
 
+const repositoryColumns = `id, name, format, repo_type, pool_id, description, anonymous_read, online,
+	upstream_config, format_config, quota_bytes, quota_warn_percent, write_policy, routing_rule_id, proxy_policy, created_at, updated_at`
+
 func (s *Store) ListRepositories(ctx context.Context, formatFilter string, typeFilter string) ([]domain.Repository, error) {
+	return s.listRepositoryDetails(ctx, "SELECT "+repositoryColumns+` FROM repositories
+		WHERE ($1 = '' OR format = $1) AND ($2 = '' OR repo_type = $2) ORDER BY name`, formatFilter, typeFilter)
+}
+
+var _ spi.RepositoryDirectoryStore = (*Store)(nil)
+
+func (s *Store) ListRepositoryDirectoryCandidates(ctx context.Context, f spi.RepositoryDirectoryFilters) ([]domain.Repository, error) {
 	rows, err := s.readQueries(ctx).Query(ctx, `
-		SELECT id, name, format, repo_type, pool_id, description, anonymous_read, online, upstream_config, format_config, quota_bytes, quota_warn_percent, write_policy, routing_rule_id, proxy_policy, created_at, updated_at
+		SELECT id, name, format, repo_type, anonymous_read, online, write_policy
 		FROM repositories
 		WHERE ($1 = '' OR format = $1)
 		  AND ($2 = '' OR repo_type = $2)
-		ORDER BY name ASC
-	`, formatFilter, typeFilter)
+		  AND ($3 = '' OR strpos(lower(name),lower($3)) > 0 OR strpos(lower(format),lower($3)) > 0
+		       OR strpos(lower(repo_type),lower($3)) > 0 OR strpos(lower(description),lower($3)) > 0)
+		  AND ($4 = '' OR ($4 = 'public' AND anonymous_read) OR ($4 = 'private' AND NOT anonymous_read))
+		  AND ($5::uuid[] IS NULL OR id=ANY($5))
+		ORDER BY name`, f.Format, f.Type, f.Query, f.Access, f.IDs)
+	if err != nil {
+		return nil, domain.Internal("list repository directory candidates", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Repository, error) {
+		var r domain.Repository
+		err := row.Scan(&r.ID, &r.Name, &r.Format, &r.Type, &r.AnonymousRead, &r.Online, &r.WritePolicy)
+		return r, err
+	})
+}
+
+func (s *Store) ListRepositoryDirectoryDetails(ctx context.Context, ids []domain.RepoID) ([]domain.Repository, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return s.listRepositoryDetails(ctx, "SELECT "+repositoryColumns+` FROM repositories
+		JOIN unnest($1::uuid[]) WITH ORDINALITY AS page(repo_id, ordinal) ON id=page.repo_id ORDER BY page.ordinal`, ids)
+}
+
+func (s *Store) listRepositoryDetails(ctx context.Context, query string, args ...any) ([]domain.Repository, error) {
+	rows, err := s.readQueries(ctx).Query(ctx, query, args...)
 	if err != nil {
 		return nil, domain.Internal("list repositories", err)
 	}
@@ -397,4 +431,33 @@ func defaultQuotaWarn(percent int) int {
 		return 80
 	}
 	return percent
+}
+
+// SortRepositoryDirectory uses the accounting counters already maintained on
+// repositories. Usage values that the principal cannot read sort as zero.
+func (s *Store) SortRepositoryDirectory(ctx context.Context, visible, readableUsage []domain.RepoID, sort string, descending bool, limit, offset int) ([]domain.RepoID, error) {
+	var order string
+	switch sort {
+	case "assets":
+		order = "coalesce(usage.asset_count,0)"
+	case "size":
+		order = "coalesce(usage.used_bytes,0)"
+	case "quota":
+		order = `CASE WHEN r.quota_bytes <= 0 THEN -1
+			ELSE 100 * coalesce(usage.used_bytes,0)::double precision / r.quota_bytes END`
+	default:
+		return nil, domain.InvalidInput("invalid repository directory sort")
+	}
+	if descending {
+		order += " DESC"
+	}
+	rows, err := s.readQueries(ctx).Query(ctx, `WITH usage AS MATERIALIZED (
+		SELECT id, asset_count, used_bytes FROM repositories WHERE id=ANY($2::uuid[])
+	) SELECT r.id FROM repositories r LEFT JOIN usage ON usage.id=r.id
+		WHERE r.id=ANY($1::uuid[]) ORDER BY `+order+",r.name LIMIT $3 OFFSET $4",
+		visible, readableUsage, limit, offset)
+	if err != nil {
+		return nil, domain.Internal("sort repository directory", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[domain.RepoID])
 }

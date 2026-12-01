@@ -1,6 +1,10 @@
 package postgres
 
 import (
+	"encoding/json"
+	"os"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ccsert/arka/internal/domain"
@@ -8,7 +12,7 @@ import (
 )
 
 func TestCatalogSearchPageSemantics(t *testing.T) {
-	s, repo, base := usageFixture(t)
+	s, repo, base := searchUsageFixture(t)
 	ctx := t.Context()
 	art, err := s.UpsertArtifact(ctx, domain.Artifact{RepoID: repo.ID, Namespace: "edge", Name: "match", Version: "1"})
 	if err != nil {
@@ -78,4 +82,99 @@ func TestCatalogSearchPageSemantics(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(admin, spi.AssetSearchFilters{SHA256: "digest"}, 0, 0, "", false)
+}
+
+func TestScopedSearchNarrowsCandidatesBeforeAuthorization(t *testing.T) {
+	s, repo, base := searchUsageFixture(t)
+	ctx := t.Context()
+	for _, path := range []string{"exact", "folder/a", "folder/b", "folder-other/a", "excluded"} {
+		base.Path = path
+		if _, err := s.UpsertAsset(ctx, base); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, filters := range []spi.AssetSearchFilters{{}, {Query: repo.Name}} {
+		var checked []string
+		page, err := s.SearchScopedAssetsPage(ctx, spi.ScopedAssetSearch{
+			Scopes: []spi.AssetSearchScope{{Repository: repo.ID, Paths: []spi.AssetSearchGrantPath{
+				{Prefixes: []spi.AssetSearchPathRule{{Value: "exact", Exact: true}}}, {Selector: &spi.AssetSearchPathRule{Value: "/folder/", Canonical: true}},
+			}}},
+			Limit: 1, Offset: 1, Filters: filters,
+			Allow: func(_ domain.RepoID, path string) bool {
+				checked = append(checked, path)
+				return path != "folder/a"
+			},
+		})
+		if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0].Asset.Path != "folder/b" {
+			t.Fatalf("page=%+v err=%v", page, err)
+		}
+		if !slices.Equal(checked, []string{"exact", "folder/a", "folder/b"}) {
+			t.Fatalf("application received excluded candidates: %v", checked)
+		}
+	}
+}
+
+func TestLiveScopedSearchUsesPathIndexRange(t *testing.T) {
+	s, repo, base := searchUsageFixture(t)
+	ctx := t.Context()
+	_, err := s.pool.Exec(ctx, `INSERT INTO assets(id,repo_id,blob_id,path,size_bytes,sha256,sha1,md5)
+		SELECT gen_random_uuid(),$1,$2,
+			CASE WHEN i%2=0 THEN 'visible/private/' ELSE '/visible/private/' END || lpad(i::text,6,'0'),
+			0,'','','' FROM generate_series(1,30000) i`, repo.ID, base.BlobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, "ANALYZE assets"); err != nil {
+		t.Fatal(err)
+	}
+	scope := spi.AssetSearchScope{Repository: repo.ID, Paths: []spi.AssetSearchGrantPath{{
+		Selector: &spi.AssetSearchPathRule{Value: "/visible/", Canonical: true},
+		Prefixes: []spi.AssetSearchPathRule{{Value: "visible/allowed/"}},
+	}}}
+	sql, args := searchCandidateSQL(spi.AssetSearchFilters{}, scope, searchPosition{}, 129)
+	var result []byte
+	if err := s.pool.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+sql, args...).Scan(&result); err != nil {
+		t.Fatal(err)
+	}
+	type planNode struct {
+		Kind      string     `json:"Node Type"`
+		Relation  string     `json:"Relation Name"`
+		IndexCond string     `json:"Index Cond"`
+		Rows      int        `json:"Actual Rows"`
+		Removed   int        `json:"Rows Removed by Filter"`
+		Plans     []planNode `json:"Plans"`
+	}
+	var plans []struct{ Plan planNode }
+	if err := json.Unmarshal(result, &plans); err != nil {
+		t.Fatal(err)
+	}
+	var rangeScan bool
+	var inspect func(planNode)
+	inspect = func(node planNode) {
+		if node.Relation == "assets" && (node.Kind == "Seq Scan" || node.Rows+node.Removed > 129) {
+			t.Fatalf("candidate lookup scanned private rows: %s", result)
+		}
+		if strings.Contains(node.IndexCond, "repo_id") && strings.Contains(node.IndexCond, "path ~>=~") && strings.Contains(node.IndexCond, "path ~<~") {
+			rangeScan = true
+		}
+		for _, child := range node.Plans {
+			inspect(child)
+		}
+	}
+	if len(plans) != 1 || plans[0].Plan.Rows != 0 {
+		t.Fatalf("expected zero candidate rows: %s", result)
+	}
+	inspect(plans[0].Plan)
+	if !rangeScan {
+		t.Fatalf("expected an index condition on the repository and asset path range: %s", result)
+	}
+}
+
+func searchUsageFixture(t *testing.T) (*Store, domain.Repository, domain.Asset) {
+	t.Helper()
+	dsn := blobTestDSN()
+	if dsn == "" {
+		dsn = os.Getenv("ARKA_E2E_DATABASE_URL")
+	}
+	return usageFixtureForDSN(t, dsn)
 }

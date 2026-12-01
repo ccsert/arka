@@ -7,6 +7,7 @@ import (
 
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/core"
+	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 	"github.com/ccsert/arka/pkg/api"
 	"github.com/danielgtaylor/huma/v2"
@@ -20,18 +21,22 @@ func (s *Server) registerSearchRoutes() {
 		Summary:     "Search assets across repositories",
 		Tags:        []string{"Artifacts"},
 	}, func(ctx context.Context, input *api.SearchAssetsInput) (*struct{ Body api.SearchAssetList }, error) {
-		matches, total, err := s.kernel.SearchAssets(ctx, auth.PrincipalFrom(ctx), core.SearchAssetsQuery{
+		if input.CountMode == "exact" && input.Cursor != "" {
+			return nil, toAPIError(ctx, domain.InvalidInput("exact search cannot be combined with cursor"))
+		}
+		bounded := input.CountMode == "bounded" || input.Cursor != ""
+		page, err := s.kernel.SearchAssetPage(ctx, auth.PrincipalFrom(ctx), core.SearchAssetsQuery{
 			AssetSearchFilters: spi.AssetSearchFilters{
 				Query: input.Query, Namespace: input.Namespace, Name: input.Name, Version: input.Version,
 				SHA256: input.SHA256, SHA1: input.SHA1, MD5: input.MD5,
 			},
-			Format: input.Format, Repository: input.Repo, Limit: input.Limit, Offset: input.Offset,
+			Format: input.Format, Repository: input.Repo, Limit: input.Limit, Offset: input.Offset, Cursor: input.Cursor, Bounded: bounded,
 		})
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		items := make([]api.SearchAssetItem, 0, len(matches))
-		for _, m := range matches {
+		items := make([]api.SearchAssetItem, 0, len(page.Items))
+		for _, m := range page.Items {
 			a, repo := m.Asset, m.Repository
 			path := url.URL{Path: "/repository/" + repo.Name + "/" + a.Path}
 			items = append(items, api.SearchAssetItem{
@@ -41,6 +46,10 @@ func (s *Server) registerSearchRoutes() {
 				CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
 			})
 		}
-		return &struct{ Body api.SearchAssetList }{Body: api.SearchAssetList{Items: items, Total: total}}, nil
+		out := api.SearchAssetList{Items: items, Total: page.Total, NextCursor: page.NextCursor}
+		if bounded {
+			out.TotalExact = new(false)
+		}
+		return &struct{ Body api.SearchAssetList }{Body: out}, nil
 	})
 }
