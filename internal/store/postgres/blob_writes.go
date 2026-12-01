@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -25,6 +26,10 @@ func insertBlob(ctx context.Context, tx pgx.Tx, blob domain.Blob) (domain.Blob, 
 }
 
 func (s *Store) PrepareBlobWrite(ctx context.Context, candidate domain.Blob, missing *domain.Blob) (domain.Blob, error) {
+	return s.prepareBlobWrite(ctx, candidate, missing, spi.BlobWriteLease)
+}
+
+func (s *Store) prepareBlobWrite(ctx context.Context, candidate domain.Blob, missing *domain.Blob, lease time.Duration) (domain.Blob, error) {
 	var blob domain.Blob
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		if err := lockBlob(ctx, tx, candidate); err != nil {
@@ -44,11 +49,13 @@ func (s *Store) PrepareBlobWrite(ctx context.Context, candidate domain.Blob, mis
 		}
 		blob = candidate
 		_, err = tx.Exec(ctx, `
+            WITH issued AS MATERIALIZED (SELECT clock_timestamp() AS at)
             INSERT INTO pending_blob_deletes
                 (id,pool_id,sha256,size_bytes,created_at,storage_key,write_unconfirmed,lease_expires_at,retry_after)
-            VALUES ($1,$2,$3,$4,now(),$5,TRUE,now()+$6*interval '1 second',now()+($6+$7)*interval '1 second')`,
+            SELECT $1,$2,$3,$4,at,$5,TRUE,at+$6*interval '1 second',at+($6+$7)*interval '1 second'
+            FROM issued`,
 			blob.ID, blob.PoolID, blob.SHA256, blob.SizeBytes, blob.StorageKey,
-			spi.BlobWriteLease.Seconds(), spi.BlobWriteCleanupGrace.Seconds())
+			lease.Seconds(), spi.BlobWriteCleanupGrace.Seconds())
 		return err
 	})
 	if err != nil {

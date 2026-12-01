@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"regexp"
 	"slices"
 	"sort"
@@ -265,6 +264,7 @@ func (s *Service) runBlobGC(ctx context.Context, actor domain.Principal, dryRun 
 	if limit <= 0 {
 		limit = 500
 	}
+	limit = min(limit, 2000)
 
 	orphans, err := s.retention.ListUnreferencedBlobs(ctx, limit)
 	if err != nil {
@@ -276,28 +276,35 @@ func (s *Service) runBlobGC(ctx context.Context, actor domain.Principal, dryRun 
 		OrphanedBlobs: int64(len(orphans)),
 	}
 
+	var failures error
 	if dryRun {
 		for _, b := range orphans {
 			res.ReclaimedBytes += b.SizeBytes
 		}
-		s.emit(ctx, actor, "blob_gc.run", "blob_gc", "global", "success", blobGCAuditDetail{
-			DryRun:         true,
-			OrphanedBlobs:  res.OrphanedBlobs,
-			DeletedBlobs:   res.DeletedBlobs,
-			ReclaimedBytes: res.ReclaimedBytes,
-		})
-		return res, nil
+	} else {
+		failures = s.collectTrackedBlobs(ctx, orphans, &res)
 	}
+	failures = errors.Join(failures, s.sweepUntrackedGenerations(ctx, dryRun, limit, &res))
+	outcome := "success"
+	if failures != nil {
+		outcome = "failed"
+	}
+	s.emit(ctx, actor, "blob_gc.run", "blob_gc", "global", outcome, blobGCAuditDetail{
+		DryRun: dryRun, OrphanedBlobs: res.OrphanedBlobs, DeletedBlobs: res.DeletedBlobs, ReclaimedBytes: res.ReclaimedBytes,
+	})
+	return res, failures
+}
 
+func (s *Service) collectTrackedBlobs(ctx context.Context, orphans []domain.Blob, res *domain.BlobGCResult) error {
 	if len(orphans) > 0 && s.resolveBS == nil {
-		return res, domain.Internal("blob store resolver is not configured", nil)
+		return domain.Internal("blob store resolver is not configured", nil)
 	}
 
 	poolStores := make(map[domain.PoolID]spi.BlobStore)
 	var failures error
 	for _, b := range orphans {
 		if err := ctx.Err(); err != nil {
-			return res, errors.Join(failures, err)
+			return errors.Join(failures, err)
 		}
 		getStore := func(ctx context.Context) (spi.BlobStore, error) {
 			if bs := poolStores[b.PoolID]; bs != nil {
@@ -314,11 +321,7 @@ func (s *Service) runBlobGC(ctx context.Context, actor domain.Principal, dryRun 
 			if err != nil {
 				return err
 			}
-			err = bs.Delete(ctx, key)
-			if err != nil && !errors.Is(err, fs.ErrNotExist) && !domain.IsCode(err, domain.ErrCodeNotFound) {
-				return domain.StorageError("delete unreferenced blob bytes", err)
-			}
-			return nil
+			return deleteBlobObject(ctx, bs, key)
 		})
 		if err != nil {
 			failures = errors.Join(failures, fmt.Errorf("blob %s in pool %s: %w", b.ID, b.PoolID, err))
@@ -330,18 +333,7 @@ func (s *Service) runBlobGC(ctx context.Context, actor domain.Principal, dryRun 
 		}
 	}
 
-	outcome := "success"
-	if failures != nil {
-		outcome = "failed"
-	}
-	s.emit(ctx, actor, "blob_gc.run", "blob_gc", "global", outcome, blobGCAuditDetail{
-		DryRun:         false,
-		OrphanedBlobs:  res.OrphanedBlobs,
-		DeletedBlobs:   res.DeletedBlobs,
-		ReclaimedBytes: res.ReclaimedBytes,
-	})
-
-	return res, failures
+	return failures
 }
 
 func (s *Service) listAllAssets(ctx context.Context, repoID domain.RepoID, prefix string) ([]domain.Asset, error) {

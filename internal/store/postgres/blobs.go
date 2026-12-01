@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/ccsert/arka/internal/domain"
@@ -213,7 +214,7 @@ func (s *Store) EnqueueDueBlobGC(ctx context.Context) error {
 		if err != nil || !due {
 			return err
 		}
-		_, err = enqueueAsyncJob(ctx, tx, domain.AsyncJob{Kind: domain.JobKindBlobGC})
+		_, err = enqueueAsyncJob(ctx, tx, domain.AsyncJob{Kind: domain.JobKindBlobGC, Payload: json.RawMessage(`{"pendingBlobsOnly":true}`)})
 		return err
 	})
 }

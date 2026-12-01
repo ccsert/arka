@@ -68,6 +68,21 @@ var blobKeyPattern = regexp.MustCompile(`^[a-f0-9]{64}([a-f0-9]{32})?$`)
 // ValidBlobKey accepts legacy digest keys and digest-prefixed generation keys.
 func ValidBlobKey(key string) bool { return blobKeyPattern.MatchString(key) }
 
+// IsGenerationKey excludes the legacy digest-only namespace.
+func IsGenerationKey(key string) bool { return len(key) == 96 && ValidBlobKey(key) }
+
+type GenerationObject struct {
+	Key       string
+	SizeBytes int64
+}
+
+// GenerationObjectInventory walks only ordinary generation objects modified
+// before the cutoff. The caller may stop enumeration by returning an error.
+// An inventoried directory or bucket must belong to the same Arka database.
+type GenerationObjectInventory interface {
+	WalkGenerationObjects(ctx context.Context, before time.Time, visit func(GenerationObject) error) error
+}
+
 // PresignableBlobStore is an optional BlobStore capability for generating
 // time-limited direct download URLs (e.g. RustFS / S3 SigV4 presigned GET).
 type PresignableBlobStore interface {

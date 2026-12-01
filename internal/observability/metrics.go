@@ -511,6 +511,13 @@ func (b *instrumentedBlobStore) Delete(ctx context.Context, sha256Hex string) er
 	return err
 }
 
+func (b *instrumentedBlobStore) WalkGenerationObjects(ctx context.Context, before time.Time, visit func(spi.GenerationObject) error) error {
+	if inventory, ok := b.inner.(spi.GenerationObjectInventory); ok {
+		return inventory.WalkGenerationObjects(ctx, before, visit)
+	}
+	return nil
+}
+
 func (b *instrumentedBlobStore) Health(ctx context.Context) error {
 	start := time.Now()
 	err := b.inner.Health(ctx)

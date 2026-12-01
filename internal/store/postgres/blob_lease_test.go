@@ -34,6 +34,22 @@ func (s pausedBlobWrite) PutWithKey(ctx context.Context, r io.Reader, prepare fu
 	}
 }
 
+type observedBlobRenewals struct {
+	*Store
+	renewed chan struct{}
+}
+
+func (s observedBlobRenewals) RenewBlobWriteLease(ctx context.Context, id domain.BlobID) error {
+	err := s.Store.RenewBlobWriteLease(ctx, id)
+	if err == nil {
+		select {
+		case s.renewed <- struct{}{}:
+		default:
+		}
+	}
+	return err
+}
+
 func TestLiveBlobSlowWriteSurvivesGC(t *testing.T) {
 	s, repo, _ := usageFixtureForDSN(t, blobTestDSN())
 	cleanupBlobTestRows(t, s, repo)
@@ -44,7 +60,8 @@ func TestLiveBlobSlowWriteSurvivesGC(t *testing.T) {
 		t.Fatal(err)
 	}
 	backend := pausedBlobWrite{Store: fsStore, written: make(chan struct{}), release: make(chan struct{})}
-	k := newBlobTestKernel(t, core.KernelOptions{Store: s, DefaultPoolID: repo.PoolID, DefaultBlobStore: backend})
+	writer := observedBlobRenewals{s, make(chan struct{}, 1)}
+	k := newBlobTestKernel(t, core.KernelOptions{Store: writer, DefaultPoolID: repo.PoolID, DefaultBlobStore: backend, BlobWriteRenewInterval: 5 * time.Millisecond})
 	const payload = "successful storage response deliberately held"
 	result := make(chan error, 1)
 	go func() {
@@ -63,6 +80,13 @@ func TestLiveBlobSlowWriteSurvivesGC(t *testing.T) {
 		t.Fatalf("upload ended before storage acknowledged: %v", err)
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
+	}
+	select {
+	case <-writer.renewed:
+	case err := <-result:
+		t.Fatalf("upload ended before renewal: %v", err)
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for a real renewal")
 	}
 	var intent domain.Blob
 	if err := s.pool.QueryRow(ctx, "SELECT id,sha256,storage_key FROM pending_blob_deletes WHERE pool_id=$1", repo.PoolID).Scan(&intent.ID, &intent.SHA256, &intent.StorageKey); err != nil {
@@ -236,5 +260,64 @@ func TestLiveBlobReuploadRepairsMissingObject(t *testing.T) {
 			assertBlobDownload(t, ctx, k, repo, original.Path, payload)
 			assertBlobDownload(t, ctx, k, repo, repaired.Path, payload)
 		})
+	}
+}
+
+func TestLiveBlobLeaseStartsAfterDigestLock(t *testing.T) {
+	s, repo, _ := usageFixtureForDSN(t, blobTestDSN())
+	cleanupBlobTestRows(t, s, repo)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	const lease = 400 * time.Millisecond
+	const digest = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+	b := domain.Blob{ID: domain.NewBlobID(), PoolID: repo.PoolID, SHA256: digest, StorageKey: digest + "11111111111111111111111111111111"}
+	blocker, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Rollback(context.Background())
+	if err := lockBlob(ctx, blocker, b); err != nil {
+		t.Fatal(err)
+	}
+
+	reply := make(chan error, 1)
+	go func() { _, err := s.prepareBlobWrite(ctx, b, nil, lease); reply <- err }()
+	for {
+		var waiting bool
+		err := blocker.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_locks
+     WHERE locktype='advisory' AND NOT granted AND (classid,objid,objsubid) IN
+      (SELECT classid,objid,objsubid FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory'))`).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case <-time.After(5 * time.Millisecond):
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	var releasedAt time.Time
+	if err := blocker.QueryRow(ctx, "SELECT clock_timestamp() FROM pg_sleep($1)", (2 * lease).Seconds()).Scan(&releasedAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := blocker.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-reply; err != nil {
+		t.Fatal(err)
+	}
+	var issuedAt, expiresAt, retryAfter time.Time
+	if err := s.pool.QueryRow(ctx, "SELECT created_at,lease_expires_at,retry_after FROM pending_blob_deletes WHERE id=$1", b.ID).Scan(&issuedAt, &expiresAt, &retryAfter); err != nil {
+		t.Fatal(err)
+	}
+	if issuedAt.Before(releasedAt) || expiresAt.Sub(issuedAt) != lease || retryAfter.Sub(expiresAt) != spi.BlobWriteCleanupGrace {
+		t.Fatalf("lock wait consumed the lease: released=%s issued=%s expires=%s retry=%s", releasedAt, issuedAt, expiresAt, retryAfter)
+	}
+	assertBlobCandidate(t, s, b.ID, false)
+	if deleted, err := s.CollectBlob(ctx, b, func(context.Context, string) error { t.Error("GC attempted to claim newly leased write"); return nil }); deleted || err != nil {
+		t.Fatalf("GC got newly leased write: %t %v", deleted, err)
 	}
 }

@@ -3,7 +3,9 @@ package core
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -62,5 +64,76 @@ func TestRenewBlobWriteLeaseStopsOnLostLease(t *testing.T) {
 	ticks <- time.Now()
 	if err := renewBlobWriteLease(t.Context(), renewal, id, ticks); !errors.Is(err, lost) || renewal.renewed != id {
 		t.Fatalf("renewal should report the lost lease for %s: renewed=%s err=%v", id, renewal.renewed, err)
+	}
+}
+
+type shutdownBlobWriter struct {
+	spi.Store
+	started  chan struct{}
+	canceled chan struct{}
+	release  chan struct{}
+}
+
+func (s shutdownBlobWriter) PrepareBlobWrite(_ context.Context, blob domain.Blob, _ *domain.Blob) (domain.Blob, error) {
+	return blob, nil
+}
+func (s shutdownBlobWriter) CommitBlobWrite(context.Context, domain.Blob, *domain.Blob) (domain.Blob, error) {
+	panic("canceled write must not commit")
+}
+func (s shutdownBlobWriter) ConfirmUnpublishedBlobWrite(context.Context, domain.BlobID) error {
+	return nil
+}
+func (s shutdownBlobWriter) RenewBlobWriteLease(ctx context.Context, _ domain.BlobID) error {
+	close(s.started)
+	<-ctx.Done()
+	close(s.canceled)
+	<-s.release
+	return ctx.Err()
+}
+
+type shutdownBlobBackend struct{ spi.BlobStore }
+
+func (shutdownBlobBackend) PutWithKey(ctx context.Context, _ io.Reader, prepare func(spi.BlobDigest) (string, error)) (spi.BlobDigest, error) {
+	digest := spi.BlobDigest{SHA256: strings.Repeat("a", 64)}
+	if _, err := prepare(digest); err != nil {
+		return digest, err
+	}
+	<-ctx.Done()
+	return digest, ctx.Err()
+}
+
+func TestKernelShutdownCancelsAndWaitsForBlobRenewal(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	writer := shutdownBlobWriter{started: make(chan struct{}), canceled: make(chan struct{}), release: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(writer.release) })
+	defer release()
+	k := NewKernel(KernelOptions{Store: writer, BlobWriteRenewInterval: time.Millisecond})
+	upload := make(chan error, 1)
+	go func() { _, err := k.putAssetBlob(ctx, shutdownBlobBackend{}, spi.PutAssetRequest{}); upload <- err }()
+	select {
+	case <-writer.started:
+	case <-ctx.Done():
+		t.Fatal("renewal never started")
+	}
+
+	shutdownCtx, stopShutdown := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer stopShutdown()
+	stopped := make(chan error, 1)
+	go func() { stopped <- k.Shutdown(shutdownCtx) }()
+	select {
+	case <-writer.canceled:
+	case <-ctx.Done():
+		t.Fatal("shutdown did not cancel renewal")
+	}
+	if err := <-stopped; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("shutdown returned before renewal exited: %v", err)
+	}
+	release()
+	if err := k.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-upload; !errors.Is(err, context.Canceled) {
+		t.Fatalf("upload was not canceled: %v", err)
 	}
 }

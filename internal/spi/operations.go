@@ -84,8 +84,20 @@ func JobLeaseFromContext(ctx context.Context) (string, int) {
 }
 
 type MaintenanceJobPayload struct {
-	DryRun bool `json:"dryRun,omitempty"`
-	Limit  int  `json:"limit,omitempty"`
+	DryRun           bool `json:"dryRun,omitempty"`
+	Limit            int  `json:"limit,omitempty"`
+	PendingBlobsOnly bool `json:"pendingBlobsOnly,omitempty"`
+}
+
+type pendingBlobGCKey struct{}
+
+func WithPendingBlobGC(ctx context.Context) context.Context {
+	return context.WithValue(ctx, pendingBlobGCKey{}, true)
+}
+
+func IsPendingBlobGC(ctx context.Context) bool {
+	pending, _ := ctx.Value(pendingBlobGCKey{}).(bool)
+	return pending
 }
 
 type WebhookJobPayload struct {

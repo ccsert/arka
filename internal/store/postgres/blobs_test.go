@@ -146,17 +146,23 @@ func assertBlobCandidate(t *testing.T, s *Store, id domain.BlobID, want bool) {
 }
 
 func TestLiveBlobZombieDelete(t *testing.T) {
-	t.Run("FS", func(t *testing.T) {
-		backend, err := fs.New(t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
+	withLiveBlobBackends(t, func(t *testing.T, backend spi.BlobStore) {
 		for _, tc := range []struct {
 			name   string
 			legacy bool
 		}{{"legacy_to_generation", true}, {"generation_to_generation", false}} {
 			t.Run(tc.name, func(t *testing.T) { testBlobZombieDelete(t, backend, tc.legacy) })
 		}
+	})
+}
+func withLiveBlobBackends(t *testing.T, run func(*testing.T, spi.BlobStore)) {
+	t.Helper()
+	t.Run("FS", func(t *testing.T) {
+		backend, err := fs.New(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		run(t, backend)
 	})
 	t.Run("RustFS", func(t *testing.T) {
 		endpoint := os.Getenv("ARKA_TEST_S3_ENDPOINT")
@@ -182,12 +188,7 @@ func TestLiveBlobZombieDelete(t *testing.T) {
 		if err := backend.EnsureBucket(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		for _, tc := range []struct {
-			name   string
-			legacy bool
-		}{{"legacy_to_generation", true}, {"generation_to_generation", false}} {
-			t.Run(tc.name, func(t *testing.T) { testBlobZombieDelete(t, backend, tc.legacy) })
-		}
+		run(t, backend)
 	})
 }
 

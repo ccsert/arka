@@ -317,6 +317,9 @@ func (w *Worker) executeMaintenance(ctx context.Context, job domain.AsyncJob, ac
 		return nil, err
 	}
 	if job.Kind == domain.JobKindBlobGC {
+		if input.PendingBlobsOnly {
+			ctx = spi.WithPendingBlobGC(ctx)
+		}
 		got, err := w.opts.Maintenance.RunBlobGC(ctx, actor, input.DryRun, input.Limit)
 		return encodeResult(struct {
 			DryRun         bool  `json:"dryRun"`

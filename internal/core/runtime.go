@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/ccsert/arka/internal/auth"
@@ -116,9 +115,17 @@ func (k *Kernel) putAssetBlob(ctx context.Context, bs spi.BlobStore, req spi.Put
 	defer stopLimit()
 	writeCtx, stopWrite := context.WithCancelCause(limited)
 	defer stopWrite(nil)
+	stopShutdown := context.AfterFunc(k.bgCtx, func() { stopWrite(context.Canceled) })
+	defer stopShutdown()
 	leaseCtx, stopLease := context.WithCancel(writeCtx)
-	var heartbeat sync.WaitGroup
-	defer func() { stopLease(); heartbeat.Wait() }()
+	var heartbeatDone <-chan struct{}
+	finishLease := func() {
+		stopLease()
+		if heartbeatDone != nil {
+			<-heartbeatDone
+		}
+	}
+	defer finishLease()
 
 	var blob domain.Blob
 	var missing *domain.Blob
@@ -148,9 +155,17 @@ func (k *Kernel) putAssetBlob(ctx context.Context, bs spi.BlobStore, req spi.Put
 				return "", err
 			}
 		}
+		k.bgMu.Lock()
+		defer k.bgMu.Unlock()
+		if err := k.bgCtx.Err(); err != nil {
+			return "", err
+		}
 		fresh = true
-		heartbeat.Go(func() {
-			ticker := time.NewTicker(spi.BlobWriteLease / 3)
+		done := make(chan struct{})
+		heartbeatDone = done
+		k.bgWG.Go(func() {
+			defer close(done)
+			ticker := time.NewTicker(k.blobWriteRenewInterval)
 			defer ticker.Stop()
 			if err := renewBlobWriteLease(leaseCtx, writer, candidate.ID, ticker.C); err != nil && leaseCtx.Err() == nil {
 				stopWrite(err)
@@ -160,8 +175,7 @@ func (k *Kernel) putAssetBlob(ctx context.Context, bs spi.BlobStore, req spi.Put
 	})
 	// Once storage returns, the registration transaction owns the lease check.
 	// Stop the heartbeat before it can mistake a committed intent for a lost lease.
-	stopLease()
-	heartbeat.Wait()
+	finishLease()
 	if err != nil {
 		// A storage error after handing off the key may still have committed bytes.
 		// The inactive lease and quiet interval let GC resolve that outcome.
