@@ -110,6 +110,12 @@ func awsObjectIdentity(u *url.URL) (identity string, recognized bool) {
 			return "", true
 		}
 	}
+	lowerBucket := strings.ToLower(bucket)
+	if strings.HasSuffix(lowerBucket, "-s3alias") || strings.HasSuffix(lowerBucket, "--ol-s3") {
+		// Access Point / Object Lambda aliases map to an underlying bucket whose
+		// name cannot be derived from the request URL alone.
+		return "", true
+	}
 	// General-purpose bucket names are unique in an AWS partition. The
 	// legacy global endpoint can route to regional buckets in that partition.
 	return spi.BlobBackendIdentity("s3-aws", partition, bucket, prefix), true

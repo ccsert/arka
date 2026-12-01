@@ -234,3 +234,49 @@ func TestProxyBlockedOutboundServesOnlyAuthorizedCachedDigestAliases(t *testing.
 		t.Fatalf("offline oversized alias: %d %s", w.Code, w.Body)
 	}
 }
+
+type quarantinedGroupRuntime struct {
+	*mockRuntime
+	members           []domain.Repository
+	quarantinedRepoID domain.RepoID
+}
+
+func (rt *quarantinedGroupRuntime) ResolveGroupMembers(context.Context, domain.Repository, domain.Principal) ([]domain.Repository, error) {
+	return rt.members, nil
+}
+
+func (rt *quarantinedGroupRuntime) CheckDownload(_ context.Context, repo domain.Repository, _ domain.Asset) error {
+	if repo.ID == rt.quarantinedRepoID {
+		return domain.Quarantined("signature required")
+	}
+	return nil
+}
+
+func TestGroupDigestLookupContinuesPastQuarantinedMember(t *testing.T) {
+	m1 := domain.Repository{ID: domain.NewRepoID(), Name: "hosted-quarantined", Type: domain.RepoTypeHosted}
+	m2 := domain.Repository{ID: domain.NewRepoID(), Name: "hosted-valid", Type: domain.RepoTypeHosted}
+	group := domain.Repository{ID: domain.NewRepoID(), Name: "group", Type: domain.RepoTypeGroup}
+	rt := &quarantinedGroupRuntime{
+		mockRuntime:       newMockRuntime(),
+		members:           []domain.Repository{m1, m2},
+		quarantinedRepoID: m1.ID,
+	}
+	const image, raw = "team/app", `{"schemaVersion":2}`
+	digest := sha256Hex([]byte(raw))
+	key := namedManifestDigestPath(image, digest)
+	for _, repo := range []domain.Repository{m1, m2} {
+		if _, err := rt.PutAsset(t.Context(), spi.PutAssetRequest{
+			Repository: repo, RelPath: key, ContentType: defaultManifestContentType, Body: strings.NewReader(raw),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := New()
+	if w := serveTestV2(d, rt, group, http.MethodGet, image+"/manifests/sha256:"+digest, nil); w.Code != http.StatusOK || w.Body.String() != raw {
+		t.Fatalf("group digest past quarantined member: %d %s", w.Code, w.Body)
+	}
+	rt.members = []domain.Repository{m1}
+	if w := serveTestV2(d, rt, group, http.MethodGet, image+"/manifests/sha256:"+digest, nil); w.Code != http.StatusForbidden {
+		t.Fatalf("group digest with only quarantined member: %d %s", w.Code, w.Body)
+	}
+}

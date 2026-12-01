@@ -57,11 +57,18 @@ func (m *snapshotMetadataInventory) add(a domain.Asset) {
 
 func (m *snapshotMetadataInventory) merge(meta *MavenMetadata) {
 	version := path.Base(m.dir)
-	if meta == nil || meta.Version != "" && meta.Version != version {
+	if meta == nil {
+		return
+	}
+	if metaVersion := strings.TrimSpace(meta.Version); metaVersion != "" && metaVersion != version {
 		return
 	}
 	stem := strings.TrimSuffix(version, "SNAPSHOT")
 	for _, entry := range meta.Versioning.SnapshotVersions {
+		entry.Extension = strings.TrimSpace(entry.Extension)
+		entry.Classifier = strings.TrimSpace(entry.Classifier)
+		entry.Value = strings.TrimSpace(entry.Value)
+		entry.Updated = strings.TrimSpace(entry.Updated)
 		value, matches := strings.CutPrefix(entry.Value, stem)
 		timestamp, number, ok := strings.Cut(value, "-")
 		if !matches || !ok || entry.Extension == "" {

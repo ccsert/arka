@@ -400,3 +400,24 @@ func TestScopedSnapshotPathRequiresVersionOrArtifactLayout(t *testing.T) {
 		})
 	}
 }
+
+func TestSnapshotMetadataMergeTrimsWhitespace(t *testing.T) {
+	inv := newSnapshotMetadataInventory("com/acme/demo/1.1-SNAPSHOT/maven-metadata.xml")
+	inv.merge(&MavenMetadata{
+		Version: " 1.1-SNAPSHOT ",
+		Versioning: MavenVersioning{
+			SnapshotVersions: []MavenSnapshotVersion{
+				{Extension: " jar ", Classifier: " sources ", Value: " 1.1-20260102.120000-2 ", Updated: " 20260102120000 "},
+				{Extension: "pom", Value: "1.1-20260101.120000-1", Updated: "20260101120000"},
+			},
+		},
+	})
+	meta := inv.metadata()
+	want := []MavenSnapshotVersion{
+		{Classifier: "sources", Extension: "jar", Value: "1.1-20260102.120000-2", Updated: "20260102120000"},
+		{Extension: "pom", Value: "1.1-20260101.120000-1", Updated: "20260101120000"},
+	}
+	if meta.Versioning.Snapshot == nil || meta.Versioning.Snapshot.BuildNumber != 2 || !slices.Equal(meta.Versioning.SnapshotVersions, want) {
+		t.Fatalf("unexpected trimmed snapshot merge: %+v", meta.Versioning)
+	}
+}

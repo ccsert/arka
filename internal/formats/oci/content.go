@@ -193,7 +193,7 @@ func (d *Driver) handleManifestRead(w http.ResponseWriter, r *http.Request, repo
 			memberErr := serveManifestMember(w, r, member, imageName, ref, assetPath, upstreamPath, rt)
 			switch {
 			case domain.IsCode(memberErr, domain.ErrCodeNotFound):
-			case isDigest && domain.IsCode(memberErr, domain.ErrCodeForbidden):
+			case isDigest && isManifestAccessDenied(memberErr):
 				denied = memberErr
 			default:
 				writeManifestReadError(w, memberErr)
@@ -241,7 +241,7 @@ func serveManifestDigestPaths(w http.ResponseWriter, r *http.Request, repo domai
 			switch {
 			case domain.IsCode(err, domain.ErrCodeNotFound):
 				continue
-			case domain.IsCode(err, domain.ErrCodeForbidden):
+			case isManifestAccessDenied(err):
 				denied = err
 				continue
 			case err != nil:
@@ -255,7 +255,7 @@ func serveManifestDigestPaths(w http.ResponseWriter, r *http.Request, repo domai
 		err := spi.ServeAsset(w, r, rt, repo, key, opts)
 		switch {
 		case domain.IsCode(err, domain.ErrCodeNotFound):
-		case domain.IsCode(err, domain.ErrCodeForbidden):
+		case isManifestAccessDenied(err):
 			denied = err
 		default:
 			return err
@@ -265,6 +265,10 @@ func serveManifestDigestPaths(w http.ResponseWriter, r *http.Request, repo domai
 		return denied
 	}
 	return domain.NotFound("manifest unknown")
+}
+
+func isManifestAccessDenied(err error) bool {
+	return domain.IsCode(err, domain.ErrCodeForbidden) || domain.IsCode(err, domain.ErrCodeQuarantined)
 }
 
 func serveProxyManifest(w http.ResponseWriter, r *http.Request, repo domain.Repository, image, ref, assetPath, upstreamPath, digest string, rt spi.Runtime) error {
@@ -291,7 +295,7 @@ func serveProxyManifest(w http.ResponseWriter, r *http.Request, repo domain.Repo
 			paths := manifestDigestPaths(image, digest)
 			return serveManifestDigestPaths(w, r, repo, image, digest, paths[:len(paths)-1], rt)
 		}
-		if domain.IsCode(err, domain.ErrCodeForbidden) || isManifestLimit(err) {
+		if isManifestAccessDenied(err) || isManifestLimit(err) {
 			return err
 		}
 		return domain.NotFound("manifest unknown")

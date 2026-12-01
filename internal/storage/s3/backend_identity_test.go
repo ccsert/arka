@@ -44,13 +44,16 @@ func TestBackendIdentityCanonicalAWS(t *testing.T) {
 }
 
 func TestBackendIdentityUnknownAWSRouteDefers(t *testing.T) {
-	for _, endpoint := range []string{
-		"https://s3.us-west-2.amazonaws.com:9443",
-		"https://example-123456789012.s3-accesspoint.us-west-2.amazonaws.com",
+	for _, cfg := range []Config{
+		{Endpoint: "https://s3.us-west-2.amazonaws.com:9443", Bucket: "assets", PathStyle: true},
+		{Endpoint: "https://example-123456789012.s3-accesspoint.us-west-2.amazonaws.com", Bucket: "assets", PathStyle: true},
+		{Endpoint: "https://s3.us-west-2.amazonaws.com", Bucket: "ap-alias-123456789012-s3alias"},
+		{Endpoint: "https://s3.us-west-2.amazonaws.com", Bucket: "ap-alias-123456789012-s3alias", PathStyle: true},
+		{Endpoint: "https://s3.us-west-2.amazonaws.com", Bucket: "olap-alias-123456789012--ol-s3"},
 	} {
-		raw := identityConfig(t, Config{Endpoint: endpoint, Bucket: "assets", PathStyle: true})
+		raw := identityConfig(t, cfg)
 		if BackendIdentity(raw) != "" || len(BackendAliases(raw)) != 0 {
-			t.Fatalf("unknown AWS route %q must remain unidentified", endpoint)
+			t.Fatalf("unknown or aliased AWS route %+v must remain unidentified", cfg)
 		}
 	}
 }
