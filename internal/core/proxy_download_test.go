@@ -461,3 +461,39 @@ func TestProxyDownloadBuffersWriterWithoutDeadlineSupport(t *testing.T) {
 		t.Fatalf("wrong fallback response: found=%v, err=%v, headers=%v, body=%q", found, err, recorder.Header(), recorder.Body.String())
 	}
 }
+
+func TestProxyBodyIdleTimeoutAbortsStalledRedirect(t *testing.T) {
+	redirectCanceled := make(chan struct{})
+	var destinationRequests atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/destination" {
+			destinationRequests.Add(1)
+			_, _ = io.WriteString(w, "destination")
+			return
+		}
+		w.Header().Set("Location", "/destination")
+		w.Header().Set("Content-Length", "1")
+		w.WriteHeader(http.StatusFound)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+		close(redirectCanceled)
+	}))
+	defer upstream.Close()
+
+	k, store, _ := newProxyDownloadTestKernel(t, upstream.URL, nil)
+	k.proxyCache.readIdleTimeout = 100 * time.Millisecond
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+
+	up, err := k.FetchUpstream(ctx, store.repo, "redirect")
+	if up != nil {
+		up.Body.Close()
+	}
+	if !errors.Is(err, errProxyReadIdle) || ctx.Err() != nil {
+		t.Fatalf("stalled redirect should hit the body idle timeout first: %v (context: %v)", err, ctx.Err())
+	}
+	awaitProxyTest(t, ctx, redirectCanceled)
+	if got := destinationRequests.Load(); got != 0 {
+		t.Fatalf("stalled redirect made %d destination requests", got)
+	}
+}

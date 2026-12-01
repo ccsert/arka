@@ -395,10 +395,8 @@ func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relP
 			return checkRedirect(req, via)
 		}
 	}
-	requestCtx, cancelRequest := context.WithCancel(ctx)
-	req, err := http.NewRequestWithContext(requestCtx, opts.Method, targetURL, opts.Body)
+	req, err := http.NewRequestWithContext(ctx, opts.Method, targetURL, opts.Body)
 	if err != nil {
-		cancelRequest()
 		spanErr = domain.UpstreamError("build upstream request", err)
 		return nil, spanErr
 	}
@@ -418,10 +416,10 @@ func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relP
 	} else if credentials && req.Header.Get("Authorization") == "" && repo.Upstream.Username != "" {
 		req.SetBasicAuth(repo.Upstream.Username, repo.Upstream.Password)
 	}
+	client.Transport = &proxyIdleTransport{base: client.Transport, timeout: k.proxyCache.readIdleTimeout}
 	start := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
-		cancelRequest()
 		k.metrics.ObserveProxyUpstream(repo.Format, 599, time.Since(start))
 		spanErr = domain.UpstreamError("upstream request failed", err)
 		return nil, spanErr
@@ -434,7 +432,7 @@ func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relP
 		ContentType:   resp.Header.Get("Content-Type"),
 		ContentLength: resp.ContentLength,
 		ETag:          resp.Header.Get("ETag"),
-		Body:          newProxyIdleBody(resp.Body, k.proxyCache.readIdleTimeout, cancelRequest),
+		Body:          resp.Body,
 	}, nil
 }
 

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ccsert/arka/internal/domain"
@@ -467,6 +468,36 @@ func validProxyETag(etag string) bool {
 
 var errProxyReadIdle = errors.New("upstream proxy response body read timed out without progress")
 
+// Each client.Do gets its own transport wrapper so an idle hop can stop
+// redirects without affecting another request on the shared transport.
+type proxyIdleTransport struct {
+	base    http.RoundTripper
+	timeout time.Duration
+	stalled atomic.Bool
+}
+
+func (t *proxyIdleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// http.Client ignores errors while draining an intermediate response.
+	if t.stalled.Load() {
+		return nil, errProxyReadIdle
+	}
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	ctx, cancel := context.WithCancel(req.Context())
+	resp, err := base.RoundTrip(req.WithContext(ctx))
+	if err != nil || resp == nil || resp.Body == nil {
+		cancel()
+		return resp, err
+	}
+	resp.Body = &proxyIdleBody{
+		ReadCloser: resp.Body, timeout: t.timeout, cancel: cancel,
+		expired: make(chan struct{}), stalled: &t.stalled,
+	}
+	return resp, nil
+}
+
 // A watchdog runs only while reading the upstream, so storage and client
 // backpressure are outside the idle-read budget.
 type proxyIdleBody struct {
@@ -475,10 +506,7 @@ type proxyIdleBody struct {
 	cancel  context.CancelFunc
 	timer   *time.Timer
 	expired chan struct{}
-}
-
-func newProxyIdleBody(body io.ReadCloser, timeout time.Duration, cancel context.CancelFunc) *proxyIdleBody {
-	return &proxyIdleBody{ReadCloser: body, timeout: timeout, cancel: cancel, expired: make(chan struct{})}
+	stalled *atomic.Bool
 }
 
 func (b *proxyIdleBody) Close() error {
@@ -497,6 +525,7 @@ func (b *proxyIdleBody) Read(p []byte) (int, error) {
 	}
 	if b.timer == nil {
 		b.timer = time.AfterFunc(b.timeout, func() {
+			b.stalled.Store(true)
 			b.cancel()
 			close(b.expired)
 		})
