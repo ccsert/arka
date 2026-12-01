@@ -90,35 +90,102 @@ func StorePackageArchive(ctx context.Context, rt Runtime, repo domain.Repository
 	if _, err := src.Seek(0, io.SeekStart); err != nil {
 		return domain.Asset{}, err
 	}
+	archive := packageAssetWrite{
+		request:   PutAssetRequest{Repository: repo, RelPath: path, ContentType: mediaType, Body: src, Coordinate: coord},
+		checksum:  checksum,
+		immutable: true,
+	}
+	metadata := make([]packageAssetWrite, len(companions))
+	for i, companion := range companions {
+		metadata[i] = packageAssetWrite{
+			request: PutAssetRequest{
+				Repository: repo, RelPath: companion.Path, ContentType: companion.ContentType, Body: bytes.NewReader(companion.Data), Coordinate: coord,
+			},
+			checksum: fmt.Sprintf("%x", sha256.Sum256(companion.Data)),
+			preserve: companion.PreserveExisting,
+		}
+	}
+	preparer, canPrepare := rt.(AssetPreparer)
+	if canPrepare {
+		if err := archive.prepare(ctx, rt, preparer); err != nil {
+			return domain.Asset{}, err
+		}
+		for i := range metadata {
+			if err := metadata[i].prepare(ctx, rt, preparer); err != nil {
+				return domain.Asset{}, err
+			}
+		}
+	}
 	var asset domain.Asset
 	err := WithRepositoryAssetLock(ctx, rt, repo, path, func(ctx context.Context) error {
 		var err error
-		asset, err = rt.HeadAsset(ctx, repo, path)
-		if domain.IsCode(err, domain.ErrCodeNotFound) {
-			asset, err = rt.PutAsset(ctx, PutAssetRequest{Repository: repo, RelPath: path, ContentType: mediaType, Body: src, Coordinate: coord, ExpectedSHA256: checksum})
-		}
+		asset, err = archive.publish(ctx, rt, canPrepare)
 		if err != nil {
 			return err
 		}
-		if !strings.EqualFold(asset.SHA256, checksum) {
-			return domain.Conflict("package version already exists")
-		}
-		for _, companion := range companions {
-			existing, err := rt.HeadAsset(ctx, repo, companion.Path)
-			if err == nil && (companion.PreserveExisting || existing.SHA256 == fmt.Sprintf("%x", sha256.Sum256(companion.Data))) {
-				continue
-			}
-			if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
-				return err
-			}
-			_, err = rt.PutAsset(ctx, PutAssetRequest{Repository: repo, RelPath: companion.Path, ContentType: companion.ContentType, Body: bytes.NewReader(companion.Data), Coordinate: coord})
-			if err != nil {
+		for i := range metadata {
+			if _, err := metadata[i].publish(ctx, rt, canPrepare); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
 	return asset, err
+}
+
+// AssetPreparer separates blob I/O from the catalog write so package drivers
+// can commit a whole set of assets under a short repository lock.
+type AssetPreparer interface {
+	PrepareAsset(context.Context, PutAssetRequest) (func(context.Context) (domain.Asset, error), error)
+}
+
+type packageAssetWrite struct {
+	request             PutAssetRequest
+	checksum            string
+	immutable, preserve bool
+	commit              func(context.Context) (domain.Asset, error)
+}
+
+func (w *packageAssetWrite) inspect(ctx context.Context, rt Runtime) (domain.Asset, bool, error) {
+	asset, err := rt.HeadAsset(ctx, w.request.Repository, w.request.RelPath)
+	if domain.IsCode(err, domain.ErrCodeNotFound) {
+		return domain.Asset{}, true, nil
+	}
+	if err != nil {
+		return domain.Asset{}, false, err
+	}
+	if w.preserve || strings.EqualFold(asset.SHA256, w.checksum) {
+		return asset, false, nil
+	}
+	if w.immutable {
+		return asset, false, domain.Conflict("package version already exists")
+	}
+	return asset, true, nil
+}
+
+func (w *packageAssetWrite) prepare(ctx context.Context, rt Runtime, preparer AssetPreparer) error {
+	_, needed, err := w.inspect(ctx, rt)
+	if err != nil || !needed {
+		return err
+	}
+	w.request.ExpectedSHA256 = w.checksum
+	w.commit, err = preparer.PrepareAsset(ctx, w.request)
+	return err
+}
+
+func (w *packageAssetWrite) publish(ctx context.Context, rt Runtime, prepared bool) (domain.Asset, error) {
+	asset, needed, err := w.inspect(ctx, rt)
+	if err != nil || !needed {
+		return asset, err
+	}
+	if !prepared {
+		w.request.ExpectedSHA256 = w.checksum
+		return rt.PutAsset(ctx, w.request)
+	}
+	if w.commit == nil {
+		return domain.Asset{}, domain.Conflict("package assets changed during preparation, retry the publication")
+	}
+	return w.commit(ctx)
 }
 
 // PackageMemberMiss reports when ordered member lookup can try the next

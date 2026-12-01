@@ -7,6 +7,7 @@ import (
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -28,7 +29,29 @@ type advisoryPublicationSession struct {
 
 var errAdvisorySessionLost = errors.New("database advisory lock session lost")
 
-func (s *advisoryPublicationSession) transact(ctx context.Context, write func(pgx.Tx) error) (err error) {
+const publicationCleanupTimeout = 3 * time.Second
+
+type publicationQueryKey struct{}
+
+type publicationCancelWatcher struct {
+	defaultHandler, protocolHandler ctxwatch.Handler
+	active                          ctxwatch.Handler
+}
+
+func (w *publicationCancelWatcher) HandleCancel(ctx context.Context) {
+	w.active = w.defaultHandler
+	if enabled, _ := ctx.Value(publicationQueryKey{}).(bool); enabled {
+		w.active = w.protocolHandler
+	}
+	w.active.HandleCancel(ctx)
+}
+
+func (w *publicationCancelWatcher) HandleUnwatchAfterCancel() {
+	w.active.HandleUnwatchAfterCancel()
+	w.active = nil
+}
+
+func (s *advisoryPublicationSession) transact(ctx context.Context, write func(context.Context, pgx.Tx) error) (err error) {
 	select {
 	case s.busy <- struct{}{}:
 		defer func() { <-s.busy }()
@@ -44,11 +67,12 @@ func (s *advisoryPublicationSession) transact(ctx context.Context, write func(pg
 	if s.lost {
 		return errAdvisorySessionLost
 	}
+	ctx = context.WithValue(ctx, publicationQueryKey{}, true)
 	conn := s.conn.Conn()
 	var tx pgx.Tx
 	defer func() {
 		if tx != nil {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), publicationCleanupTimeout)
 			_ = tx.Rollback(cleanup)
 			cancel()
 		}
@@ -62,10 +86,11 @@ func (s *advisoryPublicationSession) transact(ctx context.Context, write func(pg
 	if err != nil {
 		return err
 	}
-	if err := write(tx); err != nil {
-		return err
+	err = write(ctx, tx)
+	if cause := ctx.Err(); cause != nil {
+		return errors.Join(cause, err)
 	}
-	if err := ctx.Err(); err != nil {
+	if err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -124,7 +149,7 @@ func (s *Store) WithAssetWrite(ctx context.Context, repo domain.RepoID, write fu
 	} else if session, ok := ctx.Value(advisoryPublicationKey{}).(*advisoryPublicationSession); ok && session.store == s {
 		// Reuse the job's session for the short catalog transaction and leave
 		// the pool's spare connection available for queries and heartbeats.
-		return session.transact(ctx, func(tx pgx.Tx) error {
+		return session.transact(ctx, func(ctx context.Context, tx pgx.Tx) error {
 			return s.WithAssetWrite(context.WithValue(ctx, publicationKey{}, publication{s, repo, tx}), repo, write)
 		})
 	}

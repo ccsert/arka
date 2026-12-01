@@ -460,6 +460,9 @@ func (s *serverLifecycle) drainDatabaseUsers(ctx context.Context, requests, work
 	for _, done := range []<-chan struct{}{worker, webhooks, kernel, requests} {
 		if err := waitForShutdown(ctx, done); err != nil {
 			slog.Error("arka database users exceeded the shutdown deadline", "err", err)
+			// Dispatcher shutdown fences new database writes at its deadline
+			// and joins any admitted attempt write before it returns.
+			<-webhooks
 			return
 		}
 	}

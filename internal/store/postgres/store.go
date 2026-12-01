@@ -12,6 +12,7 @@ import (
 	"github.com/ccsert/arka/internal/spi"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -35,6 +36,16 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
+	}
+	buildDefaultWatcher := cfg.ConnConfig.BuildContextWatcherHandler
+	cfg.ConnConfig.BuildContextWatcherHandler = func(conn *pgconn.PgConn) ctxwatch.Handler {
+		return &publicationCancelWatcher{
+			defaultHandler: buildDefaultWatcher(conn),
+			// pgx sends a PostgreSQL CancelRequest on a separate transport and
+			// drains it before reusing the session. The socket deadline is only
+			// the fallback when the server or network stops responding.
+			protocolHandler: &pgconn.CancelRequestContextWatcherHandler{Conn: conn, DeadlineDelay: publicationCleanupTimeout},
+		}
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

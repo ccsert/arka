@@ -47,6 +47,8 @@ type Dispatcher struct {
 	cancel            context.CancelFunc
 	persistenceCtx    context.Context
 	cancelPersistence context.CancelFunc
+	persistenceClosed bool
+	persistence       sync.WaitGroup
 }
 
 func NewDispatcher(store spi.WebhookStore, httpClient *http.Client) *Dispatcher {
@@ -76,8 +78,8 @@ func (d *Dispatcher) Attach(bus spi.EventBus) {
 	})
 }
 
-// Shutdown stops accepting new work. If its caller's deadline expires, it
-// cancels active requests and allows their bounded database finalizers to drain.
+// Shutdown reserves the last part of the caller's budget for database writes
+// after canceling HTTP. It joins admitted writes before returning.
 func (d *Dispatcher) Shutdown(ctx context.Context) error {
 	d.mu.Lock()
 	if !d.closed {
@@ -88,24 +90,45 @@ func (d *Dispatcher) Shutdown(ctx context.Context) error {
 	}
 	d.mu.Unlock()
 	defer d.cancel()
-	defer d.cancelPersistence()
+	defer d.stopPersistence()
+
+	deliveryCtx := ctx
+	deadline, bounded := ctx.Deadline()
+	if bounded {
+		reserve := min(attemptPersistenceTimeout, max(0, time.Until(deadline)/2))
+		var cancel context.CancelFunc
+		deliveryCtx, cancel = context.WithDeadline(ctx, deadline.Add(-reserve))
+		defer cancel()
+	}
 	select {
 	case <-d.drained:
 		d.wg.Wait()
 		return nil
-	case <-ctx.Done():
+	case <-deliveryCtx.Done():
 		d.cancel()
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), attemptPersistenceTimeout+time.Second)
-		defer cancel()
-		select {
-		case <-d.drained:
-			d.wg.Wait()
-		case <-cleanup.Done():
-			d.cancelPersistence()
-			return fmt.Errorf("drain webhook persistence: %w", ctx.Err())
-		}
-		return ctx.Err()
 	}
+
+	drainUntil := time.Now().Add(attemptPersistenceTimeout)
+	if bounded && deadline.Before(drainUntil) {
+		drainUntil = deadline
+	}
+	cleanup, cancel := context.WithDeadline(context.WithoutCancel(ctx), drainUntil)
+	defer cancel()
+	select {
+	case <-d.drained:
+		d.wg.Wait()
+		return ctx.Err()
+	case <-cleanup.Done():
+		return fmt.Errorf("drain webhook persistence: %w", cleanup.Err())
+	}
+}
+
+func (d *Dispatcher) stopPersistence() {
+	d.mu.Lock()
+	d.persistenceClosed = true
+	d.mu.Unlock()
+	d.cancelPersistence()
+	d.persistence.Wait()
 }
 
 func (d *Dispatcher) startDelivery(ctx context.Context) (context.Context, func(), error) {
@@ -125,7 +148,14 @@ func (d *Dispatcher) startDelivery(ctx context.Context) (context.Context, func()
 	}, nil
 }
 
-func (d *Dispatcher) persistenceContext(ctx context.Context) (context.Context, func()) {
+func (d *Dispatcher) persistenceContext(ctx context.Context) (context.Context, func(), error) {
+	d.mu.Lock()
+	if d.persistenceClosed {
+		d.mu.Unlock()
+		return nil, nil, context.Canceled
+	}
+	d.persistence.Add(1)
+	d.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attemptPersistenceTimeout)
 	stop := context.AfterFunc(d.persistenceCtx, cancel)
 	if d.persistenceCtx.Err() != nil {
@@ -134,7 +164,8 @@ func (d *Dispatcher) persistenceContext(ctx context.Context) (context.Context, f
 	return ctx, func() {
 		stop()
 		cancel()
-	}
+		d.persistence.Done()
+	}, nil
 }
 
 func (d *Dispatcher) finishDispatch() {
@@ -214,8 +245,11 @@ func (d *Dispatcher) dispatchEvent(ctx context.Context, ev spi.Event) {
 	}
 	if enqueuer != nil {
 		defer d.finishDispatch()
-		ctx, cancel := d.persistenceContext(ctx)
-		defer cancel()
+		ctx, finish, err := d.persistenceContext(ctx)
+		if err != nil {
+			return
+		}
+		defer finish()
 		if outbox, ok := enqueuer.(spi.WebhookOutbox); ok {
 			payload, err := spi.MarshalWebhookEvent(ev)
 			if err == nil {
@@ -344,8 +378,11 @@ func (d *Dispatcher) deliver(ctx context.Context, wh domain.Webhook, eventAction
 		}
 	}
 
-	saveCtx, saveCancel := d.persistenceContext(ctx)
-	defer saveCancel()
+	saveCtx, finish, err := d.persistenceContext(ctx)
+	if err != nil {
+		return delivery, err
+	}
+	defer finish()
 	if store, ok := d.store.(attemptStore); ok {
 		return delivery, store.RecordWebhookAttempt(saveCtx, delivery, eventID)
 	}
