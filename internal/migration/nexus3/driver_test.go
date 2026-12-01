@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/ccsert/arka/internal/domain"
@@ -108,5 +109,56 @@ func TestRepositorySettingsForbiddenFallback(t *testing.T) {
 	if err != nil || !report.Reachable || !report.RepositoriesReadable || report.RepositorySettingsReadable ||
 		!report.SecurityAPIReadable || report.ProxyCount != 1 || report.SupportedCount != 1 || len(report.Warnings) != 2 {
 		t.Fatalf("unexpected preflight: %+v, %v", report, err)
+	}
+}
+
+func TestAssetListingDistinguishesMissingItemsFromEmptyPage(t *testing.T) {
+	for _, test := range []struct {
+		name, body, next string
+		missing          bool
+	}{
+		{name: "empty array", body: `{"items":[],"continuationToken":null}`},
+		{name: "absent field", body: `{"continuationToken":"later"}`, next: "later", missing: true},
+		{name: "null field", body: `{"items":null}`, missing: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, test.body)
+			}))
+			defer server.Close()
+			got, err := New().ListAssets(t.Context(), domain.MigrationSource{BaseURL: server.URL}, "legacy", "")
+			if (err != nil) != test.missing || got.InventoryMissing != test.missing || len(got.Items) != 0 || got.ContinuationToken != test.next {
+				t.Fatalf("page = %+v, err = %v", got, err)
+			}
+			if (got.Items == nil) != test.missing {
+				t.Fatalf("items = %#v", got.Items)
+			}
+		})
+	}
+}
+
+func TestRepositoryDiscoveryReadsNestedGroupsFromTypedSettings(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/service/rest/v1/repositories":
+			_, _ = io.WriteString(w, `[
+				{"name":"outer","format":"maven2","type":"group"},
+				{"name":"inner","format":"maven2","type":"group"},
+				{"name":"a","format":"maven2","type":"hosted"},
+				{"name":"b","format":"maven2","type":"hosted"}
+			]`)
+		case "/service/rest/v1/repositories/maven/group/outer":
+			_, _ = io.WriteString(w, `{"name":"outer","group":{"memberNames":["inner","b"]}}`)
+		case "/service/rest/v1/repositories/maven/group/inner":
+			_, _ = io.WriteString(w, `{"name":"inner","group":{"memberNames":["b","a"]}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	repos, err := New().ListRepositories(t.Context(), domain.MigrationSource{BaseURL: server.URL})
+	if err != nil || len(repos) != 4 || !slices.Equal(repos[0].MemberNames, []string{"inner", "b"}) ||
+		!slices.Equal(repos[1].MemberNames, []string{"b", "a"}) {
+		t.Fatalf("repositories = %+v, err = %v", repos, err)
 	}
 }

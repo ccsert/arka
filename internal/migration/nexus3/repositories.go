@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/ccsert/arka/internal/domain"
@@ -79,7 +80,46 @@ func (d *Driver) ListRepositories(ctx context.Context, src domain.MigrationSourc
 	if err != nil && p.status != http.StatusForbidden && p.status != http.StatusNotFound {
 		return nil, err
 	}
-	return mergeRepositories(repositories, settings), nil
+	repos := mergeRepositories(repositories, settings)
+	d.fillMissingTopology(ctx, src, repos)
+	return repos, ctx.Err()
+}
+
+// Some versions and roles expose topology only through the typed endpoints.
+// A failed probe leaves the field unavailable for the provisioning planner.
+func (d *Driver) fillMissingTopology(ctx context.Context, src domain.MigrationSource, repos []spi.RemoteRepository) {
+	for i := range repos {
+		repo := &repos[i]
+		if ctx.Err() != nil {
+			return
+		}
+		if !repo.Supported || !((repo.Type == "group" && repo.MemberNames == nil) ||
+			(repo.Type == "proxy" && repo.UpstreamURL == "")) {
+			continue
+		}
+		endpoint := "repositories/" + url.PathEscape(nexusRepositoryAPISlug(repo.RawFormat)) +
+			"/" + repo.Type + "/" + url.PathEscape(repo.Name)
+		var settings nexusRepoDTO
+		if _, err := d.probe(ctx, src, endpoint, &settings); err != nil {
+			continue
+		}
+		if settings.Name != "" && settings.Name != repo.Name ||
+			settings.Format != "" && normalizeNexusFormat(settings.Format) != repo.Format ||
+			settings.Type != "" && !strings.EqualFold(settings.Type, repo.Type) {
+			continue
+		}
+		if repo.Type == "group" {
+			repo.MemberNames = settings.Group.MemberNames
+			if repo.MemberNames == nil {
+				repo.MemberNames = settings.Attributes.Group.MemberNames
+			}
+		} else {
+			repo.UpstreamURL = settings.Proxy.RemoteURL
+			if repo.UpstreamURL == "" {
+				repo.UpstreamURL = settings.Attributes.Proxy.RemoteURL
+			}
+		}
+	}
 }
 
 func mergeRepositories(repositories, settings []nexusRepoDTO) []spi.RemoteRepository {
@@ -158,6 +198,10 @@ func (d *Driver) Preflight(ctx context.Context, src domain.MigrationSource) (spi
 		settings = nil
 	}
 	report.Repositories = mergeRepositories(repositories, settings)
+	d.fillMissingTopology(ctx, src, report.Repositories)
+	if err := ctx.Err(); err != nil {
+		return spi.MigrationPreflightReport{}, err
+	}
 	for _, repo := range report.Repositories {
 		switch repo.Type {
 		case "hosted":

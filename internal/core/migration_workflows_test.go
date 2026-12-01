@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -192,6 +193,22 @@ func (s *memStore) GetAssetByPath(_ context.Context, repoID domain.RepoID, path 
 		return domain.Asset{}, domain.NotFound("asset not found")
 	}
 	return a, nil
+}
+
+func (s *memStore) ListAssets(_ context.Context, repoID domain.RepoID, prefix string, limit, offset int) ([]domain.Asset, int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var assets []domain.Asset
+	for _, asset := range s.assets[repoID] {
+		if strings.HasPrefix(asset.Path, prefix) {
+			assets = append(assets, asset)
+		}
+	}
+	slices.SortFunc(assets, func(a, b domain.Asset) int { return strings.Compare(a.Path, b.Path) })
+	if offset >= len(assets) {
+		return nil, int64(len(assets)), nil
+	}
+	return assets[offset:min(len(assets), offset+limit)], int64(len(assets)), nil
 }
 
 func (s *memStore) InsertAuditEvent(_ context.Context, ev domain.AuditEvent) error {

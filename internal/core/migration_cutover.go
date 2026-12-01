@@ -198,6 +198,10 @@ func (k *Kernel) runCutover(ctx context.Context, actor domain.Principal, src dom
 
 	if target.Type == domain.RepoTypeHosted {
 		if err := k.reconcileCutoverAssets(ctx, actor, src, target, driver, format, store, &state); err != nil {
+			if errors.Is(err, errMigrationInventoryMissing) {
+				item := cutoverInventoryItem(spi.MigrationBlocked, errMigrationInventoryMissing.Error())
+				return store.RecordMigrationItems(ctx, state, []spi.MigrationItem{item}, false)
+			}
 			return err
 		}
 	}
@@ -227,26 +231,24 @@ func (k *Kernel) runCutover(ctx context.Context, actor domain.Principal, src dom
 	if err != nil {
 		return err
 	}
-	// Verify the entire inventory after retry too. This phase reads metadata and
-	// never replays a successful asset transfer.
+	// Verify the entire inventory after retry, including live reads wherever
+	// source digests were unavailable.
 	strict := false
 	verified, err := k.VerifyMigrationParity(ctx, actor, src.ID, VerifyMigrationInput{
 		SourceRepoName: job.SourceRepoName, TargetRepoID: target.ID, AllowExtraInArka: &strict,
-		requireAssetInventory: true,
 	})
 	if err != nil {
 		return err
 	}
 	item := cutoverInventoryItem(spi.MigrationSucceeded, "")
 	if !verified.ReadyForCutover {
-		item = cutoverInventoryItem(spi.MigrationBlocked, fmt.Sprintf(
-			"target inventory mismatch: %d missing, %d checksum mismatches, %d extra", verified.MissingCount, verified.ChecksumMismatchCount, verified.ExtraInArkaCount))
+		item = cutoverInventoryItem(spi.MigrationBlocked, verified.cutoverBlockers())
 	}
 	after, err := store.MigrationTargetEvidence(ctx, target.ID, true)
 	if err != nil {
 		return err
 	}
-	if before != after {
+	if item.Status == spi.MigrationSucceeded && before != after {
 		item = cutoverInventoryItem(spi.MigrationBlocked, "target changed during verification; synchronize again")
 	}
 	if item.Status == spi.MigrationSucceeded {

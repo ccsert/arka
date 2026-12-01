@@ -17,6 +17,7 @@ import (
 
 	"github.com/ccsert/arka/internal/buildinfo"
 	"github.com/ccsert/arka/internal/cli"
+	"github.com/ccsert/arka/pkg/api"
 	"github.com/ccsert/arka/pkg/client"
 )
 
@@ -202,7 +203,15 @@ func TestMigrateVerifyProcessExitCodes(t *testing.T) {
 			input.Sample != 4 || input.AllowExtra == nil || *input.AllowExtra != (input.SourceName == "ready") {
 			t.Errorf("verification input = %+v, %v", input, err)
 		}
-		fmt.Fprintf(w, `{"sourceRepoName":%q,"targetRepoName":"target","readyForCutover":%t,"missingCount":0}`, input.SourceName, input.SourceName == "ready")
+		blockers := []api.MigrationParityBlocker{}
+		if input.SourceName != "ready" {
+			blockers = append(blockers, api.MigrationParityBlocker{
+				Code: "source_inventory_incomplete", Count: 1, Detail: "source asset page is missing its item list",
+			})
+		}
+		_ = json.NewEncoder(w).Encode(api.VerifyMigrationResponse{
+			SourceRepoName: input.SourceName, TargetRepoName: "target", ReadyForCutover: input.SourceName == "ready", Blockers: blockers,
+		})
 	}))
 	defer srv.Close()
 	for _, tc := range []struct {
@@ -233,8 +242,13 @@ func TestMigrateVerifyProcessExitCodes(t *testing.T) {
 			if !strings.Contains(stdout.String(), tc.output) || (tc.json && !json.Valid(stdout.Bytes())) {
 				t.Fatalf("output = %q", stdout.String())
 			}
-			if tc.exit != 0 && !strings.Contains(stderr.String(), "migration cutover verification did not pass") {
-				t.Fatalf("stderr = %q", stderr.String())
+			if tc.exit != 0 {
+				if !strings.Contains(stdout.String(), "source_inventory_incomplete") {
+					t.Fatalf("structured blocker is missing from stdout: %q", stdout.String())
+				}
+				if !strings.Contains(stderr.String(), "migration cutover verification did not pass") {
+					t.Fatalf("stderr = %q", stderr.String())
+				}
 			}
 		})
 	}

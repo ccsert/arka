@@ -108,6 +108,10 @@ func (d *Driver) ListAssets(ctx context.Context, src domain.MigrationSource, rem
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 		return spi.RemoteAssetPage{}, domain.UpstreamError("decode nexus3 assets page", err)
 	}
+	if payload.Items == nil {
+		page := spi.RemoteAssetPage{InventoryMissing: true, ContinuationToken: payload.ContinuationToken}
+		return page, domain.UpstreamError("source asset page is missing its item list", nil)
+	}
 	items := make([]spi.RemoteAsset, 0, len(payload.Items))
 	for _, it := range payload.Items {
 		if it.Repository != "" && it.Repository != remoteRepo {
@@ -128,7 +132,6 @@ func (d *Driver) ListAssets(ctx context.Context, src domain.MigrationSource, rem
 	return spi.RemoteAssetPage{
 		Items:             items,
 		ContinuationToken: payload.ContinuationToken,
-		InventoryMissing:  payload.Items == nil,
 	}, nil
 }
 

@@ -26,7 +26,7 @@ type migrationChecksumKey struct{ algorithm, value string }
 
 func remoteChecksumKey(asset spi.RemoteAsset) migrationChecksumKey {
 	algorithm, value, _ := migrationChecksum(asset, domain.Asset{})
-	if algorithm == "size" {
+	if algorithm == "" {
 		return migrationChecksumKey{}
 	}
 	return migrationChecksumKey{algorithm, strings.ToLower(value)}

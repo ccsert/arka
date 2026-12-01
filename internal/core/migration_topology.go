@@ -1,0 +1,143 @@
+package core
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
+)
+
+type migrationTopologyStep struct {
+	remote         spi.RemoteRepository
+	selected       bool
+	visiting, done bool
+	depth, edges   int
+	issue          string
+}
+
+func migrationProvisionOrder(repositories []spi.RemoteRepository, filter map[string]struct{}, preserve bool) []*migrationTopologyStep {
+	steps := make([]*migrationTopologyStep, 0, len(repositories))
+	selected := func(name string) bool {
+		_, ok := filter[name]
+		return len(filter) == 0 || ok
+	}
+	if !preserve {
+		for _, remote := range repositories {
+			if selected(remote.Name) {
+				steps = append(steps, &migrationTopologyStep{remote: remote, selected: true})
+			}
+		}
+		return steps
+	}
+
+	byName := make(map[string]*migrationTopologyStep, len(repositories))
+	for _, remote := range repositories {
+		if step, exists := byName[remote.Name]; exists {
+			step.issue = fmt.Sprintf("source repository %q is duplicated in the inventory", remote.Name)
+			continue
+		}
+		byName[remote.Name] = &migrationTopologyStep{remote: remote, selected: selected(remote.Name)}
+	}
+
+	var visit func(*migrationTopologyStep)
+	visit = func(step *migrationTopologyStep) {
+		if step.done {
+			return
+		}
+		if step.visiting {
+			step.issue = fmt.Sprintf("group membership cycle at %q", step.remote.Name)
+			return
+		}
+		step.visiting = true
+		if step.issue == "" && domain.RepoType(step.remote.Type) == domain.RepoTypeGroup {
+			step.issue = inspectMigrationGroup(step, byName, visit)
+		}
+		step.visiting, step.done = false, true
+		steps = append(steps, step)
+	}
+
+	// Put selected hosted and proxy repositories first. Visit groups in
+	// postorder so every nested dependency is available before its parent.
+	for _, remote := range repositories {
+		if selected(remote.Name) && domain.RepoType(remote.Type) != domain.RepoTypeGroup {
+			visit(byName[remote.Name])
+		}
+	}
+	for _, remote := range repositories {
+		if selected(remote.Name) {
+			visit(byName[remote.Name])
+		}
+	}
+	return steps
+}
+
+func inspectMigrationGroup(step *migrationTopologyStep, byName map[string]*migrationTopologyStep, visit func(*migrationTopologyStep)) string {
+	remote := step.remote
+	if remote.MemberNames == nil {
+		return "source group settings do not include member names"
+	}
+	seen := make(map[string]struct{}, len(remote.MemberNames))
+	step.depth = 1
+	step.edges = len(remote.MemberNames)
+	if step.edges > domain.MaxGroupEdges {
+		return fmt.Sprintf("group edge budget exceeded at %q", remote.Name)
+	}
+	for _, name := range remote.MemberNames {
+		if _, duplicate := seen[name]; duplicate {
+			return fmt.Sprintf("duplicate group member %q", name)
+		}
+		seen[name] = struct{}{}
+		member, ok := byName[name]
+		if !ok {
+			return fmt.Sprintf("group member %q is missing from the source inventory", name)
+		}
+		if member.remote.Format != remote.Format {
+			return fmt.Sprintf("group member %q format %q does not match group format %q", name, member.remote.Format, remote.Format)
+		}
+		visit(member)
+		if member.issue != "" {
+			return member.issue
+		}
+		step.depth = max(step.depth, 1+member.depth)
+		step.edges += member.edges
+		if step.depth > domain.MaxGroupDepth {
+			return fmt.Sprintf("group depth exceeds %d at %q", domain.MaxGroupDepth, remote.Name)
+		}
+		if step.edges > domain.MaxGroupEdges {
+			return fmt.Sprintf("group edge budget exceeded at %q", remote.Name)
+		}
+	}
+	return ""
+}
+
+func migrationGroupMembers(remote spi.RemoteRepository, results map[string]ProvisionedRepository) ([]domain.RepoID, string) {
+	members := make([]domain.RepoID, 0, len(remote.MemberNames))
+	for _, name := range remote.MemberNames {
+		member := results[name]
+		switch member.Outcome {
+		case "created", "planned", "skipped_existing":
+			members = append(members, member.RepoID)
+		default:
+			return nil, fmt.Sprintf("group member %q is unavailable: %s", name, member.Reason)
+		}
+	}
+	return members, ""
+}
+
+func recordProvisionExisting(item *ProvisionedRepository, existing domain.Repository, preserve bool, members []domain.RepoID) {
+	if preserve {
+		if existing.Format != item.Format || existing.Type != item.RepoType {
+			item.Outcome, item.Reason = "failed", "existing repository has a different format or type"
+			return
+		}
+		if existing.Type == domain.RepoTypeGroup && !slices.Equal(existing.MemberIDs, members) {
+			item.Outcome, item.Reason = "failed", "existing group membership or member order differs from the source"
+			return
+		}
+	}
+	item.Outcome = "skipped_existing"
+	item.RepoID = existing.ID
+	item.RepoType = existing.Type
+	item.Reason = "repository already exists"
+}

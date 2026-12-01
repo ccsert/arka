@@ -39,6 +39,10 @@ type migrationImportResult struct {
 }
 
 func (k *Kernel) importMigrationAsset(ctx context.Context, sourceDriver spi.MigrationSourceDriver, format spi.FormatDriver, source domain.MigrationSource, target domain.Repository, remote spi.RemoteAsset, targetPath string) migrationImportResult {
+	return k.importMigrationAssetWithChecksum(ctx, sourceDriver, format, source, target, remote, targetPath, remoteChecksumKey(remote))
+}
+
+func (k *Kernel) importMigrationAssetWithChecksum(ctx context.Context, sourceDriver spi.MigrationSourceDriver, format spi.FormatDriver, source domain.MigrationSource, target domain.Repository, remote spi.RemoteAsset, targetPath string, checksum migrationChecksumKey) migrationImportResult {
 	body, contentType, err := sourceDriver.DownloadAsset(ctx, source, remote)
 	if err != nil {
 		return migrationImportResult{err: fmt.Errorf("download %s: %w", remote.Path, err)}
@@ -47,7 +51,11 @@ func (k *Kernel) importMigrationAsset(ctx context.Context, sourceDriver spi.Migr
 	if contentType == "" {
 		contentType = remote.ContentType
 	}
-	asset, err := format.ImportAsset(ctx, k, target, targetPath, contentType, checkedMigrationBody(body, remoteChecksumKey(remote)), remote.SHA256)
+	var expectedSHA256 string
+	if checksum.algorithm == "sha256" {
+		expectedSHA256 = checksum.value
+	}
+	asset, err := format.ImportAsset(ctx, k, target, targetPath, contentType, checkedMigrationBody(body, checksum), expectedSHA256)
 	if err != nil {
 		return migrationImportResult{err: fmt.Errorf("import %s: %w", remote.Path, err)}
 	}

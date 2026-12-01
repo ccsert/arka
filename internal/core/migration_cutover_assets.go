@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/hex"
 	"fmt"
 	"slices"
 	"strings"
@@ -37,7 +36,7 @@ func (k *Kernel) reconcileCutoverAssets(ctx context.Context, actor domain.Princi
 		batch = batch[:0]
 		return nil
 	}
-	err := walkVerificationAssets(ctx, driver, src, state.Job.SourceRepoName, true, func(remote spi.RemoteAsset) error {
+	err := walkVerificationAssets(ctx, driver, src, state.Job.SourceRepoName, func(remote spi.RemoteAsset) error {
 		remote.Path = strings.TrimLeft(remote.Path, "/")
 		if retry && !selected[remote.Path] {
 			return nil
@@ -139,9 +138,23 @@ func (k *Kernel) reconcileCutoverAsset(ctx context.Context, src domain.Migration
 		return nil, true, nil
 	}
 	digest := remoteChecksumKey(remote)
-	decoded, err := hex.DecodeString(digest.value)
-	if err != nil || len(decoded) != map[string]int{"sha256": 32, "sha1": 20, "md5": 16}[digest.algorithm] || digest.value == "" {
-		return nil, false, domain.ChecksumMismatch("Nexus asset does not provide a supported checksum")
+	digestless := digest.value == ""
+	evidence := remote
+	var sourceLive migrationLiveDigest
+	var err error
+	if digestless {
+		var blocker *MigrationParityBlocker
+		sourceLive, blocker = readMigrationSourceDigest(ctx, driver, src, remote)
+		if blocker != nil {
+			return nil, false, *blocker
+		}
+		evidence.SHA256, evidence.SizeBytes = sourceLive.sha256, sourceLive.size
+		if plan.TargetPath == "" {
+			plan, err = planMigrationAsset(format, evidence)
+			if err != nil {
+				return nil, false, err
+			}
+		}
 	}
 	targetPath := plan.TargetPath
 	if targetPath == "" {
@@ -151,24 +164,34 @@ func (k *Kernel) reconcileCutoverAsset(ctx context.Context, src domain.Migration
 		}
 	}
 	stored, found := inventory.lookup(targetPath)
-	if !found && (inventory.assets == nil || plan.TargetPath == "") {
+	if !found && (inventory.assets == nil || plan.TargetPath == "" || digestless) {
 		stored, err = k.store.GetAssetByPath(ctx, target.ID, targetPath)
 		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
 			return nil, false, err
 		}
 		found = err == nil
 	}
-	if found && cutoverDigestMatches(remote, stored) {
+	matches := found && cutoverDigestMatches(evidence, stored)
+	if found && digestless {
+		targetLive, blocker := k.readMigrationTargetDigest(ctx, target, targetPath, stored)
+		if blocker != nil {
+			return nil, false, *blocker
+		}
+		matches = matches && sourceLive == targetLive
+	}
+	if matches {
 		ok, err := k.cutoverDigestAliasesMatch(ctx, target.ID, format, stored)
 		if err != nil || ok {
 			return nil, false, err
 		}
 	}
-	result := k.importMigrationAsset(ctx, driver, format, src, target, remote, targetPath)
+	// Keep the original download metadata so source-driver transformations
+	// are identical to those used while gathering the live evidence.
+	result := k.importMigrationAssetWithChecksum(ctx, driver, format, src, target, remote, targetPath, remoteChecksumKey(evidence))
 	if result.err != nil {
 		return nil, false, result.err
 	}
-	if !cutoverDigestMatches(remote, result.asset) {
+	if !cutoverDigestMatches(evidence, result.asset) {
 		return nil, false, domain.ChecksumMismatch("stored asset checksum or size differs from Nexus")
 	}
 	aliasesOK, err := k.cutoverDigestAliasesMatch(ctx, target.ID, format, result.asset)
@@ -202,6 +225,6 @@ func (k *Kernel) cutoverDigestAliasesMatch(ctx context.Context, repo domain.Repo
 }
 
 func cutoverDigestMatches(remote spi.RemoteAsset, stored domain.Asset) bool {
-	_, expected, actual := migrationChecksum(remote, stored)
-	return strings.EqualFold(expected, actual) && (remote.SizeBytes <= 0 || remote.SizeBytes == stored.SizeBytes)
+	_, matches := compareMigrationChecksum(remote, stored, stored.Path)
+	return matches
 }

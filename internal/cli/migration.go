@@ -89,10 +89,20 @@ func (o *options) migrationVerify() *cobra.Command {
 				if !report.ReadyForCutover {
 					status = "NOT READY"
 				}
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %s -> %s | remote=%d local=%d matched=%d skipped-generated=%d missing=%d mismatched=%d extra=%d shadow=%d/%d (%d ms)\n",
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %s -> %s | remote=%d local=%d matched=%d byte-verified=%d skipped-generated=%d missing=%d mismatched=%d extra=%d shadow=%d/%d (%d ms)\n",
 					status, report.SourceRepoName, report.TargetRepoName, report.TotalRemote, report.TotalLocal,
-					report.Matched, report.SkippedGeneratedCount, report.MissingCount, report.ChecksumMismatchCount, report.ExtraInArkaCount,
+					report.Matched, report.ByteVerifiedCount, report.SkippedGeneratedCount, report.MissingCount, report.ChecksumMismatchCount, report.ExtraInArkaCount,
 					report.ShadowReadPassed, report.ShadowReadChecked, report.DurationMs)
+				for _, blocker := range report.Blockers {
+					if err != nil {
+						break
+					}
+					detail := blocker.Detail
+					if blocker.Path != "" {
+						detail += fmt.Sprintf(" [%s]", blocker.Path)
+					}
+					_, err = fmt.Fprintf(cmd.OutOrStdout(), "  %s (%d): %s\n", blocker.Code, blocker.Count, detail)
+				}
 			}
 			if err != nil {
 				return err
@@ -106,7 +116,7 @@ func (o *options) migrationVerify() *cobra.Command {
 	cmd.Flags().StringVar(&source, "source", "", "Migration source ID")
 	cmd.Flags().StringVar(&input.SourceRepoName, "source-repo", "", "Source repository name")
 	cmd.Flags().StringVar(&input.TargetRepoID, "target-repo", "", "Target repository ID")
-	cmd.Flags().IntVar(&input.ShadowReadSample, "shadow-read", 0, "Number of matched paths to shadow-read (0–100)")
+	cmd.Flags().IntVar(&input.ShadowReadSample, "shadow-read", 0, "Number of digest-matched paths to shadow-read (0–100)")
 	cmd.Flags().BoolVar(&allowExtra, "allow-extra", true, "Allow extra paths in Arka")
 	cmd.Flags().BoolVar(&strictExtra, "strict-extra", false, "Fail when extra paths exist in Arka")
 	cmd.MarkFlagsMutuallyExclusive("allow-extra", "strict-extra")
