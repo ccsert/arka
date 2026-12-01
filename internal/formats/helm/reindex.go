@@ -14,13 +14,13 @@ func (d *Driver) ReindexRepository(ctx context.Context, rt spi.Runtime, repo dom
 	if repo.Type != domain.RepoTypeHosted {
 		return spi.ReindexResult{}, domain.InvalidState("Helm metadata reindex requires a hosted repository")
 	}
-	rev := spi.NewMetadataRevision(repo, "helm-index-v1")
+	rev := spi.NewMetadataRevision(repo, helmIndexRevision)
 	rev.Repository(repo)
 	charts, err := chartInventory(ctx, rt, spi.MaintenanceMetadataMember(repo), rev)
 	if err != nil {
 		return spi.ReindexResult{}, err
 	}
-	entries, err := collectHostedEntries(ctx, repo, rt, charts)
+	entries, err := d.collectHostedEntries(ctx, repo, rt, charts, false)
 	if err != nil {
 		return spi.ReindexResult{}, err
 	}

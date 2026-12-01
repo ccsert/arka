@@ -52,6 +52,11 @@ func (k *Kernel) ServeAsset(w http.ResponseWriter, r *http.Request, repo domain.
 		return err
 	}
 
+	if err := opts.CheckAssetDigest(asset); err != nil {
+		spanErr = err
+		return err
+	}
+
 	recordDownload := func() {
 		if r.Method == http.MethodGet && ctx.Err() == nil {
 			_ = k.store.RecordAssetDownload(ctx, asset.ID)

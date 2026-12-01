@@ -5,8 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
+	"net/url"
 	"path"
 	"sort"
 	"strconv"
@@ -16,6 +16,8 @@ import (
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 )
+
+const helmIndexRevision = "helm-index-v2"
 
 type indexEntry struct {
 	APIVersion  string
@@ -30,12 +32,16 @@ type indexEntry struct {
 
 func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, rt spi.Runtime) {
 	ctx := r.Context()
-	members, err := spi.MetadataMembers(ctx, rt, req)
+	discovery := ctx
+	if req.Repository.Type == domain.RepoTypeGroup {
+		discovery = spi.ProtocolDiscoveryContext(ctx, rt)
+	}
+	members, err := spi.MetadataMembers(discovery, rt, req)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	rev := spi.NewMetadataRevision(req.Repository, "helm-index-v1")
+	rev := spi.NewMetadataRevision(req.Repository, helmIndexRevision)
 	type source struct {
 		repo   domain.Repository
 		charts []domain.Asset
@@ -48,8 +54,8 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 		if m.Repository.Type == domain.RepoTypeHosted {
 			src.charts, err = chartInventory(ctx, rt, m, rev)
 		} else if m.Repository.Type == domain.RepoTypeProxy && m.Full {
-			a, lookupErr := m.Lookup(ctx, rt, "index.yaml", spi.ProxyCacheOptions{Mutable: true, ContentType: "application/x-yaml", MaxBytes: 32 << 20})
-			if lookupErr != nil && req.Repository.Type == domain.RepoTypeGroup && domain.IsCode(lookupErr, domain.ErrCodeNotFound) {
+			a, lookupErr := lookupProxyIndex(ctx, rt, m)
+			if req.Repository.Type == domain.RepoTypeGroup && indexUnavailable(lookupErr) {
 				continue
 			}
 			err = lookupErr
@@ -78,45 +84,107 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 			return
 		}
 	}
-	file, err := d.cache.File(ctx, key, func() ([]byte, error) {
+	build := func() ([]byte, error) {
 		merged := make(map[string][]indexEntry)
-		seen := make(map[string]bool)
+		group := req.Repository.Type == domain.RepoTypeGroup
+		visible := make(map[string]map[domain.RepoID]int)
+		type winner struct {
+			position int
+			rank     int
+		}
+		winners := make(map[[2]string]winner)
 		for _, src := range sources {
 			var entries map[string][]indexEntry
 			if src.index != nil {
-				raw, err := spi.ReadMetadataInput(ctx, rt, src.repo, *src.index, 32<<20)
+				index, err := d.readProxyIndex(ctx, rt, src.repo, *src.index)
 				if err != nil {
 					return nil, err
 				}
-				entries = parseIndexYAML(raw)
-				if len(entries) == 0 && req.Repository.Type == domain.RepoTypeProxy {
-					return raw, nil
-				}
+				entries = index.entries
 			} else {
 				var err error
-				entries, err = collectHostedEntries(ctx, src.repo, rt, src.charts)
+				entries, err = d.collectHostedEntries(ctx, src.repo, rt, src.charts, group)
 				if err != nil {
 					return nil, err
 				}
 			}
 			for name, list := range entries {
 				for _, entry := range list {
-					key := name + "@" + entry.Version
-					if !seen[key] {
-						merged[name] = append(merged[name], entry)
-						seen[key] = true
+					rank := 0
+					if group {
+						// Publish a unique route for the coordinates of legacy flat
+						// assets. Their original storage paths remain readable.
+						if src.repo.Type == domain.RepoTypeHosted && entry.URLs[0] == legacyChartPath(name, entry.Version) {
+							entry.URLs = []string{chartPath(name, entry.Version)}
+						}
+						chartPath := entry.URLs[0]
+						ranks, checked := visible[chartPath]
+						if !checked {
+							var err error
+							ranks, err = groupChartRanks(ctx, rt, req, chartPath)
+							if err != nil {
+								return nil, err
+							}
+							visible[chartPath] = ranks
+						}
+						var ok bool
+						if rank, ok = ranks[src.repo.ID]; !ok {
+							continue
+						}
 					}
+					identity := [2]string{name, entry.Version}
+					if previous, ok := winners[identity]; ok {
+						if rank < previous.rank {
+							merged[name][previous.position] = entry
+							winners[identity] = winner{previous.position, rank}
+						}
+						continue
+					}
+					winners[identity] = winner{len(merged[name]), rank}
+					merged[name] = append(merged[name], entry)
 				}
 			}
 		}
 		return renderIndexYAML(merged), nil
-	})
+	}
+	var file spi.MetadataFile
+	if req.Repository.Type == domain.RepoTypeGroup {
+		// Route rules and grants are evaluated for each chart on each request.
+		var data []byte
+		data, err = build()
+		if err == nil {
+			file = spi.NewMetadataFile(data)
+		}
+	} else {
+		file, err = d.cache.File(ctx, key, build)
+	}
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	file.Serve(w, r, "application/x-yaml")
 }
+func groupChartRanks(ctx context.Context, rt spi.Runtime, req spi.ProtocolRequest, chartPath string) (map[domain.RepoID]int, error) {
+	ctx = spi.ProtocolAssetContext(ctx, rt, req.Repository, chartPath)
+	if err := rt.Authorize(ctx, req.Principal, req.Repository, domain.PermRead); err != nil {
+		if domain.IsCode(err, domain.ErrCodeForbidden) || domain.IsCode(err, domain.ErrCodeUnauthorized) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	members, err := rt.ResolveGroupMembers(ctx, req.Repository, req.Principal)
+	if err != nil {
+		return nil, err
+	}
+	ranks := make(map[domain.RepoID]int, len(members))
+	for rank, member := range members {
+		if _, exists := ranks[member.ID]; !exists {
+			ranks[member.ID] = rank
+		}
+	}
+	return ranks, nil
+}
+
 func chartInventory(ctx context.Context, rt spi.Runtime, m spi.MetadataMember, rev *spi.MetadataRevision) ([]domain.Asset, error) {
 	charts, err := m.Inventory(ctx, rt, "charts/", func(p string) bool { return strings.HasSuffix(p, ".tgz") })
 	for _, a := range charts {
@@ -124,16 +192,28 @@ func chartInventory(ctx context.Context, rt spi.Runtime, m spi.MetadataMember, r
 	}
 	return charts, err
 }
-func collectHostedEntries(ctx context.Context, repo domain.Repository, rt spi.Runtime, charts []domain.Asset) (map[string][]indexEntry, error) {
+func (d *Driver) collectHostedEntries(ctx context.Context, repo domain.Repository, rt spi.Runtime, charts []domain.Asset, group bool) (map[string][]indexEntry, error) {
 	entries := make(map[string][]indexEntry)
+	positions := make(map[[2]string]int)
 	for _, a := range charts {
 		var meta ChartMeta
-		rc, err := spi.OpenMetadataInput(ctx, rt, repo, a)
-		if err != nil {
-			return nil, err
+		if group && path.Dir(a.Path) == "charts" && (a.ArtifactID != nil || ambiguousChartFilename(path.Base(a.Path))) {
+			artifact, found, err := hostedChartArtifact(ctx, rt, repo, a)
+			if err != nil {
+				return nil, err
+			}
+			if !found {
+				continue
+			}
+			_ = json.Unmarshal(artifact.Attributes, &meta)
+			meta.Name, meta.Version = artifact.Name, artifact.Version
+		} else {
+			var err error
+			meta, err = d.hostedChartMeta(ctx, rt, repo, a)
+			if err != nil {
+				return nil, err
+			}
 		}
-		meta, _ = extractChartMeta(io.LimitReader(rc, maxChartArchiveBytes))
-		rc.Close()
 		if meta.Name == "" || meta.Version == "" {
 			name, ver := splitChartFilename(path.Base(a.Path))
 			if meta.Name == "" {
@@ -153,7 +233,7 @@ func collectHostedEntries(ctx context.Context, repo domain.Repository, rt spi.Ru
 		if created.IsZero() {
 			created = time.Unix(0, 0)
 		}
-		entries[meta.Name] = append(entries[meta.Name], indexEntry{
+		entry := indexEntry{
 			APIVersion:  meta.APIVersion,
 			AppVersion:  meta.AppVersion,
 			Created:     created.UTC().Format(time.RFC3339),
@@ -162,7 +242,16 @@ func collectHostedEntries(ctx context.Context, repo domain.Repository, rt spi.Ru
 			Name:        meta.Name,
 			URLs:        []string{a.Path},
 			Version:     meta.Version,
-		})
+		}
+		identity := [2]string{meta.Name, meta.Version}
+		if previous, exists := positions[identity]; exists {
+			if a.Path == chartPath(meta.Name, meta.Version) {
+				entries[meta.Name][previous] = entry
+			}
+			continue
+		}
+		positions[identity] = len(entries[meta.Name])
+		entries[meta.Name] = append(entries[meta.Name], entry)
 	}
 	return entries, nil
 }
@@ -213,7 +302,7 @@ func parseIndexYAML(raw []byte) map[string][]indexEntry {
 		if inURLs && indent >= urlsIndent && strings.HasPrefix(trimmed, "- ") {
 			u := unquoteYAMLScalar(strings.TrimSpace(strings.TrimPrefix(trimmed, "- ")))
 			if u != "" && currentEntry != nil {
-				currentEntry.URLs = append(currentEntry.URLs, normalizeIndexChartURL(u))
+				currentEntry.URLs = append(currentEntry.URLs, u)
 			}
 			continue
 		}
@@ -275,15 +364,8 @@ func applyIndexEntryKV(e *indexEntry, kv string, inURLs *bool, urlsIndent *int, 
 	case "version":
 		e.Version = val
 	case "urls":
-		if strings.HasPrefix(rawVal, "[") && strings.HasSuffix(rawVal, "]") {
-			inner := strings.TrimSpace(rawVal[1 : len(rawVal)-1])
-			if inner != "" {
-				for _, item := range strings.Split(inner, ",") {
-					if u := unquoteYAMLScalar(strings.TrimSpace(item)); u != "" {
-						e.URLs = append(e.URLs, normalizeIndexChartURL(u))
-					}
-				}
-			}
+		if strings.HasPrefix(rawVal, "[") {
+			e.URLs = append(e.URLs, splitInlineURLs(rawVal[1:])...)
 		} else {
 			*inURLs = true
 			*urlsIndent = indent
@@ -291,12 +373,45 @@ func applyIndexEntryKV(e *indexEntry, kv string, inURLs *bool, urlsIndent *int, 
 	}
 }
 
-func normalizeIndexChartURL(u string) string {
-	base := path.Base(strings.TrimSpace(u))
-	if strings.HasSuffix(base, ".tgz") {
-		return "charts/" + base
+func splitInlineURLs(list string) []string {
+	var urls []string
+	var quote byte
+	start := 0
+	for i := 0; i < len(list); i++ {
+		c := list[i]
+		if quote != 0 {
+			if c == '\\' && quote == '"' {
+				i++
+			} else if c == quote {
+				if quote == '\'' && i+1 < len(list) && list[i+1] == quote {
+					i++
+				} else {
+					quote = 0
+				}
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			if strings.TrimSpace(list[start:i]) == "" {
+				quote = c
+			}
+		case ']':
+			if rest := strings.TrimSpace(list[i+1:]); rest != "" && !strings.HasPrefix(rest, "#") {
+				return nil
+			}
+			if ref := unquoteYAMLScalar(list[start:i]); ref != "" {
+				urls = append(urls, ref)
+			}
+			return urls
+		case ',':
+			if ref := unquoteYAMLScalar(list[start:i]); ref != "" {
+				urls = append(urls, ref)
+			}
+			start = i + 1
+		}
 	}
-	return u
+	return nil
 }
 
 func renderIndexYAML(entries map[string][]indexEntry) []byte {
@@ -348,7 +463,7 @@ func renderIndexYAML(entries map[string][]indexEntry) []byte {
 				}
 				buf.WriteString("    urls:\n")
 				for _, u := range urls {
-					fmt.Fprintf(&buf, "    - %s\n", u)
+					fmt.Fprintf(&buf, "    - %s\n", yamlQuote((&url.URL{Path: u}).EscapedPath()))
 				}
 				fmt.Fprintf(&buf, "    version: %s\n", yamlQuote(e.Version))
 			}
@@ -373,6 +488,10 @@ func yamlQuote(s string) string {
 func unquoteYAMLScalar(s string) string {
 	s = strings.TrimSpace(s)
 	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		var decoded string
+		if json.Unmarshal([]byte(s), &decoded) == nil {
+			return decoded
+		}
 		if u, err := strconv.Unquote(s); err == nil {
 			return u
 		}

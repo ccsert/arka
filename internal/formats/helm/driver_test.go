@@ -14,6 +14,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -30,17 +31,19 @@ type storedObject struct {
 }
 
 type mockRuntime struct {
-	mu       sync.RWMutex
-	assets   map[domain.RepoID]map[string]storedObject
-	groupMap map[domain.RepoID][]domain.Repository
-	upstream map[string]func() (*spi.UpstreamResponse, error)
+	mu           sync.RWMutex
+	assets       map[domain.RepoID]map[string]storedObject
+	groupMap     map[domain.RepoID][]domain.Repository
+	upstream     map[string]func() (*spi.UpstreamResponse, error)
+	repoUpstream map[domain.RepoID]map[string]func() (*spi.UpstreamResponse, error)
 }
 
 func newMockRuntime() *mockRuntime {
 	return &mockRuntime{
-		assets:   make(map[domain.RepoID]map[string]storedObject),
-		groupMap: make(map[domain.RepoID][]domain.Repository),
-		upstream: make(map[string]func() (*spi.UpstreamResponse, error)),
+		assets:       make(map[domain.RepoID]map[string]storedObject),
+		groupMap:     make(map[domain.RepoID][]domain.Repository),
+		upstream:     make(map[string]func() (*spi.UpstreamResponse, error)),
+		repoUpstream: make(map[domain.RepoID]map[string]func() (*spi.UpstreamResponse, error)),
 	}
 }
 
@@ -68,6 +71,10 @@ func (m *mockRuntime) PutAsset(_ context.Context, req spi.PutAssetRequest) (doma
 		MD5:         hex.EncodeToString(sm[:]),
 		CreatedAt:   now,
 		UpdatedAt:   now,
+	}
+	if req.Coordinate != nil {
+		id := domain.NewArtifactID()
+		asset.ArtifactID = &id
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -98,6 +105,17 @@ func (m *mockRuntime) HeadAsset(_ context.Context, repo domain.Repository, relPa
 	return obj.asset, nil
 }
 
+func (m *mockRuntime) GetAssetArtifact(_ context.Context, repo domain.Repository, asset domain.Asset) (domain.Artifact, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	obj := m.assets[repo.ID][asset.Path]
+	if obj.coord == nil || asset.ArtifactID == nil || obj.asset.ArtifactID == nil || *asset.ArtifactID != *obj.asset.ArtifactID {
+		return domain.Artifact{}, domain.NotFound("artifact not found")
+	}
+	return domain.Artifact{ID: *asset.ArtifactID, RepoID: repo.ID,
+		Name: obj.coord.Name, Version: obj.coord.Version, Attributes: obj.coord.Attributes}, nil
+}
+
 func (m *mockRuntime) DeleteAsset(_ context.Context, repo domain.Repository, relPath string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -126,14 +144,35 @@ func (m *mockRuntime) ResolveGroupMembers(_ context.Context, group domain.Reposi
 	return m.groupMap[group.ID], nil
 }
 
-func (m *mockRuntime) FetchUpstream(_ context.Context, _ domain.Repository, relPath string) (*spi.UpstreamResponse, error) {
+func (m *mockRuntime) FetchUpstream(_ context.Context, repo domain.Repository, relPath string) (*spi.UpstreamResponse, error) {
 	m.mu.RLock()
-	fn, ok := m.upstream[relPath]
+	fn, ok := m.repoUpstream[repo.ID][relPath]
+	if !ok {
+		fn, ok = m.upstream[relPath]
+	}
 	m.mu.RUnlock()
 	if !ok {
 		return &spi.UpstreamResponse{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
 	}
 	return fn()
+}
+
+func (m *mockRuntime) FetchUpstreamWithOptions(ctx context.Context, repo domain.Repository, base string, opts spi.UpstreamFetchOptions) (*spi.UpstreamResponse, error) {
+	if opts.Reference == "" {
+		return m.FetchUpstream(ctx, repo, base)
+	}
+	if base != "index.yaml" || !strings.HasPrefix(opts.ResourcePath, "charts/") {
+		return nil, domain.InvalidInput("Helm reference fetch must bind to the chart resource")
+	}
+	origin := "https://charts.example.com"
+	if repo.Upstream != nil {
+		origin = repo.Upstream.URL
+	}
+	target, err := url.Parse(spi.ResolveUpstreamReference(strings.TrimRight(origin, "/")+"/"+base, opts.Reference))
+	if err != nil {
+		return nil, err
+	}
+	return m.FetchUpstream(ctx, repo, strings.TrimPrefix(target.RequestURI(), "/"))
 }
 
 func (m *mockRuntime) Authorize(_ context.Context, _ domain.Principal, _ domain.Repository, _ domain.Permission) error {
@@ -336,7 +375,7 @@ entries:
 		t.Fatalf("expected merged group index.yaml, got:\n%s", body)
 	}
 
-	// Group downloads nginx-15.0.0.tgz through proxy (using root-level fallback) and caches it
+	// Group downloads nginx-15.0.0.tgz from the indexed upstream URL and caches it
 	dlRec := httptest.NewRecorder()
 	d.Serve(dlRec, httptest.NewRequest(http.MethodGet, "/repository/helm-group/charts/nginx-15.0.0.tgz", nil), spi.ProtocolRequest{Repository: group, RelPath: "charts/nginx-15.0.0.tgz"}, rt)
 	if dlRec.Code != http.StatusOK || !bytes.Equal(dlRec.Body.Bytes(), upstreamTgz) {
