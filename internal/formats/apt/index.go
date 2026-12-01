@@ -54,11 +54,16 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 	if len(parts) < 3 || parts[0] != "dists" || !slug.MatchString(parts[1]) {
 		return domain.NotFound("APT resource not found")
 	}
-	members, err := spi.MetadataMembers(r.Context(), rt, req)
+	ctx, req, err := spi.BeginMetadataCatalog(r.Context(), rt, req)
 	if err != nil {
 		return err
 	}
+	r = r.WithContext(ctx)
 	if req.Repository.Type == domain.RepoTypeProxy {
+		members, err := spi.MetadataMembers(ctx, rt, req)
+		if err != nil {
+			return err
+		}
 		if !members[0].Full {
 			return domain.Forbidden("unscoped read required for upstream APT metadata")
 		}
@@ -110,24 +115,88 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 	if strings.HasSuffix(req.RelPath, ".gz") {
 		ct = "application/gzip"
 	}
-	ctx := r.Context()
 	if len(cfg.Distributions) > 0 && !contains(cfg.Distributions, parts[1]) {
 		return domain.NotFound("APT distribution not found")
 	}
-	logical := req.RelPath
 	now := d.now().UTC()
-	window := cfg.signatureWindow(now)
+	signing := indexSigning{signer: signer, publicKey: publicKey}
+	if automatic {
+		signing.window = cfg.signatureWindow(now)
+	}
+	build := func(ctx context.Context) (preparedIndex, error) {
+		return d.prepareIndex(ctx, rt, req, parts, cfg, signing)
+	}
+	var index preparedIndex
+	key := spi.NewMetadataRevision(req.Repository, "apt-group-release")
+	key.Add(req.RelPath, string(publicKey), signing.window.date.Format(time.RFC3339))
+	if cacheKey, deadline, cacheable := spi.MetadataCatalogCacheKey(ctx, key); cacheable && isRelease && req.Repository.Type == domain.RepoTypeGroup {
+		if automatic && (deadline.IsZero() || signing.window.refresh.Before(deadline)) {
+			deadline = signing.window.refresh
+		}
+		index, err = d.groupReleases.GetExpiring(ctx, cacheKey, func() (preparedIndex, int, time.Time, error) {
+			tracked, expires := spi.TrackMetadataProxyFreshness(ctx, deadline)
+			result, err := build(tracked)
+			return result, result.size(), expires(), err
+		})
+	} else {
+		index, err = build(ctx)
+	}
+	if err != nil {
+		return err
+	}
+	if err := spi.CheckMetadataCatalog(ctx); err != nil {
+		return err
+	}
+	if parts[2] == "Release.gpg" {
+		ct = "application/pgp-signature"
+	}
+	if index.bundle != nil {
+		index.bundle.serve(w, r, parts[2], ct, signing.window, now)
+	} else {
+		index.file.Serve(w, r, ct)
+	}
+	return nil
+}
+
+type indexSigning struct {
+	signer    spi.MetadataSigner
+	publicKey []byte
+	window    signatureWindow
+}
+
+type preparedIndex struct {
+	file   spi.MetadataFile
+	bundle *releaseBundle
+}
+
+func (p preparedIndex) size() int {
+	if p.bundle != nil {
+		return len(p.bundle.release.Data) + len(p.bundle.clear.Data) + len(p.bundle.detached.Data)
+	}
+	return len(p.file.Data)
+}
+
+func (d *Driver) prepareIndex(ctx context.Context, rt spi.Runtime, req spi.ProtocolRequest, parts []string, cfg config, signing indexSigning) (preparedIndex, error) {
+	members, err := spi.MetadataMembers(ctx, rt, req)
+	if err != nil {
+		return preparedIndex{}, err
+	}
+	isPackages := len(parts) == 5
+	signedRelease := parts[2] == "InRelease" || parts[2] == "Release.gpg"
+	window := signing.window
+	automatic := !window.date.IsZero()
+	logical := req.RelPath
 	if automatic {
 		logical = "dists/" + parts[1] + "/signed-release"
 	}
 	rev := spi.NewMetadataRevision(req.Repository, logical)
-	rev.Add(string(publicKey))
+	rev.Add(string(signing.publicKey))
 	if automatic {
 		rev.Add(window.date.Format(time.RFC3339))
 	}
-	sources, hasProxy, err := d.sources(ctx, rt, members, rev, parts[1], isRelease)
+	sources, hasProxy, err := d.sources(ctx, rt, members, rev, parts[1], !isPackages)
 	if err != nil {
-		return err
+		return preparedIndex{}, err
 	}
 	var parsed *catalog
 	catalogFor := func() (catalog, error) {
@@ -162,7 +231,7 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 			return axes, size, nil
 		})
 		if err != nil {
-			return err
+			return preparedIndex{}, err
 		}
 		for _, comp := range axes.comps {
 			for _, arch := range axes.arches {
@@ -185,14 +254,11 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 				continue
 			}
 			if err != nil {
-				return err
+				return preparedIndex{}, err
 			}
 			rev.Asset(a)
 			src.indices[target] = a
 		}
-	}
-	if parts[2] == "Release.gpg" {
-		ct = "application/pgp-signature"
 	}
 	if automatic {
 		bundle, err := d.releases.Get(ctx, rev.Key(), func() (releaseBundle, int, error) {
@@ -204,14 +270,13 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 			if err != nil {
 				return releaseBundle{}, 0, err
 			}
-			result, err := d.signRelease(ctx, signer, req.Repository, publicKey, data)
+			result, err := d.signRelease(ctx, signing.signer, req.Repository, signing.publicKey, data)
 			return result, len(result.release.Data) + len(result.clear.Data) + len(result.detached.Data), err
 		})
 		if err != nil {
-			return err
+			return preparedIndex{}, err
 		}
-		bundle.serve(w, r, parts[2], ct, window, now)
-		return nil
+		return preparedIndex{bundle: &bundle}, nil
 	}
 	file, err := d.cache.File(ctx, rev.Key(), func() ([]byte, error) {
 		c, err := catalogFor()
@@ -231,9 +296,9 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 		}
 		var ok bool
 		if parts[2] == "InRelease" {
-			data, ok, err = signer.SignClearsign(ctx, req.Repository, data)
+			data, ok, err = signing.signer.SignClearsign(ctx, req.Repository, data)
 		} else {
-			data, ok, err = signer.SignDetachedASCII(ctx, req.Repository, data)
+			data, ok, err = signing.signer.SignDetachedASCII(ctx, req.Repository, data)
 		}
 		if err == nil && !ok {
 			return nil, domain.NotFound("APT signature not found")
@@ -241,12 +306,9 @@ func (d *Driver) serveIndex(w http.ResponseWriter, r *http.Request, req spi.Prot
 		if err != nil {
 			return nil, err
 		}
-		return data, spi.CheckMetadataSigningKey(ctx, signer, req.Repository, publicKey)
+		return data, spi.CheckMetadataSigningKey(ctx, signing.signer, req.Repository, signing.publicKey)
 	})
-	if err == nil {
-		file.Serve(w, r, ct)
-	}
-	return err
+	return preparedIndex{file: file}, err
 }
 
 func serveIndexBytes(w http.ResponseWriter, r *http.Request, ct string, data []byte) {
@@ -293,12 +355,9 @@ func (d *Driver) sources(ctx context.Context, rt spi.Runtime, members []spi.Meta
 		src := aptSource{member: m, catalogMember: catalogMember{repo: m.Repository}}
 		switch m.Repository.Type {
 		case domain.RepoTypeHosted:
-			assets, err := m.Inventory(ctx, rt, "pool/", func(p string) bool { return validPath(p) && strings.HasSuffix(p, ".deb") })
+			assets, err := m.CatalogInventory(ctx, rt, rev, "pool/", "deb-archives", func(p string) bool { return validPath(p) && strings.HasSuffix(p, ".deb") })
 			if err != nil {
 				return nil, false, err
-			}
-			for _, a := range assets {
-				rev.Asset(a)
 			}
 			src.archives = assets
 		case domain.RepoTypeProxy:
@@ -351,7 +410,7 @@ func (d *Driver) collectCatalog(ctx context.Context, rt spi.Runtime, sources []a
 			key := spi.NewMetadataRevision(src.repo, "deb-control")
 			key.Asset(a)
 			c, err := d.controls.Get(ctx, key.Key(), func() (control, int, error) {
-				body, err := spi.OpenMetadataInput(ctx, rt, src.repo, a)
+				body, err := spi.OpenCatalogInput(ctx, rt, src.repo, a)
 				if err != nil {
 					return nil, 0, err
 				}

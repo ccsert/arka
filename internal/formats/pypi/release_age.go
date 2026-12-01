@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -108,19 +109,81 @@ func fileFetch(rt spi.Runtime, project string, f projectFile) func(context.Conte
 	}
 }
 
-func matureLinks(raw []byte, repoName, project string, age core.ReleaseAge) ([]simpleLink, error) {
+func matureLinks(raw []byte, repoName, project string, age core.ReleaseAge) ([]simpleLink, time.Time, error) {
 	files, err := parseProjectIndex(raw, "", age.Minutes != 0)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	var links []simpleLink
+	var nextRelease time.Time
 	for _, f := range files {
 		stamp, _ := time.Parse(time.RFC3339Nano, f.Uploaded)
-		if !validFile(f.Filename) || f.URL == "" || age.Check(f.Filename, stamp, 403) != nil {
+		if !validFile(f.Filename) || f.URL == "" {
+			continue
+		}
+		if age.Check(f.Filename, stamp, 403) != nil {
+			if !stamp.IsZero() && age.Minutes > 0 && int64(age.Minutes) <= int64((1<<63-1)/time.Minute) {
+				nextRelease = earlierDeadline(nextRelease, stamp.Add(time.Duration(age.Minutes)*time.Minute))
+			}
 			continue
 		}
 		href := "/repository/" + repoName + "/packages/" + project + "/upstream/" + url.PathEscape(f.Filename)
 		links = append(links, simpleLink{filename: f.Filename, href: href, sha256: f.Hashes.SHA256, requiresPython: f.RequiresPython, yanked: f.Yanked})
 	}
-	return links, nil
+	return links, nextRelease, nil
+}
+
+type gatedLinks struct {
+	links    []simpleLink
+	revision string
+	until    time.Time
+}
+
+func earlierDeadline(a, b time.Time) time.Time {
+	if a.IsZero() || !b.IsZero() && b.Before(a) {
+		return b
+	}
+	return a
+}
+
+// The upstream source has already passed proxy freshness, access, and download
+// checks. Cache the filtered links only until the next file can mature.
+func (d *Driver) gatedIndex(ctx, inputCtx context.Context, rt spi.Runtime, repoName string, m spi.MetadataMember, asset domain.Asset, project string, age core.ReleaseAge) (gatedLinks, error) {
+	rev := spi.NewMetadataRevision(m.Repository, "pypi-gated-index")
+	rev.Add(repoName, project, strconv.Itoa(age.Minutes))
+	rev.Asset(asset)
+	catalogKey, policyExpiry, cacheable := spi.MetadataCatalogCacheKey(ctx, rev)
+	build := func() (gatedLinks, int, time.Time, error) {
+		raw, err := spi.ReadMetadataInput(inputCtx, rt, m.Repository, asset, 16<<20)
+		if err != nil {
+			return gatedLinks{}, 0, time.Time{}, err
+		}
+		links, next, err := matureLinks(raw, repoName, project, age)
+		if err != nil {
+			return gatedLinks{}, 0, time.Time{}, err
+		}
+		paths := make([]string, len(links))
+		for i, link := range links {
+			paths[i] = filePath(project, link.filename)
+		}
+		visible, err := m.ProxyEntriesVisible(ctx, rt, paths)
+		if err != nil {
+			return gatedLinks{}, 0, time.Time{}, err
+		}
+		visibleRevision := spi.NewMetadataRevision(m.Repository, "pypi-gated-links")
+		visibleRevision.Add(rev.Key())
+		kept := make([]simpleLink, 0, len(links))
+		for i, link := range links {
+			if visible[i] {
+				kept = append(kept, link)
+				visibleRevision.Add(link.filename)
+			}
+		}
+		return gatedLinks{kept, visibleRevision.Key(), next}, len(raw) + len(kept)*192, earlierDeadline(next, policyExpiry), nil
+	}
+	if cacheable {
+		return d.gated.GetExpiring(ctx, catalogKey, build)
+	}
+	value, _, _, err := build()
+	return value, err
 }

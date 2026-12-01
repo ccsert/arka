@@ -67,6 +67,9 @@ func (s *Service) AssetSummary(ctx context.Context, repo domain.Repository, asse
 }
 
 func (s *Service) withDownloadSnapshot(ctx context.Context, read func(context.Context) error) error {
+	if evidence, ok := s.store.(interface{ HasMetadataDownloadSnapshot(context.Context) bool }); ok && evidence.HasMetadataDownloadSnapshot(ctx) {
+		return read(ctx)
+	}
 	if snapshots, ok := s.store.(interface {
 		WithReadSnapshot(context.Context, func(context.Context) error) error
 	}); ok {

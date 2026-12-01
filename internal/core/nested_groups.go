@@ -19,24 +19,33 @@ func (k *Kernel) ResolveGroupMembers(ctx context.Context, group domain.Repositor
 	}
 	var leaves []domain.Repository
 	err := k.withReadSnapshot(ctx, func(ctx context.Context) error {
-		root, err := k.store.GetRepository(ctx, group.ID)
+		load := k.store.GetRepository
+		if store, ok := k.store.(interface {
+			ReadRepositoryGraph(context.Context, domain.RepoID) ([]domain.Repository, error)
+		}); ok {
+			repos, err := store.ReadRepositoryGraph(ctx, group.ID)
+			if err != nil {
+				return err
+			}
+			nodes := make(map[domain.RepoID]domain.Repository, len(repos))
+			for _, repo := range repos {
+				nodes[repo.ID] = repo
+			}
+			load = func(_ context.Context, id domain.RepoID) (domain.Repository, error) {
+				if repo, ok := nodes[id]; ok {
+					return repo, nil
+				}
+				return domain.Repository{}, domain.NotFound("repository not found")
+			}
+		}
+		root, err := load(ctx, group.ID)
 		if err != nil {
 			return err
 		}
 		if err := k.auth.AuthorizeRepository(ctx, p, root, domain.PermRead); err != nil {
 			return err
 		}
-		nodes := map[domain.RepoID]domain.Repository{root.ID: root}
-		load := func(id domain.RepoID) (domain.Repository, error) {
-			if r, ok := nodes[id]; ok {
-				return r, nil
-			}
-			r, err := k.store.GetRepository(ctx, id)
-			if err == nil {
-				nodes[id] = r
-			}
-			return r, err
-		}
+		loadNode := func(id domain.RepoID) (domain.Repository, error) { return load(ctx, id) }
 		visible := func(r domain.Repository) (bool, error) {
 			if !r.Online {
 				return false, nil
@@ -54,7 +63,7 @@ func (k *Kernel) ResolveGroupMembers(ctx context.Context, group domain.Repositor
 			return err == nil, err
 		}
 		seen := make(map[domain.RepoID]bool)
-		return domain.WalkGroup(root, load, visible, func(r domain.Repository) {
+		return domain.WalkGroup(root, loadNode, visible, func(r domain.Repository) {
 			if !auth.ResourceScopeFrom(ctx).RepoDiscoveryOnly && seen[r.ID] {
 				return
 			}

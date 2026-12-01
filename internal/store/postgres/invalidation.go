@@ -80,7 +80,7 @@ func (s *Store) runListener(ctx context.Context) {
 			for err == nil {
 				n, e := conn.WaitForNotification(ctx)
 				err = e
-				if e == nil {
+				if e == nil && (n.Channel != "arka_invalidation" || n.Payload == "routing_rules") {
 					s.notifications.wake(n.Channel)
 				}
 			}
@@ -112,7 +112,10 @@ func (h *notificationHub) close() {
 	h.mu.Unlock()
 	h.wg.Wait()
 }
-func (s *Store) ListenForInvalidations(ctx context.Context, wake func()) error {
+
+// Catalog mutations share the notification channel. Only routing generations
+// have a listener because catalog readers verify each revision on the primary.
+func (s *Store) ListenForRoutingInvalidations(ctx context.Context, wake func()) error {
 	return s.listen(ctx, "arka_invalidation", wake)
 }
 func (s *Store) PolicyGeneration(ctx context.Context, scope string) (int64, error) {

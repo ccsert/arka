@@ -207,6 +207,7 @@ type Principal struct {
 	Teams              []string
 	AuthMethod         string     // "session", "token", "basic", "anonymous"
 	APITokenPermission Permission // Empty for legacy unscoped tokens and other credentials.
+	APITokenID         TokenID    // Authenticated credential identity for live revocation checks.
 	PublishRepoID      RepoID     // Set only for a native short-lived publication token.
 }
 

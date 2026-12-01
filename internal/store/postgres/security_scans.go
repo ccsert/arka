@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -44,6 +45,14 @@ func readSecurityPolicy(row pgx.Row) (v domain.SecurityPolicy, err error) {
 }
 
 func (s *Store) GetSecurityPolicyByRepo(ctx context.Context, id domain.RepoID) (domain.SecurityPolicy, error) {
+	if evidence := s.metadataEvidence(ctx); evidence != nil {
+		if policy, ok := evidence.policies[id]; ok {
+			if policy.RepoID.IsZero() {
+				return policy, domain.NotFound("security record not found")
+			}
+			return policy, nil
+		}
+	}
 	return readSecurityPolicy(s.readQueries(ctx).QueryRow(ctx, "SELECT "+policyColumns+" FROM security_policies WHERE repo_id=$1", id))
 }
 
@@ -169,6 +178,14 @@ func (s *Store) GetVulnerabilityScan(ctx context.Context, id domain.Vulnerabilit
 }
 
 func (s *Store) GetLatestCompletedScan(ctx context.Context, id domain.RepoID, path, sha string, scanners []string) (domain.VulnerabilityScan, error) {
+	if evidence := s.metadataEvidence(ctx); evidence != nil && evidence.repo == id && evidence.scans != nil {
+		for _, scan := range evidence.scans[evidenceAsset{id, path, sha}] {
+			if len(scanners) == 0 || slices.Contains(scanners, scan.scanner) {
+				return domain.VulnerabilityScan{Findings: slices.Clone(scan.findings)}, nil
+			}
+		}
+		return domain.VulnerabilityScan{}, domain.NotFound("security record not found")
+	}
 	return readVulnerabilityScan(s.readQueries(ctx).QueryRow(ctx, `SELECT `+scanColumns+` FROM vulnerability_scans
  WHERE repo_id=$1 AND asset_path=$2 AND sha256=$3 AND status='completed'
    AND (COALESCE(array_length($4::text[], 1), 0) = 0 OR scanner = ANY($4::text[]))

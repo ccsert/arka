@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,19 @@ type revisionEntry[T any] struct {
 }
 
 func (c *RevisionCache[T]) Get(ctx context.Context, key string, build func() (T, int, error)) (T, error) {
+	return c.GetUntil(ctx, key, time.Time{}, build)
+}
+
+// GetUntil bounds reuse by an externally supplied policy or freshness boundary.
+func (c *RevisionCache[T]) GetUntil(ctx context.Context, key string, until time.Time, build func() (T, int, error)) (T, error) {
+	return c.GetExpiring(ctx, key, func() (T, int, time.Time, error) {
+		value, size, err := build()
+		return value, size, until, err
+	})
+}
+
+// GetExpiring allows a build to report the first time its result can change.
+func (c *RevisionCache[T]) GetExpiring(ctx context.Context, key string, build func() (T, int, time.Time, error)) (T, error) {
 	const maxBytes = 32 << 20
 	const maxEntries = 256
 	c.mu.Lock()
@@ -80,13 +94,17 @@ func (c *RevisionCache[T]) Get(ctx context.Context, key string, build func() (T,
 		c.mu.Unlock()
 	}()
 	flight.err = domain.Internal("metadata build interrupted", nil)
-	v, size, err := build()
-	if err == nil && size <= maxBytes {
+	v, size, until, err := build()
+	expires := time.Now().Add(5 * time.Minute)
+	if !until.IsZero() && until.Before(expires) {
+		expires = until
+	}
+	if err == nil && size <= maxBytes && time.Now().Before(expires) {
 		c.mu.Lock()
 		for c.lru.Len() >= maxEntries || size+c.bytes > maxBytes {
 			c.remove(c.lru.Back())
 		}
-		c.entries[key] = c.lru.PushFront(revisionEntry[T]{key, v, size, time.Now().Add(5 * time.Minute)})
+		c.entries[key] = c.lru.PushFront(revisionEntry[T]{key, v, size, expires})
 		c.bytes += size
 		c.mu.Unlock()
 	}
@@ -118,7 +136,11 @@ func (f MetadataFile) Serve(w http.ResponseWriter, r *http.Request, media string
 type MetadataFileCache struct{ RevisionCache[MetadataFile] }
 
 func (c *MetadataFileCache) File(ctx context.Context, key string, build func() ([]byte, error)) (MetadataFile, error) {
-	return c.Get(ctx, key, func() (MetadataFile, int, error) {
+	return c.FileUntil(ctx, key, time.Time{}, build)
+}
+
+func (c *MetadataFileCache) FileUntil(ctx context.Context, key string, until time.Time, build func() ([]byte, error)) (MetadataFile, error) {
+	return c.GetUntil(ctx, key, until, func() (MetadataFile, int, error) {
 		raw, err := build()
 		if err != nil {
 			return MetadataFile{}, 0, err
@@ -185,6 +207,32 @@ func metadataFullRead(ctx context.Context, rt Runtime, req ProtocolRequest, repo
 }
 
 func MetadataMembers(ctx context.Context, rt Runtime, req ProtocolRequest) ([]MetadataMember, error) {
+	catalog, _ := ctx.Value(metadataCatalogKey{}).(*metadataCatalog)
+	if catalog == nil || req.Repository.Type != domain.RepoTypeGroup {
+		return resolveMetadataMembers(ctx, rt, req)
+	}
+	key := NewMetadataRevision(req.Repository, "metadata-members")
+	key.Add(req.RelPath)
+	cacheKey, expiry, _ := MetadataCatalogCacheKey(ctx, key)
+	return catalog.runtime.CacheMetadataMembers(ctx, cacheKey, expiry, func() ([]MetadataMember, int, error) {
+		members, err := resolveMetadataMembers(ctx, rt, req)
+		size := 0
+		for _, member := range members {
+			size += metadataRepositorySize(member.Repository)
+			for _, group := range member.Repository.GroupAncestors {
+				size += metadataRepositorySize(group)
+			}
+		}
+		return members, size, err
+	})
+}
+
+func metadataRepositorySize(repo domain.Repository) int {
+	upstream, _ := json.Marshal(repo.Upstream)
+	return 512 + len(repo.Name) + len(repo.Description) + len(repo.FormatConfig) + len(upstream) + 16*len(repo.MemberIDs)
+}
+
+func resolveMetadataMembers(ctx context.Context, rt Runtime, req ProtocolRequest) ([]MetadataMember, error) {
 	repos := []domain.Repository{req.Repository}
 	groupFull, err := metadataFullRead(ctx, rt, req, req.Repository)
 	if err != nil {
@@ -258,6 +306,32 @@ func (m MetadataMember) Inventory(ctx context.Context, rt Runtime, prefix string
 	return assets, err
 }
 
+// batchInventory loads grants and download evidence for the selected assets.
+func (m MetadataMember) batchInventory(ctx context.Context, rt Runtime, prefix string, include func(string) bool) ([]domain.Asset, error) {
+	ctx = WithoutRoutingQuery(ctx, rt)
+	visible, err := m.inventoryVisibility(ctx, rt)
+	if err != nil {
+		return nil, err
+	}
+	var assets []domain.Asset
+	err = WalkRepositoryAssets(ctx, rt, m.Repository.ID, prefix, func(a domain.Asset) error {
+		if !strings.HasPrefix(a.Path, prefix) || include != nil && !include(a.Path) {
+			return nil
+		}
+		if ok, err := visible(a.Path); !ok || err != nil {
+			return err
+		}
+		assets = append(assets, a)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	err = checkMetadataDownloads(ctx, rt, m.Repository, assets)
+	slices.SortFunc(assets, func(a, b domain.Asset) int { return strings.Compare(a.Path, b.Path) })
+	return assets, err
+}
+
 // ProxyEntryVisible checks an advertised upstream resource before it has a
 // local blob, and rechecks the guard for entries which are already cached.
 func (m MetadataMember) ProxyEntryVisible(ctx context.Context, rt Runtime, path string) (bool, error) {
@@ -280,8 +354,44 @@ func (m MetadataMember) ProxyEntryVisible(ctx context.Context, rt Runtime, path 
 	return err == nil, err
 }
 
-// Lookup resolves mutable upstream state and checks policy before every cache hit.
+// Lookup shares an authorized upstream input only while the catalog revision
+// and the proxy freshness period both remain valid.
 func (m MetadataMember) Lookup(ctx context.Context, rt Runtime, path string, opts ProxyCacheOptions) (domain.Asset, error) {
+	catalog, _ := ctx.Value(metadataCatalogKey{}).(*metadataCatalog)
+	if catalog == nil || m.Repository.Type != domain.RepoTypeProxy {
+		return m.lookup(ctx, rt, path, opts)
+	}
+	key := NewMetadataRevision(m.Repository, "metadata-lookup")
+	key.Add(path, opts.ContentType, strconv.FormatBool(opts.Mutable), strconv.FormatInt(opts.MaxBytes, 10))
+	key.Add(opts.UpstreamPaths...)
+	headers, _ := json.Marshal(opts.Headers)
+	key.Add(opts.ExpectedSHA256, string(headers))
+	cacheKey, deadline, _ := MetadataCatalogCacheKey(ctx, key)
+	asset, err := catalog.runtime.CacheMetadataLookup(ctx, cacheKey, func() (domain.Asset, int, time.Time, error) {
+		a, err := m.lookup(ctx, rt, path, opts)
+		proxyExpiry := catalog.runtime.MetadataProxyExpiry(m.Repository, a, opts)
+		if domain.IsCode(err, domain.ErrCodeNotFound) {
+			proxyExpiry = catalog.runtime.MetadataProxyMissExpiry(ctx, m.Repository, path)
+			if !proxyExpiry.IsZero() {
+				err = nil
+			}
+		}
+		if err != nil {
+			return a, 0, time.Time{}, err
+		}
+		if !proxyExpiry.IsZero() && (deadline.IsZero() || proxyExpiry.Before(deadline)) {
+			deadline = proxyExpiry
+		}
+		return a, 512 + len(a.Path) + len(a.UpstreamETag) + len(a.ContentType), deadline, nil
+	})
+	if err == nil && asset.ID.IsZero() {
+		err = domain.NotFound("upstream metadata not found")
+	}
+	observeMetadataProxyFreshness(ctx, catalog.runtime, m.Repository, path, opts, asset, err)
+	return asset, err
+}
+
+func (m MetadataMember) lookup(ctx context.Context, rt Runtime, path string, opts ProxyCacheOptions) (domain.Asset, error) {
 	if ok, err := m.visible(ctx, rt, path); err != nil {
 		return domain.Asset{}, err
 	} else if !ok {
@@ -353,6 +463,9 @@ func (c *MetadataFileCache) ServeStored(w http.ResponseWriter, r *http.Request, 
 	}
 	etag := fmt.Sprintf(`"%s"`, a.SHA256)
 	if a.SHA256 != "" && ETagMatches(strings.Join(r.Header.Values("If-None-Match"), ","), etag) && r.Header.Get("If-Match") == "" && r.Header.Get("If-Unmodified-Since") == "" {
+		if err := CheckMetadataCatalog(r.Context()); err != nil {
+			return err
+		}
 		w.Header().Set("Cache-Control", "private, no-cache")
 		w.Header().Set("ETag", etag)
 		w.WriteHeader(http.StatusNotModified)
@@ -361,6 +474,9 @@ func (c *MetadataFileCache) ServeStored(w http.ResponseWriter, r *http.Request, 
 	rev := NewMetadataRevision(repo, "stored-file")
 	rev.Asset(a)
 	file, err := c.File(r.Context(), rev.Key(), func() ([]byte, error) { return ReadMetadataInput(r.Context(), rt, repo, a, limit) })
+	if err == nil {
+		err = CheckMetadataCatalog(r.Context())
+	}
 	if err == nil {
 		file.Serve(w, r, media)
 	}

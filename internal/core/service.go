@@ -21,24 +21,27 @@ var validRepoNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
 // Kernel is the format-agnostic micro-kernel orchestrating repositories, assets, auth, events, and migrations.
 type Kernel struct {
-	routingSnapshot  atomic.Pointer[routingSnapshot]
-	store            spi.Store
-	formats          *spi.FormatRegistry
-	blobStores       *spi.BlobStoreRegistry
-	migrationDrivers *spi.MigrationSourceRegistry
-	auth             *auth.Service
-	events           spi.EventBus
-	httpClient       *http.Client
-	outboundProxies  outboundProxyPool
-	baseURL          string
-	defaultPoolID    domain.PoolID
-	metrics          *observability.Metrics
-	tracer           *observability.Tracer
-	presign          PresignConfig
-	proxyCache       *proxyCacheManager
-	jobEnqueuer      spi.AsyncJobEnqueuer
-	downloadGuard    spi.DownloadGuard
-	metadataSigner   spi.MetadataSigner
+	routingSnapshot     atomic.Pointer[routingSnapshot]
+	metadataInventories spi.RevisionCache[spi.MetadataInventory]
+	metadataMembers     spi.RevisionCache[[]spi.MetadataMember]
+	metadataLookups     spi.RevisionCache[domain.Asset]
+	store               spi.Store
+	formats             *spi.FormatRegistry
+	blobStores          *spi.BlobStoreRegistry
+	migrationDrivers    *spi.MigrationSourceRegistry
+	auth                *auth.Service
+	events              spi.EventBus
+	httpClient          *http.Client
+	outboundProxies     outboundProxyPool
+	baseURL             string
+	defaultPoolID       domain.PoolID
+	metrics             *observability.Metrics
+	tracer              *observability.Tracer
+	presign             PresignConfig
+	proxyCache          *proxyCacheManager
+	jobEnqueuer         spi.AsyncJobEnqueuer
+	downloadGuard       spi.DownloadGuard
+	metadataSigner      spi.MetadataSigner
 
 	poolMu    sync.RWMutex
 	poolCache map[domain.PoolID]cachedBlobStore

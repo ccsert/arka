@@ -101,17 +101,31 @@ func newProxyCacheManager() *proxyCacheManager {
 }
 
 func (m *proxyCacheManager) isNegativeCached(key proxyCacheKey) bool {
+	return !m.negativeCacheExpiry(key).IsZero()
+}
+
+func (m *proxyCacheManager) negativeCacheExpiry(key proxyCacheKey) time.Time {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	ent, ok := m.neg[key]
 	if !ok {
-		return false
+		return time.Time{}
 	}
 	if !m.now().Before(ent.expiresAt) {
 		delete(m.neg, key)
-		return false
+		return time.Time{}
 	}
-	return true
+	return ent.expiresAt
+}
+
+func proxyCacheKeyFor(ctx context.Context, repo domain.Repository, path string) proxyCacheKey {
+	key := proxyCacheKey{repoID: repo.ID, path: path}
+	if repo.Upstream != nil {
+		key.origin = repo.Upstream.URL
+	}
+	key.query, _ = ctx.Value(routingQueryKey{}).(string)
+	key.evidence = ctx.Value(releaseEvidenceKey{}) == true
+	return key
 }
 
 func (m *proxyCacheManager) setNegativeCache(key proxyCacheKey, flight *proxyFlight, ttl time.Duration) {
@@ -217,12 +231,7 @@ func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, 
 	if err := k.authorizeProxyPath(ctx, repo, relPath); err != nil {
 		return domain.Asset{}, false, err
 	}
-	cacheKey := proxyCacheKey{repoID: repo.ID, path: relPath}
-	if repo.Upstream != nil {
-		cacheKey.origin = repo.Upstream.URL
-	}
-	cacheKey.query, _ = ctx.Value(routingQueryKey{}).(string)
-	cacheKey.evidence = ctx.Value(releaseEvidenceKey{}) == true
+	cacheKey := proxyCacheKeyFor(ctx, repo, relPath)
 	ttl := effectiveProxyTTL(repo.Upstream, opts.Mutable)
 
 	cached, headErr := k.store.GetAssetByPath(ctx, repo.ID, relPath)

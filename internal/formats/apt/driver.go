@@ -20,11 +20,12 @@ import (
 const debType = "application/vnd.debian.binary-package"
 
 type Driver struct {
-	cache    spi.MetadataFileCache
-	controls spi.RevisionCache[control]
-	axes     spi.RevisionCache[releaseAxes]
-	releases spi.RevisionCache[releaseBundle]
-	now      func() time.Time
+	cache         spi.MetadataFileCache
+	controls      spi.RevisionCache[control]
+	axes          spi.RevisionCache[releaseAxes]
+	releases      spi.RevisionCache[releaseBundle]
+	groupReleases spi.RevisionCache[preparedIndex]
+	now           func() time.Time
 }
 
 var (

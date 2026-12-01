@@ -175,6 +175,22 @@ func (s *Store) FindActiveAPITokenByHash(ctx context.Context, hash string) (doma
 	return tok, usr, nil
 }
 
+func (s *Store) GetActiveAPITokenByID(ctx context.Context, id domain.TokenID, user domain.UserID) (domain.APIToken, error) {
+	token := domain.APIToken{ID: id, UserID: user}
+	err := s.readQueries(ctx).QueryRow(ctx, `
+		SELECT t.token_prefix, t.scopes FROM api_tokens t JOIN users u ON u.id=t.user_id
+		WHERE t.id=$1 AND t.user_id=$2 AND t.revoked_at IS NULL
+		  AND (t.expires_at IS NULL OR t.expires_at > statement_timestamp()) AND NOT u.disabled
+	`, id, user).Scan(&token.TokenPrefix, &token.Scopes)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.APIToken{}, domain.Unauthorized("invalid or expired token")
+	}
+	if err != nil {
+		return domain.APIToken{}, domain.Internal("recheck API token", err)
+	}
+	return token, nil
+}
+
 func (s *Store) TouchAPIToken(ctx context.Context, id domain.TokenID) error {
 	_, err := s.pool.Exec(ctx, "UPDATE api_tokens SET last_used_at = NOW() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at <= NOW() - INTERVAL '1 minute')", id)
 	return err
