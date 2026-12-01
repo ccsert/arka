@@ -1,8 +1,10 @@
 package postgres
 
 import (
+	"encoding/json"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ccsert/arka/internal/domain"
@@ -109,6 +111,62 @@ func TestScopedSearchNarrowsCandidatesBeforeAuthorization(t *testing.T) {
 		if !slices.Equal(checked, []string{"exact", "folder/a", "folder/b"}) {
 			t.Fatalf("application received excluded candidates: %v", checked)
 		}
+	}
+}
+
+func TestLiveScopedSearchUsesPathIndexRange(t *testing.T) {
+	s, repo, base := searchUsageFixture(t)
+	ctx := t.Context()
+	_, err := s.pool.Exec(ctx, `INSERT INTO assets(id,repo_id,blob_id,path,size_bytes,sha256,sha1,md5)
+		SELECT gen_random_uuid(),$1,$2,
+			CASE WHEN i%2=0 THEN 'visible/private/' ELSE '/visible/private/' END || lpad(i::text,6,'0'),
+			0,'','','' FROM generate_series(1,30000) i`, repo.ID, base.BlobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, "ANALYZE assets"); err != nil {
+		t.Fatal(err)
+	}
+	scope := spi.AssetSearchScope{Repository: repo.ID, Paths: []spi.AssetSearchGrantPath{{
+		Selector: &spi.AssetSearchPathRule{Value: "/visible/", Canonical: true},
+		Prefixes: []spi.AssetSearchPathRule{{Value: "visible/allowed/"}},
+	}}}
+	sql, args := searchCandidateSQL(spi.AssetSearchFilters{}, scope, searchPosition{}, 129)
+	var result []byte
+	if err := s.pool.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+sql, args...).Scan(&result); err != nil {
+		t.Fatal(err)
+	}
+	type planNode struct {
+		Kind      string     `json:"Node Type"`
+		Relation  string     `json:"Relation Name"`
+		IndexCond string     `json:"Index Cond"`
+		Rows      int        `json:"Actual Rows"`
+		Removed   int        `json:"Rows Removed by Filter"`
+		Plans     []planNode `json:"Plans"`
+	}
+	var plans []struct{ Plan planNode }
+	if err := json.Unmarshal(result, &plans); err != nil {
+		t.Fatal(err)
+	}
+	var rangeScan bool
+	var inspect func(planNode)
+	inspect = func(node planNode) {
+		if node.Relation == "assets" && (node.Kind == "Seq Scan" || node.Rows+node.Removed > 129) {
+			t.Fatalf("candidate lookup scanned private rows: %s", result)
+		}
+		if strings.Contains(node.IndexCond, "repo_id") && strings.Contains(node.IndexCond, "path ~>=~") && strings.Contains(node.IndexCond, "path ~<~") {
+			rangeScan = true
+		}
+		for _, child := range node.Plans {
+			inspect(child)
+		}
+	}
+	if len(plans) != 1 || plans[0].Plan.Rows != 0 {
+		t.Fatalf("expected zero candidate rows: %s", result)
+	}
+	inspect(plans[0].Plan)
+	if !rangeScan {
+		t.Fatalf("expected an index condition on the repository and asset path range: %s", result)
 	}
 }
 

@@ -68,6 +68,15 @@ func (r *Keyring) Seal(scope, value string) string {
 // Open accepts historical cleartext only outside the reserved envelope namespace.
 // Returns the key ID, or the empty string for legacy data.
 func (r *Keyring) Open(scope, value string) (string, string, error) {
+	return r.open(scope, value, false)
+}
+
+// OpenStrict accepts only canonical Base64 when decoding an envelope.
+func (r *Keyring) OpenStrict(scope, value string) (string, string, error) {
+	return r.open(scope, value, true)
+}
+
+func (r *Keyring) open(scope, value string, strict bool) (string, string, error) {
 	if !strings.HasPrefix(value, "enc:") {
 		return value, "", nil
 	}
@@ -79,7 +88,14 @@ func (r *Keyring) Open(scope, value string) (string, string, error) {
 	if !ok {
 		return "", "", errors.New("credential decryption key is unavailable")
 	}
-	data, err := base64.RawStdEncoding.DecodeString(v[3])
+	encoding := base64.RawStdEncoding
+	if strict {
+		if strings.ContainsAny(v[3], "\r\n") {
+			return "", "", errors.New("malformed credential ciphertext")
+		}
+		encoding = encoding.Strict()
+	}
+	data, err := encoding.DecodeString(v[3])
 	if err != nil || len(data) < aead.Overhead() {
 		return "", "", errors.New("malformed credential ciphertext")
 	}

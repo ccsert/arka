@@ -3,6 +3,7 @@ package postgres
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -131,18 +132,67 @@ func (q *assetSearchSQL) restrictPaths(scopes []spi.AssetSearchScope) {
 }
 
 func (q *assetSearchSQL) pathRule(rule spi.AssetSearchPathRule) string {
-	path := "ltrim(a.path,'/')"
-	if rule.Canonical {
-		path = "('/' || " + path + ")"
-	}
+	value := rule.Value
 	if rule.DotStyle {
-		path = "replace(" + path + ",'.','/')"
+		path := "ltrim(a.path,'/')"
+		if rule.Canonical {
+			path = "'/' || " + path
+		}
+		path = "replace(" + path + `,'.','/') COLLATE "C"`
+		if rule.Exact {
+			return path + "=" + q.arg(value)
+		}
+		return "starts_with(" + path + "," + q.arg(value) + ")"
 	}
-	// Use C comparisons for the same literal semantics as Go strings.
+	if rule.Canonical {
+		// Selector paths have exactly one leading slash after normalization.
+		if !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") {
+			return "false"
+		}
+		value = value[1:]
+	}
+	if value == "" {
+		if rule.Exact {
+			return `(a.path COLLATE "C"='' OR (` + q.indexedPathPrefix("/") + ` AND ltrim(a.path,'/') COLLATE "C"=''))`
+		}
+		return "true"
+	}
+
+	// Most rows have zero or one leading slash. Legacy paths can have more;
+	// scan only their slash range before applying the normalization.
+	var plain, single, repeated string
 	if rule.Exact {
-		return path + ` COLLATE "C"=` + q.arg(rule.Value)
+		plain = q.indexedPathExact(value)
+		single = q.indexedPathExact("/" + value)
+		repeated = `ltrim(a.path,'/') COLLATE "C"=` + q.arg(value)
+	} else {
+		plain = q.indexedPathPrefix(value)
+		single = q.indexedPathPrefix("/" + value)
+		repeated = `starts_with(ltrim(a.path,'/') COLLATE "C",` + q.arg(value) + ")"
 	}
-	return "starts_with(" + path + ` COLLATE "C",` + q.arg(rule.Value) + ")"
+	return "(" + plain + " OR " + single + " OR (" + q.indexedPathPrefix("//") + " AND " + repeated + "))"
+}
+
+func (q *assetSearchSQL) indexedPathExact(value string) string {
+	return "(" + q.indexedPathPrefix(value) + ` AND a.path COLLATE "C"=` + q.arg(value) + ")"
+}
+
+func (q *assetSearchSQL) indexedPathPrefix(prefix string) string {
+	// These comparisons use the existing text_pattern_ops B-tree without
+	// depending on the database collation or a constant LIKE pattern.
+	lower := "a.path ~>=~ " + q.arg(prefix)
+	runes := []rune(prefix)
+	for i := len(runes) - 1; i >= 0; i-- {
+		if runes[i] == unicode.MaxRune {
+			continue
+		}
+		runes[i]++
+		if runes[i] == 0xD800 {
+			runes[i] = 0xE000
+		}
+		return "(" + lower + " AND a.path ~<~ " + q.arg(string(runes[:i+1])) + ")"
+	}
+	return lower
 }
 
 func (q *assetSearchSQL) direct(columns string) string {

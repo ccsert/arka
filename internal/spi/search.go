@@ -42,6 +42,13 @@ type AssetSearchStore interface {
 	SearchAssets(ctx context.Context, repositories []domain.RepoID, filters AssetSearchFilters, visit func(AssetSearchMatch)) error
 }
 
+// SearchPathPrefixEquivalence is an optional format-driver capability. It
+// reports whether, for paths admitted by a canonical literal selector, a
+// grant prefix match on any derived coordinate implies a match on the path.
+type SearchPathPrefixEquivalence interface {
+	SearchPathPrefixEquivalent(grantPrefix, selectorPath string) bool
+}
+
 // AssetSearchPathRule is a necessary path condition. Authorization still
 // verifies candidates using the original grant and format-aware scope.
 type AssetSearchPathRule struct {

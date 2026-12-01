@@ -191,7 +191,7 @@ func (s *Store) openSearchCursor(scope, cursor string) (searchPosition, error) {
 	if len(cursor) > searchCursorMaxLength {
 		return searchPosition{}, invalid
 	}
-	plain, key, err := s.keys.Open(scope, cursor)
+	plain, key, err := s.keys.OpenStrict(scope, cursor)
 	if err != nil || key == "" || len(plain) != searchCursorPayload {
 		return searchPosition{}, invalid
 	}
@@ -280,6 +280,19 @@ type searchCandidate struct {
 }
 
 func (s *Store) searchCandidateWindow(ctx context.Context, filters spi.AssetSearchFilters, scope spi.AssetSearchScope, pos searchPosition, limit int) ([]searchCandidate, error) {
+	sql, args := searchCandidateSQL(filters, scope, pos, limit)
+	rows, err := s.readQueries(ctx).Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (searchCandidate, error) {
+		var candidate searchCandidate
+		err := row.Scan(&candidate.id, &candidate.path, &candidate.matches)
+		return candidate, err
+	})
+}
+
+func searchCandidateSQL(filters spi.AssetSearchFilters, scope spi.AssetSearchScope, pos searchPosition, limit int) (string, []any) {
 	q := searchByRepository([]domain.RepoID{scope.Repository}, filters)
 	q.restrictPaths([]spi.AssetSearchScope{scope})
 	window := "SELECT a.* FROM assets a JOIN visible r ON r.id=a.repo_id"
@@ -297,16 +310,8 @@ func (s *Store) searchCandidateWindow(ctx context.Context, filters spi.AssetSear
 	q.source = "candidates"
 	q.pathFilter = ""
 	matches := q.direct("a.id")
-	rows, err := s.readQueries(ctx).Query(ctx, q.with+", candidates AS MATERIALIZED ("+window+
-		") SELECT a.id,a.path,m.id IS NOT NULL FROM candidates a LEFT JOIN ("+matches+") m ON m.id=a.id ORDER BY a.path", q.args...)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (searchCandidate, error) {
-		var candidate searchCandidate
-		err := row.Scan(&candidate.id, &candidate.path, &candidate.matches)
-		return candidate, err
-	})
+	return q.with + ", candidates AS MATERIALIZED (" + window +
+		") SELECT a.id,a.path,m.id IS NOT NULL FROM candidates a LEFT JOIN (" + matches + ") m ON m.id=a.id ORDER BY a.path", q.args
 }
 
 func scopedSearchPage(ctx context.Context, tx readQueries, q assetSearchSQL, limit, offset int, allowed func(domain.RepoID, string) bool) ([]spi.AssetSearchMatch, int64, error) {

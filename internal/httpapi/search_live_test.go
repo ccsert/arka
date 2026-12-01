@@ -217,7 +217,11 @@ func TestLiveRepositoryDirectoryAndScopedSearch(t *testing.T) {
 	changed = *bounded
 	changed.Offset = new(1)
 	assertInvalid(cli, &changed)
-	for _, cursor := range []string{"malformed", strings.Repeat("x", 8193), tamperSearchCursor(first.NextCursor)} {
+	for _, cursor := range []string{"malformed", strings.Repeat("x", 8193), tamperSearchCursor(first.NextCursor),
+		noncanonicalSearchCursor(first.NextCursor),
+		first.NextCursor[:30] + "\n" + first.NextCursor[30:],
+		first.NextCursor[:30] + "\r" + first.NextCursor[30:],
+	} {
 		changed := *bounded
 		changed.Cursor = &cursor
 		assertInvalid(cli, &changed)
@@ -256,6 +260,25 @@ func TestLiveRepositoryDirectoryAndScopedSearch(t *testing.T) {
 		t.Fatalf("selector and prefix should intersect before limiting: %+v", merged)
 	}
 	exact(cli, intersection, 0, 1, "visible/allowed/final")
+
+	rawEmpty := repository("raw-empty-intersection", "raw", false)
+	rawPrivate := repository("raw-private-intersection", "raw", false)
+	for _, repo := range []domain.Repository{rawEmpty, rawPrivate} {
+		grant(repo, "visible/allowed/", visibleSelector)
+	}
+	for i := range 129 {
+		asset(rawPrivate, fmt.Sprintf("visible/private/%03d", i))
+	}
+	rawEmptyPage, rawPrivatePage := searchBounded(rawEmpty), searchBounded(rawPrivate)
+	if !reflect.DeepEqual(rawEmptyPage, rawPrivatePage) || len(rawPrivatePage.Items) != 0 || rawPrivatePage.NextCursor != "" {
+		t.Fatalf("bounded raw intersection distinguishes empty and hidden repositories: empty=%+v hidden=%+v", rawEmptyPage, rawPrivatePage)
+	}
+	asset(rawPrivate, "//visible/allowed/file")
+	rawVisible := searchBounded(rawPrivate)
+	if !slices.Equal(searchResultPaths(rawVisible), []string{"//visible/allowed/file"}) || rawVisible.NextCursor != "" {
+		t.Fatalf("bounded raw intersection lost a legacy leading-slash path: %+v", rawVisible)
+	}
+	exact(cli, rawPrivate, 0, 1, "//visible/allowed/file")
 
 	multi := []domain.Repository{repository("multi-first", "fixture-multi", false), repository("multi-second", "fixture-multi", false)}
 	slices.SortFunc(multi, func(a, b domain.Repository) int { return strings.Compare(a.ID.String(), b.ID.String()) })
@@ -324,7 +347,7 @@ func TestLiveRepositoryDirectoryAndScopedSearch(t *testing.T) {
 	offPage := repository("zz-corrupt-credentials", "raw", false)
 	_, err = pg.Pool().Exec(ctx, "UPDATE repositories SET upstream_config=$1::jsonb WHERE id=$2", `"enc:v1:unknown:invalid"`, offPage.ID)
 	must(err)
-	directory(admin, &client.ListRepositoriesParams{Limit: new(1)}, 65, whole.Name)
+	directory(admin, &client.ListRepositoriesParams{Limit: new(1)}, 67, whole.Name)
 	directory(admin, &client.ListRepositoriesParams{Q: new("directory-group")}, 1, group.Name)
 
 }
@@ -344,4 +367,12 @@ func tamperSearchCursor(cursor string) string {
 		replacement = "B"
 	}
 	return cursor[:i] + replacement + cursor[i+1:]
+}
+
+// A fixed search envelope ends with an incomplete Base64 quantum. Setting an
+// unused bit changes its spelling while leaving the decoded ciphertext intact.
+func noncanonicalSearchCursor(cursor string) string {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	last := len(cursor) - 1
+	return cursor[:last] + string(alphabet[strings.IndexByte(alphabet, cursor[last])|1])
 }

@@ -10,6 +10,8 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -50,6 +52,20 @@ func (d *Driver) ParsePath(relPath string) (string, *spi.Coordinate, error) {
 		Name:      file,
 		Version:   "latest",
 	}, nil
+}
+
+func (*Driver) SearchPathPrefixEquivalent(grantPrefix, selectorPath string) bool {
+	prefix := strings.TrimSuffix(grantPrefix, "*")
+	if !strings.HasSuffix(prefix, "/") || !strings.HasPrefix(selectorPath, "/") {
+		return false
+	}
+	// A slash-terminated prefix can only match within the directory part of
+	// a derived coordinate. The literal selector must also fix a non-space
+	// first path character so CleanRelPath cannot add a match by trimming
+	// leading whitespace from the stored path.
+	literal := strings.TrimPrefix(selectorPath, "/")
+	first, _ := utf8.DecodeRuneInString(literal)
+	return literal != "" && first != '/' && !unicode.IsSpace(first)
 }
 
 func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Repository, relPath string, contentType string, body io.Reader, expectedSHA256 string) (domain.Asset, error) {

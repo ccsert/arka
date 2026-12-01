@@ -177,10 +177,11 @@ func searchCursorScope(actor domain.Principal, q SearchAssetsQuery) string {
 var literalSelectorPath = regexp.MustCompile(`^\s*path\s*(=\^|==)\s*(?:"([^"\\]+)"|'([^'\\]+)')\s*$`)
 
 func (k *Kernel) searchPathRules(repo domain.Repository, grants []domain.Grant) []spi.AssetSearchGrantPath {
-	hasDriver := false
+	var driver spi.FormatDriver
 	if k.formats != nil {
-		_, hasDriver = k.formats.Get(repo.Format)
+		driver, _ = k.formats.Get(repo.Format)
 	}
+	equivalence, _ := driver.(spi.SearchPathPrefixEquivalence)
 	var rules []spi.AssetSearchGrantPath
 	for _, grant := range grants {
 		switch grant.Permission {
@@ -194,9 +195,10 @@ func (k *Kernel) searchPathRules(repo domain.Repository, grants []domain.Grant) 
 				rule.Selector = &spi.AssetSearchPathRule{Value: match[2] + match[3], Canonical: true, Exact: match[1] == "=="}
 			}
 		}
-		// A driver may grant access through coordinates derived from the asset
-		// path, even if the stored path itself has a different prefix.
-		if !hasDriver && grant.PathPrefix != "" {
+		// Coordinate matches remain in the application unless the driver can
+		// prove that the selected paths also satisfy the literal prefix.
+		if grant.PathPrefix != "" && (driver == nil ||
+			rule.Selector != nil && equivalence != nil && equivalence.SearchPathPrefixEquivalent(grant.PathPrefix, rule.Selector.Value)) {
 			prefix, wildcard := strings.CutSuffix(grant.PathPrefix, "*")
 			rule.Prefixes = literalGrantRules(prefix, wildcard || strings.HasSuffix(grant.PathPrefix, "/"), false)
 			if strings.Contains(grant.PathPrefix, ".") && !strings.Contains(grant.PathPrefix, "/") {
