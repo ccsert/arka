@@ -2,6 +2,7 @@ package spi
 
 import (
 	"context"
+	"time"
 
 	"github.com/ccsert/arka/internal/domain"
 )
@@ -33,6 +34,8 @@ type ArtifactStore interface {
 	UpsertBlob(ctx context.Context, blob domain.Blob) (domain.Blob, error)
 	UpsertArtifact(ctx context.Context, art domain.Artifact) (domain.Artifact, error)
 	UpsertAsset(ctx context.Context, asset domain.Asset) (domain.Asset, error)
+	// TouchProxyAssetCache updates cache metadata only if the observed cache entry still matches.
+	TouchProxyAssetCache(ctx context.Context, observed domain.Asset, cachedAt time.Time, etag string) (domain.Asset, bool, error)
 	GetAssetByPath(ctx context.Context, repoID domain.RepoID, path string) (domain.Asset, error)
 	RecordAssetDownload(ctx context.Context, id domain.AssetID) error
 	GetArtifactByID(ctx context.Context, repoID domain.RepoID, id domain.ArtifactID) (domain.Artifact, error)

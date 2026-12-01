@@ -285,6 +285,9 @@ func (k *Kernel) recordAsset(ctx context.Context, req spi.PutAssetRequest, blob 
 		UpstreamETag: req.UpstreamETag,
 		CachedAt:     cachedAt,
 	}
+	if req.IsProxyCache {
+		asset.UpstreamSourceURLHash, _ = ctx.Value(proxySourceURLHashKey{}).(string)
+	}
 	if store, ok := k.store.(spi.QuotaAwareArtifactStore); ok {
 		var saved domain.Asset
 		var projected int64
@@ -493,7 +496,7 @@ func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relP
 	var spanErr error
 	defer func() { end(spanErr) }()
 
-	targetURL := strings.TrimRight(repo.Upstream.URL, "/") + "/" + strings.TrimLeft(relPath, "/")
+	targetURL := proxyUpstreamURL(repo.Upstream.URL, relPath)
 	client := k.httpClient
 	credentials := true
 	if opts.Reference != "" {
@@ -508,6 +511,15 @@ func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relP
 	if err != nil {
 		spanErr = err
 		return nil, err
+	}
+	if validator, ok := ctx.Value(proxyValidatorKey{}).(*proxyValidator); ok {
+		checkRedirect := client.CheckRedirect
+		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if req.URL.String() != validator.url {
+				req.Header.Del("If-None-Match")
+			}
+			return checkRedirect(req, via)
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, opts.Method, targetURL, opts.Body)
 	if err != nil {
@@ -530,6 +542,7 @@ func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relP
 	} else if credentials && req.Header.Get("Authorization") == "" && repo.Upstream.Username != "" {
 		req.SetBasicAuth(repo.Upstream.Username, repo.Upstream.Password)
 	}
+	client.Transport = &proxyIdleTransport{base: client.Transport, timeout: k.proxyCache.readIdleTimeout}
 	start := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {

@@ -2,8 +2,17 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
+	"net/url"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ccsert/arka/internal/domain"
@@ -12,9 +21,25 @@ import (
 )
 
 const (
-	defaultArtifactCacheTTLSec = 3600 // 1 hour for immutable artifacts
-	defaultMetadataCacheTTLSec = 300  // 5 minutes for mutable index/metadata files
+	defaultArtifactCacheTTLSec  = 3600 // 1 hour for immutable artifacts
+	defaultMetadataCacheTTLSec  = 300  // 5 minutes for mutable index/metadata files
+	proxyFillBudget             = time.Hour
+	defaultProxyReadIdleTimeout = 2 * time.Minute
 )
+
+func defaultUpstreamHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: proxyFillBudget,
+		Transport: &http.Transport{
+			DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			ForceAttemptHTTP2:     true,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
+			IdleConnTimeout:       60 * time.Second,
+			ExpectContinueTimeout: time.Second,
+		},
+	}
+}
 
 type negCacheEntry struct {
 	expiresAt time.Time
@@ -27,8 +52,24 @@ type proxyFlightResult struct {
 }
 
 type proxyFlight struct {
-	done chan struct{}
-	res  proxyFlightResult
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	res     proxyFlightResult
+}
+
+// A flight inherits shutdown and deadlines from the kernel and keeps the
+// initiating request's values for routing, protocol authorization, and tracing.
+type proxyFlightContext struct {
+	context.Context
+	request context.Context
+}
+
+func (c proxyFlightContext) Value(key any) any {
+	if value := c.Context.Value(key); value != nil {
+		return value
+	}
+	return c.request.Value(key)
 }
 
 type proxyCacheKey struct {
@@ -38,11 +79,12 @@ type proxyCacheKey struct {
 }
 
 type proxyCacheManager struct {
-	releaseTimes releaseTimeCache
-	mu           sync.Mutex
-	neg          map[proxyCacheKey]negCacheEntry
-	flights      map[proxyCacheKey]*proxyFlight
-	now          func() time.Time
+	releaseTimes    releaseTimeCache
+	mu              sync.Mutex
+	neg             map[proxyCacheKey]negCacheEntry
+	flights         map[proxyCacheKey]*proxyFlight
+	now             func() time.Time
+	readIdleTimeout time.Duration
 }
 
 func newProxyCacheManager() *proxyCacheManager {
@@ -51,9 +93,10 @@ func newProxyCacheManager() *proxyCacheManager {
 		panic(err)
 	}
 	return &proxyCacheManager{
-		neg:     make(map[proxyCacheKey]negCacheEntry),
-		flights: make(map[proxyCacheKey]*proxyFlight),
-		now:     func() time.Time { return time.Now().UTC() },
+		neg:             make(map[proxyCacheKey]negCacheEntry),
+		flights:         make(map[proxyCacheKey]*proxyFlight),
+		now:             func() time.Time { return time.Now().UTC() },
+		readIdleTimeout: defaultProxyReadIdleTimeout,
 	}
 }
 
@@ -71,12 +114,16 @@ func (m *proxyCacheManager) isNegativeCached(key proxyCacheKey) bool {
 	return true
 }
 
-func (m *proxyCacheManager) setNegativeCache(key proxyCacheKey, ttl time.Duration) {
+func (m *proxyCacheManager) setNegativeCache(key proxyCacheKey, flight *proxyFlight, ttl time.Duration) {
 	if ttl <= 0 {
 		return
 	}
-	now := m.now()
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.flights[key] != flight {
+		return
+	}
+	now := m.now()
 	// Opportunistic bound to keep negative cache memory compact under scanning traffic.
 	if len(m.neg) >= 4096 {
 		for k, v := range m.neg {
@@ -92,39 +139,58 @@ func (m *proxyCacheManager) setNegativeCache(key proxyCacheKey, ttl time.Duratio
 		}
 	}
 	m.neg[key] = negCacheEntry{expiresAt: now.Add(ttl)}
-	m.mu.Unlock()
 }
 
-func (m *proxyCacheManager) clearNegativeCache(key proxyCacheKey) {
+func (m *proxyCacheManager) clearNegativeCache(key proxyCacheKey, flight *proxyFlight) {
 	m.mu.Lock()
-	delete(m.neg, key)
-	m.mu.Unlock()
-}
-
-func (m *proxyCacheManager) doFlight(ctx context.Context, key proxyCacheKey, fn func() (domain.Asset, bool, error)) (domain.Asset, bool, error) {
-	m.mu.Lock()
-	if existing, ok := m.flights[key]; ok {
-		m.mu.Unlock()
-		select {
-		case <-existing.done:
-			return existing.res.asset, existing.res.found, existing.res.err
-		case <-ctx.Done():
-			return domain.Asset{}, false, ctx.Err()
-		}
+	if m.flights[key] == flight {
+		delete(m.neg, key)
 	}
-	fl := &proxyFlight{done: make(chan struct{})}
-	m.flights[key] = fl
 	m.mu.Unlock()
+}
 
-	defer func() {
+func (k *Kernel) joinProxyFlight(ctx context.Context, key proxyCacheKey, fn func(context.Context, *proxyFlight) (domain.Asset, bool, error)) (*proxyFlight, bool, error) {
+	m := k.proxyCache
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	if existing, ok := m.flights[key]; ok {
+		existing.waiters++
+		return existing, false, nil
+	}
+
+	// Register under the same lock Shutdown uses to cancel background work.
+	k.bgMu.Lock()
+	defer k.bgMu.Unlock()
+	if err := k.bgCtx.Err(); err != nil {
+		return nil, false, err
+	}
+	fillCtx, cancel := context.WithTimeout(proxyFlightContext{k.bgCtx, context.WithoutCancel(ctx)}, proxyFillBudget)
+	fl := &proxyFlight{done: make(chan struct{}), cancel: cancel, waiters: 1}
+	m.flights[key] = fl
+	k.bgWG.Go(func() {
+		defer cancel()
+		fl.res.asset, fl.res.found, fl.res.err = fn(fillCtx, fl)
 		m.mu.Lock()
-		delete(m.flights, key)
-		m.mu.Unlock()
+		if m.flights[key] == fl {
+			delete(m.flights, key)
+		}
 		close(fl.done)
-	}()
+		m.mu.Unlock()
+	})
+	return fl, true, nil
+}
 
-	fl.res.asset, fl.res.found, fl.res.err = fn()
-	return fl.res.asset, fl.res.found, fl.res.err
+func (m *proxyCacheManager) leaveFlight(key proxyCacheKey, fl *proxyFlight) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	fl.waiters--
+	if fl.waiters == 0 && m.flights[key] == fl {
+		delete(m.flights, key)
+		fl.cancel()
+	}
 }
 
 // ResolveProxyAsset implements spi.SmartProxyRuntime with:
@@ -134,12 +200,10 @@ func (m *proxyCacheManager) doFlight(ctx context.Context, key proxyCacheKey, fn 
 // 4. Conditional If-None-Match (304 Not Modified) revalidation when UpstreamETag is cached
 // 5. Stale-if-error fallback when an upstream temporarily errors out
 func (k *Kernel) ResolveProxyAsset(ctx context.Context, repo domain.Repository, relPath string, opts spi.ProxyCacheOptions) (domain.Asset, bool, error) {
-	return k.resolveProxyAsset(ctx, repo, relPath, opts, func(ctx context.Context, response *spi.UpstreamResponse) (domain.Asset, error) {
-		return spi.StoreProxyResponse(ctx, k, repo, relPath, opts, response)
-	})
+	return k.resolveProxyAsset(ctx, repo, relPath, opts, nil)
 }
 
-func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, relPath string, opts spi.ProxyCacheOptions, storeResponse func(context.Context, *spi.UpstreamResponse) (domain.Asset, error)) (domain.Asset, bool, error) {
+func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, relPath string, opts spi.ProxyCacheOptions, download *proxyDownload) (domain.Asset, bool, error) {
 	ctx, end := k.tracer.StartSpan(ctx, "proxy.resolve",
 		observability.SpanAttr{Key: "repo.name", Value: repo.Name},
 		observability.SpanAttr{Key: "repo.format", Value: repo.Format},
@@ -186,31 +250,27 @@ func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, 
 	}
 
 	// Singleflight coalesce concurrent fetches for the exact same repo + path.
-	asset, found, err := k.proxyCache.doFlight(ctx, cacheKey, func() (domain.Asset, bool, error) {
+	fl, leader, err := k.joinProxyFlight(ctx, cacheKey, func(ctx context.Context, flight *proxyFlight) (domain.Asset, bool, error) {
 		// Double-check cache after acquiring flight leader role.
 		if err := k.authorizeProxyPath(ctx, repo, relPath); err != nil {
 			return domain.Asset{}, false, err
 		}
-		if latest, err := k.store.GetAssetByPath(ctx, repo.ID, relPath); err == nil {
-			cached = latest
-			hasCached = true
-			if isAssetFresh(latest, ttl, k.proxyCache.now()) {
-				k.metrics.RecordProxyCache(repo.Format, "hit")
-				return latest, true, nil
-			}
+		cached, err := k.store.GetAssetByPath(ctx, repo.ID, relPath)
+		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+			return domain.Asset{}, false, err
+		}
+		hasCached := err == nil
+		if hasCached && isAssetFresh(cached, ttl, k.proxyCache.now()) {
+			k.metrics.RecordProxyCache(repo.Format, "hit")
+			return cached, true, nil
 		}
 		if negativeEnabled && k.proxyCache.isNegativeCached(cacheKey) {
 			k.metrics.RecordProxyCache(repo.Format, "negative_hit")
 			return domain.Asset{}, false, nil
 		}
 
-		fetchOpts := spi.UpstreamFetchOptions{Headers: opts.Headers, ResourcePath: relPath}
-		// ETags are scoped to one upstream URL. Mirrors with fallback layouts
-		// may have cached their bytes from a different URL.
-		if hasCached && len(opts.UpstreamPaths) <= 1 {
-			fetchOpts.IfNoneMatch = cached.UpstreamETag
-		}
-
+		fetchOpts := spi.UpstreamFetchOptions{Headers: proxyFetchHeaders(opts.Headers), ResourcePath: relPath}
+		var validator proxyValidator
 		up, err := spi.FetchProxyUpstream(relPath, opts, func(path string) (*spi.UpstreamResponse, error) {
 			if opts.Fetch != nil {
 				if err := k.authorizeProxyPath(ctx, repo, relPath); err != nil {
@@ -218,7 +278,16 @@ func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, 
 				}
 				return opts.Fetch(ctx, repo, path)
 			}
-			return k.fetchUpstream(ctx, repo, path, fetchOpts)
+			requestCtx := ctx
+			// Fallback layouts and legacy cache entries may have a different source.
+			if hasCached && repo.Upstream != nil && len(opts.UpstreamPaths) <= 1 && validProxyETag(cached.UpstreamETag) {
+				target, parseErr := url.Parse(proxyUpstreamURL(repo.Upstream.URL, path))
+				if parseErr == nil && cached.UpstreamSourceURLHash == proxySourceURLHash(target.String()) {
+					fetchOpts.IfNoneMatch = cached.UpstreamETag
+					requestCtx = validator.trace(ctx, target.String(), cached.UpstreamETag)
+				}
+			}
+			return k.fetchUpstream(requestCtx, repo, path, fetchOpts)
 		})
 		if err != nil {
 			if hasCached && !evidence {
@@ -228,28 +297,39 @@ func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, 
 			k.metrics.RecordProxyCache(repo.Format, "error")
 			return domain.Asset{}, false, err
 		}
-		defer up.Body.Close()
+		defer func() { _ = up.Body.Close() }()
 
-		if up.StatusCode == http.StatusNotModified && hasCached {
+		if up.StatusCode == http.StatusNotModified {
+			if !validator.validates(up) {
+				k.metrics.RecordProxyCache(repo.Format, "error")
+				return domain.Asset{}, false, domain.UpstreamError("upstream 304 did not validate the cached representation", nil)
+			}
 			if err := k.authorizeProxyPath(ctx, repo, relPath); err != nil {
 				return domain.Asset{}, false, err
 			}
-			now := k.proxyCache.now()
-			cached.CachedAt = &now
-			if up.ETag != "" {
-				cached.UpstreamETag = up.ETag
+			asset, touched, err := k.store.TouchProxyAssetCache(ctx, cached, k.proxyCache.now(), up.ETag)
+			if err != nil {
+				return domain.Asset{}, false, err
 			}
-			if refreshed, upErr := k.store.UpsertAsset(ctx, cached); upErr == nil {
-				cached = refreshed
+			if !touched {
+				asset, err = k.store.GetAssetByPath(ctx, repo.ID, relPath)
+				if domain.IsCode(err, domain.ErrCodeNotFound) {
+					return domain.Asset{}, false, nil
+				}
+				if err != nil {
+					return domain.Asset{}, false, err
+				}
+				k.metrics.RecordProxyCache(repo.Format, "hit")
+			} else {
+				k.metrics.RecordProxyCache(repo.Format, "revalidated")
 			}
-			k.proxyCache.clearNegativeCache(cacheKey)
-			k.metrics.RecordProxyCache(repo.Format, "revalidated")
-			return cached, true, nil
+			k.proxyCache.clearNegativeCache(cacheKey, flight)
+			return asset, true, nil
 		}
 
 		if up.StatusCode == http.StatusNotFound || up.StatusCode == http.StatusGone {
 			if negativeEnabled {
-				k.proxyCache.setNegativeCache(cacheKey, time.Duration(repo.Upstream.NegativeCacheTTLSec)*time.Second)
+				k.proxyCache.setNegativeCache(cacheKey, flight, time.Duration(repo.Upstream.NegativeCacheTTLSec)*time.Second)
 			}
 			k.metrics.RecordProxyCache(repo.Format, "miss_not_found")
 			return domain.Asset{}, false, nil
@@ -264,14 +344,37 @@ func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, 
 			return domain.Asset{}, false, nil
 		}
 
-		stored, err := storeResponse(ctx, up)
+		storeCtx := context.WithValue(ctx, proxySourceURLHashKey{}, proxySourceURLHash(up.URL))
+		var stored domain.Asset
+		if download != nil && download.canStream {
+			stored, err = k.stageProxyResponse(storeCtx, repo, relPath, opts, up, download)
+		} else {
+			stored, err = spi.StoreProxyResponse(storeCtx, k, repo, relPath, opts, up)
+		}
 		if err != nil {
 			return domain.Asset{}, false, err
 		}
-		k.proxyCache.clearNegativeCache(cacheKey)
+		k.proxyCache.clearNegativeCache(cacheKey, flight)
 		k.metrics.RecordProxyCache(repo.Format, "miss")
 		return stored, true, nil
 	})
+	if err != nil {
+		return domain.Asset{}, false, err
+	}
+	defer k.proxyCache.leaveFlight(cacheKey, fl)
+	if leader && download != nil && download.canStream {
+		if err := download.serve(ctx, fl.done); err != nil {
+			spanErr = err
+			return domain.Asset{}, false, err
+		}
+	}
+	select {
+	case <-ctx.Done():
+		spanErr = ctx.Err()
+		return domain.Asset{}, false, spanErr
+	case <-fl.done:
+	}
+	asset, found, err := fl.res.asset, fl.res.found, fl.res.err
 	// The leader may be from before a routing policy update, and may have
 	// found a stale asset after an upstream failure.
 	if found {
@@ -281,6 +384,165 @@ func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, 
 	}
 	spanErr = err
 	return asset, found, err
+}
+
+type proxySourceURLHashKey struct{}
+type proxyValidatorKey struct{}
+
+func proxyUpstreamURL(origin, path string) string {
+	return strings.TrimRight(origin, "/") + "/" + strings.TrimLeft(path, "/")
+}
+
+func proxySourceURLHash(source string) string {
+	if source == "" {
+		return ""
+	}
+	digest := sha256.Sum256([]byte(source))
+	return hex.EncodeToString(digest[:])
+}
+
+func proxyFetchHeaders(headers http.Header) http.Header {
+	clean := headers.Clone()
+	for key := range clean {
+		if strings.EqualFold(key, "If-None-Match") || strings.EqualFold(key, "If-Modified-Since") {
+			delete(clean, key)
+		}
+	}
+	return clean
+}
+
+// proxyValidator tracks the header actually written by the transport. A
+// redirected URL has its own validators, even if the origin is unchanged.
+type proxyValidator struct {
+	mu           sync.Mutex
+	url, etag    string
+	headerFields int
+	sentETag     string
+	matched      bool
+}
+
+func (v *proxyValidator) trace(ctx context.Context, target, etag string) context.Context {
+	v.url, v.etag = target, etag
+	ctx = context.WithValue(ctx, proxyValidatorKey{}, v)
+	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		WroteHeaderField: func(key string, values []string) {
+			if !strings.EqualFold(key, "If-None-Match") {
+				return
+			}
+			v.mu.Lock()
+			defer v.mu.Unlock()
+			v.headerFields++
+			if len(values) == 1 {
+				v.sentETag = values[0]
+			}
+		},
+		WroteHeaders: func() {
+			v.mu.Lock()
+			defer v.mu.Unlock()
+			v.matched = v.headerFields == 1 && v.sentETag == etag
+			v.headerFields, v.sentETag = 0, ""
+		},
+	})
+}
+
+func (v *proxyValidator) validates(up *spi.UpstreamResponse) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	tags := up.Header.Values("ETag")
+	return v.matched && up.URL == v.url &&
+		(len(tags) == 0 || len(tags) == 1 && tags[0] == v.etag)
+}
+
+func validProxyETag(etag string) bool {
+	opaque := strings.TrimPrefix(etag, "W/")
+	if len(opaque) < 2 || opaque[0] != '"' || opaque[len(opaque)-1] != '"' {
+		return false
+	}
+	for i := 1; i < len(opaque)-1; i++ {
+		if b := opaque[i]; b < 0x21 || b == '"' || b == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+var errProxyReadIdle = errors.New("upstream proxy response body read timed out without progress")
+
+// Each client.Do gets its own transport wrapper so an idle hop can stop
+// redirects without affecting another request on the shared transport.
+type proxyIdleTransport struct {
+	base    http.RoundTripper
+	timeout time.Duration
+	stalled atomic.Bool
+}
+
+func (t *proxyIdleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// http.Client ignores errors while draining an intermediate response.
+	if t.stalled.Load() {
+		return nil, errProxyReadIdle
+	}
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	ctx, cancel := context.WithCancel(req.Context())
+	resp, err := base.RoundTrip(req.WithContext(ctx))
+	if err != nil || resp == nil || resp.Body == nil {
+		cancel()
+		return resp, err
+	}
+	resp.Body = &proxyIdleBody{
+		ReadCloser: resp.Body, timeout: t.timeout, cancel: cancel,
+		expired: make(chan struct{}), stalled: &t.stalled,
+	}
+	return resp, nil
+}
+
+// A watchdog runs only while reading the upstream, so storage and client
+// backpressure are outside the idle-read budget.
+type proxyIdleBody struct {
+	io.ReadCloser
+	timeout time.Duration
+	cancel  context.CancelFunc
+	timer   *time.Timer
+	expired chan struct{}
+	stalled *atomic.Bool
+}
+
+func (b *proxyIdleBody) Close() error {
+	defer b.cancel()
+	return b.ReadCloser.Close()
+}
+
+func (b *proxyIdleBody) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	select {
+	case <-b.expired:
+		return 0, errProxyReadIdle
+	default:
+	}
+	if b.timer == nil {
+		b.timer = time.AfterFunc(b.timeout, func() {
+			b.stalled.Store(true)
+			b.cancel()
+			close(b.expired)
+		})
+	} else {
+		b.timer.Reset(b.timeout)
+	}
+	for {
+		n, err := b.ReadCloser.Read(p)
+		if n == 0 && err == nil {
+			continue
+		}
+		if !b.timer.Stop() {
+			<-b.expired
+			return n, errProxyReadIdle
+		}
+		return n, err
+	}
 }
 
 func effectiveProxyTTL(u *domain.UpstreamConfig, mutable bool) time.Duration {
