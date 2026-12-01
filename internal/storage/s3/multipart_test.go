@@ -187,6 +187,7 @@ func TestMultipartAbortAfterCancellationAndValidationErrors(t *testing.T) {
 func TestMultipartAbortTimesOutAfterCanceledUpload(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	canceledAt := make(chan time.Time, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodHead:
@@ -195,6 +196,7 @@ func TestMultipartAbortTimesOutAfterCanceledUpload(t *testing.T) {
 			io.WriteString(w, "<InitiateMultipartUploadResult><UploadId>test</UploadId></InitiateMultipartUploadResult>")
 		case r.Method == http.MethodPut:
 			io.Copy(io.Discard, r.Body)
+			canceledAt <- time.Now()
 			cancel()
 		case r.Method == http.MethodDelete && r.URL.Query().Get("uploadId") == "test":
 			// Simulate a delayed S3 response that exceeds the cleanup budget.
@@ -216,5 +218,8 @@ func TestMultipartAbortTimesOutAfterCanceledUpload(t *testing.T) {
 	_, err = s.Put(ctx, bytes.NewReader([]byte{1}))
 	if !errors.Is(err, context.Canceled) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected upload cancellation and an abort deadline, got %v", err)
+	}
+	if elapsed := time.Since(<-canceledAt); elapsed > 10*time.Second+750*time.Millisecond {
+		t.Fatalf("abort took %v after upload cancellation, want at most 10.75s", elapsed)
 	}
 }

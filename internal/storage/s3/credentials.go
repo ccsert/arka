@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -16,8 +15,12 @@ const credentialMargin = 30 * time.Second
 
 type signingCredentials struct {
 	cache   *aws.CredentialsCache
-	mu      sync.Mutex
+	sem     chan struct{}
 	expires time.Time
+}
+
+func newSigningCredentials(cache *aws.CredentialsCache) *signingCredentials {
+	return &signingCredentials{cache: cache, sem: make(chan struct{}, 1)}
 }
 
 func loadSigningCredentials(ctx context.Context, cfg Config) (*signingCredentials, error) {
@@ -26,7 +29,7 @@ func loadSigningCredentials(ctx context.Context, cfg Config) (*signingCredential
 		if cfg.AccessKey == "" || cfg.SecretKey == "" {
 			return nil, errors.New("static S3 auth requires accessKey and secretKey")
 		}
-		return &signingCredentials{cache: aws.NewCredentialsCache(credentials.NewStaticCredentialsProvider(cfg.AccessKey, cfg.SecretKey, ""))}, nil
+		return newSigningCredentials(aws.NewCredentialsCache(credentials.NewStaticCredentialsProvider(cfg.AccessKey, cfg.SecretKey, ""))), nil
 	case "aws_default":
 		if cfg.AccessKey != "" || cfg.SecretKey != "" {
 			return nil, errors.New("aws_default cannot be combined with static S3 keys")
@@ -39,15 +42,19 @@ func loadSigningCredentials(ctx context.Context, cfg Config) (*signingCredential
 		if !ok {
 			return nil, errors.New("AWS default credential cache unavailable")
 		}
-		return &signingCredentials{cache: cache}, nil
+		return newSigningCredentials(cache), nil
 	default:
 		return nil, errors.New("unsupported S3 authMode")
 	}
 }
 
 func (p *signingCredentials) snapshot(ctx context.Context) (aws.Credentials, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	select {
+	case p.sem <- struct{}{}:
+		defer func() { <-p.sem }()
+	case <-ctx.Done():
+		return aws.Credentials{}, ctx.Err()
+	}
 	// IMDS can extend a cached credential when refreshing fails. Invalidate before
 	// retrieval so only a newly issued credential can cross its expiry boundary.
 	if !p.expires.IsZero() && time.Until(p.expires) < credentialMargin+time.Second {
