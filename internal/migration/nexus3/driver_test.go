@@ -183,3 +183,18 @@ func TestDownloadAssetRejectsPartialResponse(t *testing.T) {
 		t.Fatalf("expected upstream error, got %v", err)
 	}
 }
+
+func TestListAssetsPreservesFileSizePresence(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"items":[{"path":"empty","fileSize":0},{"path":"unknown"},{"path":"one","fileSize":1}],"continuationToken":null}`)
+	}))
+	defer server.Close()
+	page, err := New().ListAssets(t.Context(), domain.MigrationSource{BaseURL: server.URL}, "legacy", "")
+	if err != nil || len(page.Items) != 3 {
+		t.Fatalf("page = %+v, err = %v", page, err)
+	}
+	empty, unknown, one := page.Items[0], page.Items[1], page.Items[2]
+	if !empty.SizeKnown || empty.SizeBytes != 0 || unknown.SizeKnown || unknown.SizeBytes != 0 || !one.SizeKnown || one.SizeBytes != 1 {
+		t.Fatalf("unexpected size metadata: %+v", page.Items)
+	}
+}

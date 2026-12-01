@@ -155,7 +155,7 @@ func (k *Kernel) reconcileCutoverAsset(ctx context.Context, src domain.Migration
 		if blocker != nil {
 			return nil, false, *blocker
 		}
-		evidence.SHA256, evidence.SizeBytes = sourceLive.sha256, sourceLive.size
+		evidence.SHA256, evidence.SizeBytes, evidence.SizeKnown = sourceLive.sha256, sourceLive.size, true
 		if plan.TargetPath == "" {
 			plan, err = planMigrationAsset(format, evidence)
 			if err != nil {
@@ -179,12 +179,12 @@ func (k *Kernel) reconcileCutoverAsset(ctx context.Context, src domain.Migration
 		found = err == nil
 	}
 	matches := found && cutoverDigestMatches(evidence, stored)
-	if found && digestless {
+	if matches && digestless {
 		targetLive, blocker := k.readMigrationTargetDigest(ctx, target, targetPath, stored)
 		if blocker != nil {
 			return nil, false, *blocker
 		}
-		matches = matches && sourceLive == targetLive
+		matches = sourceLive == targetLive
 	}
 	if matches {
 		ok, err := k.cutoverDigestAliasesMatch(ctx, target.ID, format, stored)

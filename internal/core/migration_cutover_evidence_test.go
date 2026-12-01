@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -131,6 +134,82 @@ func TestCutoverPersistedBlockersMatchParity(t *testing.T) {
 					store.items["inventory"].Status != spi.MigrationSucceeded {
 					t.Fatalf("successful retry should clear blockers: %+v", store)
 				}
+			}
+		})
+	}
+}
+
+type migrationOversizedBlobStore struct {
+	spi.BlobStore
+	oldDigest string
+	oldOpens  int
+	newOpens  int
+}
+
+func (s *migrationOversizedBlobStore) Open(ctx context.Context, sha256 string) (io.ReadCloser, error) {
+	if sha256 == s.oldDigest {
+		s.oldOpens++
+		return io.NopCloser(io.LimitReader(migrationZeroReader{}, 65<<20)), nil
+	}
+	s.newOpens++
+	return s.BlobStore.Open(ctx, sha256)
+}
+
+func TestCutoverReplacesLargeTargetWithSmallDigestlessAsset(t *testing.T) {
+	const path = "artifact.bin"
+	newBody := bytes.Repeat([]byte("a"), 1024)
+	for _, mode := range []string{"sync", "retry"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			driver := &stubMigrationDriver{
+				repos: []spi.RemoteRepository{{Name: "legacy", Format: "raw", Type: "hosted"}},
+				pagesByToken: map[string]spi.RemoteAssetPage{"": {Items: []spi.RemoteAsset{{
+					Path: path, SizeBytes: int64(len(newBody)), SizeKnown: true,
+				}}}},
+				payloads: make(map[string][]byte),
+			}
+			k, db, admin, source := newWorkflowTestEnv(t, nil)
+			k.migrationDrivers.MustRegister(cutoverEvidenceDriver{driver})
+			target, err := k.CreateRepository(ctx, admin, CreateRepositoryInput{Name: "target", Format: "raw", Type: domain.RepoTypeHosted})
+			if err != nil {
+				t.Fatal(err)
+			}
+			oldDigest := strings.Repeat("a", 64)
+			if _, err := db.UpsertAsset(ctx, domain.Asset{RepoID: target.ID, Path: path, SizeBytes: 65 << 20, SHA256: oldDigest}); err != nil {
+				t.Fatal(err)
+			}
+			blobs, err := k.blobStoreForPool(ctx, target.PoolID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wrapped := &migrationOversizedBlobStore{BlobStore: blobs, oldDigest: oldDigest}
+			k.poolCache[target.PoolID] = k.cacheBlobStore(wrapped, time.Time{})
+			job, err := db.CreateMigrationJob(ctx, domain.MigrationJob{
+				ID: domain.NewMigrationJobID(), SourceRepoName: "legacy", SourceID: source.ID, TargetRepoID: target.ID,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			store := &cutoverEvidenceStore{items: make(map[string]spi.MigrationItem)}
+			if mode == "retry" {
+				if err := k.runCutover(ctx, admin, source, target, job, store, spi.MigrationCutoverState{Mode: "sync"}); err != nil {
+					t.Fatal(err)
+				}
+				if store.items[path].Status != spi.MigrationFailed {
+					t.Fatalf("expected an asset failure before retry: %+v", store.items)
+				}
+			}
+			driver.payloads[path] = newBody
+			if err := k.runCutover(ctx, admin, source, target, job, store, spi.MigrationCutoverState{Mode: mode, GovernanceEvidence: new("evidence")}); err != nil {
+				t.Fatal(err)
+			}
+			if wrapped.oldOpens != 0 || wrapped.newOpens < 2 || store.evidence == nil ||
+				store.items[path].Status != spi.MigrationSucceeded || store.items["inventory"].Status != spi.MigrationSucceeded {
+				t.Fatalf("old opens=%d new opens=%d items=%+v verified=%t", wrapped.oldOpens, wrapped.newOpens, store.items, store.evidence != nil)
+			}
+			replacement, err := db.GetAssetByPath(ctx, target.ID, path)
+			if err != nil || replacement.SizeBytes != int64(len(newBody)) || replacement.SHA256 != sha256Hex(newBody) {
+				t.Fatalf("replacement=%+v err=%v", replacement, err)
 			}
 		})
 	}

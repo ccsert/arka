@@ -166,14 +166,15 @@ func (k *Kernel) verifyMigrationGroupDependencies(ctx context.Context, names []s
 	return nil
 }
 
-func recordProvisionExisting(item *ProvisionedRepository, existing domain.Repository, preserve bool, members []domain.RepoID) {
-	if preserve {
-		if existing.Format != item.Format || existing.Type != item.RepoType {
-			item.Outcome, item.Reason = "failed", "existing repository has a different format or type"
-			return
-		}
-		if existing.Type == domain.RepoTypeGroup && !slices.Equal(existing.MemberIDs, members) {
-			item.Outcome, item.Reason = "failed", "existing group membership or member order differs from the source"
+func (k *Kernel) recordProvisionExisting(ctx context.Context, item *ProvisionedRepository, existing domain.Repository, preserve bool,
+	members []domain.RepoID, results map[string]ProvisionedRepository) {
+	if preserve && (existing.Format != item.Format || existing.Type != item.RepoType) {
+		item.Outcome, item.Reason = "failed", "existing repository has a different format or type"
+		return
+	}
+	if preserve && existing.Type == domain.RepoTypeGroup {
+		if err := k.confirmExistingMigrationGroup(ctx, existing, members, item.memberNames, results); err != nil {
+			item.Outcome, item.Reason = "failed", err.Error()
 			return
 		}
 	}
@@ -181,4 +182,33 @@ func recordProvisionExisting(item *ProvisionedRepository, existing domain.Reposi
 	item.RepoID = existing.ID
 	item.RepoType = existing.Type
 	item.Reason = "repository already exists"
+}
+
+func (k *Kernel) confirmExistingMigrationGroup(ctx context.Context, existing domain.Repository, members []domain.RepoID,
+	names []string, results map[string]ProvisionedRepository) error {
+	checkParent := func(ctx context.Context) error {
+		current, err := k.store.GetRepository(ctx, existing.ID)
+		if domain.IsCode(err, domain.ErrCodeNotFound) {
+			return domain.Conflict(fmt.Sprintf("existing group %q disappeared during provisioning", existing.Name))
+		}
+		if err != nil {
+			return err
+		}
+		if current.Name != existing.Name || current.Format != existing.Format || current.Type != existing.Type ||
+			!slices.Equal(current.MemberIDs, members) {
+			return domain.Conflict(fmt.Sprintf("existing group %q membership or member order differs from the source", existing.Name))
+		}
+		return nil
+	}
+	if err := k.withReadSnapshot(ctx, func(readCtx context.Context) error {
+		if err := k.verifyMigrationGroupDependencies(readCtx, names, results); err != nil {
+			return err
+		}
+		return checkParent(readCtx)
+	}); err != nil {
+		return err
+	}
+	// A topology write may commit during the first snapshot. Re-read the
+	// parent in a fresh snapshot before reporting that it can be reused.
+	return k.withReadSnapshot(ctx, checkParent)
 }

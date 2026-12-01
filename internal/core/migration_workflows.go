@@ -230,18 +230,16 @@ func (k *Kernel) provisionMigrationRepository(ctx context.Context, actor domain.
 		return k.verifyMigrationGroupDependencies(ctx, remote.MemberNames, results)
 	}
 	existing, err := k.store.GetRepositoryByName(ctx, targetName)
-	if err == nil || domain.IsCode(err, domain.ErrCodeNotFound) {
-		if err := confirmDependencies(); err != nil {
-			item.Outcome, item.Reason = "failed", err.Error()
-			return item, nil
-		}
-	}
 	if err == nil {
-		recordProvisionExisting(&item, existing, preserve, members)
+		k.recordProvisionExisting(ctx, &item, existing, preserve, members, results)
 		return item, nil
 	}
 	if !domain.IsCode(err, domain.ErrCodeNotFound) {
 		return ProvisionedRepository{}, err
+	}
+	if err := confirmDependencies(); err != nil {
+		item.Outcome, item.Reason = "failed", err.Error()
+		return item, nil
 	}
 	if !step.selected {
 		item.Outcome, item.Reason = "failed", fmt.Sprintf("local repository %q is absent and the member was not selected for provisioning", targetName)
@@ -288,11 +286,7 @@ func (k *Kernel) provisionMigrationRepository(ctx context.Context, actor domain.
 	})
 	if domain.IsCode(err, domain.ErrCodeConflict) {
 		if raced, lookupErr := k.store.GetRepositoryByName(ctx, targetName); lookupErr == nil {
-			if err := confirmDependencies(); err != nil {
-				item.Outcome, item.Reason = "failed", err.Error()
-				return item, nil
-			}
-			recordProvisionExisting(&item, raced, preserve, members)
+			k.recordProvisionExisting(ctx, &item, raced, preserve, members, results)
 			return item, nil
 		}
 	}

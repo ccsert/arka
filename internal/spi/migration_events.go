@@ -34,6 +34,7 @@ type RemoteAsset struct {
 	SourceFormat string
 	ContentType  string
 	SizeBytes    int64
+	SizeKnown    bool `json:"-"` // Distinguishes a declared zero length from a missing size.
 	SHA256       string
 	SHA1         string
 	MD5          string

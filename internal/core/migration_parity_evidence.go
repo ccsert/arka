@@ -93,7 +93,7 @@ func readMigrationSourceDigest(ctx context.Context, driver spi.MigrationSourceDr
 	}
 	digest, reason, tooLarge := readMigrationDigest(body)
 	if reason == "" {
-		if remote.SizeBytes > 0 && digest.size != remote.SizeBytes {
+		if (remote.SizeKnown || remote.SizeBytes > 0) && digest.size != remote.SizeBytes {
 			return migrationLiveDigest{}, &MigrationParityBlocker{
 				Code: parityByteReadFailed, Count: 1, Path: remote.Path,
 				Detail: fmt.Sprintf("source stream length %d differs from inventory length %d", digest.size, remote.SizeBytes),
@@ -176,7 +176,7 @@ func compareMigrationChecksum(remote spi.RemoteAsset, local domain.Asset, path s
 	if algorithm == "" || !strings.EqualFold(want, got) {
 		return MigrationChecksumMismatch{path, algorithm, want, got}, false
 	}
-	if remote.SizeBytes > 0 && remote.SizeBytes != local.SizeBytes {
+	if (remote.SizeKnown || remote.SizeBytes > 0) && remote.SizeBytes != local.SizeBytes {
 		return MigrationChecksumMismatch{path, "size", strconv.FormatInt(remote.SizeBytes, 10), strconv.FormatInt(local.SizeBytes, 10)}, false
 	}
 	return MigrationChecksumMismatch{}, true

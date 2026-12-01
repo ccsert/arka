@@ -70,7 +70,7 @@ type nexusAssetsResponse struct {
 		Path         string     `json:"path"`
 		Format       string     `json:"format"`
 		ContentType  string     `json:"contentType"`
-		FileSize     int64      `json:"fileSize"`
+		FileSize     *int64     `json:"fileSize"`
 		LastModified *time.Time `json:"lastModified"`
 		Repository   string     `json:"repository"`
 		Checksum     struct {
@@ -128,13 +128,18 @@ func (d *Driver) ListAssets(ctx context.Context, src domain.MigrationSource, rem
 		if it.Repository != "" && it.Repository != remoteRepo {
 			return spi.RemoteAssetPage{}, domain.UpstreamError("nexus3 asset page includes an asset from a different repository", nil)
 		}
+		var size int64
+		if it.FileSize != nil {
+			size = *it.FileSize
+		}
 		items = append(items, spi.RemoteAsset{
 			Path:         strings.TrimLeft(it.Path, "/"),
 			ModifiedAt:   it.LastModified,
 			DownloadURL:  it.DownloadURL,
 			SourceFormat: it.Format,
 			ContentType:  it.ContentType,
-			SizeBytes:    it.FileSize,
+			SizeBytes:    size,
+			SizeKnown:    it.FileSize != nil,
 			SHA256:       it.Checksum.SHA256,
 			SHA1:         it.Checksum.SHA1,
 			MD5:          it.Checksum.MD5,

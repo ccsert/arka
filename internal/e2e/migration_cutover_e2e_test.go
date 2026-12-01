@@ -88,8 +88,9 @@ func (n *cutoverNexusFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 		_ = json.NewEncoder(w).Encode(struct {
-			Items []asset `json:"items"`
-		}{items})
+			Items             []asset `json:"items"`
+			ContinuationToken *string `json:"continuationToken"`
+		}{Items: items})
 	default:
 		path, ok := strings.CutPrefix(r.URL.Path, "/download/")
 		body, found := n.assets[path]

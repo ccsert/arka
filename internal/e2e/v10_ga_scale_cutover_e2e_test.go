@@ -193,7 +193,7 @@ func TestLivePostgresV10CutoverParity(t *testing.T) {
 				}
 				if state == 4 {
 					token = "second"
-					items = nil
+					items = []map[string]any{}
 				}
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": items, "continuationToken": token})
@@ -280,8 +280,9 @@ func TestLivePostgresV10CutoverParity(t *testing.T) {
 		t.Fatalf("expected sorted sample to catch stale checksum and equal-length changed bytes: %+v", r)
 	}
 	scenario.Store(4)
-	if _, err := cli.VerifyMigrationParity(f.ctx, source.ID, input); err == nil || !strings.Contains(err.Error(), "repeated a continuation token") {
-		t.Fatalf("expected repeated pagination token error: %v", err)
+	if r := verify(); r.ReadyForCutover || len(r.Blockers) != 1 ||
+		r.Blockers[0].Code != "source_inventory_incomplete" || !strings.Contains(r.Blockers[0].Detail, "repeated a continuation token") {
+		t.Fatalf("expected structured pagination blocker: %+v", r)
 	}
 	scenario.Store(0)
 	mustV10(t, cli.UploadAsset(f.ctx, target.TargetRepoName, "extra.bin", bytes.NewReader(extra), ""))
@@ -301,8 +302,8 @@ func TestLivePostgresV10CutoverParity(t *testing.T) {
 	err = f.store.Pool().QueryRow(f.ctx, `SELECT COUNT(*) FROM audit_events WHERE action = 'migration.verify'
 		AND outcome = 'not_ready' AND request_id <> '' AND detail->>'targetRepoId' = $1`, target.RepoID).Scan(&audits)
 	mustV10(t, err)
-	if audits != 5 {
-		t.Fatalf("expected five not_ready audit events, got %d", audits)
+	if audits != 6 {
+		t.Fatalf("expected six not_ready audit events, got %d", audits)
 	}
 }
 

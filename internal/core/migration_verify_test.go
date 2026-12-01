@@ -167,21 +167,26 @@ func (d migrationStreamDriver) DownloadAsset(context.Context, domain.MigrationSo
 
 func TestMigrationSourceReadEvidence(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		body io.Reader
-		size int64
-		code MigrationParityCode
+		name      string
+		body      io.Reader
+		size      int64
+		sizeKnown bool
+		wantSize  int64
+		code      MigrationParityCode
 	}{
-		{"exact limit", io.LimitReader(migrationZeroReader{}, maxShadowReadBytes), maxShadowReadBytes, ""},
-		{"past limit with no declared size", io.LimitReader(migrationZeroReader{}, maxShadowReadBytes+1), 0, parityDigestMissing},
-		{"premature read error", io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(io.ErrUnexpectedEOF)), 0, parityByteReadFailed},
-		{"short complete stream", strings.NewReader("abc"), 4, parityByteReadFailed},
+		{"exact limit", io.LimitReader(migrationZeroReader{}, maxShadowReadBytes), maxShadowReadBytes, true, maxShadowReadBytes, ""},
+		{"past limit with no declared size", io.LimitReader(migrationZeroReader{}, maxShadowReadBytes+1), 0, false, 0, parityDigestMissing},
+		{"premature read error", io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(io.ErrUnexpectedEOF)), 0, false, 0, parityByteReadFailed},
+		{"short complete stream", strings.NewReader("abc"), 4, true, 0, parityByteReadFailed},
+		{"declared zero, non-empty stream", strings.NewReader("abc"), 0, true, 0, parityByteReadFailed},
+		{"declared zero, empty stream", strings.NewReader(""), 0, true, 0, ""},
+		{"unknown size, non-empty stream", strings.NewReader("abc"), 0, false, 3, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			driver := migrationStreamDriver{reader: tc.body}
-			got, blocker := readMigrationSourceDigest(t.Context(), driver, domain.MigrationSource{}, spi.RemoteAsset{Path: "asset", SizeBytes: tc.size})
+			got, blocker := readMigrationSourceDigest(t.Context(), driver, domain.MigrationSource{}, spi.RemoteAsset{Path: "asset", SizeBytes: tc.size, SizeKnown: tc.sizeKnown})
 			if tc.code == "" {
-				if blocker != nil || got.size != tc.size || got.sha256 == "" {
+				if blocker != nil || got.size != tc.wantSize || got.sha256 == "" {
 					t.Fatalf("digest=%+v blocker=%+v", got, blocker)
 				}
 			} else if blocker == nil || blocker.Code != tc.code || blocker.Path != "asset" {

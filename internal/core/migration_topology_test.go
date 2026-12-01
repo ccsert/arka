@@ -105,6 +105,7 @@ type migrationReorderStore struct {
 	*memStore
 	afterCreate func(domain.Repository)
 	afterLookup func(string)
+	afterRead   func(domain.Repository)
 }
 
 func (s migrationReorderStore) CreateRepository(ctx context.Context, repo domain.Repository) (domain.Repository, error) {
@@ -123,26 +124,56 @@ func (s migrationReorderStore) GetRepositoryByName(ctx context.Context, name str
 	return repo, err
 }
 
+type migrationGroupSnapshotKey struct{}
+
+func (s migrationReorderStore) WithReadSnapshot(ctx context.Context, read func(context.Context) error) error {
+	s.mu.Lock()
+	repos := make(map[domain.RepoID]domain.Repository, len(s.repos))
+	for id, repo := range s.repos {
+		repos[id] = cloneRepo(repo)
+	}
+	s.mu.Unlock()
+	return read(context.WithValue(ctx, migrationGroupSnapshotKey{}, repos))
+}
+
+func (s migrationReorderStore) GetRepository(ctx context.Context, id domain.RepoID) (domain.Repository, error) {
+	var repo domain.Repository
+	var err error
+	if repos, ok := ctx.Value(migrationGroupSnapshotKey{}).(map[domain.RepoID]domain.Repository); ok {
+		var found bool
+		repo, found = repos[id]
+		if !found {
+			err = domain.NotFound("repository not found")
+		}
+	} else {
+		repo, err = s.memStore.GetRepository(ctx, id)
+	}
+	if err == nil && s.afterRead != nil {
+		s.afterRead(repo)
+	}
+	return repo, err
+}
+
 func TestProvisionNestedTopologyDetectsConcurrentReorderAndRetries(t *testing.T) {
 	driver := &stubMigrationDriver{repos: []spi.RemoteRepository{
-		{Name: "outer", Format: "maven", Type: "group", MemberNames: []string{"inner"}},
+		{Name: "outer", Format: "maven", Type: "group", MemberNames: []string{"inner", "a"}},
 		{Name: "inner", Format: "maven", Type: "group", MemberNames: []string{"a", "b"}},
 		{Name: "a", Format: "maven", Type: "hosted"},
 		{Name: "b", Format: "maven", Type: "hosted"},
 	}}
 	k, store, admin, source := newWorkflowTestEnv(t, driver)
 	ctx := t.Context()
-	reorder := func() {
+	reorder := func(name string) {
 		t.Helper()
-		inner, err := store.GetRepositoryByName(ctx, "inner")
+		group, err := store.GetRepositoryByName(ctx, name)
 		if err != nil {
 			t.Fatal(err)
 		}
 		done := make(chan struct{})
 		go func() {
 			store.mu.Lock()
-			slices.Reverse(inner.MemberIDs)
-			store.repos[inner.ID] = inner
+			slices.Reverse(group.MemberIDs)
+			store.repos[group.ID] = group
 			store.mu.Unlock()
 			close(done)
 		}()
@@ -151,7 +182,7 @@ func TestProvisionNestedTopologyDetectsConcurrentReorderAndRetries(t *testing.T)
 	wrapped := &migrationReorderStore{memStore: store}
 	wrapped.afterCreate = func(repo domain.Repository) {
 		if repo.Name == "outer" {
-			reorder()
+			reorder("inner")
 		}
 	}
 	k.store = wrapped
@@ -170,7 +201,7 @@ func TestProvisionNestedTopologyDetectsConcurrentReorderAndRetries(t *testing.T)
 		!strings.Contains(last.Reason, "member order differs") {
 		t.Fatalf("concurrent write should block outer: %+v", got)
 	}
-	reorder()
+	reorder("inner")
 	wrapped.afterCreate = nil
 	got = run()
 	if got.Skipped != 4 || got.Failed != 0 {
@@ -178,7 +209,7 @@ func TestProvisionNestedTopologyDetectsConcurrentReorderAndRetries(t *testing.T)
 	}
 	wrapped.afterLookup = func(name string) {
 		if name == "outer" {
-			reorder()
+			reorder("inner")
 		}
 	}
 	got = run()
@@ -186,5 +217,21 @@ func TestProvisionNestedTopologyDetectsConcurrentReorderAndRetries(t *testing.T)
 	if got.Failed != 1 || last.SourceRepoName != "outer" || last.Outcome != "failed" ||
 		!strings.Contains(last.Reason, "member order differs") {
 		t.Fatalf("concurrent reorder during reuse should block outer: %+v", got)
+	}
+
+	reorder("inner")
+	checkingOuter := false
+	wrapped.afterLookup = func(name string) { checkingOuter = name == "outer" }
+	wrapped.afterRead = func(repo domain.Repository) {
+		if checkingOuter && repo.Name == "inner" {
+			checkingOuter = false
+			reorder("outer")
+		}
+	}
+	got = run()
+	last = got.Items[len(got.Items)-1]
+	if got.Failed != 1 || last.SourceRepoName != "outer" || last.Outcome != "failed" ||
+		!strings.Contains(last.Reason, "existing group \"outer\" membership or member order differs") {
+		t.Fatalf("reorder of outer during the descendant snapshot should block reuse: %+v", got)
 	}
 }
