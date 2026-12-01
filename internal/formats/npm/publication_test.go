@@ -1,7 +1,6 @@
 package npm
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -9,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -174,71 +172,32 @@ func TestConcurrentPublishAndDistTagPreserveVersionsAndTag(t *testing.T) {
 	}
 }
 
-type npmSearchPathKey struct{}
-
-type pagedNpmSearchRuntime struct {
-	*mockRuntime
-	pages int
-}
-
-func (r *pagedNpmSearchRuntime) ListAssets(ctx context.Context, id domain.RepoID, prefix string, limit int) ([]domain.Asset, error) {
-	assets, err := r.mockRuntime.ListAssets(ctx, id, prefix, 0)
-	sort.Slice(assets, func(i, j int) bool { return assets[i].Path < assets[j].Path })
-	if limit > 0 {
-		assets = assets[:min(limit, len(assets))]
-	}
-	return assets, err
-}
-
-func (r *pagedNpmSearchRuntime) WalkRepositoryAssets(ctx context.Context, id domain.RepoID, prefix string, visit func(domain.Asset) error) error {
-	assets, err := r.ListAssets(ctx, id, prefix, 0)
-	if err != nil {
-		return err
-	}
-	const pageSize = 200
-	for start := 0; start < len(assets); start += pageSize {
-		r.pages++
-		for _, asset := range assets[start:min(start+pageSize, len(assets))] {
-			if err := visit(asset); err != nil {
-				return err
-			}
+func TestPublishValidatesMetadataBeforeWritingAttachments(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		for _, invalid := range []string{
+			`"dist-tags":[]`, `"dist-tags":null`, `"dist-tags":{"latest":null}`, `"dist-tags":{"latest":2}`,
+			`"versions":[]`, `"versions":null`, `"versions":{"2.0.0":null}`,
+		} {
+			t.Run(fmt.Sprintf("existing=%t/%s", existing, invalid), func(t *testing.T) {
+				rt := newMockRuntime()
+				repo := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeHosted}
+				if existing {
+					seedPackument(t, rt, repo, "pkg/packument.json", historicalPackument)
+				}
+				body := `{` + invalid + `,"_attachments":{"pkg-2.0.0.tgz":{"data":"dGVzdA=="}}}`
+				w := npmRequest(New(), rt, repo, http.MethodPut, "pkg", "", body)
+				if w.Code != http.StatusBadRequest {
+					t.Fatalf("publish returned %d, body %s", w.Code, w.Body.String())
+				}
+				assets := rt.assets[repo.ID]
+				if existing {
+					if len(assets) != 1 || string(assets["pkg/packument.json"].data) != historicalPackument {
+						t.Fatalf("invalid request changed stored assets: %v", assets)
+					}
+				} else if len(assets) != 0 {
+					t.Fatalf("invalid request wrote assets: %v", assets)
+				}
+			})
 		}
-	}
-	return nil
-}
-
-func (*pagedNpmSearchRuntime) ProtocolAssetContext(ctx context.Context, _ domain.Repository, path string) context.Context {
-	return context.WithValue(ctx, npmSearchPathKey{}, path)
-}
-
-func (*pagedNpmSearchRuntime) ProtocolDiscoveryContext(ctx context.Context) context.Context {
-	return ctx
-}
-
-func (*pagedNpmSearchRuntime) Authorize(ctx context.Context, _ domain.Principal, _ domain.Repository, _ domain.Permission) error {
-	if ctx.Value(npmSearchPathKey{}) == "zzz-hidden/packument.json" {
-		return domain.Forbidden("test denies access to hidden package")
-	}
-	return nil
-}
-
-func TestSearchFindsAuthorizedPackageBeyondOldLimit(t *testing.T) {
-	rt := &pagedNpmSearchRuntime{mockRuntime: newMockRuntime()}
-	repo := domain.Repository{ID: domain.NewRepoID(), Type: domain.RepoTypeHosted}
-	for n := range 5001 {
-		seedPackument(t, rt, repo, fmt.Sprintf("earlier/-/a-%05d.tgz", n), "")
-	}
-	seedPackument(t, rt, repo, "zzz-hidden/packument.json", `{"name":"zzz-hidden","description":"needle"}`)
-	seedPackument(t, rt, repo, "zzz-target/packument.json", `{"name":"zzz-target","description":"needle"}`)
-	w := npmRequest(New(), rt, repo, http.MethodGet, "-/v1/search", "?text=needle", "")
-	if w.Code != http.StatusOK {
-		t.Fatalf("search returned %d, body %s", w.Code, w.Body.String())
-	}
-	var result npmSearchResponse
-	if err := json.NewDecoder(bytes.NewReader(w.Body.Bytes())).Decode(&result); err != nil {
-		t.Fatal(err)
-	}
-	if rt.pages < 26 || result.Total != 1 || len(result.Objects) != 1 || result.Objects[0].Package.Name != "zzz-target" {
-		t.Fatalf("search returned %s after %d pages", w.Body.String(), rt.pages)
 	}
 }

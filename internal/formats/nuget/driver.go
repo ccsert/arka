@@ -233,7 +233,11 @@ func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 			return
 		}
 		if isDelete {
-			writeError(w, deletePackage(w, r, rt, req.Repository, strings.ToLower(segments[3]), normalizeVersion(segments[4])))
+			if err := deletePackage(ctx, rt, req.Repository, strings.ToLower(segments[3]), normalizeVersion(segments[4])); err != nil {
+				writeError(w, err)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		body, err := uploadBody(w, r)
@@ -277,24 +281,26 @@ func isRegistrationPath(p string) bool {
 	return len(parts) == 3 || len(parts) == 4 && parts[3] == "catalog.json"
 }
 
-func deletePackage(w http.ResponseWriter, r *http.Request, rt spi.Runtime, repo domain.Repository, id, ver string) error {
+func deletePackage(ctx context.Context, rt spi.Runtime, repo domain.Repository, id, ver string) error {
 	if !packageID.MatchString(id) || ver == "" {
 		return domain.InvalidInput("invalid NuGet package ID or version")
 	}
-	found := false
-	for _, p := range []string{flatPackagePath(id, ver), flatNuspecPath(id, ver)} {
-		err := rt.DeleteAsset(r.Context(), repo, p)
-		if err == nil {
-			found = true
-		} else if !domain.IsCode(err, domain.ErrCodeNotFound) {
-			return err
+	pkg := flatPackagePath(id, ver)
+	return spi.WithRepositoryAssetLock(ctx, rt, repo, pkg, func(ctx context.Context) error {
+		found := false
+		for _, p := range []string{pkg, flatNuspecPath(id, ver)} {
+			err := rt.DeleteAsset(ctx, repo, p)
+			if err == nil {
+				found = true
+			} else if !domain.IsCode(err, domain.ErrCodeNotFound) {
+				return err
+			}
 		}
-	}
-	if !found {
-		return domain.NotFound("NuGet package not found")
-	}
-	w.WriteHeader(http.StatusNoContent)
-	return nil
+		if !found {
+			return domain.NotFound("NuGet package not found")
+		}
+		return nil
+	})
 }
 
 func repositories(ctx context.Context, req spi.ProtocolRequest, rt spi.Runtime) ([]domain.Repository, error) {

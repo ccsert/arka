@@ -126,10 +126,14 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 			var doc map[string]json.RawMessage
 			if json.Unmarshal(raw, &doc) == nil && doc != nil {
 				if src.allowed != nil {
-					doc = scopedPackument(pkg, doc, src.allowed)
-					if doc == nil {
+					filtered, err := scopedPackument(pkg, doc, src.allowed)
+					if err != nil {
+						return nil, err
+					}
+					if filtered == nil {
 						continue
 					}
+					doc = filtered
 				}
 				if merged == nil {
 					merged = doc
@@ -147,6 +151,78 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 		}
 		return rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg, false), nil
 	})
+}
+
+// Search only visits locally listed metadata and applies the packument view for
+// this member. It does not fetch a new packument from an upstream registry.
+func (d *Driver) searchPackument(ctx context.Context, req spi.ProtocolRequest, rt spi.Runtime, member spi.MetadataMember, pkg string, asset domain.Asset) ([]byte, error) {
+	repo := member.Repository
+	ctx = spi.ProtocolAssetContext(ctx, rt, repo, asset.Path)
+	ctx = core.WithProxyResourcePath(ctx, asset.Path, pkg)
+	if err := rt.Authorize(ctx, req.Principal, repo, domain.PermRead); err != nil {
+		return nil, err
+	}
+	if req.Repository.Type == domain.RepoTypeGroup {
+		groupCtx := spi.ProtocolAssetContext(ctx, rt, req.Repository, asset.Path)
+		if err := rt.Authorize(groupCtx, req.Principal, req.Repository, domain.PermRead); err != nil {
+			return nil, err
+		}
+	}
+
+	var raw []byte
+	var allowed map[string]bool
+	var err error
+	age := core.ReleaseWindow(rt, repo)
+	if age.Minutes != 0 {
+		ctx = core.ReleaseEvidenceContext(ctx)
+	}
+	if !member.Full {
+		if repo.Type == domain.RepoTypeProxy {
+			asset, err = spi.CheckDownloadAllowed(ctx, rt, repo, asset.Path)
+			if err != nil {
+				return nil, err
+			}
+		}
+		allowed, raw, err = d.visibleTarballs(ctx, rt, member, pkg, asset, spi.NewMetadataRevision(repo, pkg))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if raw == nil {
+		raw, err = d.loadLocalPackument(ctx, repo, pkg, rt)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if age.Minutes != 0 {
+		raw, err = filterReleases(raw, pkg, age)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if allowed == nil {
+		return raw, nil
+	}
+	if repo.Type == domain.RepoTypeProxy {
+		raw = rewritePackumentTarballs(raw, req.BaseURL, repo.Name, pkg, true)
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+		return nil, domain.Internal("invalid stored npm search packument", err)
+	}
+	doc, err = scopedPackument(pkg, doc, allowed)
+	if err != nil {
+		return nil, err
+	}
+	if doc == nil {
+		return nil, domain.NotFound("no visible npm releases")
+	}
+	return json.Marshal(doc)
+}
+
+func searchAssetInvisible(err error) bool {
+	return domain.IsCode(err, domain.ErrCodeNotFound) || domain.IsCode(err, domain.ErrCodeForbidden) ||
+		domain.IsCode(err, domain.ErrCodeUnauthorized) || domain.IsCode(err, domain.ErrCodeQuarantined)
 }
 
 type proxyTarballs struct {
@@ -207,10 +283,10 @@ func (d *Driver) visibleTarballs(ctx context.Context, rt spi.Runtime, m spi.Meta
 	return allowed, catalog.raw, nil
 }
 
-func scopedPackument(pkg string, doc map[string]json.RawMessage, allowed map[string]bool) map[string]json.RawMessage {
-	var versions map[string]map[string]json.RawMessage
-	if json.Unmarshal(doc["versions"], &versions) != nil {
-		return nil
+func scopedPackument(pkg string, doc map[string]json.RawMessage, allowed map[string]bool) (map[string]json.RawMessage, error) {
+	versions, err := readPackumentMap[map[string]json.RawMessage](doc["versions"])
+	if err != nil {
+		return nil, domain.Internal("invalid stored npm packument versions", err)
 	}
 	_, name := splitScopeAndName(pkg)
 	for version, manifest := range versions {
@@ -219,7 +295,7 @@ func scopedPackument(pkg string, doc map[string]json.RawMessage, allowed map[str
 		}
 	}
 	if len(versions) == 0 {
-		return nil
+		return nil, nil
 	}
 	var tags map[string]string
 	_ = json.Unmarshal(doc["dist-tags"], &tags)
@@ -228,7 +304,7 @@ func scopedPackument(pkg string, doc map[string]json.RawMessage, allowed map[str
 			delete(tags, tag)
 		}
 	}
-	return map[string]json.RawMessage{"_id": mustMarshalRaw(pkg), "name": mustMarshalRaw(pkg), "versions": mustMarshalRaw(versions), "dist-tags": mustMarshalRaw(tags)}
+	return map[string]json.RawMessage{"_id": mustMarshalRaw(pkg), "name": mustMarshalRaw(pkg), "versions": mustMarshalRaw(versions), "dist-tags": mustMarshalRaw(tags)}, nil
 }
 
 func parseDistTagsRoute(segs []string) (pkg, tag string, ok bool) {

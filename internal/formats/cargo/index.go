@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path"
+	"strings"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -92,8 +94,8 @@ func buildIndexEntry(meta publishMetadata, cksum string) indexEntry {
 	return entry
 }
 
-func (d *Driver) readLocalIndexEntries(ctx context.Context, repo domain.Repository, path string, rt spi.Runtime) ([]indexEntry, error) {
-	asset, rc, err := rt.GetAsset(ctx, repo, path)
+func (d *Driver) readLocalIndexEntries(ctx context.Context, repo domain.Repository, indexPath string, rt spi.Runtime) ([]indexEntry, error) {
+	asset, rc, err := rt.GetAsset(ctx, repo, indexPath)
 	if domain.IsCode(err, domain.ErrCodeNotFound) {
 		return nil, nil
 	}
@@ -108,14 +110,15 @@ func (d *Driver) readLocalIndexEntries(ctx context.Context, repo domain.Reposito
 	if asset.SizeBytes > 0 && len(raw) <= maxSparseIndexBytes && int64(len(raw)) != asset.SizeBytes {
 		return nil, domain.StorageError("incomplete Cargo sparse index", io.ErrUnexpectedEOF)
 	}
-	return parseIndexEntries(raw)
+	return parseIndexEntries(raw, path.Base(indexPath))
 }
 
-func parseIndexEntries(raw []byte) ([]indexEntry, error) {
+func parseIndexEntries(raw []byte, crateName string) ([]indexEntry, error) {
 	if len(raw) > maxSparseIndexBytes {
 		return nil, domain.Internal("Cargo sparse index exceeds 8 MiB", nil)
 	}
 	var entries []indexEntry
+	versions := make(map[string]struct{})
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	scanner.Buffer(make([]byte, 64<<10), maxSparseIndexLineBytes+2)
 	for line := 1; scanner.Scan(); line++ {
@@ -127,6 +130,14 @@ func parseIndexEntries(raw []byte) ([]indexEntry, error) {
 		if err := json.Unmarshal(data, &entry); err != nil || !isValidCrateName(entry.Name) || !isValidVersion(entry.Vers) {
 			return nil, domain.Internal(fmt.Sprintf("invalid Cargo sparse index line %d", line), err)
 		}
+		// Sparse index paths are lowercased even when the published crate name is not.
+		if !strings.EqualFold(entry.Name, crateName) || strings.TrimSpace(entry.Cksum) == "" {
+			return nil, domain.Internal(fmt.Sprintf("invalid crate name or missing checksum in Cargo sparse index line %d", line), nil)
+		}
+		if _, duplicate := versions[entry.Vers]; duplicate {
+			return nil, domain.Internal(fmt.Sprintf("duplicate version in Cargo sparse index line %d", line), nil)
+		}
+		versions[entry.Vers] = struct{}{}
 		entry.raw = bytes.Clone(data)
 		entries = append(entries, entry)
 	}

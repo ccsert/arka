@@ -504,7 +504,7 @@ func (d *Driver) readOrFetchProxyIndexEntries(ctx context.Context, repo domain.R
 	if err != nil {
 		return nil, err
 	}
-	return parseIndexEntries(raw)
+	return parseIndexEntries(raw, path.Base(indexAssetPath))
 }
 
 func sparseIndexProxyOptions(sparsePath string) spi.ProxyCacheOptions {

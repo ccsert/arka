@@ -17,7 +17,7 @@ import (
 	"github.com/ccsert/arka/internal/spi"
 )
 
-const historicalIndex = `{"name":"demo","vers":"1.0.0","yanked":false,"future-field":{"value":42}}` + "\n"
+const historicalIndex = `{"name":"demo","vers":"1.0.0","cksum":"abcd","yanked":false,"future-field":{"value":42}}` + "\n"
 const demoIndexPath = "index/de/mo/demo"
 
 func cargoRequest(d *Driver, rt spi.Runtime, repo domain.Repository, method, path string, body []byte) *httptest.ResponseRecorder {
@@ -44,8 +44,8 @@ func assertSpoolEmpty(t *testing.T, dir string) {
 	}
 }
 
-func TestInvalidCargoIndexRejectsPublishAndYank(t *testing.T) {
-	for _, failure := range []string{"bad line", "malformed entry", "line limit", "index limit", "read failure"} {
+func TestInvalidCargoIndexRejectsPublishYankAndUnyank(t *testing.T) {
+	for _, failure := range []string{"bad line", "malformed entry", "wrong crate", "missing checksum", "duplicate version", "line limit", "index limit", "read failure"} {
 		t.Run(failure, func(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv("TMPDIR", dir)
@@ -55,6 +55,12 @@ func TestInvalidCargoIndexRejectsPublishAndYank(t *testing.T) {
 				raw += "{broken}\n"
 			case "malformed entry":
 				raw += `{"name":"demo"}` + "\n"
+			case "wrong crate":
+				raw += strings.ReplaceAll(strings.ReplaceAll(historicalIndex, "demo", "other"), "1.0.0", "3.0.0")
+			case "missing checksum":
+				raw += strings.ReplaceAll(strings.ReplaceAll(historicalIndex, `"cksum":"abcd",`, ""), "1.0.0", "3.0.0")
+			case "duplicate version":
+				raw += historicalIndex
 			case "line limit":
 				raw += strings.Repeat(" ", maxSparseIndexLineBytes+1) + "\n"
 			case "index limit":
@@ -76,6 +82,9 @@ func TestInvalidCargoIndexRejectsPublishAndYank(t *testing.T) {
 			}
 			if w := cargoRequest(d, active, repo, http.MethodDelete, "api/v1/crates/demo/1.0.0/yank", nil); w.Code != status {
 				t.Fatalf("yank returned %d: %s", w.Code, w.Body.String())
+			}
+			if w := cargoRequest(d, active, repo, http.MethodPut, "api/v1/crates/demo/1.0.0/unyank", nil); w.Code != status {
+				t.Fatalf("unyank returned %d: %s", w.Code, w.Body.String())
 			}
 			if current := rt.assets[repo.ID][demoIndexPath].data; string(current) != raw {
 				t.Fatal("stored index bytes changed")
@@ -154,7 +163,7 @@ func TestConcurrentCargoPublishAndYank(t *testing.T) {
 		}
 	}
 	raw := rt.assets[repo.ID][demoIndexPath].data
-	entries, err := parseIndexEntries(raw)
+	entries, err := parseIndexEntries(raw, "demo")
 	if err != nil || len(entries) != 2 || entries[0].Vers != "1.0.0" || !entries[0].Yanked ||
 		entries[1].Vers != "2.0.0" || entries[1].Yanked || !bytes.Contains(raw, []byte(`"future-field":{"value":42}`)) {
 		t.Fatalf("concurrent writes lost index data: %s (%v)", raw, err)

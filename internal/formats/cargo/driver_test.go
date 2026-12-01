@@ -240,7 +240,7 @@ func TestConfigPublishDownloadIndexAndYank(t *testing.T) {
 	if idxRec.Code != http.StatusOK {
 		t.Fatalf("sparse index failed: %d %s", idxRec.Code, idxRec.Body.String())
 	}
-	entries, err := parseIndexEntries(idxRec.Body.Bytes())
+	entries, err := parseIndexEntries(idxRec.Body.Bytes(), "arkademo")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func TestConfigPublishDownloadIndexAndYank(t *testing.T) {
 	}
 	idxRec2 := httptest.NewRecorder()
 	d.Serve(idxRec2, httptest.NewRequest(http.MethodGet, "/repository/cargo-hosted/ar/ka/arkademo", nil), spi.ProtocolRequest{Repository: repo, RelPath: "ar/ka/arkademo"}, rt)
-	if e, err := parseIndexEntries(idxRec2.Body.Bytes()); err != nil || len(e) != 1 || !e[0].Yanked {
+	if e, err := parseIndexEntries(idxRec2.Body.Bytes(), "arkademo"); err != nil || len(e) != 1 || !e[0].Yanked {
 		t.Fatalf("expected yanked=true, got %+v", e)
 	}
 
@@ -277,7 +277,7 @@ func TestConfigPublishDownloadIndexAndYank(t *testing.T) {
 	}
 	idxRec3 := httptest.NewRecorder()
 	d.Serve(idxRec3, httptest.NewRequest(http.MethodGet, "/repository/cargo-hosted/ar/ka/arkademo", nil), spi.ProtocolRequest{Repository: repo, RelPath: "ar/ka/arkademo"}, rt)
-	if e, err := parseIndexEntries(idxRec3.Body.Bytes()); err != nil || len(e) != 1 || e[0].Yanked {
+	if e, err := parseIndexEntries(idxRec3.Body.Bytes(), "arkademo"); err != nil || len(e) != 1 || e[0].Yanked {
 		t.Fatalf("expected yanked=false after unyank, got %+v", e)
 	}
 }
@@ -314,7 +314,7 @@ func TestProxyAndGroupSparseIndexAndDownload(t *testing.T) {
 	if idxRec.Code != http.StatusOK {
 		t.Fatalf("group sparse index failed: %d %s", idxRec.Code, idxRec.Body.String())
 	}
-	entries, err := parseIndexEntries(idxRec.Body.Bytes())
+	entries, err := parseIndexEntries(idxRec.Body.Bytes(), "foo")
 	if err != nil {
 		t.Fatal(err)
 	}

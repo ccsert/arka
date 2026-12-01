@@ -19,9 +19,11 @@ type nugetPublicationKey struct{}
 
 type transactionalNuGetRuntime struct {
 	*testRuntime
-	mu                   sync.Mutex
-	failPackageWrite     bool
-	attemptedSecondWrite bool
+	mu                    sync.Mutex
+	failPackageWrite      bool
+	attemptedSecondWrite  bool
+	failSpecDelete        bool
+	attemptedSecondDelete bool
 }
 
 func (r *transactionalNuGetRuntime) WithRepositoryAssetLock(ctx context.Context, repo domain.RepoID, key string, write func(context.Context) error) error {
@@ -126,5 +128,80 @@ func TestNuGetConcurrentConflictingPublications(t *testing.T) {
 	pkg := request(t, d, rt, host, http.MethodGet, flatPackagePath("arka.demo", "1.0.0"), nil, nil, http.StatusOK)
 	if spec.Body.String() != nuspec("Arka.Demo", versions[winner]) || !bytes.Equal(pkg.Body.Bytes(), archives[winner]) {
 		t.Fatal("stored nuspec and nupkg do not both belong to the winning publication")
+	}
+}
+
+func (r *transactionalNuGetRuntime) DeleteAsset(ctx context.Context, repo domain.Repository, path string) error {
+	staged, ok := ctx.Value(nugetPublicationKey{}).(*testRuntime)
+	if !ok {
+		return domain.InvalidState("NuGet asset deletion outside publication")
+	}
+	if r.failSpecDelete && strings.HasSuffix(path, ".nuspec") {
+		_, err := staged.HeadAsset(ctx, repo, flatPackagePath("arka.demo", "1.0.0"))
+		r.attemptedSecondDelete = domain.IsCode(err, domain.ErrCodeNotFound)
+		return domain.StorageError("delete nuspec", io.ErrClosedPipe)
+	}
+	return staged.DeleteAsset(ctx, repo, path)
+}
+
+func TestNuGetDeleteRollbackLeavesBothAssetsVisible(t *testing.T) {
+	d := New()
+	rt := &transactionalNuGetRuntime{testRuntime: newRuntime(), failSpecDelete: true}
+	host := repository("host", domain.RepoTypeHosted)
+	data := nupkg(t, "Arka.Demo", "1.0.0")
+	request(t, d, rt, host, http.MethodPut, publishPath, data, nil, http.StatusCreated)
+	const deletePath = publishPath + "/Arka.Demo/1.0.0"
+	spec := flatNuspecPath("arka.demo", "1.0.0")
+	pkg := flatPackagePath("arka.demo", "1.0.0")
+
+	request(t, d, rt, host, http.MethodDelete, deletePath, nil, nil, http.StatusServiceUnavailable)
+	if !rt.attemptedSecondDelete {
+		t.Fatal("nuspec deletion did not fail after staging nupkg deletion")
+	}
+	request(t, d, rt, host, http.MethodGet, spec, nil, nil, http.StatusOK)
+	request(t, d, rt, host, http.MethodGet, pkg, nil, nil, http.StatusOK)
+
+	rt.failSpecDelete = false
+	request(t, d, rt, host, http.MethodDelete, deletePath, nil, nil, http.StatusNoContent)
+	request(t, d, rt, host, http.MethodGet, spec, nil, nil, http.StatusNotFound)
+	request(t, d, rt, host, http.MethodGet, pkg, nil, nil, http.StatusNotFound)
+	request(t, d, rt, host, http.MethodDelete, deletePath, nil, nil, http.StatusNotFound)
+}
+
+func TestNuGetDeleteAndRepublishKeepCompanionsTogether(t *testing.T) {
+	d := New()
+	rt := &transactionalNuGetRuntime{testRuntime: newRuntime()}
+	host := repository("host", domain.RepoTypeHosted)
+	data := nupkg(t, "Arka.Demo", "1.0.0")
+	request(t, d, rt, host, http.MethodPut, publishPath, data, nil, http.StatusCreated)
+
+	start := make(chan struct{})
+	published := make(chan *httptest.ResponseRecorder, 1)
+	deleted := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		<-start
+		published <- pushNuGet(d, rt, host, data)
+	}()
+	go func() {
+		<-start
+		w := httptest.NewRecorder()
+		p := publishPath + "/Arka.Demo/1.0.0"
+		r := httptest.NewRequest(http.MethodDelete, "/repository/nuget/"+p, nil)
+		d.Serve(w, r, spi.ProtocolRequest{Repository: host, RelPath: p}, rt)
+		deleted <- w
+	}()
+	close(start)
+	pub, del := <-published, <-deleted
+	if pub.Code != http.StatusCreated || del.Code != http.StatusNoContent {
+		t.Fatalf("publish returned %d %s, delete returned %d %s", pub.Code, pub.Body.String(), del.Code, del.Body.String())
+	}
+
+	pkg, pkgErr := rt.HeadAsset(t.Context(), host, flatPackagePath("arka.demo", "1.0.0"))
+	spec, specErr := rt.HeadAsset(t.Context(), host, flatNuspecPath("arka.demo", "1.0.0"))
+	if domain.IsCode(pkgErr, domain.ErrCodeNotFound) && domain.IsCode(specErr, domain.ErrCodeNotFound) {
+		return
+	}
+	if pkgErr != nil || specErr != nil || pkg.SizeBytes != int64(len(data)) || spec.SizeBytes != int64(len(nuspec("Arka.Demo", "1.0.0"))) {
+		t.Fatalf("archive and nuspec must both be present or both absent, archive %v, spec %v", pkgErr, specErr)
 	}
 }
