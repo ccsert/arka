@@ -6,13 +6,18 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ccsert/arka/internal/auth"
+	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/events"
 	"github.com/ccsert/arka/internal/jobs"
 	"github.com/ccsert/arka/internal/spi"
+	storagefs "github.com/ccsert/arka/internal/storage/fs"
 	"github.com/ccsert/arka/internal/webhooks"
 )
 
@@ -60,16 +65,23 @@ func TestLiveWebhookOutboxSurvivesRestartAndDeduplicates(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	blob, err := publisher.UpsertBlob(ctx, domain.Blob{PoolID: repo.PoolID, SHA256: "outbox-fixture"})
+	blobs, err := storagefs.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	asset := domain.Asset{RepoID: repo.ID, BlobID: blob.ID, Path: "example", SHA256: blob.SHA256, Uploader: "publisher"}
+	kernel := publicationKernel(t, publisher, repo, blobs)
+	makeRequest := func() spi.PutAssetRequest {
+		return spi.PutAssetRequest{Repository: repo, RelPath: "example", Body: strings.NewReader("outbox-fixture")}
+	}
 	aborted := errors.New("publication aborted")
-	ctx = spi.WithPublicationEventMetadata(ctx, "publisher", "original-request")
+	ctx = auth.WithRequestID(auth.WithPrincipal(ctx, domain.Principal{Username: "publisher", Role: domain.RoleAdmin, Authenticated: true}), "original-request")
 	for _, abort := range []bool{true, false} {
-		err = publisher.WithPublication(ctx, repo.ID, func(tx context.Context) error {
-			if _, err := publisher.UpsertAsset(tx, asset); err != nil {
+		commit, err := kernel.PrepareAsset(ctx, makeRequest())
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = kernel.WithPublication(ctx, repo.ID, func(tx context.Context) error {
+			if _, err := commit(tx); err != nil {
 				return err
 			}
 			if abort {
@@ -155,5 +167,100 @@ func TestLiveWebhookOutboxSurvivesRestartAndDeduplicates(t *testing.T) {
 	deliveries, err := consumer.ListWebhookDeliveries(ctx, hook.ID, 10)
 	if err != nil || len(deliveries) != 1 || deliveries[0].ID.String() != second.attempt {
 		t.Fatalf("unexpected attempt history: %+v, %v", deliveries, err)
+	}
+}
+
+func TestLiveWebhookOutboxMarksIndividualEventsAndPreservesRequestMetadata(t *testing.T) {
+	store, hosted, _ := publicationFixture(t, "raw")
+	ctx := t.Context()
+	if _, err := store.pool.Exec(ctx, "UPDATE repositories SET write_policy='allow_once' WHERE id=$1", hosted.ID); err != nil {
+		t.Fatal(err)
+	}
+	hosted.WritePolicy = domain.WriteOnce
+	proxy, err := store.CreateRepository(ctx, domain.Repository{
+		Name: hosted.Name + "-proxy", PoolID: hosted.PoolID, Format: "raw", Type: domain.RepoTypeProxy, Online: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.DeleteRepository(ctx, proxy.ID)
+	hook, err := store.CreateWebhook(ctx, domain.Webhook{
+		Name: hosted.Name, URL: "https://example.invalid", Enabled: true, Events: []string{"asset.published"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_, _ = store.pool.Exec(ctx, "DELETE FROM async_jobs WHERE payload->>'webhookId'=$1", hook.ID.String())
+		_ = store.DeleteWebhook(ctx, hook.ID)
+	}()
+	blobs, err := storagefs.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus := events.NewBus()
+	kernel := core.NewKernel(core.KernelOptions{
+		Store: store, DefaultPoolID: hosted.PoolID, DefaultBlobStore: blobs, Events: bus,
+	})
+	defer kernel.Shutdown(context.Background())
+	dispatcher := webhooks.NewDispatcher(store, nil)
+	dispatcher.SetEnqueuer(store)
+	dispatcher.Attach(bus)
+	defer dispatcher.Shutdown(context.Background())
+
+	publisher := auth.WithPrincipal(ctx, domain.Principal{Role: domain.RoleAdmin, Username: "publisher", Authenticated: true})
+	var first domain.Asset
+	for i, requestID := range []string{"first", "retry"} {
+		asset, err := kernel.PutAsset(auth.WithRequestID(publisher, requestID), spi.PutAssetRequest{
+			Repository: hosted, RelPath: "write-once", Body: strings.NewReader("same contents"),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			first = asset
+		} else if asset.ID != first.ID || !asset.UpdatedAt.Equal(first.UpdatedAt) {
+			t.Fatalf("test did not exercise a write-once no-op: %+v / %+v", first, asset)
+		}
+	}
+	proxied, err := kernel.PutAsset(auth.WithRequestID(ctx, "proxy-request"), spi.PutAssetRequest{
+		Repository: proxy, RelPath: "cached", Body: strings.NewReader("upstream contents"), IsProxyCache: true,
+	})
+	if err != nil || proxied.Uploader != "proxy" {
+		t.Fatalf("proxy cache write: %+v, %v", proxied, err)
+	}
+	busID := spi.NewWebhookEventID()
+	bus.Publish(ctx, spi.Event{
+		ID: busID, Action: "asset.published", Actor: "bus-actor", RequestID: "bus-request",
+	})
+	want := map[string]string{
+		"first": "publisher", "retry": "publisher", "proxy-request": "anonymous", "bus-request": "bus-actor",
+	}
+	rows, err := store.pool.Query(ctx, "SELECT payload FROM async_jobs WHERE payload->>'webhookId'=$1", hook.ID.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	seen := make(map[spi.WebhookEventID]bool)
+	for rows.Next() {
+		var input spi.WebhookJobPayload
+		var event spi.WebhookEventPayload
+		if err := rows.Scan(&input); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(input.Payload, &event); err != nil {
+			t.Fatal(err)
+		}
+		if input.EventID.IsZero() || seen[input.EventID] || want[event.RequestID] != event.Actor || event.Actor == "" {
+			t.Fatalf("unexpected or repeated event: %+v, %+v", input, event)
+		}
+		if event.RequestID == "bus-request" && input.EventID != busID {
+			t.Fatalf("post-commit fallback changed the event ID: %s", input.EventID)
+		}
+		seen[input.EventID] = true
+		delete(want, event.RequestID)
+	}
+	if rows.Err() != nil || len(want) != 0 {
+		t.Fatalf("missing events %v: %v", want, rows.Err())
 	}
 }

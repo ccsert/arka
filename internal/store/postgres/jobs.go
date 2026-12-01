@@ -199,7 +199,7 @@ func (s *Store) TryAcquireLease(ctx context.Context, key, holderID string, ttl t
 	return tag.RowsAffected() == 1, nil
 }
 
-func (s *Store) TryWithAdvisoryLock(ctx context.Context, key string, fn func(context.Context) error) (bool, error) {
+func (s *Store) TryWithAdvisoryLock(ctx context.Context, key string, fn func(context.Context) error) (locked bool, resultErr error) {
 	if cap(s.advisorySlots) == 0 {
 		return false, domain.StorageError("advisory locks require at least two database connections", nil)
 	}
@@ -226,21 +226,33 @@ func (s *Store) TryWithAdvisoryLock(ctx context.Context, key string, fn func(con
 	if !acquired {
 		return false, nil
 	}
+	lockCtx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	session := &advisoryPublicationSession{store: s, conn: conn, busy: make(chan struct{}, 1), cancel: stop}
 	defer func() {
-		unlockCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		session.busy <- struct{}{}
+		session.conn = nil
+		defer func() { <-session.busy }()
+
+		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 		var unlocked bool
-		if err := conn.QueryRow(unlockCtx, "SELECT pg_advisory_unlock(hashtextextended($1, 0))", key).Scan(&unlocked); err != nil || !unlocked {
-			closeCtx, stopClose := context.WithTimeout(context.Background(), 3*time.Second)
+		if !conn.Conn().IsClosed() {
+			_ = conn.QueryRow(unlockCtx, "SELECT pg_advisory_unlock(hashtextextended($1, 0))", key).Scan(&unlocked)
+		}
+		if !unlocked {
+			stop(errAdvisorySessionLost)
+			if !errors.Is(resultErr, errAdvisorySessionLost) {
+				resultErr = errors.Join(resultErr, errAdvisorySessionLost)
+			}
+			closeCtx, stopClose := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 			defer stopClose()
 			_ = conn.Hijack().Close(closeCtx)
 		}
 	}()
-	session := &advisoryPublicationSession{store: s, conn: conn, busy: make(chan struct{}, 1)}
-	defer func() {
-		session.busy <- struct{}{}
-		session.conn = nil
-		<-session.busy
-	}()
-	return true, fn(context.WithValue(ctx, advisoryPublicationKey{}, session))
+	err = fn(context.WithValue(lockCtx, advisoryPublicationKey{}, session))
+	if cause := context.Cause(lockCtx); cause != nil {
+		return true, errors.Join(err, cause)
+	}
+	return true, err
 }

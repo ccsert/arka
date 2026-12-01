@@ -53,32 +53,3 @@ RETURNS void LANGUAGE sql SET search_path FROM CURRENT AS $$
     ON CONFLICT ((payload->>'eventId'), (payload->>'webhookId'))
         WHERE kind = 'webhook_delivery' AND payload ? 'eventId' DO NOTHING
 $$;
-
-CREATE OR REPLACE FUNCTION arka_asset_publication_outbox()
-RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
-DECLARE
-    repo_format text;
-    event_actor text;
-BEGIN
-    -- Avoid building an event for every imported asset on instances without hooks.
-    IF NOT EXISTS (SELECT 1 FROM webhooks WHERE enabled) THEN
-        RETURN NULL;
-    END IF;
-
-    SELECT format INTO repo_format FROM repositories WHERE id = NEW.repo_id;
-    event_actor := coalesce(nullif(current_setting('arka.event_actor', true), ''), NEW.uploader);
-    PERFORM arka_enqueue_webhook_event(gen_random_uuid(), 'asset.published', event_actor,
-        jsonb_strip_nulls(jsonb_build_object(
-            'action', 'asset.published', 'actor', event_actor, 'resourceType', 'asset',
-            'resourceId', NEW.id, 'outcome', 'success', 'occurredAt', clock_timestamp(),
-            'requestId', nullif(current_setting('arka.event_request_id', true), ''),
-            'detail', jsonb_build_object('repoId', NEW.repo_id, 'assetId', NEW.id,
-                'path', NEW.path, 'sha256', NEW.sha256, 'format', repo_format,
-                'isProxyCache', NEW.origin = 'proxy_cache')
-        )));
-    RETURN NULL;
-END $$;
-
-CREATE OR REPLACE TRIGGER assets_publication_outbox
-    AFTER INSERT OR UPDATE OF updated_at ON assets
-    FOR EACH ROW EXECUTE FUNCTION arka_asset_publication_outbox();

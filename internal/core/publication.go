@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 
-	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 )
@@ -28,7 +27,6 @@ func (k *Kernel) runPublication(ctx context.Context, id domain.RepoID, singleAss
 	}
 	pending := &publicationEvents{repo: id, request: ctx}
 	txCtx := context.WithValue(ctx, afterCommitKey{}, pending)
-	txCtx = spi.WithPublicationEventMetadata(txCtx, auth.PrincipalFrom(ctx).Username, auth.RequestIDFrom(ctx))
 	var err error
 	if writer, ok := k.store.(interface {
 		WithAssetWrite(context.Context, domain.RepoID, func(context.Context) error) error
@@ -50,23 +48,23 @@ func (k *Kernel) runPublication(ctx context.Context, id domain.RepoID, singleAss
 // WithPreparedPublication writes blob bytes before opening the repository
 // transaction, then checks the caller's preconditions and commits the catalog.
 func (k *Kernel) WithPreparedPublication(ctx context.Context, id domain.RepoID, requests []spi.PutAssetRequest, check func(context.Context) error) error {
-	blobs := make([]domain.Blob, len(requests))
+	prepared := make([]func(context.Context) (domain.Asset, error), len(requests))
 	for i, req := range requests {
 		if req.Repository.ID != id {
 			return domain.InvalidState("cross-repository publication")
 		}
-		blob, err := k.preparePublicationAsset(ctx, req)
+		commit, err := k.PrepareAsset(ctx, req)
 		if err != nil {
 			return err
 		}
-		blobs[i] = blob
+		prepared[i] = commit
 	}
 	return k.runPublication(ctx, id, true, func(ctx context.Context) error {
 		if err := check(ctx); err != nil {
 			return err
 		}
-		for i, req := range requests {
-			if _, err := k.recordAsset(ctx, req, blobs[i]); err != nil {
+		for _, commit := range prepared {
+			if _, err := commit(ctx); err != nil {
 				return err
 			}
 		}
@@ -74,12 +72,31 @@ func (k *Kernel) WithPreparedPublication(ctx context.Context, id domain.RepoID, 
 	})
 }
 
+// PrepareAsset completes object storage I/O before returning a catalog-only
+// commit function. The caller can join multiple prepared assets in one publication.
+func (k *Kernel) PrepareAsset(ctx context.Context, req spi.PutAssetRequest) (func(context.Context) (domain.Asset, error), error) {
+	blob, err := k.preparePublicationAsset(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	req.Body = nil
+	return func(ctx context.Context) (saved domain.Asset, err error) {
+		err = k.runPublication(ctx, req.Repository.ID, true, func(ctx context.Context) error {
+			saved, err = k.recordAsset(ctx, req, blob)
+			return err
+		})
+		return saved, err
+	}, nil
+}
+
 func (k *Kernel) preparePublicationAsset(ctx context.Context, req spi.PutAssetRequest) (domain.Blob, error) {
 	if err := req.Repository.CheckWrite(); err != nil {
 		return domain.Blob{}, err
 	}
-	if err := k.authorizeAssetMutation(ctx, req.Repository, req.RelPath, req.Coordinate); err != nil {
-		return domain.Blob{}, err
+	if !req.IsProxyCache {
+		if err := k.authorizeAssetMutation(ctx, req.Repository, req.RelPath, req.Coordinate); err != nil {
+			return domain.Blob{}, err
+		}
 	}
 	bs, err := k.blobStoreForPool(ctx, req.Repository.PoolID)
 	if err != nil {
@@ -89,6 +106,12 @@ func (k *Kernel) preparePublicationAsset(ctx context.Context, req spi.PutAssetRe
 	if err != nil {
 		return domain.Blob{}, err
 	}
+	if req.IsProxyCache {
+		if err := k.authorizeProxyPath(ctx, req.Repository, req.RelPath); err != nil {
+			return domain.Blob{}, err
+		}
+	}
+	// The catalog foreign key rejects a generation reclaimed after this check.
 	exists, err := bs.Exists(ctx, blob.ObjectKey())
 	if err != nil {
 		return domain.Blob{}, domain.StorageError("verify published blob bytes", err)

@@ -258,6 +258,11 @@ func storeArchive(ctx context.Context, rt spi.Runtime, repo domain.Repository, c
 	if publish {
 		ctx = spi.ProtocolAssetContext(ctx, rt, repo, rel)
 	}
+	request := spi.PutAssetRequest{Repository: repo, RelPath: rel, ContentType: "application/gzip", Body: file,
+		Coordinate: coord, ExpectedSHA256: actual}
+	if preparer, ok := rt.(archivePreparer); ok {
+		return storePreparedArchive(ctx, rt, preparer, request, spec, publish)
+	}
 	err = spi.WithRepositoryAssetLock(ctx, rt, repo, rel, func(ctx context.Context) error {
 		existing, err := rt.HeadAsset(ctx, repo, rel)
 		if err == nil {
@@ -266,8 +271,7 @@ func storeArchive(ctx context.Context, rt spi.Runtime, repo domain.Repository, c
 			}
 			asset = existing
 		} else if domain.IsCode(err, domain.ErrCodeNotFound) {
-			asset, err = rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: rel, ContentType: "application/gzip", Body: file,
-				Coordinate: coord, ExpectedSHA256: actual})
+			asset, err = rt.PutAsset(ctx, request)
 			if err != nil {
 				return err
 			}
@@ -286,12 +290,109 @@ func storeArchive(ctx context.Context, rt spi.Runtime, repo domain.Repository, c
 	return asset, err
 }
 
+type archivePreparer interface {
+	PrepareAsset(context.Context, spi.PutAssetRequest) (func(context.Context) (domain.Asset, error), error)
+}
+
+func storePreparedArchive(ctx context.Context, rt spi.Runtime, preparer archivePreparer, req spi.PutAssetRequest, spec pubspec, publish bool) (asset domain.Asset, err error) {
+	repo, rel := req.Repository, req.RelPath
+	observed, err := rt.HeadAsset(ctx, repo, rel)
+	var commitArchive func(context.Context) (domain.Asset, error)
+	switch {
+	case err == nil:
+		if observed.SHA256 != req.ExpectedSHA256 {
+			return asset, domain.Conflict("Pub package version already exists")
+		}
+	case domain.IsCode(err, domain.ErrCodeNotFound):
+		commitArchive, err = preparer.PrepareAsset(ctx, req)
+		if err != nil {
+			return asset, err
+		}
+	default:
+		return asset, err
+	}
+
+	var commitVersion func(context.Context) (domain.Asset, error)
+	metadataMissing := true
+	if publish && commitArchive == nil {
+		_, err := rt.HeadAsset(ctx, repo, rel+".json")
+		metadataMissing = domain.IsCode(err, domain.ErrCodeNotFound)
+		if err != nil && !metadataMissing {
+			return asset, err
+		}
+	}
+	if metadataMissing {
+		versionAsset := observed
+		if commitArchive != nil {
+			versionAsset = domain.Asset{Path: rel, SHA256: req.ExpectedSHA256, CreatedAt: time.Now().UTC()}
+		}
+		metadata, err := versionRequest(repo, versionAsset, req.Coordinate, spec)
+		if err != nil {
+			return asset, err
+		}
+		commitVersion, err = preparer.PrepareAsset(ctx, metadata)
+		if err != nil {
+			return asset, err
+		}
+	}
+
+	// Both blobs are registered. The lock protects only the identity checks
+	// and the atomic archive and metadata catalog writes.
+	err = spi.WithRepositoryAssetLock(ctx, rt, repo, rel, func(ctx context.Context) error {
+		current, err := rt.HeadAsset(ctx, repo, rel)
+		switch {
+		case err == nil:
+			if current.SHA256 != req.ExpectedSHA256 {
+				return domain.Conflict("Pub package version already exists")
+			}
+			asset = current
+			if current.ID != observed.ID {
+				// A concurrent publisher may have committed both assets.
+				_, err := rt.HeadAsset(ctx, repo, rel+".json")
+				if domain.IsCode(err, domain.ErrCodeNotFound) {
+					return domain.Conflict("Pub package changed during publication")
+				}
+				return err
+			}
+		case domain.IsCode(err, domain.ErrCodeNotFound) && commitArchive != nil:
+			asset, err = commitArchive(ctx)
+			if err != nil {
+				return err
+			}
+		case domain.IsCode(err, domain.ErrCodeNotFound):
+			return domain.Conflict("Pub package changed during publication")
+		default:
+			return err
+		}
+		if publish && commitArchive == nil {
+			_, err := rt.HeadAsset(ctx, repo, rel+".json")
+			if !domain.IsCode(err, domain.ErrCodeNotFound) {
+				return err
+			}
+		}
+		if commitVersion == nil {
+			return domain.Conflict("Pub metadata changed during publication")
+		}
+		_, err = commitVersion(ctx)
+		return err
+	})
+	return asset, err
+}
+
 func saveVersion(ctx context.Context, rt spi.Runtime, repo domain.Repository, asset domain.Asset, coord *spi.Coordinate, spec pubspec) error {
-	item := versionInfo{Version: coord.Version, Pubspec: spec, SHA256: asset.SHA256, Published: asset.CreatedAt.UTC().Format(time.RFC3339Nano)}
-	body, err := json.Marshal(item)
+	req, err := versionRequest(repo, asset, coord, spec)
 	if err != nil {
 		return err
 	}
-	_, err = rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: asset.Path + ".json", ContentType: mediaType, Body: bytes.NewReader(body), Coordinate: coord})
+	_, err = rt.PutAsset(ctx, req)
 	return err
+}
+
+func versionRequest(repo domain.Repository, asset domain.Asset, coord *spi.Coordinate, spec pubspec) (spi.PutAssetRequest, error) {
+	item := versionInfo{Version: coord.Version, Pubspec: spec, SHA256: asset.SHA256, Published: asset.CreatedAt.UTC().Format(time.RFC3339Nano)}
+	body, err := json.Marshal(item)
+	if err != nil {
+		return spi.PutAssetRequest{}, err
+	}
+	return spi.PutAssetRequest{Repository: repo, RelPath: asset.Path + ".json", ContentType: mediaType, Body: bytes.NewReader(body), Coordinate: coord}, nil
 }

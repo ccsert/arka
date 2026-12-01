@@ -314,6 +314,21 @@ func TestDispatcherReplayDelivery(t *testing.T) {
 	}
 }
 
+type pausedAttemptPersistence struct {
+	*memWebhookStore
+	entered, resume chan struct{}
+}
+
+func (s *pausedAttemptPersistence) InsertWebhookDelivery(ctx context.Context, d domain.WebhookDelivery) error {
+	close(s.entered)
+	select {
+	case <-s.resume:
+		return s.memWebhookStore.InsertWebhookDelivery(ctx, d)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func TestShutdownCancelsAndDrainsInFlightDelivery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -329,13 +344,12 @@ func TestShutdownCancelsAndDrainsInFlightDelivery(t *testing.T) {
 	defer server.Close()
 	defer close(release)
 
-	store := newMemWebhookStore()
+	store := &pausedAttemptPersistence{memWebhookStore: newMemWebhookStore(), entered: make(chan struct{}), resume: make(chan struct{})}
 	hook, err := store.CreateWebhook(ctx, domain.Webhook{URL: server.URL, Enabled: true, Events: []string{"*"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	dispatcher := NewDispatcher(store, server.Client())
-	defer dispatcher.Shutdown(ctx)
 	dispatcher.dispatchEvent(ctx, spi.Event{Action: "asset.published"})
 	select {
 	case <-entered:
@@ -345,11 +359,26 @@ func TestShutdownCancelsAndDrainsInFlightDelivery(t *testing.T) {
 
 	stopped, stop := context.WithCancel(ctx)
 	stop()
-	if err := dispatcher.Shutdown(stopped); err != context.Canceled {
-		t.Fatalf("shutdown while delivery is blocked: %v", err)
+	returned := make(chan error, 1)
+	go func() { returned <- dispatcher.Shutdown(stopped) }()
+	select {
+	case <-store.entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
-	if err := dispatcher.Shutdown(ctx); err != nil {
-		t.Fatalf("drain canceled delivery: %v", err)
+	select {
+	case err := <-returned:
+		t.Fatalf("shutdown returned before the database attempt completed: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(store.resume)
+	select {
+	case err := <-returned:
+		if err != context.Canceled {
+			t.Fatalf("shutdown should report the caller cancellation: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
 	attempts, err := store.ListWebhookDeliveries(ctx, hook.ID, 10)
 	if err != nil || len(attempts) != 1 || attempts[0].Success {

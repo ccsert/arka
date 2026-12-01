@@ -6,27 +6,38 @@ import (
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 var _ spi.WebhookOutbox = (*Store)(nil)
 
-func (s *Store) RecordsPublicationWebhooks() bool { return true }
+var _ spi.PublicationOutbox = (*Store)(nil)
 
 func (s *Store) EnqueueWebhookEvent(ctx context.Context, id spi.WebhookEventID, action, actor string, payload json.RawMessage) error {
-	if _, err := s.pool.Exec(ctx, "SELECT arka_enqueue_webhook_event($1,$2,$3,$4::jsonb)", id, action, actor, ensureJSON(payload)); err != nil {
+	return enqueueWebhookEvent(ctx, s.pool, id, action, actor, payload)
+}
+
+type webhookEventWriter interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
+func enqueueWebhookEvent(ctx context.Context, db webhookEventWriter, id spi.WebhookEventID, action, actor string, payload json.RawMessage) error {
+	if _, err := db.Exec(ctx, "SELECT arka_enqueue_webhook_event($1,$2,$3,$4::jsonb)", id, action, actor, ensureJSON(payload)); err != nil {
 		return domain.Internal("enqueue webhook event", err)
 	}
 	return nil
 }
 
-func setPublicationEventMetadata(ctx context.Context, tx pgx.Tx) error {
-	meta := spi.GetPublicationEventMetadata(ctx)
-	if meta.Actor == "" && meta.RequestID == "" {
-		return nil
+func (s *Store) EnqueuePublicationEvent(ctx context.Context, ev spi.Event) error {
+	p, ok := ctx.Value(publicationKey{}).(publication)
+	if !ok || p.store != s || ev.ID.IsZero() {
+		return domain.InvalidState("publication event requires an active transaction and event ID")
 	}
-	_, err := tx.Exec(ctx, "SELECT set_config('arka.event_actor',$1,true), set_config('arka.event_request_id',$2,true)", meta.Actor, meta.RequestID)
-	return err
+	payload, err := spi.MarshalWebhookEvent(ev)
+	if err != nil {
+		return err
+	}
+	return enqueueWebhookEvent(ctx, p.tx, ev.ID, ev.Action, ev.Actor, payload)
 }
 
 func (s *Store) RecordWebhookAttempt(ctx context.Context, d domain.WebhookDelivery, eventID spi.WebhookEventID) error {

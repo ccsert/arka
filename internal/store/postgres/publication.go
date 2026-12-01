@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/jackc/pgx/v5"
@@ -17,9 +19,56 @@ type publication struct {
 
 type advisoryPublicationKey struct{}
 type advisoryPublicationSession struct {
-	store *Store
-	conn  *pgxpool.Conn
-	busy  chan struct{}
+	store  *Store
+	conn   *pgxpool.Conn
+	busy   chan struct{}
+	cancel context.CancelCauseFunc
+	lost   bool
+}
+
+var errAdvisorySessionLost = errors.New("database advisory lock session lost")
+
+func (s *advisoryPublicationSession) transact(ctx context.Context, write func(pgx.Tx) error) (err error) {
+	select {
+	case s.busy <- struct{}{}:
+		defer func() { <-s.busy }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.conn == nil {
+		return domain.InvalidState("advisory lock session already released")
+	}
+	if s.lost {
+		return errAdvisorySessionLost
+	}
+	conn := s.conn.Conn()
+	var tx pgx.Tx
+	defer func() {
+		if tx != nil {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			_ = tx.Rollback(cleanup)
+			cancel()
+		}
+		if conn.IsClosed() || conn.PgConn().TxStatus() != 'I' {
+			s.lost = true
+			s.cancel(errAdvisorySessionLost)
+			err = errors.Join(err, errAdvisorySessionLost)
+		}
+	}()
+	tx, err = conn.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	if err := write(tx); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *Store) WithPublication(ctx context.Context, repo domain.RepoID, write func(context.Context) error) error {
@@ -30,20 +79,7 @@ func (s *Store) WithPublication(ctx context.Context, repo domain.RepoID, write f
 		return write(ctx)
 	}
 	if session, ok := ctx.Value(advisoryPublicationKey{}).(*advisoryPublicationSession); ok && session.store == s {
-		// A transaction can use the advisory lock's connection without releasing
-		// that session lock or consuming the pool's spare callback connection.
-		select {
-		case session.busy <- struct{}{}:
-			defer func() { <-session.busy }()
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-		if session.conn == nil {
-			return domain.InvalidState("advisory lock session already released")
-		}
-		return pgx.BeginFunc(ctx, session.conn, func(tx pgx.Tx) error {
-			return s.WithAssetWrite(context.WithValue(ctx, publicationKey{}, publication{s, repo, tx}), repo, write)
-		})
+		return s.WithAssetWrite(ctx, repo, write)
 	}
 	// Kernel callbacks also consult authorization, pool configuration and blob records.
 	if cap(s.advisorySlots) == 0 {
@@ -81,12 +117,20 @@ func (s *Store) RetentionRevision(ctx context.Context, repo domain.RepoID) (int6
 // WithAssetWrite needs no spare connection: the blob is already registered, and
 // coordinate, policy, quota and asset rows all use the transaction below.
 func (s *Store) WithAssetWrite(ctx context.Context, repo domain.RepoID, write func(context.Context) error) error {
+	if p, inPublication := ctx.Value(publicationKey{}).(publication); inPublication {
+		if p.repo != repo || p.store != s {
+			return domain.InvalidState("cross-repository publication")
+		}
+	} else if session, ok := ctx.Value(advisoryPublicationKey{}).(*advisoryPublicationSession); ok && session.store == s {
+		// Reuse the job's session for the short catalog transaction and leave
+		// the pool's spare connection available for queries and heartbeats.
+		return session.transact(ctx, func(tx pgx.Tx) error {
+			return s.WithAssetWrite(context.WithValue(ctx, publicationKey{}, publication{s, repo, tx}), repo, write)
+		})
+	}
 	return s.withRepositoryWrite(ctx, repo, func(tx pgx.Tx, usage lockedRepositoryUsage) error {
 		if usage.repoType == domain.RepoTypeHosted && usage.policy == domain.WriteDeny {
 			return domain.WritesDenied()
-		}
-		if err := setPublicationEventMetadata(ctx, tx); err != nil {
-			return err
 		}
 		return write(context.WithValue(ctx, publicationKey{}, publication{s, repo, tx}))
 	})
