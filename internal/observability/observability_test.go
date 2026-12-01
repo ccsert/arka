@@ -259,3 +259,73 @@ func TestTraceparentAndOTLPShutdown(t *testing.T) {
 		t.Fatalf("root span = %+v", root)
 	}
 }
+
+type testInventory func(context.Context, time.Time, func(spi.GenerationObject) error) error
+
+func (f testInventory) WalkGenerationObjects(ctx context.Context, before time.Time, visit func(spi.GenerationObject) error) error {
+	return f(ctx, before, visit)
+}
+
+func TestInstrumentBlobStorePreservesGenerationInventoryBoundary(t *testing.T) {
+	ctx := t.Context()
+	cutoff := time.Now()
+	object := spi.GenerationObject{Key: strings.Repeat("a", 96), SizeBytes: 42}
+	stop := errors.New("stop after first object")
+	inventory := testInventory(func(gotCtx context.Context, before time.Time, visit func(spi.GenerationObject) error) error {
+		if gotCtx != ctx || !before.Equal(cutoff) {
+			t.Fatal("instrumentation changed inventory arguments")
+		}
+		return visit(object)
+	})
+	for _, tt := range []struct {
+		name                string
+		without, with       spi.BlobStore
+		wantSign, rangeRead bool
+	}{
+		{"base", testBlob{}, struct {
+			testBlob
+			testInventory
+		}{testBlob{}, inventory}, false, false},
+		{"presign", testBlobWithPresign{}, struct {
+			testBlobWithPresign
+			testInventory
+		}{testBlobWithPresign{}, inventory}, true, false},
+		{"range", testBlobWithRange{}, struct {
+			testBlobWithRange
+			testInventory
+		}{testBlobWithRange{}, inventory}, false, true},
+		{"presign and range", testBlobWithBoth{}, struct {
+			testBlobWithBoth
+			testInventory
+		}{testBlobWithBoth{}, inventory}, true, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := NewMetrics()
+			if _, ok := InstrumentBlobStore(tt.without, m, nil).(spi.GenerationObjectInventory); ok {
+				t.Fatal("wrapped backend advertised an unsupported inventory")
+			}
+			wrapped := InstrumentBlobStore(tt.with, m, nil)
+			if InstrumentBlobStore(wrapped, m, nil) != wrapped {
+				t.Fatal("wrapping inventory must be idempotent")
+			}
+			_, sign := wrapped.(spi.PresignableBlobStore)
+			_, rangeRead := wrapped.(spi.RangeBlobStore)
+			if sign != tt.wantSign || rangeRead != tt.rangeRead {
+				t.Fatalf("download capabilities = presign:%v range:%v", sign, rangeRead)
+			}
+			walk, ok := wrapped.(spi.GenerationObjectInventory)
+			if !ok {
+				t.Fatal("wrapped backend lost its inventory")
+			}
+			err := walk.WalkGenerationObjects(ctx, cutoff, func(got spi.GenerationObject) error {
+				if got != object {
+					t.Fatalf("object = %+v, want %+v", got, object)
+				}
+				return stop
+			})
+			if !errors.Is(err, stop) {
+				t.Fatalf("inventory error = %v, want %v", err, stop)
+			}
+		})
+	}
+}

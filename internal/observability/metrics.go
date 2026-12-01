@@ -430,29 +430,55 @@ func escapeLabel(v string) string {
 	return v
 }
 
-// InstrumentBlobStore wraps a spi.BlobStore with operation latency/error metrics and tracing while
-// preserving optional spi.PresignableBlobStore and spi.RangeBlobStore capabilities.
+// InstrumentBlobStore records latency and errors while preserving optional
+// download and generation inventory capabilities.
 func InstrumentBlobStore(bs spi.BlobStore, m *Metrics, tr *Tracer) spi.BlobStore {
 	if bs == nil || (m == nil && tr == nil) {
 		return bs
 	}
-	switch bs.(type) {
-	case *instrumentedBlobStore, *instrumentedFullBlobStore, *instrumentedPresignBlobStore, *instrumentedRangeBlobStore:
+	if _, wrapped := bs.(interface{ instrumented() }); wrapped {
 		return bs
 	}
 	base := &instrumentedBlobStore{inner: bs, metrics: m, tracer: tr}
 	p, hasPresign := bs.(spi.PresignableBlobStore)
 	rg, hasRange := bs.(spi.RangeBlobStore)
-	if hasPresign && hasRange {
-		return &instrumentedFullBlobStore{instrumentedBlobStore: base, presign: p, ranged: rg}
+	inventory, hasInventory := bs.(spi.GenerationObjectInventory)
+	switch {
+	case hasPresign && hasRange:
+		wrapped := &instrumentedFullBlobStore{instrumentedBlobStore: base, presign: p, ranged: rg}
+		if hasInventory {
+			return &struct {
+				*instrumentedFullBlobStore
+				spi.GenerationObjectInventory
+			}{wrapped, inventory}
+		}
+		return wrapped
+	case hasPresign:
+		wrapped := &instrumentedPresignBlobStore{instrumentedBlobStore: base, presign: p}
+		if hasInventory {
+			return &struct {
+				*instrumentedPresignBlobStore
+				spi.GenerationObjectInventory
+			}{wrapped, inventory}
+		}
+		return wrapped
+	case hasRange:
+		wrapped := &instrumentedRangeBlobStore{instrumentedBlobStore: base, ranged: rg}
+		if hasInventory {
+			return &struct {
+				*instrumentedRangeBlobStore
+				spi.GenerationObjectInventory
+			}{wrapped, inventory}
+		}
+		return wrapped
+	case hasInventory:
+		return &struct {
+			*instrumentedBlobStore
+			spi.GenerationObjectInventory
+		}{base, inventory}
+	default:
+		return base
 	}
-	if hasPresign {
-		return &instrumentedPresignBlobStore{instrumentedBlobStore: base, presign: p}
-	}
-	if hasRange {
-		return &instrumentedRangeBlobStore{instrumentedBlobStore: base, ranged: rg}
-	}
-	return base
 }
 
 type instrumentedBlobStore struct {
@@ -460,6 +486,8 @@ type instrumentedBlobStore struct {
 	metrics *Metrics
 	tracer  *Tracer
 }
+
+func (*instrumentedBlobStore) instrumented() {}
 
 func (b *instrumentedBlobStore) Driver() string { return b.inner.Driver() }
 
@@ -509,13 +537,6 @@ func (b *instrumentedBlobStore) Delete(ctx context.Context, sha256Hex string) er
 	b.metrics.ObserveBlobOp(b.Driver(), "delete", err, time.Since(start))
 	end(err)
 	return err
-}
-
-func (b *instrumentedBlobStore) WalkGenerationObjects(ctx context.Context, before time.Time, visit func(spi.GenerationObject) error) error {
-	if inventory, ok := b.inner.(spi.GenerationObjectInventory); ok {
-		return inventory.WalkGenerationObjects(ctx, before, visit)
-	}
-	return nil
 }
 
 func (b *instrumentedBlobStore) Health(ctx context.Context) error {

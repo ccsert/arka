@@ -180,11 +180,14 @@ func (s *Store) name(digest string) (string, error) {
 	if !spi.ValidBlobKey(digest) {
 		return "", errors.New("invalid Azure Blob SHA-256 digest")
 	}
-	key := "blobs/" + digest[:2] + "/" + digest[2:4] + "/" + digest
-	if s.prefix != "" {
-		key = s.prefix + "/" + key
+	return s.withPrefix("blobs/" + digest[:2] + "/" + digest[2:4] + "/" + digest), nil
+}
+
+func (s *Store) withPrefix(name string) string {
+	if s.prefix == "" {
+		return name
 	}
-	return key, nil
+	return s.prefix + "/" + name
 }
 
 type contextReader struct {
@@ -321,10 +324,7 @@ func (s *Store) Delete(ctx context.Context, digest string) error {
 }
 
 func (s *Store) Health(ctx context.Context) error {
-	key := ".arka-health/" + uuid.NewString()
-	if s.prefix != "" {
-		key = s.prefix + "/" + key
-	}
+	key := s.withPrefix(".arka-health/" + uuid.NewString())
 	probe := s.container.NewBlockBlobClient(key)
 	_, err := probe.UploadBuffer(ctx, nil, nil)
 	if err != nil {

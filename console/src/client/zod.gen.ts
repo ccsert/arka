@@ -1453,6 +1453,12 @@ export const zStartMigrationJobRequest = z.object({
     targetRepoId: z.string()
 });
 
+export const zStoragePoolCapabilities = z.object({
+    generationCleanup: z.boolean(),
+    presignedDownload: z.boolean(),
+    uploadStaging: z.boolean()
+});
+
 export const zStoragePoolConfigView = z.object({
     accountName: z.string().optional(),
     authMode: z.enum([
@@ -1483,6 +1489,7 @@ export const zStoragePoolConfigView = z.object({
 export const zStoragePool = z.object({
     $schema: z.string().url().readonly().optional(),
     blobCount: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    capabilities: zStoragePoolCapabilities,
     config: zStoragePoolConfigView,
     createdAt: z.string().datetime(),
     driver: z.string(),
@@ -2961,6 +2968,7 @@ export const zStartMigrationJobRequestWritable = z.object({
 
 export const zStoragePoolWritable = z.object({
     blobCount: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    capabilities: zStoragePoolCapabilities,
     config: zStoragePoolConfigView,
     createdAt: z.string().datetime(),
     driver: z.string(),

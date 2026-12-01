@@ -47,8 +47,28 @@ type StoragePoolView struct {
 	Name, Driver         string
 	IsDefault            bool
 	Config               StoragePoolConfigSummary
+	Capabilities         StoragePoolCapabilities
 	Usage                domain.StoragePoolUsage
 	CreatedAt, UpdatedAt time.Time
+}
+
+type StoragePoolCapabilities struct {
+	UploadStaging, GenerationCleanup, PresignedDownload bool
+}
+
+// storagePoolCapabilities describes features provided by the configured driver
+// and authentication mode. A pool health check is a separate operation.
+func storagePoolCapabilities(driver, authMode string) StoragePoolCapabilities {
+	switch driver {
+	case "fs":
+		return StoragePoolCapabilities{UploadStaging: true, GenerationCleanup: true}
+	case "s3":
+		return StoragePoolCapabilities{UploadStaging: true, GenerationCleanup: true, PresignedDownload: true}
+	case "azure_blob":
+		return StoragePoolCapabilities{UploadStaging: true, GenerationCleanup: true, PresignedDownload: authMode == "shared_key"}
+	default:
+		return StoragePoolCapabilities{}
+	}
 }
 
 type poolConfig struct {
@@ -221,7 +241,8 @@ func poolViewWithUsage(pool domain.StoragePool, usage domain.StoragePoolUsage) (
 		config.FSAccelEnabled, config.FSAccelPrefix, config.FSAccelHeader = c.FSAccelEnabled, c.FSAccelPrefix, c.FSAccelHeader
 	}
 	return StoragePoolView{ID: pool.ID, Name: pool.Name, Driver: pool.Driver, IsDefault: pool.IsDefault,
-		Config: config, Usage: usage, CreatedAt: pool.CreatedAt, UpdatedAt: pool.UpdatedAt}, nil
+		Config: config, Capabilities: storagePoolCapabilities(pool.Driver, config.AuthMode),
+		Usage: usage, CreatedAt: pool.CreatedAt, UpdatedAt: pool.UpdatedAt}, nil
 }
 
 func (k *Kernel) CreateStoragePool(ctx context.Context, actor domain.Principal, in StoragePoolInput) (StoragePoolView, error) {
