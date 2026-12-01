@@ -70,7 +70,7 @@ type nexusAssetsResponse struct {
 		Path         string     `json:"path"`
 		Format       string     `json:"format"`
 		ContentType  string     `json:"contentType"`
-		FileSize     int64      `json:"fileSize"`
+		FileSize     *int64     `json:"fileSize"`
 		LastModified *time.Time `json:"lastModified"`
 		Repository   string     `json:"repository"`
 		Checksum     struct {
@@ -79,7 +79,7 @@ type nexusAssetsResponse struct {
 			MD5    string `json:"md5"`
 		} `json:"checksum"`
 	} `json:"items"`
-	ContinuationToken string `json:"continuationToken"`
+	ContinuationToken json.RawMessage `json:"continuationToken"`
 }
 
 func (d *Driver) ListAssets(ctx context.Context, src domain.MigrationSource, remoteRepo string, continuationToken string) (spi.RemoteAssetPage, error) {
@@ -100,18 +100,37 @@ func (d *Driver) ListAssets(ctx context.Context, src domain.MigrationSource, rem
 		return spi.RemoteAssetPage{}, domain.UpstreamError("list nexus3 assets", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
+	if resp.StatusCode != http.StatusOK {
 		return spi.RemoteAssetPage{}, domain.UpstreamError(fmt.Sprintf("nexus3 assets returned HTTP %d", resp.StatusCode), nil)
 	}
 
 	var payload nexusAssetsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+	decoder := json.NewDecoder(resp.Body)
+	if err := decoder.Decode(&payload); err != nil {
 		return spi.RemoteAssetPage{}, domain.UpstreamError("decode nexus3 assets page", err)
 	}
+	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+		return spi.RemoteAssetPage{}, domain.UpstreamError("nexus3 assets page contains trailing content", err)
+	}
+	var next string
+	if len(payload.ContinuationToken) == 0 {
+		return spi.RemoteAssetPage{InventoryMissing: true}, domain.UpstreamError("source asset page is missing its continuationToken field", nil)
+	}
+	if err := json.Unmarshal(payload.ContinuationToken, &next); err != nil {
+		return spi.RemoteAssetPage{}, domain.UpstreamError("decode nexus3 continuationToken", err)
+	}
+	if payload.Items == nil {
+		return spi.RemoteAssetPage{InventoryMissing: true}, domain.UpstreamError("source asset page is missing its item list", nil)
+	}
+
 	items := make([]spi.RemoteAsset, 0, len(payload.Items))
 	for _, it := range payload.Items {
 		if it.Repository != "" && it.Repository != remoteRepo {
 			return spi.RemoteAssetPage{}, domain.UpstreamError("nexus3 asset page includes an asset from a different repository", nil)
+		}
+		var size int64
+		if it.FileSize != nil {
+			size = *it.FileSize
 		}
 		items = append(items, spi.RemoteAsset{
 			Path:         strings.TrimLeft(it.Path, "/"),
@@ -119,7 +138,8 @@ func (d *Driver) ListAssets(ctx context.Context, src domain.MigrationSource, rem
 			DownloadURL:  it.DownloadURL,
 			SourceFormat: it.Format,
 			ContentType:  it.ContentType,
-			SizeBytes:    it.FileSize,
+			SizeBytes:    size,
+			SizeKnown:    it.FileSize != nil,
 			SHA256:       it.Checksum.SHA256,
 			SHA1:         it.Checksum.SHA1,
 			MD5:          it.Checksum.MD5,
@@ -127,8 +147,7 @@ func (d *Driver) ListAssets(ctx context.Context, src domain.MigrationSource, rem
 	}
 	return spi.RemoteAssetPage{
 		Items:             items,
-		ContinuationToken: payload.ContinuationToken,
-		InventoryMissing:  payload.Items == nil,
+		ContinuationToken: next,
 	}, nil
 }
 
@@ -156,9 +175,9 @@ func (d *Driver) DownloadAsset(ctx context.Context, src domain.MigrationSource, 
 	if err != nil {
 		return nil, "", domain.UpstreamError("download nexus3 asset", err)
 	}
-	if resp.StatusCode >= 300 {
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Range") != "" {
 		_ = resp.Body.Close()
-		return nil, "", domain.UpstreamError(fmt.Sprintf("nexus3 download returned HTTP %d", resp.StatusCode), nil)
+		return nil, "", domain.UpstreamError(fmt.Sprintf("nexus3 download requires a complete response, received HTTP %d", resp.StatusCode), nil)
 	}
 	body := resp.Body
 	if isNexusPackument(asset) {

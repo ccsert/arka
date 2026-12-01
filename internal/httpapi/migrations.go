@@ -542,11 +542,17 @@ func mapMigrationVerification(result core.VerifyMigrationResult) api.VerifyMigra
 	for _, entry := range result.ShadowReadFailures {
 		failures = append(failures, api.ShadowReadFailure(entry))
 	}
+	blockers := make([]api.MigrationParityBlocker, 0, len(result.Blockers))
+	for _, entry := range result.Blockers {
+		blockers = append(blockers, api.MigrationParityBlocker{
+			Code: string(entry.Code), Count: entry.Count, Path: entry.Path, Detail: entry.Detail,
+		})
+	}
 	return api.VerifyMigrationResponse{
 		SourceID: result.SourceID.String(), SourceName: result.SourceName, SourceRepoName: result.SourceRepoName,
 		TargetRepoID: result.TargetRepoID.String(), TargetRepoName: result.TargetRepoName, Format: result.Format,
-		ReadyForCutover: result.ReadyForCutover,
-		TotalRemote:     result.TotalRemote, TotalLocal: result.TotalLocal, Matched: result.Matched,
+		ReadyForCutover: result.ReadyForCutover, Blockers: blockers, ByteVerifiedCount: result.ByteVerifiedCount,
+		TotalRemote: result.TotalRemote, TotalLocal: result.TotalLocal, Matched: result.Matched,
 		MissingCount: result.MissingCount, MissingSample: result.MissingSample,
 		SkippedGeneratedCount: result.SkippedGeneratedCount,
 		ChecksumMismatchCount: result.ChecksumMismatchCount, ChecksumMismatches: mismatches,

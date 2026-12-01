@@ -2,10 +2,8 @@ package core
 
 import (
 	"context"
-	"crypto/sha256"
-	"io"
+	"errors"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,16 +14,14 @@ import (
 
 const (
 	maxVerificationPages = 100_000
-	maxShadowReadBytes   = 64 << 20
 )
 
 type VerifyMigrationInput struct {
-	requireAssetInventory bool
-	SourceRepoName        string
-	TargetRepoID          domain.RepoID
-	ShadowReadSample      int
-	MaxDiffItems          int
-	AllowExtraInArka      *bool
+	SourceRepoName   string
+	TargetRepoID     domain.RepoID
+	ShadowReadSample int
+	MaxDiffItems     int
+	AllowExtraInArka *bool
 }
 
 type MigrationChecksumMismatch struct {
@@ -42,6 +38,8 @@ type VerifyMigrationResult struct {
 	TargetRepoID               domain.RepoID
 	TargetRepoName, Format     string
 	ReadyForCutover            bool
+	ByteVerifiedCount          int64
+	Blockers                   []MigrationParityBlocker
 	TotalRemote, TotalLocal    int64
 	Matched, MissingCount      int64
 	SkippedGeneratedCount      int64
@@ -59,19 +57,21 @@ type VerifyMigrationResult struct {
 }
 
 type migrationVerifyAudit struct {
-	SourceRepoName        string `json:"sourceRepoName"`
-	TargetRepoID          string `json:"targetRepoId"`
-	ReadyForCutover       bool   `json:"readyForCutover"`
-	MissingCount          int64  `json:"missingCount"`
-	SkippedGeneratedCount int64  `json:"skippedGeneratedCount"`
-	ChecksumMismatchCount int64  `json:"checksumMismatchCount"`
-	ExtraInArkaCount      int64  `json:"extraInArkaCount"`
-	ShadowReadFailed      int    `json:"shadowReadFailed"`
+	SourceRepoName        string                `json:"sourceRepoName"`
+	TargetRepoID          string                `json:"targetRepoId"`
+	ReadyForCutover       bool                  `json:"readyForCutover"`
+	MissingCount          int64                 `json:"missingCount"`
+	SkippedGeneratedCount int64                 `json:"skippedGeneratedCount"`
+	ChecksumMismatchCount int64                 `json:"checksumMismatchCount"`
+	ExtraInArkaCount      int64                 `json:"extraInArkaCount"`
+	ShadowReadFailed      int                   `json:"shadowReadFailed"`
+	BlockerCodes          []MigrationParityCode `json:"blockerCodes,omitempty"`
 }
 
 type shadowReadCandidate struct {
 	path   string
 	remote spi.RemoteAsset
+	asset  domain.Asset
 }
 
 func (k *Kernel) VerifyMigrationParity(ctx context.Context, actor domain.Principal, sourceID domain.MigrationSourceID, input VerifyMigrationInput) (result VerifyMigrationResult, err error) {
@@ -95,12 +95,16 @@ func (k *Kernel) VerifyMigrationParity(ctx context.Context, actor domain.Princip
 				outcome = "success"
 			}
 		}
+		var codes []MigrationParityCode
+		for _, blocker := range result.Blockers {
+			codes = append(codes, blocker.Code)
+		}
 		k.emit(ctx, actor, "migration.verify", "migration_source", sourceID.String(), outcome, migrationVerifyAudit{
 			SourceRepoName: input.SourceRepoName, TargetRepoID: input.TargetRepoID.String(),
 			ReadyForCutover: result.ReadyForCutover, MissingCount: result.MissingCount,
 			SkippedGeneratedCount: result.SkippedGeneratedCount,
 			ChecksumMismatchCount: result.ChecksumMismatchCount, ExtraInArkaCount: result.ExtraInArkaCount,
-			ShadowReadFailed: result.ShadowReadFailed,
+			ShadowReadFailed: result.ShadowReadFailed, BlockerCodes: codes,
 		})
 	}()
 
@@ -144,7 +148,7 @@ func (k *Kernel) VerifyMigrationParity(ctx context.Context, actor domain.Princip
 		SourceID: source.ID, SourceName: source.Name, SourceRepoName: input.SourceRepoName,
 		TargetRepoID: target.ID, TargetRepoName: target.Name, Format: target.Format,
 		MissingSample: []string{}, ChecksumMismatches: []MigrationChecksumMismatch{},
-		ExtraSample: []string{}, ShadowReadFailures: []ShadowReadFailure{},
+		ExtraSample: []string{}, ShadowReadFailures: []ShadowReadFailure{}, Blockers: []MigrationParityBlocker{},
 	}
 	local := make(map[string]domain.Asset)
 	var localPaths []string
@@ -168,25 +172,42 @@ func (k *Kernel) VerifyMigrationParity(ctx context.Context, actor domain.Princip
 	var checksums migrationChecksumIndex
 	planner, hasPlanner := format.(spi.MigrationImportPlanner)
 	var candidates []shadowReadCandidate
-	err = walkVerificationAssets(ctx, driver, source, input.SourceRepoName, input.requireAssetInventory, func(remote spi.RemoteAsset) error {
+	err = walkVerificationAssets(ctx, driver, source, input.SourceRepoName, func(remote spi.RemoteAsset) error {
 		plan, err := planMigrationAsset(format, remote)
 		if err != nil && hasPlanner {
 			return domain.UpstreamError("invalid source migration path: "+remote.Path, err)
 		}
 		sourcePath := strings.TrimPrefix(remote.Path, "/")
 		if sourcePath == "" {
-			return domain.UpstreamError("source inventory contains an empty asset path", nil)
+			return incompleteMigrationInventory("source inventory contains an empty asset path")
 		}
 		if plan.SkipGenerated {
 			result.SkippedGeneratedCount++
 			return nil
 		}
 		if _, exists := sourcePaths[sourcePath]; exists {
-			return domain.UpstreamError("source inventory contains duplicate asset paths", nil)
+			return incompleteMigrationInventory("source inventory contains duplicate asset paths")
 		}
 		sourcePaths[sourcePath] = struct{}{}
 		result.TotalRemote++
 		path := plan.TargetPath
+		digestless := remoteChecksumKey(remote).value == ""
+		var remoteLive migrationLiveDigest
+		if digestless && path == "" && hasPlanner {
+			var blocker *MigrationParityBlocker
+			remoteLive, blocker = readMigrationSourceDigest(ctx, driver, source, remote)
+			if blocker != nil {
+				result.block(blocker.Code, blocker.Count, blocker.Path, blocker.Detail)
+				return nil
+			}
+			withDigest := remote
+			withDigest.SHA256 = remoteLive.sha256
+			plan, err = planMigrationAsset(format, withDigest)
+			if err != nil {
+				return domain.UpstreamError("invalid source migration path: "+remote.Path, err)
+			}
+			path = plan.TargetPath
+		}
 		var asset domain.Asset
 		var exists bool
 		switch {
@@ -206,7 +227,11 @@ func (k *Kernel) VerifyMigrationParity(ctx context.Context, actor domain.Princip
 				}
 			}
 			path = sourcePath
-			if matches := checksums[remoteChecksumKey(remote)]; len(matches) > 0 {
+			key := remoteChecksumKey(remote)
+			if digestless {
+				key = migrationChecksumKey{"sha256", remoteLive.sha256}
+			}
+			if matches := checksums[key]; len(matches) > 0 {
 				path = matches[0]
 				canonical, _, _ := format.ParsePath(remote.Path)
 				if slices.Contains(matches, canonical) {
@@ -219,7 +244,14 @@ func (k *Kernel) VerifyMigrationParity(ctx context.Context, actor domain.Princip
 						}
 					}
 				}
-				asset, exists = local[path]
+			}
+			asset, exists = local[path]
+		}
+		var sourceBlocker *MigrationParityBlocker
+		if digestless && remoteLive.sha256 == "" {
+			remoteLive, sourceBlocker = readMigrationSourceDigest(ctx, driver, source, remote)
+			if sourceBlocker != nil {
+				result.block(sourceBlocker.Code, sourceBlocker.Count, sourceBlocker.Path, sourceBlocker.Detail)
 			}
 		}
 		if !exists {
@@ -231,12 +263,21 @@ func (k *Kernel) VerifyMigrationParity(ctx context.Context, actor domain.Princip
 		}
 
 		accounted[path] = struct{}{}
-		algorithm, want, got := migrationChecksum(remote, asset)
-		if !strings.EqualFold(want, got) {
-			result.ChecksumMismatchCount++
-			if len(result.ChecksumMismatches) < input.MaxDiffItems {
-				result.ChecksumMismatches = append(result.ChecksumMismatches, MigrationChecksumMismatch{path, algorithm, want, got})
+		if digestless {
+			if sourceBlocker != nil {
+				return nil
 			}
+			targetLive, blocker := k.readMigrationTargetDigest(ctx, target, path, asset)
+			if blocker != nil {
+				result.block(blocker.Code, blocker.Count, blocker.Path, blocker.Detail)
+				return nil
+			}
+			if remoteLive != targetLive {
+				result.recordChecksumMismatch(input.MaxDiffItems, remoteLive.mismatch(targetLive, path))
+				return nil
+			}
+		} else if mismatch, matches := compareMigrationChecksum(remote, asset, path); !matches {
+			result.recordChecksumMismatch(input.MaxDiffItems, mismatch)
 			return nil
 		}
 		if hasPlanner {
@@ -256,22 +297,22 @@ func (k *Kernel) VerifyMigrationParity(ctx context.Context, actor domain.Princip
 						return nil
 					}
 					if candidate.SHA256 != asset.SHA256 || candidate.SizeBytes != asset.SizeBytes {
-						result.ChecksumMismatchCount++
-						if len(result.ChecksumMismatches) < input.MaxDiffItems {
-							result.ChecksumMismatches = append(result.ChecksumMismatches, MigrationChecksumMismatch{alias, "sha256", asset.SHA256, candidate.SHA256})
-						}
+						result.recordChecksumMismatch(input.MaxDiffItems, MigrationChecksumMismatch{alias, "sha256", asset.SHA256, candidate.SHA256})
 						return nil
 					}
 				}
 			}
 		}
 		result.Matched++
-		if input.ShadowReadSample > 0 {
+		if digestless {
+			result.ByteVerifiedCount++
+		}
+		if input.ShadowReadSample > 0 && !digestless {
 			at, _ := slices.BinarySearchFunc(candidates, path, func(candidate shadowReadCandidate, path string) int {
 				return strings.Compare(candidate.path, path)
 			})
 			if at < input.ShadowReadSample {
-				candidates = slices.Insert(candidates, at, shadowReadCandidate{path: path, remote: remote})
+				candidates = slices.Insert(candidates, at, shadowReadCandidate{path: path, remote: remote, asset: asset})
 				if len(candidates) > input.ShadowReadSample {
 					candidates = candidates[:input.ShadowReadSample]
 				}
@@ -279,6 +320,14 @@ func (k *Kernel) VerifyMigrationParity(ctx context.Context, actor domain.Princip
 		}
 		return nil
 	})
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	if blocker, ok := errors.AsType[MigrationParityBlocker](err); ok && blocker.Code == parityInventoryIncomplete {
+		result.block(blocker.Code, blocker.Count, blocker.Path, blocker.Detail)
+		// The partial source snapshot cannot establish which target paths are extra.
+		return result.finish(started, input.AllowExtraInArka), nil
+	}
 	if err != nil {
 		return result, err
 	}
@@ -305,30 +354,49 @@ func (k *Kernel) VerifyMigrationParity(ctx context.Context, actor domain.Princip
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		reason := k.verifyShadowRead(ctx, driver, source, target, candidate)
+		blocker := k.verifyShadowRead(ctx, driver, source, target, candidate)
 		result.ShadowReadChecked++
-		if reason == "" {
+		if blocker == nil {
 			result.ShadowReadPassed++
 			continue
 		}
 		result.ShadowReadFailed++
+		result.block(blocker.Code, blocker.Count, blocker.Path, blocker.Detail)
 		if len(result.ShadowReadFailures) < input.MaxDiffItems {
-			result.ShadowReadFailures = append(result.ShadowReadFailures, ShadowReadFailure{candidate.path, reason})
+			result.ShadowReadFailures = append(result.ShadowReadFailures, ShadowReadFailure{candidate.path, blocker.Detail})
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
 
-	allowExtra := input.AllowExtraInArka == nil || *input.AllowExtraInArka
-	result.ReadyForCutover = result.MissingCount == 0 && result.ChecksumMismatchCount == 0 &&
-		result.ShadowReadFailed == 0 && (allowExtra || result.ExtraInArkaCount == 0)
-	result.VerifiedAt = time.Now().UTC()
-	result.DurationMs = result.VerifiedAt.Sub(started).Milliseconds()
-	return result, nil
+	return result.finish(started, input.AllowExtraInArka), nil
 }
 
-func walkVerificationAssets(ctx context.Context, driver spi.MigrationSourceDriver, source domain.MigrationSource, name string, requireInventory bool, visit func(spi.RemoteAsset) error) error {
+func (r *VerifyMigrationResult) recordChecksumMismatch(limit int, mismatch MigrationChecksumMismatch) {
+	r.ChecksumMismatchCount++
+	if len(r.ChecksumMismatches) < limit {
+		r.ChecksumMismatches = append(r.ChecksumMismatches, mismatch)
+	}
+}
+
+func (r VerifyMigrationResult) finish(started time.Time, allowExtra *bool) VerifyMigrationResult {
+	if r.MissingCount > 0 {
+		r.block(parityAssetMissing, r.MissingCount, r.MissingSample[0], "source asset or required alias is missing from the target")
+	}
+	if r.ChecksumMismatchCount > 0 {
+		r.block(parityDigestMismatch, r.ChecksumMismatchCount, r.ChecksumMismatches[0].Path, "source and target checksums or byte lengths differ")
+	}
+	if allowExtra != nil && !*allowExtra && r.ExtraInArkaCount > 0 {
+		r.block(parityExtraAsset, r.ExtraInArkaCount, r.ExtraSample[0], "target contains paths absent from the source inventory")
+	}
+	r.ReadyForCutover = len(r.Blockers) == 0
+	r.VerifiedAt = time.Now().UTC()
+	r.DurationMs = r.VerifiedAt.Sub(started).Milliseconds()
+	return r
+}
+
+func walkVerificationAssets(ctx context.Context, driver spi.MigrationSourceDriver, source domain.MigrationSource, name string, visit func(spi.RemoteAsset) error) error {
 	tokens := make(map[string]struct{})
 	token := ""
 	for range maxVerificationPages {
@@ -336,74 +404,49 @@ func walkVerificationAssets(ctx context.Context, driver spi.MigrationSourceDrive
 			return err
 		}
 		page, err := driver.ListAssets(ctx, source, name, token)
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if requireInventory && page.InventoryMissing {
-			return domain.UpstreamError("source asset page is missing its item list", nil)
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		if err != nil {
+			return incompleteMigrationInventory(cutoverReason(err))
+		}
+		if page.InventoryMissing {
+			return incompleteMigrationInventory("source asset page is incomplete")
+		}
+		next := page.ContinuationToken
+		if _, repeated := tokens[next]; repeated {
+			return incompleteMigrationInventory("source inventory repeated a continuation token")
 		}
 		for _, asset := range page.Items {
 			if err := visit(asset); err != nil {
 				return err
 			}
 		}
-		token = page.ContinuationToken
-		if token == "" {
+		if next == "" {
 			return nil
 		}
-		if _, repeated := tokens[token]; repeated {
-			return domain.UpstreamError("source inventory repeated a continuation token", nil)
+		tokens[next] = struct{}{}
+		token = next
+	}
+	return incompleteMigrationInventory("source inventory exceeded the verification page limit")
+}
+
+func (k *Kernel) verifyShadowRead(ctx context.Context, driver spi.MigrationSourceDriver, source domain.MigrationSource, target domain.Repository, candidate shadowReadCandidate) *MigrationParityBlocker {
+	want, blocker := readMigrationSourceDigest(ctx, driver, source, candidate.remote)
+	if blocker != nil {
+		return blocker
+	}
+	got, blocker := k.readMigrationTargetDigest(ctx, target, candidate.path, candidate.asset)
+	if blocker != nil {
+		return blocker
+	}
+	if want != got {
+		return &MigrationParityBlocker{
+			Code: parityDigestMismatch, Count: 1, Path: candidate.path, Detail: "live SHA-256 or byte length differs",
 		}
-		tokens[token] = struct{}{}
 	}
-	return domain.UpstreamError("source inventory exceeded the verification page limit", nil)
-}
-
-func migrationChecksum(remote spi.RemoteAsset, local domain.Asset) (algorithm, want, got string) {
-	switch {
-	case remote.SHA256 != "":
-		return "sha256", remote.SHA256, local.SHA256
-	case remote.SHA1 != "":
-		return "sha1", remote.SHA1, local.SHA1
-	case remote.MD5 != "":
-		return "md5", remote.MD5, local.MD5
-	default:
-		return "size", strconv.FormatInt(remote.SizeBytes, 10), strconv.FormatInt(local.SizeBytes, 10)
-	}
-}
-
-func (k *Kernel) verifyShadowRead(ctx context.Context, driver spi.MigrationSourceDriver, source domain.MigrationSource, target domain.Repository, candidate shadowReadCandidate) string {
-	remote, _, err := driver.DownloadAsset(ctx, source, candidate.remote)
-	if err != nil {
-		return "could not download source asset"
-	}
-	want, remoteBytes, reason := shadowDigest(remote)
-	if reason != "" {
-		return "source asset: " + reason
-	}
-	_, local, err := k.GetAsset(spi.WithInternalAssetRead(ctx), target, candidate.path)
-	if err != nil {
-		return "could not open target asset"
-	}
-	got, localBytes, reason := shadowDigest(local)
-	if reason != "" {
-		return "target asset: " + reason
-	}
-	if want != got || remoteBytes != localBytes {
-		return "live SHA-256 or byte length differs"
-	}
-	return ""
-}
-
-func shadowDigest(body io.ReadCloser) ([sha256.Size]byte, int64, string) {
-	defer body.Close()
-	hash := sha256.New()
-	size, err := io.Copy(hash, io.LimitReader(body, maxShadowReadBytes+1))
-	if err != nil {
-		return [sha256.Size]byte{}, size, "could not read the stream"
-	}
-	if size > maxShadowReadBytes {
-		return [sha256.Size]byte{}, size, "exceeds the 64 MiB shadow-read limit"
-	}
-	return [sha256.Size]byte(hash.Sum(nil)), size, ""
+	return nil
 }

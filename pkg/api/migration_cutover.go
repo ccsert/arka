@@ -1,6 +1,9 @@
 package api
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 type MigrationSyncRequest struct {
 	Since *time.Time `json:"since,omitempty" doc:"Optional saved watermark. A different value is rejected"`
@@ -13,14 +16,15 @@ type RetryFailedMigrationRequest struct {
 }
 
 type MigrationReconciliationItem struct {
-	Kind             string     `json:"kind" enum:"asset,user,role,privilege,content_selector,routing_rule,repository_config"`
-	ItemID           string     `json:"itemId"`
-	Status           string     `json:"status" enum:"succeeded,failed,manual_required,blocked,skipped"`
-	Reason           string     `json:"reason"`
-	Expression       string     `json:"expression" doc:"Original expression excerpt when equivalence could not be established"`
-	RetryCount       int        `json:"retryCount"`
-	LastAttemptAt    time.Time  `json:"lastAttemptAt"`
-	SourceModifiedAt *time.Time `json:"sourceModifiedAt"`
+	Kind             string                   `json:"kind" enum:"asset,user,role,privilege,content_selector,routing_rule,repository_config"`
+	ItemID           string                   `json:"itemId"`
+	Status           string                   `json:"status" enum:"succeeded,failed,manual_required,blocked,skipped"`
+	Reason           string                   `json:"reason"`
+	ParityBlockers   []MigrationParityBlocker `json:"parityBlockers,omitempty"`
+	Expression       string                   `json:"expression" doc:"Original expression excerpt when equivalence could not be established"`
+	RetryCount       int                      `json:"retryCount"`
+	LastAttemptAt    time.Time                `json:"lastAttemptAt"`
+	SourceModifiedAt *time.Time               `json:"sourceModifiedAt"`
 }
 
 type MigrationEntityCount struct {
@@ -44,12 +48,13 @@ type MigrationReconciliationResponse struct {
 }
 
 type MigrationCutoverBlocker struct {
-	Kind            string `json:"kind"`
-	ItemID          string `json:"itemId"`
-	Status          string `json:"status" enum:"failed,manual_required,blocked"`
-	Reason          string `json:"reason"`
-	Expression      string `json:"expression"`
-	SuggestedAction string `json:"suggestedAction"`
+	Kind            string                   `json:"kind"`
+	ItemID          string                   `json:"itemId"`
+	Status          string                   `json:"status" enum:"failed,manual_required,blocked"`
+	Reason          string                   `json:"reason"`
+	ParityBlockers  []MigrationParityBlocker `json:"parityBlockers,omitempty"`
+	Expression      string                   `json:"expression"`
+	SuggestedAction string                   `json:"suggestedAction"`
 }
 
 type MigrationRepositoryReadiness struct {
@@ -73,4 +78,33 @@ type MigrationCutoverReadinessResponse struct {
 	FailedTotal    int64                          `json:"failedTotal"`
 	Watermark      *time.Time                     `json:"watermark" doc:"Oldest complete scan among the returned repositories. Null when any scan is missing"`
 	Counts         []MigrationEntityCount         `json:"counts"`
+}
+
+// A reconciliation reason can contain a versioned parity record. Both report
+// item types expose the structured evidence and keep a readable reason on the wire.
+func readMigrationParityReason(reason string, blockers []MigrationParityBlocker) (string, []MigrationParityBlocker) {
+	if len(blockers) != 0 || len(reason) == 0 || reason[0] != '{' {
+		return reason, blockers
+	}
+	var record struct {
+		Version  int                      `json:"migrationParity"`
+		Reason   string                   `json:"reason"`
+		Blockers []MigrationParityBlocker `json:"blockers"`
+	}
+	if err := json.Unmarshal([]byte(reason), &record); err != nil || record.Version != 1 || len(record.Blockers) == 0 {
+		return reason, blockers
+	}
+	return record.Reason, record.Blockers
+}
+
+func (item MigrationReconciliationItem) MarshalJSON() ([]byte, error) {
+	type wire MigrationReconciliationItem
+	item.Reason, item.ParityBlockers = readMigrationParityReason(item.Reason, item.ParityBlockers)
+	return json.Marshal(wire(item))
+}
+
+func (item MigrationCutoverBlocker) MarshalJSON() ([]byte, error) {
+	type wire MigrationCutoverBlocker
+	item.Reason, item.ParityBlockers = readMigrationParityReason(item.Reason, item.ParityBlockers)
+	return json.Marshal(wire(item))
 }
