@@ -13,10 +13,6 @@ import (
 	"github.com/ccsert/arka/internal/spi"
 )
 
-func namedManifestDigestPath(image, digest string) string {
-	return "manifests/digests/" + image + "/sha256:" + digest
-}
-
 func (d *Driver) PlanMigrationAsset(remote spi.RemoteAsset) (spi.MigrationAssetPlan, error) {
 	clean, _, err := d.ParsePath(remote.Path)
 	if err != nil {
@@ -36,7 +32,8 @@ func (d *Driver) PlanMigrationAsset(remote spi.RemoteAsset) (spi.MigrationAssetP
 			return spi.MigrationAssetPlan{TargetPath: "blobs/" + digest}, nil
 		case routeManifests:
 			if digest, valid := parseSHA256Digest(route.ref); valid {
-				return spi.MigrationAssetPlan{TargetPath: namedManifestDigestPath(route.imageName, digest)}, nil
+				clean = namedManifestDigestPath(route.imageName, digest)
+				break
 			}
 			if !tagNameRe.MatchString(route.ref) {
 				return spi.MigrationAssetPlan{}, domain.InvalidInput("invalid OCI migration manifest reference")
@@ -49,25 +46,17 @@ func (d *Driver) PlanMigrationAsset(remote spi.RemoteAsset) (spi.MigrationAssetP
 		}
 	}
 	plan := spi.MigrationAssetPlan{TargetPath: clean}
-	if image, _, ok := migrationManifestReference(clean, "manifests/tags/"); ok {
+	if key, ok := parseManifestKey(clean); ok && key.kind == namedManifestPrefix {
+		plan.TargetPath = publishedManifestDigestPath(key.image, key.digest)
+		plan.DerivedPaths = []string{clean}
+	} else if ok && key.kind == tagManifestPrefix {
 		if digest, valid := parseSHA256Digest("sha256:" + remote.SHA256); valid {
-			alias := namedManifestDigestPath(image, digest)
-			plan.DerivedPaths = []string{alias, "manifests/sha256/" + digest}
+			alias := namedManifestDigestPath(key.image, digest)
+			plan.DerivedPaths = []string{alias, globalManifestPrefix + digest}
 			plan.DigestAliases = []string{alias}
 		}
 	}
 	return plan, nil
-}
-
-func migrationManifestReference(clean, prefix string) (image, ref string, ok bool) {
-	rest, exists := strings.CutPrefix(clean, prefix)
-	if !exists {
-		return "", "", false
-	}
-	if sep := strings.LastIndexByte(rest, '/'); sep > 0 {
-		return rest[:sep], rest[sep+1:], true
-	}
-	return "", "", false
 }
 
 func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Repository, relPath, contentType string, body io.Reader, expectedSHA256 string) (domain.Asset, error) {
@@ -94,16 +83,15 @@ func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Re
 		return rt.PutAsset(ctx, req)
 	}
 
-	const maxManifestBytes = 16 << 20
-	raw, err := io.ReadAll(io.LimitReader(body, maxManifestBytes+1))
+	raw, err := readManifest(body)
 	if err != nil {
 		return domain.Asset{}, err
 	}
 	var doc struct {
 		MediaType string `json:"mediaType"`
 	}
-	if len(raw) > maxManifestBytes || json.Unmarshal(raw, &doc) != nil {
-		return domain.Asset{}, domain.InvalidInput("invalid or oversized OCI manifest")
+	if json.Unmarshal(raw, &doc) != nil {
+		return domain.Asset{}, domain.InvalidInput("invalid OCI manifest")
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256(raw))
 	if expectedSHA256 != "" && !strings.EqualFold(expectedSHA256, digest) {
@@ -118,22 +106,38 @@ func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Re
 	req.ExpectedSHA256 = digest
 	req.Body = bytes.NewReader(raw)
 
-	if image, tag, ok := migrationManifestReference(plan.TargetPath, "manifests/tags/"); ok {
-		alias := req
-		alias.RelPath = namedManifestDigestPath(image, digest)
-		alias.Coordinate = buildCoord(image, "sha256:"+digest)
-		alias.Body = bytes.NewReader(raw)
-		if _, err := rt.PutAsset(ctx, alias); err != nil {
-			return domain.Asset{}, err
-		}
-		req.Coordinate = buildCoord(image, tag)
-	} else if image, ref, ok := migrationManifestReference(plan.TargetPath, "manifests/digests/"); ok {
-		if want, valid := parseSHA256Digest(ref); !valid || want != digest {
-			return domain.Asset{}, domain.ChecksumMismatch("OCI manifest digest path mismatch")
-		}
-		req.Coordinate = buildCoord(image, ref)
-	} else if legacy, ok := strings.CutPrefix(plan.TargetPath, "manifests/sha256/"); ok && !strings.EqualFold(legacy, digest) {
+	key, ok := parseManifestKey(plan.TargetPath)
+	if !ok {
+		return domain.Asset{}, domain.InvalidInput("invalid OCI manifest path")
+	}
+	if key.digest != "" && key.digest != digest {
 		return domain.Asset{}, domain.ChecksumMismatch("OCI manifest digest path mismatch")
 	}
+	switch key.kind {
+	case tagManifestPrefix:
+		alias := req
+		alias.RelPath = namedManifestDigestPath(key.image, digest)
+		alias.Coordinate = buildCoord(key.image, "sha256:"+digest)
+		alias.ContentType = strings.TrimSuffix(req.ContentType, tagAliasMediaParameter) + tagAliasMediaParameter
+		alias.Body = bytes.NewReader(raw)
+		// Older named keys may represent independent releases. Keep their provenance,
+		// including when a cutover has to repair an inconsistent stored alias.
+		existing, err := rt.HeadAsset(ctx, repo, alias.RelPath)
+		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+			return domain.Asset{}, err
+		}
+		if err != nil || existing.SHA256 != digest || existing.SizeBytes != int64(len(raw)) {
+			if err == nil && !strings.HasSuffix(existing.ContentType, tagAliasMediaParameter) {
+				alias.ContentType = strings.TrimSuffix(req.ContentType, tagAliasMediaParameter)
+			}
+			if _, err := rt.PutAsset(ctx, alias); err != nil {
+				return domain.Asset{}, err
+			}
+		}
+		req.Coordinate = buildCoord(key.image, key.ref)
+	case namedManifestPrefix, publishedDigestSuffix:
+		req.Coordinate = buildCoord(key.image, key.ref)
+	}
+	req.ContentType = strings.TrimSuffix(req.ContentType, tagAliasMediaParameter)
 	return rt.PutAsset(ctx, req)
 }

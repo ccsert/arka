@@ -5,12 +5,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/ccsert/arka/internal/domain"
@@ -85,8 +81,12 @@ func (d *Driver) tryProxyBlob(w http.ResponseWriter, r *http.Request, repo domai
 
 func (d *Driver) handleManifestPut(w http.ResponseWriter, r *http.Request, repo domain.Repository, imageName, ref, v2Prefix string, rt spi.Runtime) {
 	ctx := r.Context()
-	rawManifest, err := io.ReadAll(io.LimitReader(r.Body, 16<<20))
+	rawManifest, err := readManifest(r.Body)
 	if err != nil {
+		if de, ok := domain.AsError(err); ok && de.Status == http.StatusRequestEntityTooLarge {
+			writeOCIError(w, de.Status, "MANIFEST_INVALID", de.Message)
+			return
+		}
 		writeOCIError(w, http.StatusBadRequest, "MANIFEST_INVALID", "failed to read manifest body")
 		return
 	}
@@ -116,11 +116,15 @@ func (d *Driver) handleManifestPut(w http.ResponseWriter, r *http.Request, repo 
 	}
 
 	err = domain.Publish(ctx, rt, repo.ID, func(ctx context.Context) error {
-		// Always store manifest by digest at manifests/sha256/{hex}.
+		// A digest publication has its own key even when the same bytes were tagged.
+		digestPath := "manifests/sha256/" + computedHex
+		if isDigest {
+			digestPath = publishedManifestDigestPath(imageName, computedHex)
+		}
 		digestCoord := buildCoord(imageName, "sha256:"+computedHex)
 		if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{
 			Repository:     repo,
-			RelPath:        "manifests/sha256/" + computedHex,
+			RelPath:        digestPath,
 			ContentType:    ct,
 			Body:           bytes.NewReader(rawManifest),
 			Coordinate:     digestCoord,
@@ -154,6 +158,24 @@ func (d *Driver) handleManifestPut(w http.ResponseWriter, r *http.Request, repo 
 	w.Header().Set("Docker-Content-Digest", "sha256:"+computedHex)
 	w.Header().Set("Content-Length", "0")
 	w.WriteHeader(http.StatusCreated)
+}
+
+func deleteManifest(ctx context.Context, rt spi.Runtime, repo domain.Repository, paths []string) error {
+	var missingOrDenied error
+	for _, key := range paths {
+		err := rt.DeleteAsset(ctx, repo, key)
+		switch {
+		case domain.IsCode(err, domain.ErrCodeForbidden):
+			missingOrDenied = err
+		case domain.IsCode(err, domain.ErrCodeNotFound):
+			if missingOrDenied == nil {
+				missingOrDenied = err
+			}
+		default:
+			return err
+		}
+	}
+	return missingOrDenied
 }
 
 func (d *Driver) handleManifestRead(w http.ResponseWriter, r *http.Request, repo domain.Repository, principal domain.Principal, imageName, ref string, rt spi.Runtime) {
@@ -194,12 +216,29 @@ func (d *Driver) handleManifestRead(w http.ResponseWriter, r *http.Request, repo
 
 func (d *Driver) tryHostedManifest(w http.ResponseWriter, r *http.Request, repo domain.Repository, image, ref, legacyPath string, rt spi.Runtime) bool {
 	const defaultContentType = "application/vnd.oci.image.manifest.v1+json"
-	if digest, ok := parseSHA256Digest(ref); ok {
-		if d.tryServeLocalOCI(w, r, repo, namedManifestDigestPath(image, digest), defaultContentType, rt) {
+	digest, ok := parseSHA256Digest(ref)
+	if !ok {
+		return d.tryServeLocalOCI(w, r, repo, legacyPath, defaultContentType, rt)
+	}
+	var denied error
+	for _, key := range manifestDigestPaths(image, digest) {
+		err := spi.ServeAsset(w, r, rt, repo, key, ociAssetOptions(key, defaultContentType))
+		switch {
+		case err == nil:
+			return true
+		case domain.IsCode(err, domain.ErrCodeNotFound):
+		case domain.IsCode(err, domain.ErrCodeForbidden):
+			denied = err
+		default:
+			writeDomainOCIError(w, err)
 			return true
 		}
 	}
-	return d.tryServeLocalOCI(w, r, repo, legacyPath, defaultContentType, rt)
+	if denied != nil {
+		writeDomainOCIError(w, denied)
+		return true
+	}
+	return false
 }
 
 func (d *Driver) tryProxyManifest(w http.ResponseWriter, r *http.Request, repo domain.Repository, imageName, ref, assetPath, upstreamPath string, rt spi.Runtime) bool {
@@ -212,7 +251,7 @@ func (d *Driver) tryProxyManifest(w http.ResponseWriter, r *http.Request, repo d
 		UpstreamPaths:  []string{upstreamPath},
 		ExpectedSHA256: digest,
 		ContentType:    defaultContentType,
-		MaxBytes:       16 << 20,
+		MaxBytes:       maxManifestBytes,
 	})
 	if err != nil || !found {
 		return false
@@ -264,6 +303,8 @@ func ociAssetOptions(assetPath, defaultCT string) spi.ServeAssetOptions {
 		AssetHeaders: func(headers http.Header, asset domain.Asset) {
 			if asset.ContentType == "" {
 				headers.Set("Content-Type", defaultCT)
+			} else if strings.HasPrefix(assetPath, namedManifestPrefix) {
+				headers.Set("Content-Type", strings.TrimSuffix(asset.ContentType, tagAliasMediaParameter))
 			}
 			if asset.SHA256 != "" {
 				digest := "sha256:" + asset.SHA256
@@ -271,91 +312,5 @@ func ociAssetOptions(assetPath, defaultCT string) spi.ServeAssetOptions {
 				headers.Set("ETag", fmt.Sprintf(`"%s"`, digest))
 			}
 		},
-	}
-}
-
-// --- Tags List Handler ---
-
-func (d *Driver) handleTagsList(w http.ResponseWriter, r *http.Request, repo domain.Repository, principal domain.Principal, imageName string, rt spi.Runtime) {
-	ctx := r.Context()
-	prefix := fmt.Sprintf("manifests/tags/%s/", imageName)
-	tagSet := make(map[string]struct{})
-
-	collectLocal := func(target domain.Repository) error {
-		assets, err := rt.ListAssets(ctx, target.ID, prefix, 10000)
-		if err != nil {
-			return err
-		}
-		for _, a := range assets {
-			tag := strings.TrimPrefix(a.Path, prefix)
-			if tag != "" && !strings.Contains(tag, "/") {
-				tagSet[tag] = struct{}{}
-			}
-		}
-		return nil
-	}
-
-	collectProxy := func(target domain.Repository) {
-		_ = collectLocal(target)
-		raw, err := spi.ReadProxyAsset(ctx, rt, target, fmt.Sprintf("v2/%s/tags/list", imageName), spi.ProxyCacheOptions{
-			Mutable: true, ContentType: "application/json", MaxBytes: 4 << 20,
-		})
-		if err != nil {
-			return
-		}
-		var resp struct {
-			Tags []string `json:"tags"`
-		}
-		if json.Unmarshal(raw, &resp) == nil {
-			for _, t := range resp.Tags {
-				if t != "" {
-					tagSet[t] = struct{}{}
-				}
-			}
-		}
-	}
-
-	switch repo.Type {
-	case domain.RepoTypeHosted:
-		if err := collectLocal(repo); err != nil {
-			writeDomainOCIError(w, err)
-			return
-		}
-	case domain.RepoTypeProxy:
-		collectProxy(repo)
-	case domain.RepoTypeGroup:
-		members, err := rt.ResolveGroupMembers(ctx, repo, principal)
-		if err != nil {
-			writeDomainOCIError(w, err)
-			return
-		}
-		for _, m := range members {
-			switch m.Type {
-			case domain.RepoTypeHosted:
-				_ = collectLocal(m)
-			case domain.RepoTypeProxy:
-				collectProxy(m)
-			}
-		}
-	}
-
-	tags := make([]string, 0, len(tagSet))
-	for t := range tagSet {
-		tags = append(tags, t)
-	}
-	sort.Strings(tags)
-
-	body, _ := json.Marshal(struct {
-		Name string   `json:"name"`
-		Tags []string `json:"tags"`
-	}{
-		Name: imageName,
-		Tags: tags,
-	})
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	w.WriteHeader(http.StatusOK)
-	if r.Method != http.MethodHead {
-		_, _ = w.Write(body)
 	}
 }
