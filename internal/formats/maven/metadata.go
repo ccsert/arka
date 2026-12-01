@@ -133,6 +133,26 @@ func (m *metadataInventory) add(asset domain.Asset) {
 	}
 }
 
+// An artifact ID can itself end in -SNAPSHOT. In that ambiguous layout, only
+// canonical files of a child version provide evidence for artifact metadata.
+func (m *metadataInventory) matchesArtifactLayout(artifactID, assetPath string) bool {
+	rel, underPrefix := strings.CutPrefix(assetPath, m.prefix)
+	version, file, hasFile := strings.Cut(rel, "/")
+	if !underPrefix || !hasFile || strings.Contains(file, "/") || isChecksumFile(file) || strings.HasSuffix(file, ".asc") {
+		return false
+	}
+	rest, matches := strings.CutPrefix(file, artifactID+"-"+version)
+	classifier, extension, hasExtension := strings.Cut(rest, ".")
+	if matches && hasExtension && extension != "" && (classifier == "" || len(classifier) > 1 && classifier[0] == '-') {
+		return true
+	}
+	if !isSnapshotVersion(version) {
+		return false
+	}
+	_, part, ok := parseSnapshotPart(domain.Asset{}, path.Dir(assetPath), file)
+	return ok && part.extension != ""
+}
+
 func (m *metadataInventory) metadata(groupID, artifactID string) *MavenMetadata {
 	versions := sortedUniqueVersions(m.versions)
 	latest, release := computeLatestAndRelease(versions)

@@ -292,3 +292,111 @@ func TestScopedSnapshotMetadataAndChecksums(t *testing.T) {
 		})
 	}
 }
+
+type snapshotGroupStore struct {
+	*paginationStore
+	members map[domain.RepoID]*paginationStore
+}
+
+func (s snapshotGroupStore) GetRepository(ctx context.Context, id domain.RepoID) (domain.Repository, error) {
+	if member := s.members[id]; member != nil {
+		return member.GetRepository(ctx, id)
+	}
+	return s.paginationStore.GetRepository(ctx, id)
+}
+
+func (s snapshotGroupStore) ScanAssetsAfter(ctx context.Context, id domain.RepoID, prefix, after string, limit int) ([]domain.Asset, error) {
+	return s.members[id].ScanAssetsAfter(ctx, id, prefix, after, limit)
+}
+
+func TestGroupMergesScopedSnapshotMetadataAcrossMembers(t *testing.T) {
+	const dir = "com/acme/demo/1.1-SNAPSHOT/"
+	const p = dir + "maven-metadata.xml"
+	const build1 = "1.1-20260101.120000-1"
+	const build2 = "1.1-20260102.120000-2"
+	first := domain.Repository{ID: domain.NewRepoID(), Format: "maven", Type: domain.RepoTypeHosted, Online: true}
+	second := domain.Repository{ID: domain.NewRepoID(), Format: "maven", Type: domain.RepoTypeHosted, Online: true}
+	group := domain.Repository{ID: domain.NewRepoID(), Format: "maven", Type: domain.RepoTypeGroup, Online: true, MemberIDs: []domain.RepoID{first.ID, second.ID}}
+	store := snapshotGroupStore{
+		paginationStore: &paginationStore{repo: group},
+		members: map[domain.RepoID]*paginationStore{
+			first.ID: {repo: first, paths: []string{dir + "demo-" + build1 + ".jar", dir + "demo-" + build1 + ".pom"}},
+			second.ID: {repo: second, paths: []string{dir + "demo-" + build2 + "-sources.jar", dir + "demo-" + build2 + ".pom",
+				dir + "demo-1.1-20270101.120000-3.jar"}},
+		},
+	}
+	for _, prefix := range []string{p, dir + "demo-" + build1 + "*", dir + "demo-" + build2 + "*"} {
+		store.grants = append(store.grants, domain.Grant{Permission: domain.PermRead, PathPrefix: prefix})
+	}
+	d := New()
+	reg := spi.NewFormatRegistry()
+	reg.MustRegister(d)
+	rt := core.NewKernel(core.KernelOptions{Store: store, Formats: reg, Auth: auth.NewService(store, "", 0)})
+	t.Cleanup(func() { _ = rt.Shutdown(context.Background()) })
+	principal := domain.Principal{UserID: domain.NewUserID(), Authenticated: true}
+	ctx := rt.ProtocolAssetContext(auth.WithPrincipal(t.Context(), principal), group, p)
+	rec := httptest.NewRecorder()
+	d.Serve(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/"+p, nil),
+		spi.ProtocolRequest{Repository: group, Principal: principal, RelPath: p}, rt)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET group snapshot: %d %s", rec.Code, rec.Body.String())
+	}
+	meta, err := ParseMavenMetadata(rec.Body.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := meta.Versioning
+	want := []MavenSnapshotVersion{
+		{Extension: "jar", Value: build1, Updated: "20260101120000"},
+		{Extension: "jar", Classifier: "sources", Value: build2, Updated: "20260102120000"},
+		{Extension: "pom", Value: build2, Updated: "20260102120000"},
+	}
+	if meta.Version != "1.1-SNAPSHOT" || v.Snapshot == nil || *v.Snapshot != (MavenSnapshot{Timestamp: "20260102.120000", BuildNumber: 2}) ||
+		v.LastUpdated != "20260102120000" || !slices.Equal(v.SnapshotVersions, want) {
+		t.Fatalf("unexpected merged group snapshot: %s", rec.Body.String())
+	}
+}
+
+func TestScopedSnapshotPathRequiresVersionOrArtifactLayout(t *testing.T) {
+	const dir = "com/acme/demo/1.1-SNAPSHOT/"
+	const p = dir + "maven-metadata.xml"
+	repo := domain.Repository{ID: domain.NewRepoID(), Format: "maven", Type: domain.RepoTypeHosted, Online: true}
+	for _, tc := range []struct {
+		name, file, version string
+		status              int
+	}{
+		{"snapshot with only unrelated child visible", "nested/demo-1.1-20260101.120000-1.jar", "", http.StatusNotFound},
+		{"artifact ID ending in SNAPSHOT", "2.0/1.1-SNAPSHOT-2.0.pom", "2.0", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &paginationStore{
+				repo:  repo,
+				paths: []string{dir + "demo-1.1-20260101.120000-1.jar", dir + tc.file},
+				grants: []domain.Grant{
+					{Permission: domain.PermRead, PathPrefix: p},
+					{Permission: domain.PermRead, PathPrefix: dir + tc.file},
+				},
+			}
+			slices.Sort(store.paths)
+			d := New()
+			reg := spi.NewFormatRegistry()
+			reg.MustRegister(d)
+			rt := core.NewKernel(core.KernelOptions{Store: store, Formats: reg, Auth: auth.NewService(store, "", 0)})
+			t.Cleanup(func() { _ = rt.Shutdown(context.Background()) })
+			principal := domain.Principal{UserID: domain.NewUserID(), Authenticated: true}
+			ctx := rt.ProtocolAssetContext(auth.WithPrincipal(t.Context(), principal), repo, p)
+			rec := httptest.NewRecorder()
+			d.Serve(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/"+p, nil),
+				spi.ProtocolRequest{Repository: repo, Principal: principal, RelPath: p}, rt)
+			if rec.Code != tc.status {
+				t.Fatalf("GET metadata: %d %s", rec.Code, rec.Body.String())
+			}
+			if tc.status == http.StatusOK {
+				meta, err := ParseMavenMetadata(rec.Body.Bytes())
+				if err != nil || meta.ArtifactID != "1.1-SNAPSHOT" || meta.Versioning.Release != tc.version {
+					t.Fatalf("unexpected artifact metadata: %s (%v)", rec.Body.String(), err)
+				}
+			}
+		})
+	}
+}

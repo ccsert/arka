@@ -317,14 +317,12 @@ func (d *Driver) resolveHostedMetadata(ctx context.Context, repo domain.Reposito
 	var generated *MavenMetadata
 	if hasGAV {
 		inventory := newMetadataInventory(groupID, artifactID)
-		var snapshots *snapshotMetadataInventory
-		dir := path.Dir(metaPath)
-		if strings.HasSuffix(path.Base(dir), "-SNAPSHOT") && (allowed != nil || len(explicitBytes) == 0) {
-			snapshots = &snapshotMetadataInventory{dir: dir, parts: make(map[snapshotPartKey]snapshotMetadataEntry)}
-		}
+		snapshots := newSnapshotMetadataInventory(metaPath)
 		err := walkVisibleAssets(ctx, rt, repo, prefix, allowed, func(a domain.Asset) error {
-			inventory.add(a)
-			if snapshots != nil {
+			if snapshots == nil || inventory.matchesArtifactLayout(artifactID, a.Path) {
+				inventory.add(a)
+			}
+			if snapshots != nil && len(explicitBytes) == 0 {
 				snapshots.add(a)
 			}
 			return nil
@@ -338,6 +336,9 @@ func (d *Driver) resolveHostedMetadata(ctx context.Context, repo domain.Reposito
 			meta := snapshots.metadata()
 			raw, err := MarshalMavenMetadata(meta)
 			return raw, meta, err
+		}
+		if snapshots != nil && explicitMeta != nil && explicitMeta.Version == path.Base(snapshots.dir) {
+			return explicitBytes, explicitMeta, nil
 		}
 		if len(inventory.versions) > 0 {
 			generated = inventory.metadata(groupID, artifactID)
@@ -383,6 +384,8 @@ func (d *Driver) resolveGroupMetadata(ctx context.Context, group domain.Reposito
 	}
 	groupID, artifactID, _, _ := parseMetadataGAV(metaPath)
 
+	snapshots := newSnapshotMetadataInventory(metaPath)
+	var snapshotFallback []byte
 	var docs []*MavenMetadata
 	var fallbackRaw []byte
 
@@ -403,12 +406,28 @@ func (d *Driver) resolveGroupMetadata(ctx context.Context, group domain.Reposito
 		if err != nil {
 			return nil, err
 		}
+		if snapshots != nil {
+			snapshots.merge(meta)
+			if meta != nil && meta.Version == path.Base(snapshots.dir) {
+				if snapshotFallback == nil {
+					snapshotFallback = raw
+				}
+				continue
+			}
+		}
 		if fallbackRaw == nil && len(raw) > 0 {
 			fallbackRaw = raw
 		}
 		if meta != nil && (len(meta.Versioning.Versions) > 0 || meta.Versioning.Latest != "" || meta.Versioning.Release != "") {
 			docs = append(docs, meta)
 		}
+	}
+
+	if snapshots != nil && len(snapshots.parts) > 0 {
+		return MarshalMavenMetadata(snapshots.metadata())
+	}
+	if len(snapshotFallback) > 0 {
+		return snapshotFallback, nil
 	}
 
 	if len(docs) > 0 {
