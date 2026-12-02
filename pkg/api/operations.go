@@ -25,71 +25,74 @@ type ReadinessResponse struct {
 
 // StoragePoolConfigView exposes non-secret pool configuration safely.
 type StoragePoolConfigView struct {
-	AuthMode         string `json:"authMode,omitempty" enum:"static,aws_default,shared_key,sas,default_credential" doc:"Credential source for object storage pools"`
-	RootDir          string `json:"rootDir,omitempty"`
-	Endpoint         string `json:"endpoint,omitempty"`
-	PublicEndpoint   string `json:"publicEndpoint,omitempty"`
-	Region           string `json:"region,omitempty"`
-	Bucket           string `json:"bucket,omitempty"`
-	PathStyle        bool   `json:"pathStyle,omitempty"`
-	AutoCreateBucket bool   `json:"autoCreateBucket,omitempty"`
-	HasAccessKey     bool   `json:"hasAccessKey"`
-	HasSecretKey     bool   `json:"hasSecretKey"`
-	AccountName      string `json:"accountName,omitempty"`
-	Container        string `json:"container,omitempty"`
-	Prefix           string `json:"prefix,omitempty"`
-	HasAccountKey    bool   `json:"hasAccountKey,omitempty"`
-	HasSASToken      bool   `json:"hasSasToken,omitempty"`
-	FSAccelEnabled   bool   `json:"fsAccelEnabled,omitempty"`
-	FSAccelPrefix    string `json:"fsAccelPrefix,omitempty"`
-	FSAccelHeader    string `json:"fsAccelHeader,omitempty" enum:"X-Accel-Redirect,X-Sendfile"`
+	AuthMode              string `json:"authMode,omitempty" enum:"static,aws_default,shared_key,sas,default_credential,service_account_json,adc,anonymous" doc:"Credential source for object storage pools"`
+	RootDir               string `json:"rootDir,omitempty"`
+	Endpoint              string `json:"endpoint,omitempty"`
+	PublicEndpoint        string `json:"publicEndpoint,omitempty"`
+	Region                string `json:"region,omitempty"`
+	Bucket                string `json:"bucket,omitempty"`
+	PathStyle             bool   `json:"pathStyle,omitempty"`
+	AutoCreateBucket      bool   `json:"autoCreateBucket,omitempty"`
+	HasAccessKey          bool   `json:"hasAccessKey"`
+	HasSecretKey          bool   `json:"hasSecretKey"`
+	AccountName           string `json:"accountName,omitempty"`
+	Container             string `json:"container,omitempty"`
+	Prefix                string `json:"prefix,omitempty"`
+	HasAccountKey         bool   `json:"hasAccountKey,omitempty"`
+	HasSASToken           bool   `json:"hasSasToken,omitempty"`
+	HasServiceAccountJSON bool   `json:"hasServiceAccountJson,omitempty" readOnly:"true"`
+	FSAccelEnabled        bool   `json:"fsAccelEnabled,omitempty"`
+	FSAccelPrefix         string `json:"fsAccelPrefix,omitempty"`
+	FSAccelHeader         string `json:"fsAccelHeader,omitempty" enum:"X-Accel-Redirect,X-Sendfile"`
 }
 
 type CreateStoragePoolRequest struct {
-	AuthMode         string `json:"authMode,omitempty" enum:"static,aws_default,shared_key,sas,default_credential" doc:"Defaults to static for S3 and shared_key for Azure Blob"`
-	Name             string `json:"name" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"`
-	Driver           string `json:"driver" required:"true" enum:"fs,s3,azure_blob"`
-	IsDefault        bool   `json:"isDefault,omitempty"`
-	RootDir          string `json:"rootDir,omitempty" doc:"Filesystem root directory (when driver=fs)"`
-	Endpoint         string `json:"endpoint,omitempty" doc:"S3 service endpoint or optional Azure account endpoint (including the account path for Azurite)"`
-	PublicEndpoint   string `json:"publicEndpoint,omitempty" doc:"Optional external endpoint URL used for 302 presigned GET URLs"`
-	Region           string `json:"region,omitempty" doc:"S3 region (default us-east-1)"`
-	Bucket           string `json:"bucket,omitempty" doc:"S3/RustFS bucket name (when driver=s3)"`
-	AccessKey        string `json:"accessKey,omitempty" doc:"S3/RustFS access key ID"`
-	SecretKey        string `json:"secretKey,omitempty" doc:"S3/RustFS secret access key"`
-	PathStyle        *bool  `json:"pathStyle,omitempty" doc:"Use path-style S3 addressing (default true for RustFS/MinIO)"`
-	AutoCreateBucket *bool  `json:"autoCreateBucket,omitempty" doc:"Automatically create bucket if missing (default true)"`
-	AccountName      string `json:"accountName,omitempty" doc:"Azure storage account name"`
-	Container        string `json:"container,omitempty" doc:"Existing Azure Blob container"`
-	Prefix           string `json:"prefix,omitempty" doc:"Optional Azure Blob object prefix"`
-	AccountKey       string `json:"accountKey,omitempty" writeOnly:"true" doc:"Azure shared key"`
-	SASToken         string `json:"sasToken,omitempty" writeOnly:"true" doc:"Azure SAS credential"`
-	FSAccelEnabled   *bool  `json:"fsAccelEnabled,omitempty" doc:"Enable internal reverse-proxy file serving on trusted connections"`
-	FSAccelPrefix    string `json:"fsAccelPrefix,omitempty" doc:"Internal URI prefix for X-Accel-Redirect"`
-	FSAccelHeader    string `json:"fsAccelHeader,omitempty" enum:"X-Accel-Redirect,X-Sendfile" doc:"Defaults to X-Accel-Redirect when enabled"`
+	AuthMode           string `json:"authMode,omitempty" enum:"static,aws_default,shared_key,sas,default_credential,service_account_json,adc,anonymous" doc:"Defaults to static for S3, shared_key for Azure Blob, and adc for GCS"`
+	Name               string `json:"name" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"`
+	Driver             string `json:"driver" required:"true" enum:"fs,s3,azure_blob,gcs"`
+	IsDefault          bool   `json:"isDefault,omitempty"`
+	RootDir            string `json:"rootDir,omitempty" doc:"Filesystem root directory (when driver=fs)"`
+	Endpoint           string `json:"endpoint,omitempty" doc:"S3 service endpoint, optional Azure account endpoint (including the account path for Azurite), or optional GCS endpoint"`
+	PublicEndpoint     string `json:"publicEndpoint,omitempty" doc:"Optional external endpoint URL used for 302 presigned GET URLs"`
+	Region             string `json:"region,omitempty" doc:"S3 region (default us-east-1)"`
+	Bucket             string `json:"bucket,omitempty" doc:"Bucket name for S3/RustFS or GCS"`
+	AccessKey          string `json:"accessKey,omitempty" doc:"S3/RustFS access key ID"`
+	SecretKey          string `json:"secretKey,omitempty" doc:"S3/RustFS secret access key"`
+	PathStyle          *bool  `json:"pathStyle,omitempty" doc:"Use path-style S3 addressing (default true for RustFS/MinIO)"`
+	AutoCreateBucket   *bool  `json:"autoCreateBucket,omitempty" doc:"Automatically create bucket if missing (default true)"`
+	AccountName        string `json:"accountName,omitempty" doc:"Azure storage account name"`
+	Container          string `json:"container,omitempty" doc:"Existing Azure Blob container"`
+	Prefix             string `json:"prefix,omitempty" doc:"Optional Azure Blob or GCS object prefix"`
+	ServiceAccountJSON string `json:"serviceAccountJson,omitempty" writeOnly:"true" maxLength:"65536" doc:"GCS service account JSON key"`
+	AccountKey         string `json:"accountKey,omitempty" writeOnly:"true" doc:"Azure shared key"`
+	SASToken           string `json:"sasToken,omitempty" writeOnly:"true" doc:"Azure SAS credential"`
+	FSAccelEnabled     *bool  `json:"fsAccelEnabled,omitempty" doc:"Enable internal reverse-proxy file serving on trusted connections"`
+	FSAccelPrefix      string `json:"fsAccelPrefix,omitempty" doc:"Internal URI prefix for X-Accel-Redirect"`
+	FSAccelHeader      string `json:"fsAccelHeader,omitempty" enum:"X-Accel-Redirect,X-Sendfile" doc:"Defaults to X-Accel-Redirect when enabled"`
 }
 
 type UpdateStoragePoolRequest struct {
-	AuthMode         *string `json:"authMode,omitempty" enum:"static,aws_default,shared_key,sas,default_credential" doc:"Changing credential source removes incompatible stored credentials"`
-	Name             *string `json:"name,omitempty" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"`
-	IsDefault        *bool   `json:"isDefault,omitempty"`
-	RootDir          *string `json:"rootDir,omitempty"`
-	Endpoint         *string `json:"endpoint,omitempty"`
-	PublicEndpoint   *string `json:"publicEndpoint,omitempty"`
-	Region           *string `json:"region,omitempty"`
-	Bucket           *string `json:"bucket,omitempty"`
-	AccessKey        *string `json:"accessKey,omitempty"`
-	SecretKey        *string `json:"secretKey,omitempty"`
-	PathStyle        *bool   `json:"pathStyle,omitempty"`
-	AutoCreateBucket *bool   `json:"autoCreateBucket,omitempty"`
-	AccountName      *string `json:"accountName,omitempty"`
-	Container        *string `json:"container,omitempty"`
-	Prefix           *string `json:"prefix,omitempty"`
-	AccountKey       *string `json:"accountKey,omitempty" writeOnly:"true"`
-	SASToken         *string `json:"sasToken,omitempty" writeOnly:"true"`
-	FSAccelEnabled   *bool   `json:"fsAccelEnabled,omitempty"`
-	FSAccelPrefix    *string `json:"fsAccelPrefix,omitempty"`
-	FSAccelHeader    *string `json:"fsAccelHeader,omitempty" enum:"X-Accel-Redirect,X-Sendfile"`
+	AuthMode           *string `json:"authMode,omitempty" enum:"static,aws_default,shared_key,sas,default_credential,service_account_json,adc,anonymous" doc:"Changing credential source removes incompatible stored credentials"`
+	Name               *string `json:"name,omitempty" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"`
+	IsDefault          *bool   `json:"isDefault,omitempty"`
+	RootDir            *string `json:"rootDir,omitempty"`
+	Endpoint           *string `json:"endpoint,omitempty"`
+	PublicEndpoint     *string `json:"publicEndpoint,omitempty"`
+	Region             *string `json:"region,omitempty"`
+	Bucket             *string `json:"bucket,omitempty"`
+	AccessKey          *string `json:"accessKey,omitempty"`
+	SecretKey          *string `json:"secretKey,omitempty"`
+	PathStyle          *bool   `json:"pathStyle,omitempty"`
+	AutoCreateBucket   *bool   `json:"autoCreateBucket,omitempty"`
+	AccountName        *string `json:"accountName,omitempty"`
+	Container          *string `json:"container,omitempty"`
+	Prefix             *string `json:"prefix,omitempty"`
+	ServiceAccountJSON *string `json:"serviceAccountJson,omitempty" writeOnly:"true" maxLength:"65536" doc:"Replace the GCS service account JSON key"`
+	AccountKey         *string `json:"accountKey,omitempty" writeOnly:"true"`
+	SASToken           *string `json:"sasToken,omitempty" writeOnly:"true"`
+	FSAccelEnabled     *bool   `json:"fsAccelEnabled,omitempty"`
+	FSAccelPrefix      *string `json:"fsAccelPrefix,omitempty"`
+	FSAccelHeader      *string `json:"fsAccelHeader,omitempty" enum:"X-Accel-Redirect,X-Sendfile"`
 }
 
 type StoragePoolTestResponse struct {

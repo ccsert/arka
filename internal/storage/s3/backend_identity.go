@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/ccsert/arka/internal/spi"
+	"github.com/ccsert/arka/internal/storage/gcslocation"
 )
 
 func BackendIdentity(raw json.RawMessage) string {
@@ -23,9 +24,9 @@ func BackendAliases(raw json.RawMessage) []string {
 	if store == nil {
 		return nil
 	}
-	if _, aws := awsObjectIdentity(store.objectURL("")); aws {
-		// The AWS identity already represents the actual bucket and key. A
-		// configured bucket alias could link two different AWS buckets.
+	if _, recognized := managedObjectIdentity(store.objectURL("")); recognized {
+		// A managed route already identifies its physical namespace, or
+		// must stay unknown. A configured alias could link distinct buckets.
 		return nil
 	}
 	// Custom endpoints can share an exact request route or expose the same
@@ -53,10 +54,17 @@ func identityStore(raw json.RawMessage) *Store {
 }
 
 func (s *Store) backendIdentity() string {
-	if identity, aws := awsObjectIdentity(s.objectURL("")); aws {
+	if identity, recognized := managedObjectIdentity(s.objectURL("")); recognized {
 		return identity
 	}
 	return s.requestBackendIdentity()
+}
+
+func managedObjectIdentity(route *url.URL) (string, bool) {
+	if identity, recognized := gcslocation.XMLIdentity(route); recognized {
+		return identity, true
+	}
+	return awsObjectIdentity(route)
 }
 
 func (s *Store) requestBackendIdentity() string {

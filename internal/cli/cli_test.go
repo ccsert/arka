@@ -38,6 +38,7 @@ func TestVersionCommand(t *testing.T) {
 
 func TestManagementCommands(t *testing.T) {
 	setupConfig(t, "")
+	t.Setenv("ARKA_GCS_SERVICE_ACCOUNT_JSON", "fake-service-account-key")
 	requestFile := filepath.Join(t.TempDir(), "request.json")
 	if err := os.WriteFile(requestFile, []byte(`{"id":"oidc-test","issuerUrl":"https://id.example"}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -82,6 +83,12 @@ func TestManagementCommands(t *testing.T) {
 		{[]string{"retention", "run", "repo", "--dry-run"}, "POST", "/api/v1/repositories/repo/retention/run",
 			`{"dryRun":true}`, 200, `{"dryRun":true,"semantic":{"grouping":"oci_manifest_digest","retainedGroups":1,"deletedGroups":1,"protectedSharedLayers":1}}`,
 			`{"dryRun":true,"semantic":{"grouping":"oci_manifest_digest","retainedGroups":1,"deletedGroups":1,"protectedSharedLayers":1}}`},
+		{[]string{"pools", "create", "gcs-primary", "--driver", "gcs", "--bucket", "my-gcs-bucket", "--prefix", "arka", "--gcs-auth-mode", "service_account_json"},
+			"POST", "/api/v1/storage-pools", `{"name":"gcs-primary","driver":"gcs","bucket":"my-gcs-bucket","prefix":"arka","authMode":"service_account_json","serviceAccountJson":"fake-service-account-key"}`,
+			201, `{"driver":"gcs","config":{"hasServiceAccountJson":true}}`, `{"driver":"gcs","config":{"hasServiceAccountJson":true}}`},
+		{[]string{"pools", "update", "gcs-id", "--replace-gcs-key"},
+			"PATCH", "/api/v1/storage-pools/gcs-id", `{"serviceAccountJson":"fake-service-account-key"}`,
+			200, `{"driver":"gcs","config":{"hasServiceAccountJson":true}}`, `{"driver":"gcs","config":{"hasServiceAccountJson":true}}`},
 		{[]string{"oidc", "list"}, "GET", "/api/v1/auth/oidc/providers", "", 200, list, list},
 		{[]string{"oidc", "upsert", requestFile}, "POST", "/api/v1/auth/oidc/providers", `{"id":"oidc-test","issuerUrl":"https://id.example"}`,
 			200, `{"id":"oidc-test"}`, `{"id":"oidc-test"}`},

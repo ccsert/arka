@@ -33,6 +33,7 @@ import (
 	"github.com/ccsert/arka/internal/spi"
 	azurestore "github.com/ccsert/arka/internal/storage/azure"
 	fsstore "github.com/ccsert/arka/internal/storage/fs"
+	gcsstore "github.com/ccsert/arka/internal/storage/gcs"
 	s3store "github.com/ccsert/arka/internal/storage/s3"
 	"github.com/ccsert/arka/internal/store/postgres"
 	"github.com/ccsert/arka/internal/webhooks"
@@ -60,10 +61,15 @@ func newOperationsFixture(t *testing.T) operationsFixture {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	t.Cleanup(cancel)
-	db, err := postgres.Open(ctx, dsn)
+	blobs := spi.NewBlobStoreRegistry()
+	blobs.MustRegister("fs", fsstore.Factory)
+	blobs.MustRegister("s3", s3store.Factory)
+	blobs.MustRegister("azure_blob", azurestore.Factory)
+	blobs.MustRegisterWithIdentity("gcs", gcsstore.Factory, gcsstore.BackendIdentity)
+	db, err := postgres.OpenWithBlobStoreRegistry(ctx, dsn, blobs)
 	mustOperations(t, err)
 	t.Cleanup(db.Close)
-	peer, err := postgres.Open(ctx, dsn)
+	peer, err := postgres.OpenWithBlobStoreRegistry(ctx, dsn, blobs)
 	mustOperations(t, err)
 	t.Cleanup(peer.Close)
 	mustOperations(t, db.Migrate(ctx))
@@ -76,10 +82,6 @@ func newOperationsFixture(t *testing.T) operationsFixture {
 	mustOperations(t, err)
 	pool, err := db.EnsureDefaultPool(ctx, domain.StoragePool{Name: "ops-default", Driver: "fs", Config: config})
 	mustOperations(t, err)
-	blobs := spi.NewBlobStoreRegistry()
-	blobs.MustRegister("fs", fsstore.Factory)
-	blobs.MustRegister("s3", s3store.Factory)
-	blobs.MustRegister("azure_blob", azurestore.Factory)
 	formats := spi.NewFormatRegistry()
 	formats.MustRegister(raw.New())
 	formats.MustRegister(maven.New())

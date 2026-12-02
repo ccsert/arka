@@ -30,6 +30,11 @@ type Config struct {
 	S3SecretKey               string
 	S3PathStyle               bool
 	S3AutoCreateBucket        bool
+	GCSBucket                 string
+	GCSPrefix                 string
+	GCSEndpoint               string
+	GCSAuthMode               string
+	GCSServiceAccountJSON     string
 	AzureAuthMode             string
 	AzureAccountName          string
 	AzureContainer            string
@@ -143,6 +148,11 @@ func Load() (Config, error) {
 		S3SecretKey:               os.Getenv("ARKA_S3_SECRET_KEY"),
 		S3PathStyle:               envOr("ARKA_S3_PATH_STYLE", "true") == "true",
 		S3AutoCreateBucket:        envOr("ARKA_S3_AUTO_CREATE_BUCKET", "true") == "true",
+		GCSBucket:                 os.Getenv("ARKA_GCS_BUCKET"),
+		GCSPrefix:                 os.Getenv("ARKA_GCS_PREFIX"),
+		GCSEndpoint:               os.Getenv("ARKA_GCS_ENDPOINT"),
+		GCSAuthMode:               envOr("ARKA_GCS_AUTH_MODE", "adc"),
+		GCSServiceAccountJSON:     os.Getenv("ARKA_GCS_SERVICE_ACCOUNT_JSON"),
 		AzureAuthMode:             envOr("ARKA_AZURE_AUTH_MODE", "shared_key"),
 		AzureAccountName:          os.Getenv("ARKA_AZURE_ACCOUNT_NAME"),
 		AzureContainer:            os.Getenv("ARKA_AZURE_CONTAINER"),
@@ -175,8 +185,8 @@ func Load() (Config, error) {
 		RetentionScheduleInterval: retentionSchedInterval,
 		GCScheduleInterval:        gcSchedInterval,
 	}
-	if cfg.StorageDriver != "fs" && cfg.StorageDriver != "s3" && cfg.StorageDriver != "azure_blob" {
-		return Config{}, fmt.Errorf("unsupported ARKA_STORAGE_DRIVER %q (must be fs, s3 or azure_blob)", cfg.StorageDriver)
+	if cfg.StorageDriver != "fs" && cfg.StorageDriver != "s3" && cfg.StorageDriver != "azure_blob" && cfg.StorageDriver != "gcs" {
+		return Config{}, fmt.Errorf("unsupported ARKA_STORAGE_DRIVER %q (must be fs, s3, azure_blob or gcs)", cfg.StorageDriver)
 	}
 	if cfg.StorageDriver == "s3" {
 		if cfg.S3Endpoint == "" {
