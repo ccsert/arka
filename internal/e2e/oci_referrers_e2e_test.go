@@ -149,6 +149,41 @@ func TestLivePostgresOCIReferrers(t *testing.T) {
 	push(t, public, "latest", ociTestManifest, manifestCT, "")
 	push(t, private, indexDigest, indexManifest, indexCT, subjectDigest)
 
+	t.Run("scoped manifest publisher can atomically index a subject", func(t *testing.T) {
+		repo := create("refs-scoped-publish", "hosted", false)
+		writer, err := f.auth.CreateUser(f.ctx, api.CreateUserRequest{
+			Username: "refs-writer", Password: "refs-writer-password", Role: "member",
+		})
+		mustOperations(t, err)
+		selector, err := f.auth.CreateContentSelector(f.ctx, api.ContentSelectorInput{
+			Name: "refs-writer-" + repo.ID, Expression: `path =^ "/v2/team/app/manifests/"`,
+		})
+		mustOperations(t, err)
+		_, err = f.auth.UpsertRepositoryGrant(f.ctx, repo.ID, api.UpsertGrantRequest{
+			UserID: writer.ID, Permission: "write", SelectorID: selector.ID,
+		})
+		mustOperations(t, err)
+		publisher := client.New(f.auth.BaseURL, "")
+		login, err := publisher.Login(f.ctx, api.LoginRequest{Username: "refs-writer", Password: "refs-writer-password"})
+		mustOperations(t, err)
+
+		h, _ := direct.request(t, "PUT", target(repo)+"/manifests/latest", login.Token, ociTestManifest, 201)
+		if h.Get("OCI-Subject") != "" {
+			t.Fatal("ordinary manifest unexpectedly reports a subject")
+		}
+		h, _ = direct.request(t, "PUT", target(repo)+"/manifests/signature", login.Token, signature, 201)
+		if h.Get("OCI-Subject") != subjectDigest {
+			t.Fatalf("scoped publication lost OCI-Subject: %v", h)
+		}
+		direct.request(t, "PUT", "/v2/"+repo.Name+"/other/app/manifests/signature", login.Token, signature, 403)
+		list(t, direct, target(repo)+"/referrers/"+subjectDigest, adminToken, signatureType, signatureDigest)
+		badMediaType := strings.Replace(signature, `"subject":{"mediaType":"`+manifestCT+`"`, `"subject":{"mediaType":"invalid"`, 1)
+		_, body := direct.request(t, "PUT", target(repo)+"/manifests/bad", login.Token, badMediaType, 400)
+		if !strings.Contains(string(body), "MANIFEST_INVALID") {
+			t.Fatalf("malformed subject mediaType: %s", body)
+		}
+	})
+
 	t.Run("hosted subject indexing and OCI filter", func(t *testing.T) {
 		ordered := []string{signatureDigest, sbomDigest}
 		slices.Sort(ordered)
@@ -252,17 +287,45 @@ func TestLivePostgresOCIReferrers(t *testing.T) {
 		before := upstreamRequests.Load()
 		list(t, direct, proxyReferrers+subjectDigest, adminToken, signatureType, signatureDigest)
 		list(t, direct, proxyReferrers+legacySubject, adminToken, sbomType, sbomDigest)
+		reader, err := f.auth.CreateUser(f.ctx, api.CreateUserRequest{
+			Username: "refs-proxy-reader", Password: "refs-proxy-password", Role: "member",
+		})
+		mustOperations(t, err)
+		selector, err := f.auth.CreateContentSelector(f.ctx, api.ContentSelectorInput{
+			Name:       "refs-proxy-reader-" + proxy.ID,
+			Expression: `path =^ "/v2/team/app/referrers/" || path =^ "/manifests/sha256/"`,
+		})
+		mustOperations(t, err)
+		_, err = f.auth.UpsertRepositoryGrant(f.ctx, proxy.ID, api.UpsertGrantRequest{
+			UserID: reader.ID, Permission: "read", SelectorID: selector.ID,
+		})
+		mustOperations(t, err)
+		const readerCredentials = "refs-proxy-reader:refs-proxy-password"
+		list(t, direct, proxyReferrers+subjectDigest, readerCredentials, signatureType, signatureDigest)
+		legacyFiltered := proxyReferrers + legacySubject + "?artifactType=" + url.QueryEscape(sbomType)
+		_, denied := direct.request(t, "GET", legacyFiltered, readerCredentials, "", 403)
+		if strings.Contains(string(denied), sbomDigest) || strings.Contains(string(denied), `"source"`) {
+			t.Fatalf("restricted cache hit leaked a descriptor: %s", denied)
+		}
+		list(t, direct, target(group)+"/referrers/"+legacySubject, readerCredentials, sbomType)
 		if got := upstreamRequests.Load(); got != before {
 			t.Fatalf("offline reads reached upstream: %d requests", got-before)
 		}
 		rule, err := f.auth.CreateRoutingRule(f.ctx, api.RoutingRuleInput{
-			Name: "block-referrers-" + proxy.ID, Mode: "block", Matchers: []string{`.*/referrers/.*\?artifactType=application/vnd[.].*`},
+			Name: "block-referrers-" + proxy.ID, Mode: "block", Matchers: []string{
+				`.*/referrers/.*\?artifactType=application/vnd[.].*`,
+				"/v2/" + image + "/manifests/" + strings.Replace(legacySubject, ":", "-", 1),
+			},
 		})
 		mustOperations(t, err)
 		_, err = f.auth.UpdateRepository(f.ctx, proxy.ID, api.UpdateRepositoryRequest{RoutingRuleID: &rule.ID})
 		mustOperations(t, err)
 		rawFilter := strings.Replace(url.QueryEscape(signatureType), "%2F", "/", 1)
 		direct.request(t, "GET", proxyReferrers+subjectDigest+"?artifactType="+rawFilter, adminToken, "", 403)
+		direct.request(t, "GET", legacyFiltered, adminToken, "", 403)
+		if upstreamRequests.Load() != before {
+			t.Fatal("warm fallback policy check reached upstream")
+		}
 		list(t, direct, proxyReferrers+subjectDigest, adminToken, signatureType, signatureDigest)
 	})
 
@@ -292,4 +355,66 @@ func TestLivePostgresOCIReferrers(t *testing.T) {
 			t.Fatalf("deleted index entry still present in PostgreSQL: %v", err)
 		}
 	})
+
+	t.Run("manifest-prefixed retention removes derived and orphaned index rows", func(t *testing.T) {
+		repo := create("refs-retention-prefix", "hosted", true)
+		repoID, err := domain.ParseRepoID(repo.ID)
+		mustOperations(t, err)
+		push(t, repo, "obsolete", signature, manifestCT, subjectDigest)
+		push(t, repo, "orphan", sbom, manifestCT, subjectDigest)
+		push(t, repo, "kept", `{"schemaVersion":2,"annotations":{"keep":"latest"}}`, manifestCT, "")
+		indexPath := func(digest string) string {
+			return "v2/" + image + "/_referrers/" + subjectDigest + "/" + digest + ".json"
+		}
+		obsolete, err := f.db.GetAssetByPath(f.ctx, repoID, indexPath(signatureDigest))
+		mustOperations(t, err)
+		orphan, err := f.db.GetAssetByPath(f.ctx, repoID, indexPath(sbomDigest))
+		mustOperations(t, err)
+		mustOperations(t, f.db.DeleteAssetByPath(f.ctx, repoID, "manifests/tags/"+image+"/orphan"))
+		mustOperations(t, f.db.DeleteAssetByPath(f.ctx, repoID, "manifests/sha256/"+strings.TrimPrefix(sbomDigest, "sha256:")+"/tags/"+image))
+		service := retention.NewService(f.db, f.db, f.db, f.kernel.ResolveBlobStore, nil)
+		service.SetSemanticRuntime(f.kernel)
+		_, err = f.auth.UpsertRepositoryRetention(f.ctx, repo.ID, api.UpsertRetentionPolicyRequest{
+			Enabled: true, PathPrefix: "manifests/", KeepLastVersions: 1,
+		})
+		mustOperations(t, err)
+		admin := domain.Principal{Authenticated: true, Role: domain.RoleAdmin}
+		for _, dryRun := range []bool{true, false} {
+			result, err := service.RunRepositoryRetention(f.ctx, admin, repoID, dryRun)
+			mustOperations(t, err)
+			if !slices.Contains(result.DeletedPaths, obsolete.Path) || !slices.Contains(result.DeletedPaths, orphan.Path) {
+				t.Fatalf("derived entries missing from dryRun=%t plan: %+v", dryRun, result)
+			}
+		}
+		entries, err := f.db.ScanAssetsAfter(f.ctx, repoID, "v2/"+image+"/_referrers/", "", 10)
+		mustOperations(t, err)
+		if len(entries) != 0 {
+			t.Fatalf("referrers rows remain after retention: %+v", entries)
+		}
+		direct.request(t, "GET", target(repo)+"/manifests/kept", adminToken, "", 200)
+	})
+
+	t.Run("referrers caps apply to hosted and group with live PostgreSQL", func(t *testing.T) {
+		one := create("refs-size-one", "hosted", true)
+		two := create("refs-size-two", "hosted", true)
+		union := create("refs-size-group", "group", true, one.ID, two.ID)
+		// HTML escaping in the JSON response expands each annotation to just
+		// over 8 MiB while the original manifest stays small enough to push.
+		large := strings.Repeat("<", (16<<20)/12+256)
+		bigReferrer := func(id string) string {
+			return fmt.Sprintf(`{"schemaVersion":2,"subject":%s,"annotations":{"id":%q,"padding":%q}}`, subject, id, large)
+		}
+		push(t, one, "one", bigReferrer("one"), manifestCT, subjectDigest)
+		push(t, two, "two", bigReferrer("two"), manifestCT, subjectDigest)
+		_, body := direct.request(t, "GET", target(union)+"/referrers/"+subjectDigest, adminToken, "", 413)
+		if !strings.Contains(string(body), "MANIFEST_INVALID") || len(body) > 512 {
+			t.Fatalf("group cap produced unexpected response: %q", body)
+		}
+		push(t, one, "three", bigReferrer("three"), manifestCT, subjectDigest)
+		_, body = direct.request(t, "GET", target(one)+"/referrers/"+subjectDigest, "", "", 413)
+		if !strings.Contains(string(body), "MANIFEST_INVALID") || len(body) > 512 {
+			t.Fatalf("hosted cap produced unexpected response: %q", body)
+		}
+	})
+
 }

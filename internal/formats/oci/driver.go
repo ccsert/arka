@@ -69,6 +69,8 @@ func (d *Driver) ParsePath(relPath string) (string, *spi.Coordinate, error) {
 		routePath, _, _ := strings.Cut(rest, "?")
 		if route, err := parseV2Route(routePath); err == nil {
 			switch route.kind {
+			case routeManifests:
+				return cleanPath, buildCoord(route.imageName, route.ref), nil
 			case routeTagsList:
 				return cleanPath, buildCoord(route.imageName, ""), nil
 			case routeReferrers:
@@ -270,6 +272,13 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 			}
 			d.handleManifestRead(w, r, repo, principal, route.imageName, route.ref, rt)
 		case http.MethodPut:
+			if principal.Authenticated && repo.Type == domain.RepoTypeHosted {
+				path := "v2/" + route.imageName + "/manifests/" + route.ref
+				scopeCtx := spi.ProtocolAssetContext(r.Context(), rt, repo, path)
+				if err := rt.Authorize(scopeCtx, principal, repo, domain.PermWrite); err == nil {
+					r = r.WithContext(spi.WithAssetMutationSource(scopeCtx, repo.ID, path))
+				}
+			}
 			if !authorizeHostedWrite(w, r, rt, principal, repo, baseURL, pushScope, "manifest push requires a hosted repository") {
 				return
 			}

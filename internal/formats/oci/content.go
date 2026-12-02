@@ -137,12 +137,14 @@ func (d *Driver) handleManifestPut(w http.ResponseWriter, r *http.Request, repo 
 			return err
 		}
 
+		sourcePath := digestPath
 		// If reference is a tag, also store at manifests/tags/{name}/{tag} with Coordinate{Namespace: imageName, Name: imageName, Version: reference}.
 		if !isDigest {
 			tagCoord := buildCoord(imageName, ref)
+			sourcePath = fmt.Sprintf("manifests/tags/%s/%s", imageName, ref)
 			if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{
 				Repository:     repo,
-				RelPath:        fmt.Sprintf("manifests/tags/%s/%s", imageName, ref),
+				RelPath:        sourcePath,
 				ContentType:    ct,
 				Body:           bytes.NewReader(rawManifest),
 				Coordinate:     tagCoord,
@@ -153,7 +155,11 @@ func (d *Driver) handleManifestPut(w http.ResponseWriter, r *http.Request, repo 
 		}
 
 		if subject != "" {
-			if err := putReferrer(ctx, rt, repo, imageName, subject, descriptor); err != nil {
+			derivedCtx := ctx
+			if _, bound := spi.AssetMutationSource(ctx, repo.ID); !bound {
+				derivedCtx = spi.WithAssetMutationSource(ctx, repo.ID, sourcePath)
+			}
+			if err := putReferrer(derivedCtx, rt, repo, imageName, subject, descriptor); err != nil {
 				return err
 			}
 		}

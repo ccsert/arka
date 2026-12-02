@@ -60,7 +60,7 @@ func deleteManifestDigest(ctx context.Context, rt spi.Runtime, repo domain.Repos
 				return err
 			}
 		}
-		return deleteReferrerEntries(ctx, rt, repo, image, digest)
+		return deleteReferrerEntries(spi.WithAssetMutationSource(ctx, repo.ID, paths[0]), rt, repo, image, digest)
 	})
 }
 

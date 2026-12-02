@@ -149,8 +149,10 @@ func describeReferrer(raw []byte, contentType, digest string) (string, referrerD
 		return "", referrerDescriptor{}, domain.InvalidInput("invalid subject descriptor")
 	}
 	subjectDigest, ok := parseSHA256Digest(subject.Digest)
-	if !ok || strings.TrimSpace(subject.MediaType) == "" || subject.Size == nil || *subject.Size < 0 {
-		return "", referrerDescriptor{}, domain.InvalidInput("subject requires a mediaType, sha256 digest and non-negative size")
+	subjectMediaType, _, mediaTypeErr := mime.ParseMediaType(subject.MediaType)
+	mediaTypePart, subtype, slash := strings.Cut(subjectMediaType, "/")
+	if !ok || mediaTypeErr != nil || !slash || mediaTypePart == "" || subtype == "" || subject.Size == nil || *subject.Size < 0 {
+		return "", referrerDescriptor{}, domain.InvalidInput("subject requires a valid mediaType, sha256 digest and non-negative size")
 	}
 	artifactType := doc.ArtifactType
 	if artifactType == "" && mediaType != indexContentType && doc.MediaType != indexContentType {

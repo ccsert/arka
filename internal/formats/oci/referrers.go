@@ -15,6 +15,7 @@ import (
 const (
 	indexContentType          = "application/vnd.oci.image.index.v1+json"
 	dockerManifestContentType = "application/vnd.docker.distribution.manifest.v2+json"
+	maxReferrerDescriptors    = 4096
 )
 
 type referrerDescriptor struct {
@@ -34,8 +35,24 @@ type referrersIndex struct {
 	Manifests     []referrerDescriptor `json:"manifests"`
 }
 
+type encodedReferrer struct {
+	json.RawMessage
+	digest string
+}
+
+type referrersResponse struct {
+	SchemaVersion int               `json:"schemaVersion"`
+	MediaType     string            `json:"mediaType"`
+	Manifests     []encodedReferrer `json:"manifests"`
+}
+
 func newReferrersIndex() referrersIndex {
 	return referrersIndex{SchemaVersion: 2, MediaType: indexContentType, Manifests: []referrerDescriptor{}}
+}
+
+func referrersTooLarge() *domain.Error {
+	return &domain.Error{Code: domain.ErrCodeInvalidInput, Status: http.StatusRequestEntityTooLarge,
+		Message: "OCI referrers index exceeds 4096 descriptors or 16 MiB"}
 }
 
 func referrersTag(subject string) string { return "sha256-" + subject }
@@ -105,7 +122,11 @@ func (*Driver) handleReferrers(w http.ResponseWriter, r *http.Request, repo doma
 	filter := r.URL.Query().Get("artifactType")
 	index, err := collectReferrers(ctx, rt, repo, principal, route.imageName, digest, filter)
 	if err != nil {
-		writeDomainOCIErrorWithChallenge(w, err, baseURL, scope)
+		if isManifestLimit(err) {
+			writeOCIError(w, http.StatusRequestEntityTooLarge, "MANIFEST_INVALID", err.Error())
+		} else {
+			writeDomainOCIErrorWithChallenge(w, err, baseURL, scope)
+		}
 		return
 	}
 	w.Header().Set("Content-Type", indexContentType)
@@ -116,8 +137,8 @@ func (*Driver) handleReferrers(w http.ResponseWriter, r *http.Request, repo doma
 	_ = json.NewEncoder(w).Encode(index)
 }
 
-func collectReferrers(ctx context.Context, rt spi.Runtime, repo domain.Repository, principal domain.Principal, image, subject, filter string) (referrersIndex, error) {
-	index := newReferrersIndex()
+func collectReferrers(ctx context.Context, rt spi.Runtime, repo domain.Repository, principal domain.Principal, image, subject, filter string) (referrersResponse, error) {
+	index := referrersResponse{SchemaVersion: 2, MediaType: indexContentType, Manifests: []encodedReferrer{}}
 	members := []domain.Repository{repo}
 	if repo.Type == domain.RepoTypeGroup {
 		var err error
@@ -126,15 +147,51 @@ func collectReferrers(ctx context.Context, rt spi.Runtime, repo domain.Repositor
 			return index, err
 		}
 	}
+	// Keep the same bound for direct hosted reads and cross-member merges.
+	// Encoding uses the same escaping as the response's JSON encoder.
+	empty, err := json.Marshal(index)
+	if err != nil {
+		return index, err
+	}
+	serialized := len(empty) + 1 // Encoder.Encode adds a trailing newline.
 	seen := make(map[string]bool)
-	for _, member := range members {
-		var descriptors []referrerDescriptor
-		var err error
-		if member.Type == domain.RepoTypeProxy {
-			descriptors, err = proxyReferrers(ctx, rt, member, principal, image, subject, filter)
-		} else {
-			descriptors, err = hostedReferrers(ctx, rt, member, image, subject)
+	emit := func(descriptor referrerDescriptor) error {
+		if seen[descriptor.Digest] {
+			return nil
 		}
+		if len(seen) == maxReferrerDescriptors {
+			return referrersTooLarge()
+		}
+		seen[descriptor.Digest] = true
+		if filter != "" && descriptor.ArtifactType != filter {
+			return nil
+		}
+		raw, err := json.Marshal(descriptor)
+		if err != nil {
+			return err
+		}
+		serialized += len(raw)
+		if len(index.Manifests) != 0 {
+			serialized++ // comma
+		}
+		if serialized > maxManifestBytes {
+			return referrersTooLarge()
+		}
+		// Keep only the bounded encoded payload across members.
+		index.Manifests = append(index.Manifests, encodedReferrer{RawMessage: raw, digest: descriptor.Digest})
+		return nil
+	}
+	for _, member := range members {
+		start := len(index.Manifests)
+		if member.Type != domain.RepoTypeProxy {
+			if err := hostedReferrers(ctx, rt, member, image, subject, emit); err != nil {
+				return index, err
+			}
+			entries := index.Manifests[start:]
+			sort.Slice(entries, func(i, j int) bool { return entries[i].digest < entries[j].digest })
+			continue
+		}
+		descriptors, err := proxyReferrers(ctx, rt, member, principal, image, subject, filter)
 		if repo.Type == domain.RepoTypeGroup && (isManifestAccessDenied(err) || domain.IsCode(err, domain.ErrCodeUnauthorized)) {
 			continue
 		}
@@ -142,20 +199,15 @@ func collectReferrers(ctx context.Context, rt spi.Runtime, repo domain.Repositor
 			return index, err
 		}
 		for _, descriptor := range descriptors {
-			if seen[descriptor.Digest] {
-				continue
-			}
-			seen[descriptor.Digest] = true
-			if filter == "" || descriptor.ArtifactType == filter {
-				index.Manifests = append(index.Manifests, descriptor)
+			if err := emit(descriptor); err != nil {
+				return index, err
 			}
 		}
 	}
 	return index, nil
 }
 
-func hostedReferrers(ctx context.Context, rt spi.Runtime, repo domain.Repository, image, subject string) ([]referrerDescriptor, error) {
-	var descriptors []referrerDescriptor
+func hostedReferrers(ctx context.Context, rt spi.Runtime, repo domain.Repository, image, subject string, emit func(referrerDescriptor) error) error {
 	err := walkListingAssets(ctx, rt, repo.ID, referrerPrefix(image)+"sha256:"+subject+"/", func(entry domain.Asset) error {
 		entryImage, entrySubject, digest, ok := parseReferrerKey(entry.Path)
 		if !ok || entryImage != image || entrySubject != subject {
@@ -169,10 +221,10 @@ func hostedReferrers(ctx context.Context, rt spi.Runtime, repo domain.Repository
 		// descriptors whose canonical encoding exceeds the manifest limit.
 		useManifest := func() error {
 			descriptor, valid, err := readHostedReferrer(ctx, rt, repo, manifest, subject)
-			if valid {
-				descriptors = append(descriptors, descriptor)
+			if err != nil || !valid {
+				return err
 			}
-			return err
+			return emit(descriptor)
 		}
 		_, body, err := rt.GetAsset(spi.WithInternalAssetRead(ctx), repo, entry.Path)
 		if isManifestAccessDenied(err) {
@@ -194,17 +246,14 @@ func hostedReferrers(ctx context.Context, rt spi.Runtime, repo domain.Repository
 		}
 		var descriptor referrerDescriptor
 		if json.Unmarshal(raw, &descriptor) == nil && descriptor.Digest == "sha256:"+digest && descriptor.Size == manifest.SizeBytes {
-			descriptors = append(descriptors, descriptor)
+			return emit(descriptor)
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	legacy, err := legacyHostedReferrers(ctx, rt, repo, image, subject, descriptors)
-	descriptors = append(descriptors, legacy...)
-	sort.Slice(descriptors, func(i, j int) bool { return descriptors[i].Digest < descriptors[j].Digest })
-	return descriptors, err
+	return legacyHostedReferrers(ctx, rt, repo, image, subject, emit)
 }
 
 func invisibleReferrer(err error) bool {
@@ -238,49 +287,42 @@ func liveHostedReferrer(ctx context.Context, rt spi.Runtime, repo domain.Reposit
 // Existing clients could publish a referrers tag before the API was available.
 // Validate each entry against its manifest so stale or mislabeled links are
 // invisible and an old tag cannot add an unrelated manifest to the result.
-func legacyHostedReferrers(ctx context.Context, rt spi.Runtime, repo domain.Repository, image, subject string, indexed []referrerDescriptor) ([]referrerDescriptor, error) {
+func legacyHostedReferrers(ctx context.Context, rt spi.Runtime, repo domain.Repository, image, subject string, emit func(referrerDescriptor) error) error {
 	tag, body, err := rt.GetAsset(ctx, repo, tagManifestPrefix+image+"/"+referrersTag(subject))
 	if invisibleReferrer(err) {
-		return nil, nil
+		return nil
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	legacy, err := readReferrersIndex(tag.ContentType, body)
 	body.Close()
-	if domain.IsCode(err, domain.ErrCodeInvalidInput) {
-		return nil, nil
+	if domain.IsCode(err, domain.ErrCodeInvalidInput) && !isManifestLimit(err) {
+		return nil
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
-	seen := make(map[string]bool, len(indexed))
-	for _, descriptor := range indexed {
-		seen[descriptor.Digest] = true
-	}
-	var descriptors []referrerDescriptor
 	for _, entry := range legacy.Manifests {
-		if seen[entry.Digest] {
-			continue
-		}
-		seen[entry.Digest] = true
 		digest, _ := parseSHA256Digest(entry.Digest)
 		asset, live, err := liveHostedReferrer(ctx, rt, repo, image, digest, true)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if !live {
 			continue
 		}
 		descriptor, valid, err := readHostedReferrer(ctx, rt, repo, asset, subject)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if valid {
-			descriptors = append(descriptors, descriptor)
+			if err := emit(descriptor); err != nil {
+				return err
+			}
 		}
 	}
-	return descriptors, nil
+	return nil
 }
 
 func readHostedReferrer(ctx context.Context, rt spi.Runtime, repo domain.Repository, expected domain.Asset, subject string) (referrerDescriptor, bool, error) {

@@ -20,6 +20,11 @@ type manifestReferences struct {
 	subject   string
 }
 
+type imageManifest struct {
+	image  string
+	digest string
+}
+
 type manifestVersion struct {
 	digest string
 	latest time.Time
@@ -34,6 +39,7 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 	byDigest := make(map[string]domain.Asset)
 	imageDigests := make(map[string]map[string]bool)
 	var referrerEntries []domain.Asset
+	liveReferrers := make(map[imageManifest]int)
 	var legacyTagCandidates []domain.Asset
 	var aliases []domain.Asset
 	roots := make(map[string][]string)
@@ -63,6 +69,9 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 				}
 				continue
 			}
+			if key.image != "" {
+				liveReferrers[imageManifest{key.image, key.digest}]++
+			}
 			// Only assets with positive derivation evidence can be swept.
 			if key.kind == tagAliasSegment && input.Eligible(asset) {
 				aliases = append(aliases, asset)
@@ -73,6 +82,19 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 			blobs[digest] = asset
 		} else if _, _, _, ok := parseReferrerKey(asset.Path); ok {
 			referrerEntries = append(referrerEntries, asset)
+		}
+	}
+
+	// The referrers index is derived from named digest assets. Its cleanup
+	// follows their lifetime even if the retention scope excludes index paths.
+	entriesByReferrer := make(map[imageManifest][]domain.Asset)
+	for _, entry := range referrerEntries {
+		image, _, digest, _ := parseReferrerKey(entry.Path)
+		referrer := imageManifest{image, digest}
+		if liveReferrers[referrer] == 0 {
+			plan.Delete = append(plan.Delete, entry)
+		} else {
+			entriesByReferrer[referrer] = append(entriesByReferrer[referrer], entry)
 		}
 	}
 
@@ -182,19 +204,16 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 	}
 	// A digest can be pullable under several image names. Its shared blobs
 	// remain protected, while each named alias has its own reachable roots.
-	sweptAliases := make(map[string]bool)
 	for _, asset := range aliases {
 		key, _ := parseManifestKey(asset.Path)
 		if !protectedImages[key.image][asset.SHA256] && !legacy.manifests[asset.SHA256] {
 			plan.Delete = append(plan.Delete, asset)
 			candidates = append(candidates, asset.SHA256)
-			sweptAliases[asset.Path] = true
-		}
-	}
-	for _, entry := range referrerEntries {
-		image, _, digest, _ := parseReferrerKey(entry.Path)
-		if sweptAliases[tagAliasPath(image, digest)] && input.Eligible(entry) {
-			plan.Delete = append(plan.Delete, entry)
+			referrer := imageManifest{key.image, asset.SHA256}
+			liveReferrers[referrer]--
+			if liveReferrers[referrer] == 0 {
+				plan.Delete = append(plan.Delete, entriesByReferrer[referrer]...)
+			}
 		}
 	}
 	removed := manifestReachable(graph, candidates, nil)

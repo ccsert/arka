@@ -27,6 +27,13 @@ func (k *Kernel) AssetScope(repo domain.Repository, path string, coordinate *spi
 
 func (k *Kernel) authorizeAssetMutation(ctx context.Context, repo domain.Repository, path string, coordinate *spi.Coordinate) error {
 	actor := auth.PrincipalFrom(ctx)
+	if source, bound := spi.AssetMutationSource(ctx, repo.ID); bound {
+		publication, active := ctx.Value(afterCommitKey{}).(*publicationEvents)
+		if !actor.Authenticated || !active || publication.repo != repo.ID || source == "" || !auth.ValidResourcePath(source) {
+			return domain.Forbidden("invalid asset mutation source")
+		}
+		return k.auth.AuthorizeRepositoryScope(ctx, actor, repo, domain.PermWrite, k.AssetScope(repo, source, nil))
+	}
 	if !actor.Authenticated && !auth.HasResourceScope(ctx) {
 		return nil
 	}

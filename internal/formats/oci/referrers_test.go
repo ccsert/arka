@@ -39,7 +39,9 @@ func TestHostedReferrersValidateAndTrackManifestLifecycle(t *testing.T) {
 		`null`, `[]`, `{"digest":"sha256:short","mediaType":"example","size":0}`,
 		fmt.Sprintf(`{"digest":"sha256:%s","size":0}`, subject),
 		fmt.Sprintf(`{"digest":"sha256:%s","mediaType":"example"}`, subject),
-		fmt.Sprintf(`{"digest":"sha256:%s","mediaType":"example","size":-1}`, subject),
+		fmt.Sprintf(`{"digest":"sha256:%s","mediaType":"application/example","size":-1}`, subject),
+		fmt.Sprintf(`{"digest":"sha256:%s","mediaType":"invalid","size":0}`, subject),
+		fmt.Sprintf(`{"digest":"sha256:%s","mediaType":"","size":0}`, subject),
 	} {
 		got := req("PUT", image+"/manifests/bad", `{"schemaVersion":2,"subject":`+descriptor+`}`)
 		if got.status != 400 || !strings.Contains(got.body, "MANIFEST_INVALID") || len(rt.assets[repo.ID]) != 0 {
@@ -115,7 +117,7 @@ func TestProxyReferrersPaginationAndFallback(t *testing.T) {
 	rt.upstream[endpoint+query] = withBody(200, result(strings.Repeat("b", 64)), http.Header{"Link": {`<?last=2>; rel="next"`}})
 	rt.upstream[endpoint+query+"&last=2"] = withBody(200, result(strings.Repeat("c", 64)), nil)
 	got, err := fetchReferrers(t.Context(), rt, repo, endpoint, endpoint+query, "team/app", subject, "application/example")
-	if err != nil || len(got.Manifests) != 2 {
+	if err != nil || len(got.Manifests) != 2 || got.FallbackTagPath == nil || *got.FallbackTagPath != "" {
 		t.Fatalf("pagination: %+v (%v)", got, err)
 	}
 	rt.upstream[endpoint+query] = withBody(200, result(strings.Repeat("b", 64)), http.Header{"Link": {`<https://wrong.example/referrers?last=2>; rel="next"`}})
@@ -125,7 +127,7 @@ func TestProxyReferrersPaginationAndFallback(t *testing.T) {
 	fallback := "v2/team/app/manifests/sha256-" + subject
 	rt.upstream[fallback] = withBody(200, result(strings.Repeat("c", 64)), nil)
 	got, err = fetchReferrers(t.Context(), rt, repo, endpoint, endpoint, "team/app", subject, "")
-	if err != nil || len(got.Manifests) != 1 {
+	if err != nil || len(got.Manifests) != 1 || got.FallbackTagPath == nil || *got.FallbackTagPath != fallback {
 		t.Fatalf("fallback: %+v (%v)", got, err)
 	}
 	rt.upstream[endpoint] = withBody(403, "", nil)
@@ -234,5 +236,49 @@ func TestDescribeReferrerMediaTypes(t *testing.T) {
 		if err != nil || subject != digest || descriptor.MediaType != tc.mediaType || descriptor.ArtifactType != tc.wantArtifactType {
 			t.Errorf("%s: subject %q, descriptor %+v, error %v", tc.mediaType, subject, descriptor, err)
 		}
+	}
+}
+
+func TestReferrersAggregateLimitsHostedAndGroup(t *testing.T) {
+	const image = "team/app"
+	subject := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name    string
+		members int
+		count   int
+		padding string
+	}{
+		{name: "hosted count", members: 1, count: maxReferrerDescriptors + 1},
+		{name: "group count", members: 2, count: maxReferrerDescriptors + 1},
+		{name: "hosted bytes", members: 1, count: 2, padding: strings.Repeat("<", maxManifestBytes/12+256)},
+		{name: "group bytes", members: 2, count: 2, padding: strings.Repeat("<", maxManifestBytes/12+256)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := newMockRuntime()
+			members := make([]domain.Repository, tc.members)
+			for i := range members {
+				members[i] = domain.Repository{ID: domain.NewRepoID(), Name: fmt.Sprintf("hosted-%d", i), Type: domain.RepoTypeHosted}
+				rt.assets[members[i].ID] = make(map[string]storedObject)
+			}
+			for i := 0; i < tc.count; i++ {
+				digest := fmt.Sprintf("%064x", i)
+				repo := members[i%len(members)]
+				key := referrerKey(image, subject, digest)
+				raw := fmt.Appendf(nil, `{"mediaType":%q,"digest":"sha256:%s","size":2,"annotations":{"padding":%q}}`, defaultManifestContentType, digest, tc.padding)
+				rt.assets[repo.ID][key] = storedObject{asset: domain.Asset{Path: key}, data: raw}
+				alias := tagAliasPath(image, digest)
+				rt.assets[repo.ID][alias] = storedObject{asset: domain.Asset{Path: alias, SHA256: digest, SizeBytes: 2}}
+			}
+			repo := members[0]
+			if len(members) > 1 {
+				repo = domain.Repository{ID: domain.NewRepoID(), Name: "group", Type: domain.RepoTypeGroup}
+				rt.groupMap[repo.ID] = members
+			}
+			path := image + "/referrers/sha256:" + subject
+			w := serveTestV2(New(), rt, repo, "GET", path, nil)
+			if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "MANIFEST_INVALID") || w.Body.Len() > 512 {
+				t.Fatalf("expected bounded OCI error, got status %d (%d bytes)", w.Code, w.Body.Len())
+			}
+		})
 	}
 }
