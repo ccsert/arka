@@ -133,8 +133,14 @@ func (s *Store) CreateAPIToken(ctx context.Context, token domain.APIToken) (doma
 	if token.Scopes == nil {
 		token.Scopes = []string{}
 	}
+	return createAPIToken(ctx, s.pool, token)
+}
+
+func createAPIToken(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, token domain.APIToken) (domain.APIToken, error) {
 	var out domain.APIToken
-	err := s.pool.QueryRow(ctx, `
+	err := db.QueryRow(ctx, `
 		INSERT INTO api_tokens (id, user_id, name, token_prefix, token_hash, scopes, expires_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING id, user_id, name, token_prefix, token_hash, scopes, expires_at, last_used_at, revoked_at, created_at

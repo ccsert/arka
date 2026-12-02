@@ -57,7 +57,7 @@ func (l *loginLimiter) retryAfter(ip string, now time.Time) time.Duration {
 }
 
 func loginExchange(r *http.Request) bool {
-	if r.Method == http.MethodPost && r.URL.Path == "/api/v1/auth/login" {
+	if r.Method == http.MethodPost && (r.URL.Path == "/api/v1/auth/login" || r.URL.Path == "/api/v1/auth/oidc/exchange") {
 		return true
 	}
 	if !strings.HasPrefix(r.URL.Path, "/api/v1/auth/oidc/") {
