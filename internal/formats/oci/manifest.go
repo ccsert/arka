@@ -5,6 +5,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/ccsert/arka/internal/domain"
@@ -116,6 +117,9 @@ func readManifest(body io.Reader) ([]byte, error) {
 	return raw, err
 }
 
+// RFC 6838 §4.2 applies the same restricted name to both MIME components.
+var restrictedMediaTypeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}$`)
+
 // describeReferrer reads subject metadata from the published bytes. A nil size
 // distinguishes an omitted size from an explicitly supplied zero.
 func describeReferrer(raw []byte, contentType, digest string) (string, referrerDescriptor, error) {
@@ -151,7 +155,8 @@ func describeReferrer(raw []byte, contentType, digest string) (string, referrerD
 	subjectDigest, ok := parseSHA256Digest(subject.Digest)
 	subjectMediaType, _, mediaTypeErr := mime.ParseMediaType(subject.MediaType)
 	mediaTypePart, subtype, slash := strings.Cut(subjectMediaType, "/")
-	if !ok || mediaTypeErr != nil || !slash || mediaTypePart == "" || subtype == "" || subject.Size == nil || *subject.Size < 0 {
+	if !ok || mediaTypeErr != nil || !slash || !restrictedMediaTypeName.MatchString(mediaTypePart) ||
+		!restrictedMediaTypeName.MatchString(subtype) || subject.Size == nil || *subject.Size < 0 {
 		return "", referrerDescriptor{}, domain.InvalidInput("subject requires a valid mediaType, sha256 digest and non-negative size")
 	}
 	artifactType := doc.ArtifactType

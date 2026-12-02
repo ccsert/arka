@@ -299,7 +299,10 @@ func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, 
 			return k.fetchUpstream(requestCtx, repo, path, fetchOpts)
 		})
 		if err != nil {
-			if hasCached && !evidence {
+			// A format's explicit payload limit is a rejection, not an
+			// upstream outage for which stale data is allowed.
+			failure, typed := domain.AsError(err)
+			if hasCached && !evidence && (!typed || failure.Status != http.StatusRequestEntityTooLarge) {
 				k.metrics.RecordProxyCache(repo.Format, "stale")
 				return cached, true, nil
 			}

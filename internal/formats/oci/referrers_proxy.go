@@ -48,6 +48,9 @@ func proxyReferrers(ctx context.Context, rt spi.Runtime, repo domain.Repository,
 			if err != nil {
 				return nil, err
 			}
+			if len(raw) > maxCacheBytes {
+				return nil, referrersTooLarge()
+			}
 			return &spi.UpstreamResponse{StatusCode: http.StatusOK, ContentType: indexContentType,
 				ContentLength: int64(len(raw)), Body: io.NopCloser(bytes.NewReader(raw))}, nil
 		},
@@ -147,16 +150,22 @@ func fetchReferrers(ctx context.Context, rt spi.Runtime, repo domain.Repository,
 			upstream.Body.Close()
 			return index, domain.UpstreamError(http.StatusText(upstream.StatusCode), nil)
 		}
-		raw, err := readManifest(upstream.Body)
+		raw, err := io.ReadAll(io.LimitReader(upstream.Body, int64(maxManifestBytes-responseBytes)+1))
 		upstream.Body.Close()
 		if err != nil {
+			if isManifestLimit(err) {
+				return index, referrersTooLarge()
+			}
 			return index, domain.UpstreamError("read upstream referrers", err)
 		}
 		responseBytes += len(raw)
 		if responseBytes > maxManifestBytes {
-			return index, domain.UpstreamError("upstream referrers exceed 16 MiB", nil)
+			return index, referrersTooLarge()
 		}
 		result, err := readReferrersIndex(upstream.ContentType, bytes.NewReader(raw))
+		if isManifestLimit(err) {
+			return index, err
+		}
 		if err != nil {
 			return index, domain.UpstreamError("invalid upstream referrers index", err)
 		}

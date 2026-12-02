@@ -42,6 +42,8 @@ func TestHostedReferrersValidateAndTrackManifestLifecycle(t *testing.T) {
 		fmt.Sprintf(`{"digest":"sha256:%s","mediaType":"application/example","size":-1}`, subject),
 		fmt.Sprintf(`{"digest":"sha256:%s","mediaType":"invalid","size":0}`, subject),
 		fmt.Sprintf(`{"digest":"sha256:%s","mediaType":"","size":0}`, subject),
+		fmt.Sprintf(`{"digest":"sha256:%s","mediaType":"application/*","size":0}`, subject),
+		fmt.Sprintf(`{"digest":"sha256:%s","mediaType":%q,"size":0}`, subject, "application/%json"),
 	} {
 		got := req("PUT", image+"/manifests/bad", `{"schemaVersion":2,"subject":`+descriptor+`}`)
 		if got.status != 400 || !strings.Contains(got.body, "MANIFEST_INVALID") || len(rt.assets[repo.ID]) != 0 {
@@ -211,6 +213,9 @@ func TestHostedReferrersIncludesPreUpgradeTagEntriesWithValidSubject(t *testing.
 		}
 	}
 	importManifest("attachment", ref, defaultManifestContentType)
+	if err := rt.DeleteAsset(t.Context(), repo, referrerKey(image, subject, digest)); err != nil {
+		t.Fatal(err)
+	}
 	importManifest("unrelated", unrelated, defaultManifestContentType)
 	legacy := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"manifests":[{"mediaType":%q,"digest":"sha256:%s","size":%d},{"mediaType":%q,"digest":"sha256:%s","size":%d}]}`,
 		indexContentType, defaultManifestContentType, digest, len(ref), defaultManifestContentType, sha256Hex([]byte(unrelated)), len(unrelated))
@@ -278,6 +283,50 @@ func TestReferrersAggregateLimitsHostedAndGroup(t *testing.T) {
 			w := serveTestV2(New(), rt, repo, "GET", path, nil)
 			if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "MANIFEST_INVALID") || w.Body.Len() > 512 {
 				t.Fatalf("expected bounded OCI error, got status %d (%d bytes)", w.Code, w.Body.Len())
+			}
+		})
+	}
+}
+
+func TestProxyReferrersLimitsReturnOCI413(t *testing.T) {
+	const image = "team/app"
+	subject := strings.Repeat("a", 64)
+	requestPath := image + "/referrers/sha256:" + subject
+	endpoint := "v2/" + requestPath
+	item := fmt.Sprintf(`{"mediaType":%q,"digest":"sha256:%s","size":0}`, defaultManifestContentType, strings.Repeat("b", 64))
+	empty := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"manifests":[]}`, indexContentType)
+	oversized := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"manifests":[%s%s]}`, indexContentType, strings.Repeat(item+",", maxReferrerDescriptors), item)
+	padding := strings.Repeat(" ", maxManifestBytes/2)
+	for _, tc := range []struct {
+		name, body, next string
+	}{
+		{name: "descriptor count", body: oversized},
+		{name: "single page bytes", body: empty + padding + padding},
+		{name: "cumulative page bytes", body: empty + padding, next: empty + padding},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := newMockRuntime()
+			proxy := domain.Repository{ID: domain.NewRepoID(), Name: "proxy", Type: domain.RepoTypeProxy}
+			group := domain.Repository{ID: domain.NewRepoID(), Name: "group", Type: domain.RepoTypeGroup}
+			rt.groupMap[group.ID] = []domain.Repository{proxy}
+			var headers http.Header
+			if tc.next != "" {
+				headers = http.Header{"Link": {`<?last=2>; rel="next"`}}
+				rt.upstream[endpoint+"?last=2"] = func() (*spi.UpstreamResponse, error) {
+					return &spi.UpstreamResponse{StatusCode: 200, ContentType: indexContentType, Body: io.NopCloser(strings.NewReader(tc.next))}, nil
+				}
+			}
+			rt.upstream[endpoint] = func() (*spi.UpstreamResponse, error) {
+				return &spi.UpstreamResponse{StatusCode: 200, ContentType: indexContentType, Header: headers, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			}
+			for _, repo := range []domain.Repository{proxy, group} {
+				w := serveTestV2(New(), rt, repo, "GET", requestPath, nil)
+				if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "MANIFEST_INVALID") {
+					t.Fatalf("%s: expected OCI 413, got %d %s", repo.Name, w.Code, w.Body)
+				}
+				if len(rt.assets[proxy.ID]) != 0 {
+					t.Fatal("oversized index was cached")
+				}
 			}
 		})
 	}
