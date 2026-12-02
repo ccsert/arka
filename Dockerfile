@@ -10,7 +10,7 @@ COPY console/ ./
 RUN pnpm run build
 
 # Stage 2: Build static Go binaries (arka server + arkactl CLI)
-FROM golang:1.26-alpine AS go-builder
+FROM golang:1.27-alpine AS go-builder
 ARG GO_LDFLAGS="-s -w"
 WORKDIR /src
 COPY go.mod go.sum ./
