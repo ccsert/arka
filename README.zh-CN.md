@@ -15,7 +15,7 @@
 
 [安装与快速开始](#安装与快速开始) · [管理台](#管理台实景) · [系统架构](#系统架构) · [Nexus 3 切换](#nexus-3-切换) · [格式指南](#26-种格式与原生客户端验证) · [在线文档](https://ccsert.github.io/arka/zh-CN/)
 
-**Arka** 是一款采用洁净室方式独立实现的云原生通用制品库，设计目标是平滑替换 **Sonatype Nexus Repository 3**。服务以单个 Go 二进制交付，使用 PostgreSQL 16，支持 S3、Azure Blob 和文件系统存储，并内嵌 React 19 管理台。
+**Arka** 是一款采用洁净室方式独立实现的云原生通用制品库，设计目标是平滑替换 **Sonatype Nexus Repository 3**。服务以单个 Go 二进制交付，使用 PostgreSQL 16，支持 S3、Azure Blob、GCS 和文件系统存储，并内嵌 React 19 管理台。
 
 ---
 

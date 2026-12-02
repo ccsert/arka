@@ -173,6 +173,7 @@ export default defineConfig({
               { text: 'Performance & tuning', link: '/PERFORMANCE' },
               { text: 'Roadmap', link: '/ROADMAP' },
               { text: 'Azure Blob storage pools', link: '/guides/azure-blob' },
+              { text: 'GCS storage pools', link: '/guides/gcs' },
               { text: 'Filesystem download offload', link: '/guides/filesystem-offload' },
             ],
           },

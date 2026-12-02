@@ -21,8 +21,9 @@ arkactl --profile prod ready --json
 | :--- | :--- |
 | **健康、身份与版本** | `health`、`ready`、`auth whoami`、`auth logout`、`auth change-password`、`version`、`overview`、`observability` |
 | **格式与仓库** | `formats list`、`repo list`、`repo get <id>`、`repo create`、`repo update <id>`、`repo delete <id>`、`repo snippets <id>`、`repo promote <id>` |
-| **资产与全局搜索** | `asset list <repo-id>`、`asset tree <repo-id>`、`asset inspect <repo-id>`、`asset upload <repo-name> <remote-path> <local-file>`、`asset download <repo-name> <remote-path> <local-file>`、`search --sha256 <hash>` |
-| **用户、团队与授权** | `users`、`teams`、`grants`、`tokens create --name ci --expires-in-days 30`、`tokens revoke <id>`、`ldap`、`oidc` |
+| **资产、属性与全局搜索** | `asset list|tree|inspect|upload|download`、`properties get|set|delete`、`search --sha256 <hash> --property key=value` |
+| **构建与不可变晋级** | `builds list|get|create|delete|promote --dry-run` |
+| **用户、团队与 Workload OIDC** | `users`、`teams`、`grants`、`tokens create --scope read --expires-in-days 30`、`tokens revoke <id>`、`auth workload-providers`、`auth exchange-oidc`、`ldap`、`oidc` |
 | **供应链与许可证门禁** | `security scanner status`、`security policy get|set <repo-id>`、`security licenses get|set|summary <repo-id>`、`security scans list|get|trigger`、`security allowlists`、`security sboms`、`security signatures`、`security signing-keys` |
 | **代理治理与审计** | `outbound-proxy get|set`、`routing-rules list|create|update|delete|test`、`content-selectors list|create|update|delete|preview`、`audits list|export`、`webhook` |
 | **存储池与异步任务** | `pools list`、`pools usage <id>`、`pools test <id>`、`pools create|update|delete`、`jobs list`、`jobs get <id>`、`jobs enqueue <kind>`、`jobs retry <id>`、`jobs cancel <id>` |
@@ -36,6 +37,12 @@ arkactl api call getStoragePoolUsage --param "id=$POOL_ID" --json
 ```
 
 ---
+
+## Artifactory 与 Harbor v2.0 迁移导入
+
+使用 `arkactl migration sources add --driver artifactory` 或 `--driver harbor` 注册迁移源：Basic 认证（含 Harbor Robot 账号）使用 `--username` / `--password`，Bearer 令牌使用 `--bearer-token`，Artifactory API Key 可只传 `--password` 并留空用户名。非回环地址上的认证请求强制使用 HTTPS，Harbor 的 `/v2/token` realm 必须与源地址同源。
+
+先运行 `migration preflight` 与 `migration discover` 核对权限与拓扑：Artifactory 支持 `--mode preserve_topology` 还原 `LOCAL` / `REMOTE` / `VIRTUAL` 仓库；Harbor 为每个项目创建 Hosted OCI 仓库并保留嵌套镜像名。私有 Harbor 项目与带凭据发现的 Artifactory 仓库均强制要求私有目标（拒绝 `--anonymous-read`）。全量导入后用 `migration verify` 校验一致性，增量同步可通过 `arkactl migration start --since RFC3339_TIMESTAMP` 推进，部分失败的任务可用 `migration resume JOB_ID` 沿原水位续跑。
 
 ## 2. 存储池用量钻取与配额
 

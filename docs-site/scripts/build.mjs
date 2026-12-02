@@ -85,6 +85,7 @@ const localizedAlternatives = {
   'PERFORMANCE.md': ['deployment.md', '性能与资源规格', '生产部署与存储'],
   'ROADMAP.md': ['index.md', 'Arka 路线图', '中文文档首页'],
   'guides/azure-blob.md': ['deployment.md', 'Azure Blob 存储池', '生产部署与存储'],
+  'guides/gcs.md': ['deployment.md', 'GCS 存储池', '生产部署与存储'],
   'guides/filesystem-offload.md': ['deployment.md', '文件系统下载卸载', '生产部署与存储'],
 }
 for (const [path, [target, title, label]] of Object.entries(localizedAlternatives)) {

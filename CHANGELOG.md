@@ -4,9 +4,23 @@ All notable changes to Arka are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-02
+
+Enterprise supply-chain, keyless CI federation, multi-cloud storage, and build promotion release (zero new Go dependencies).
+
 ### Added
 
-- Added Artifactory and Harbor migration sources with preflight, topology discovery, checksum-verified streaming imports, and incremental imports using `arkactl migration start --since`.
+- **CI Workload OIDC federated token exchange (`0032`).** Added `/api/v1/auth/workload-providers` trust policy CRUD, public rate-limited `POST /api/v1/auth/oidc/exchange`, and `arkactl auth workload-providers` / `arkactl auth exchange-oidc` so GitHub Actions, GitLab CI, and Kubernetes ServiceAccounts exchange short-lived OIDC JWTs for short-lived `read`/`write` tokens (TTL ≤ 3600s, zero static CI secrets). Enforces concrete non-envelope identity constraints, dial-time SSRF IP pinning, singleflight discovery, same-`kid` rotation refresh, instant provider-bound revocation, personal `/api/v1/tokens` isolation, and zero global `rbac` cache churn on exchange.
+- **OCI Distribution 1.1 Referrers API & ORAS artifacts.** Added `GET /v2/<name>/referrers/<digest>?artifactType=...` across legacy, Nexus-compat, host-mapped, and anonymous-pull routes with `OCI-Subject`, `OCI-Filters-Applied`, automatic subject indexing on manifest PUT and `ImportAsset` migration, Hosted/Proxy (`sha256-<hex>` tag fallback + CSEL cache re-check)/Group aggregation (unified 4,096 descriptor & 16 MiB `413` cap), graph-aware Retention protection for attached referrers, and strict RFC 6838 raw `subject.mediaType` validation (verified live with ORAS 1.3.3).
+- **Google Cloud Storage (GCS) storage pool driver.** Added pure-Go `gcs` storage pools supporting `adc` (official GCS endpoints only), AES-256-GCM encrypted `service_account_json` (zeroed mutable key decoding + V4 signed download redirects with `publicEndpoint`), and loopback emulator `anonymous` mode, complete with cross-replica chunked staging, paginated generation sweep, structured GCS JSON `notFound` handling, `ARKA_STORAGE_DRIVER=gcs` bootstrap, and unified GCS/S3-interop `backend_identity`.
+- **JFrog Artifactory & Harbor v2.0 migration source drivers.** Added `artifactory` (`LOCAL`/`REMOTE`/`VIRTUAL` topology, deep File List SHA-256 streaming import, Ivy layout detection) and `harbor` (projects, nested repositories, robot accounts, OCI `/v2/token` & accessory imports) with `arkactl migration start --since` incremental watermarks, full-batch private-source visibility protection (`409` vs `anonymousRead`), HTTPS-only credentials outside loopback, bounded 16/32 MiB JSON decoding, cross-origin redirect SSRF checks, and stream stall timeouts.
+- **Custom artifact properties, Build Info & immutable build promotion (`0033`).** Added format-agnostic `/api/v1/repositories/{id}/assets/{assetId}/properties` CRUD, repeatable `GET /api/v1/search?property=key=value` filtering, `/api/v1/builds` lineage recording & RBAC-checked deletion, immutable `POST /api/v1/builds/{id}/promote` (same-pool zero-copy + cross-pool leased atomic commit, Dry-Run preview, `507 quota_exceeded` enforcement, default-on quarantine/SPDX license policy gate, and `npm` `ReindexRepository` packument synthesis even under tight quota), plus `arkactl properties` and `arkactl builds`.
+- **v1.1 Linear Console UI & Vault Cobalt documentation.** Added `/builds` master-detail Builds & Immutable Promotion workbench (`BuildsPage` + `BuildPromoteModal`), **Access → Workload OIDC** trust policy panel with CI presets & copyable snippets, GCS driver & four-backend capabilities badges in **Storage Pools**, four-driver **Migration** dialog, inline **Custom Properties** editor in Asset Detail, `?property=key=value` filter chips in **Search**, and Vault Cobalt SVG architecture diagrams.
+
+### Changed
+
+- Upgraded Console build tooling (`vite` 8.4.0 / Rolldown, `lucide-react` 1.83.0, `simple-icons` 16.39.0) and Go build images (`golang:1.27-alpine`).
+- Hardened browser OIDC discovery so non-loopback HTTPS issuers reject loopback HTTP discovery endpoints while preserving intranet HTTPS and `HTTPS_PROXY` support.
 
 ## [1.0.0] - 2026-12-02
 

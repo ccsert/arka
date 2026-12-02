@@ -21,8 +21,9 @@ Precedence order: `--url` / `--token` flags → `ARKA_URL` / `ARKA_TOKEN` enviro
 | :--- | :--- |
 | **Health, Identity & Version** | `health`, `ready`, `auth whoami`, `auth logout`, `auth change-password`, `version`, `overview`, `observability` |
 | **Formats & Repositories** | `formats list`, `repo list`, `repo get <id>`, `repo create`, `repo update <id>`, `repo delete <id>`, `repo snippets <id>`, `repo promote <id>` |
-| **Assets & Global Search** | `asset list <repo-id>`, `asset tree <repo-id>`, `asset inspect <repo-id>`, `asset upload <repo-name> <remote-path> <local-file>`, `asset download <repo-name> <remote-path> <local-file>`, `search --sha256 <hash>` |
-| **Users, Teams & Grants** | `users`, `teams`, `grants`, `tokens create --name ci --expires-in-days 30`, `tokens revoke <id>`, `ldap`, `oidc` |
+| **Assets, Properties & Search** | `asset list|tree|inspect|upload|download`, `properties get|set|delete`, `search --sha256 <hash> --property key=value` |
+| **Builds & Promotion** | `builds list|get|create|delete|promote --dry-run` |
+| **Users, Teams & Workload OIDC** | `users`, `teams`, `grants`, `tokens create --scope read --expires-in-days 30`, `tokens revoke <id>`, `auth workload-providers`, `auth exchange-oidc`, `ldap`, `oidc` |
 | **Supply Chain & Licenses** | `security scanner status`, `security policy get|set <repo-id>`, `security licenses get|set|summary <repo-id>`, `security scans list|get|trigger`, `security allowlists`, `security sboms`, `security signatures`, `security signing-keys` |
 | **Governance & Audits** | `outbound-proxy get|set`, `routing-rules list|create|update|delete|test`, `content-selectors list|create|update|delete|preview`, `audits list|export`, `webhook` |
 | **Storage Pools & Jobs** | `pools list`, `pools usage <id>`, `pools test <id>`, `pools create|update|delete`, `jobs list`, `jobs get <id>`, `jobs enqueue <kind>`, `jobs retry <id>`, `jobs cancel <id>` |

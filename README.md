@@ -15,7 +15,7 @@
 
 [Install & Quickstart](#install--quickstart) · [Console](#console-showcase-precision-vault-cobalt) · [Architecture](#system-architecture) · [Nexus 3 cutover](#nexus-3-cutover) · [Format guides](#26-format-matrix-and-native-cli-verification) · [Docs](https://ccsert.github.io/arka/)
 
-**Arka** is a clean-room, cloud-native universal artifact registry built as a **drop-in replacement for Sonatype Nexus Repository 3**. It ships as a single Go binary with PostgreSQL 16, S3/Azure/filesystem storage, and an embedded React 19 Console.
+**Arka** is a clean-room, cloud-native universal artifact registry built as a **drop-in replacement for Sonatype Nexus Repository 3**. It ships as a single Go binary with PostgreSQL 16, S3/Azure/GCS/filesystem storage, and an embedded React 19 Console.
 
 ---
 
