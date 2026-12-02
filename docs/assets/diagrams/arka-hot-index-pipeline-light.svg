@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="480" viewBox="0 0 1280 480" role="img" aria-labelledby="title desc" font-family="Arial, Helvetica, sans-serif">
+  <title id="title">Arka v1.0.0 cross-replica hot index cache and Proxy 304 pipeline</title>
+  <desc id="desc">Four stages: native APT, RPM, and PyPI clients authenticate with scoped API tokens; stateless replicas check cross-replica catalog revision fingerprints invalidated via PostgreSQL LISTEN/NOTIFY; batch download policy evaluates quarantine, scan, and SPDX license rules once per read; singleflight Proxy 304 CAS revalidates upstreams with final URL SHA-256 verification. Hot 200 and 304 reads drop from 642 SQL queries to 3 queries single-repo and 8 queries across an 8-leaf by 32-component nested group.</desc>
+  <rect x="0" y="0" width="1280" height="480" fill="#F8FAFC"/>
+  <rect x="0.5" y="0.5" width="1279" height="479" fill="none" stroke="#C8D5E7" rx="10"/>
+  <text x="44" y="32" fill="#1D4ED8" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="1.45">ARKA  /  HOT INDEX &amp; PROXY PIPELINE</text>
+  <text x="44" y="66" fill="#0F172A" font-size="34" font-weight="700" letter-spacing="-.75">Cross-replica O(1) index cache and Proxy 304 CAS</text>
+  <text x="45" y="89" fill="#364760" font-size="14" font-weight="400">Validate catalog revisions and download policy in constant SQL round trips while coalescing conditional upstream refreshes.</text>
+
+  <g data-box="44 115 278 248">
+    <rect x="44.5" y="115.5" width="277" height="247" fill="#FFFFFF" stroke="#C8D5E7" rx="8"/>
+    <rect x="60.5" y="131.5" width="32" height="26" fill="#F4F8FE" stroke="#C8D5E7" rx="5"/>
+    <text x="76.5" y="149" fill="#1D4ED8" font-size="12" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">01</text>
+    <text x="104" y="148" fill="#364760" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="0.8">CLIENTS &amp; AUTH</text>
+    <text x="60" y="188" fill="#0F172A" font-size="20" font-weight="700" letter-spacing="-.25">Native index read</text>
+    <text x="60" y="212" fill="#364760" font-size="13.5" font-weight="400">APT, RPM, and PyPI clients</text>
+    <text x="60" y="229" fill="#364760" font-size="13.5" font-weight="400">send GET or If-None-Match</text>
+    <text x="60" y="246" fill="#364760" font-size="13.5" font-weight="400">with scoped API tokens.</text>
+    <path d="M60 272.5H306V272.5" fill="none" stroke="#C8D5E7"/>
+    <text x="60" y="294" fill="#1D4ED8" font-size="12.5" font-weight="600">read / write / admin scope ceiling</text>
+    <text x="60" y="314" fill="#1D4ED8" font-size="12.5" font-weight="600">Live RBAC &amp; CSEL grant check</text>
+    <text x="60" y="334" fill="#1D4ED8" font-size="12.5" font-weight="600">Pre-body token &amp; rev re-check</text>
+  </g>
+
+  <path d="M325 239.5H345V239.5" fill="none" stroke="#1D4ED8"/>
+  <path d="M341 236.0L345 239.5l-4 3.5" fill="none" stroke="#1D4ED8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <g data-box="348 115 278 248">
+    <rect x="348.5" y="115.5" width="277" height="247" fill="#FFFFFF" stroke="#C8D5E7" rx="8"/>
+    <rect x="364.5" y="131.5" width="32" height="26" fill="#F4F8FE" stroke="#C8D5E7" rx="5"/>
+    <text x="380.5" y="149" fill="#036789" font-size="12" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">02</text>
+    <text x="408" y="148" fill="#364760" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="0.8">REPLICA CACHE</text>
+    <text x="364" y="188" fill="#0F172A" font-size="20" font-weight="700" letter-spacing="-.25">Revision fingerprint</text>
+    <text x="364" y="212" fill="#364760" font-size="13.5" font-weight="400">Verify cross-replica catalog</text>
+    <text x="364" y="229" fill="#364760" font-size="13.5" font-weight="400">revision counters instead of</text>
+    <text x="364" y="246" fill="#364760" font-size="13.5" font-weight="400">querying every asset row.</text>
+    <path d="M364 272.5H610V272.5" fill="none" stroke="#C8D5E7"/>
+    <text x="364" y="294" fill="#036789" font-size="12" font-weight="600" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace">LISTEN/NOTIFY arka_invalidation</text>
+    <text x="364" y="314" fill="#036789" font-size="12.5" font-weight="600">Unified revision lock order (0031)</text>
+    <text x="364" y="334" fill="#036789" font-size="12.5" font-weight="600">Packages.gz-only upstream safe</text>
+  </g>
+
+  <path d="M629 239.5H649V239.5" fill="none" stroke="#1D4ED8"/>
+  <path d="M645 236.0L649 239.5l-4 3.5" fill="none" stroke="#1D4ED8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <g data-box="652 115 278 248">
+    <rect x="652.5" y="115.5" width="277" height="247" fill="#FFFFFF" stroke="#C8D5E7" rx="8"/>
+    <rect x="668.5" y="131.5" width="32" height="26" fill="#F4F8FE" stroke="#C8D5E7" rx="5"/>
+    <text x="684.5" y="149" fill="#965908" font-size="12" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">03</text>
+    <text x="712" y="148" fill="#364760" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="0.8">POLICY GATE</text>
+    <text x="668" y="188" fill="#0F172A" font-size="20" font-weight="700" letter-spacing="-.25">Batch policy snapshot</text>
+    <text x="668" y="212" fill="#364760" font-size="13.5" font-weight="400">Evaluate quarantine, scan, and</text>
+    <text x="668" y="229" fill="#364760" font-size="13.5" font-weight="400">SPDX license policies in batch</text>
+    <text x="668" y="246" fill="#364760" font-size="13.5" font-weight="400">before streaming responses.</text>
+    <path d="M668 272.5H914V272.5" fill="none" stroke="#C8D5E7"/>
+    <text x="668" y="294" fill="#965908" font-size="12.5" font-weight="600">Single snapshot per index read</text>
+    <text x="668" y="314" fill="#965908" font-size="12.5" font-weight="600">Released before sync audit writes</text>
+    <text x="668" y="334" fill="#965908" font-size="12.5" font-weight="600">401 fail-closed on token revoke</text>
+  </g>
+
+  <path d="M933 239.5H953V239.5" fill="none" stroke="#1D4ED8"/>
+  <path d="M949 236.0L953 239.5l-4 3.5" fill="none" stroke="#1D4ED8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <g data-box="956 115 278 248">
+    <rect x="956.5" y="115.5" width="277" height="247" fill="#FFFFFF" stroke="#C8D5E7" rx="8"/>
+    <rect x="972.5" y="131.5" width="32" height="26" fill="#F4F8FE" stroke="#C8D5E7" rx="5"/>
+    <text x="988.5" y="149" fill="#047857" font-size="12" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">04</text>
+    <text x="1016" y="148" fill="#364760" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="0.8">UPSTREAM PROXY</text>
+    <text x="972" y="188" fill="#0F172A" font-size="20" font-weight="700" letter-spacing="-.25">Singleflight 304 CAS</text>
+    <text x="972" y="212" fill="#364760" font-size="13.5" font-weight="400">Coalesce conditional upstream</text>
+    <text x="972" y="229" fill="#364760" font-size="13.5" font-weight="400">refreshes and guard cache TTL</text>
+    <text x="972" y="246" fill="#364760" font-size="13.5" font-weight="400">updates with URL hashes.</text>
+    <path d="M972 272.5H1218V272.5" fill="none" stroke="#C8D5E7"/>
+    <text x="972" y="294" fill="#047857" font-size="12.5" font-weight="600">Final URL SHA-256 CAS (0026)</text>
+    <text x="972" y="314" fill="#047857" font-size="12.5" font-weight="600">Waiter decoupling + hop timeout</text>
+    <text x="972" y="334" fill="#047857" font-size="12.5" font-weight="600">Fast 304 Not Modified to clients</text>
+  </g>
+
+  <g data-box="44 384 1190 64">
+    <rect x="44.5" y="384.5" width="1189" height="63" fill="#EAF2FF" stroke="#C8D5E7" rx="8"/>
+    <circle cx="64" cy="416" r="4" fill="#047857"/>
+    <text x="79" y="410" fill="#047857" font-size="10.5" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="1">LIVE POSTGRESQL 16 VERIFICATION</text>
+    <text x="79" y="429" fill="#0F172A" font-size="14" font-weight="700">APT · RPM · PyPI Hot Indexes</text>
+    <path d="M388.5 398H388.5V434" fill="none" stroke="#C8D5E7"/>
+    <text x="414" y="422" fill="#0F172A" font-size="21" font-weight="700">642 → 3 SQL</text>
+    <text x="556" y="421" fill="#364760" font-size="13.5" font-weight="400">Single-repo 200 / 304</text>
+    <path d="M726.5 398H726.5V434" fill="none" stroke="#C8D5E7"/>
+    <text x="752" y="422" fill="#0F172A" font-size="21" font-weight="700">8 SQL</text>
+    <text x="824" y="421" fill="#364760" font-size="13.5" font-weight="400">8-leaf × 32-comp group</text>
+    <path d="M998.5 398H998.5V434" fill="none" stroke="#C8D5E7"/>
+    <text x="1024" y="422" fill="#0F172A" font-size="21" font-weight="700">O(1)</text>
+    <text x="1078" y="421" fill="#364760" font-size="13.5" font-weight="400">Hot query scaling</text>
+  </g>
+</svg>

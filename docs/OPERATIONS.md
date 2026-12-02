@@ -6,11 +6,11 @@
 
 ## 1. Backup & Restore Drill SOP (PostgreSQL 16 + RustFS/S3)
 
-Arka stores **all metadata** (repositories, artifacts, assets, RBAC/Teams, security scans, SBOMs, signatures, signing keys, jobs, audit events) in **PostgreSQL** and **all immutable content-addressed blobs** (`sha256` keys) in **RustFS / S3** (or filesystem storage pools).
+Arka stores **all metadata** (repositories, artifacts, assets, RBAC/Teams, security scans, SBOMs, signatures, signing keys, jobs, transactional webhook outbox events, audit events) in **PostgreSQL** and **all immutable content-addressed blobs** (`sha256` keys with generation suffixes for isolated GC) in **RustFS / S3**, **Azure Blob**, or **filesystem storage pools**.
 
 Because blobs are content-addressed and immutable, **PostgreSQL is the consistency anchor**:
-1. **Always snapshot or replicate RustFS/S3 buckets first (or enable bucket versioning / cross-region replication)**, then take a consistent logical/physical PostgreSQL backup (`pg_dump -Fc` or WAL-archived basebackup).
-2. **Pause Blob GC during cold backup windows** (or ensure S3 object retention / soft-delete exceeds your backup window) so unreferenced blobs referenced by a slightly older DB snapshot are never deleted prematurely.
+1. **Always snapshot or replicate object storage buckets/containers first (or enable bucket versioning / cross-region replication)**, then take a consistent logical/physical PostgreSQL backup (`pg_dump -Fc` or WAL-archived basebackup).
+2. **Pause Blob GC during cold backup windows** (or ensure S3/Azure object retention / soft-delete exceeds your backup window) so unreferenced blobs referenced by a slightly older DB snapshot are never deleted prematurely. During normal operation, Blob GC coordinates with writers via PostgreSQL write-intent leases, isolates blob generations, and validates cross-pool `backend_identity` before sweeping orphans.
 
 ### Automated Verification Drill (`scripts/backup-drill.sh`)
 
@@ -123,6 +123,13 @@ If an unexpected client issue occurs during Phase 3:
    - Switch Ingress back to Nexus 3 for reads.
    - Export any newly published artifacts from Arka since the cutover timestamp using `listRepositoryAssets` + audit events (`asset.published`), push them to Nexus 3, and resume writes on Nexus 3.
    - Keep Arka in `pull_through_proxy` mode until the issue is diagnosed and re-verified.
+
+## 4. Runtime Probes, Metrics Security, Outbox & Ephemeral Disk
+
+- **Separated Health Probes & Bounded Shutdown**: Configure Kubernetes liveness probes against `GET /api/v1/health/live` (or `GET /api/v1/health`) and readiness probes against `GET /api/v1/ready` (checks live PostgreSQL + default BlobStore connectivity). On `SIGTERM`, Arka drains HTTP traffic, flushes the transactional webhook outbox and background workers within a bounded phased shutdown budget, and closes PostgreSQL last.
+- **Metrics Endpoint Fail-Closed**: Set `ARKA_METRICS_REQUIRE_AUTH=true` alongside a non-empty `ARKA_METRICS_AUTH_TOKEN` when exposing `/metrics` (including on a dedicated `ARKA_METRICS_LISTEN_ADDR` port); startup fails closed if auth is required without a token.
+- **Transactional Webhook Outbox**: Publication transactions persist webhook delivery events atomically inside PostgreSQL with stable event IDs and distinct per-delivery attempt IDs, preventing silent drops on pod restarts.
+- **Ephemeral `/tmp` Budget**: Arka stages large package archives and Helm/OCI uploads to temporary disk outside database write locks. Keep at least **2 GiB** of writable ephemeral storage mounted at `/tmp` in Docker Compose, Kustomize, and Helm deployments.
 
 ## OCI / Docker registry hosts and anonymous pulls
 

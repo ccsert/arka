@@ -16,7 +16,8 @@
 | **v0.4** | Enterprise Supply Chain & Format Wave 3 | **Done** | Vulnerability scanning hooks, SBOM/Cosign verification, Teams/LDAP RBAC, NuGet/APT/RPM/AI Model formats |
 | **v0.5–v0.9** | Cutover Fidelity, 26 Formats & Enterprise Parity | **Done** | 26/26 official CLIs verified, generated SDK/CLI, Nexus 3 cutover workbench, Portable CSEL, outbound proxy, global search |
 | **v1.0.0-rc.1** | Unified Release, GA Ops Hardening & Offline Verification | **Done** | Dual-arch GHCR images, OCI Helm Chart, standalone `arkactl` (Unix + Windows), Cosign keyless + air-gapped verification, Scanner two-stage DB rotation & DB metrics |
-| **v1.1+** | Post-GA Governance & Ecosystem Expansion | **In Progress** | SBOM License Compliance Gate (`off`/`audit`/`enforce`, pure-Go SPDX 2.3, expiring exemptions) shipped on `main` |
+| **v1.0.0** | General Availability (GA) Reliability & Scale Hardening | **Done** | Generation-isolated Blob GC & `backend_identity`, cross-replica O(1) hot index cache & batch policy, Azure Blob staging/GC/capabilities, Transactional Webhook Outbox, Proxy `304` CAS, API Token scope ceilings, 26-format CI release gate & Azurite live E2E |
+| **v1.1+** | Post-GA Governance & Ecosystem Expansion | **In Progress** | SBOM License Compliance Gate (`off`/`audit`/`enforce`, pure-Go SPDX 2.3, expiring exemptions) shipped; ongoing post-GA governance & ecosystem integrations |
 
 ---
 
@@ -136,12 +137,13 @@
 
 ---
 
-## 🎯 v1.0.0-rc.1 & v1.1+ — Unified Release, Ops Hardening & License Compliance
+## ✅ v1.0.0 — General Availability (Completed)
 
-- [x] **Phase 1 · Unified Release (`v1.0.0-rc.1`)**: Dual-arch `ghcr.io/ccsert/arka` & `arka-scanner` images (`-rc.*` never moves `:latest`), OCI Helm Chart (`oci://ghcr.io/ccsert/charts/arka`), standalone Unix + Windows `arkactl` archives, and Cosign Keyless OIDC signatures + `release-manifest.json`.
-- [x] **Phase 2 · GA Ops Hardening**: Two-stage `scanner.dbUpdater` CronJob rotation (read-only scanner + `egress: []`), Scanner DB freshness Prometheus gauges (96h warning ahead of 120h expiry), and air-gapped offline verification (`scripts/verify-release-offline.sh`).
-- [x] **Phase 3 · SBOM License Compliance Gate (`v1.1+`)**: Repository-level `off`/`audit`/`enforce` license policy gate with pure-Go SPDX 2.3 expression evaluation (`AND`/`OR`/`WITH`/`LicenseRef`), expiring exemptions, Console Licenses tab & Component Licenses inspector, and `arkactl security licenses` commands.
-- [ ] Run final GA release review & promote stable tag `v1.0.0`.
+- [x] **Unified Release & Air-Gap Verification**: Dual-arch `ghcr.io/ccsert/arka` & `arka-scanner` images (`v1.0.0` promoted to `:latest`), OCI Helm Chart (`oci://ghcr.io/ccsert/charts/arka`), standalone Unix + Windows `arkactl` archives, Cosign Keyless OIDC signatures + `release-manifest.json`, and air-gapped offline verification (`scripts/verify-release-offline.sh`).
+- [x] **Storage Reliability, Generation-Isolated GC & Azure Parity (`0022`–`0025`, `0027`)**: Immutable blob generation keys, PostgreSQL write-intent leases, cross-pool `backend_identity` isolation across S3/Azure/FS, full Azure Blob chunked upload staging & paginated generation sweep, and explicit `StoragePool.Capabilities` (`uploadStaging`, `generationCleanup`, `presignedDownload`).
+- [x] **Cross-Replica Hot Index Cache, Proxy `304` CAS & Transactional Outbox (`0026`, `0028`–`0031`)**: O(1) catalog revision cache + batch download-policy evaluation for APT/RPM/PyPI, singleflight Proxy `304` CAS with final upstream URL SHA-256 fingerprinting, transactional Webhook Outbox with stable event/attempt IDs, and bounded phased shutdown with `/api/v1/health/live` + fail-closed `ARKA_METRICS_REQUIRE_AUTH`.
+- [x] **Supply Chain, Security & Protocol Hardening**: Two-stage `scanner.dbUpdater` CronJob rotation + 96h DB freshness gauges, SBOM License Compliance Gate (`off`/`audit`/`enforce`, pure-Go SPDX 2.3, expiring exemptions), API Token scope ceilings (`read`/`write`/`admin`), OCI anonymous cold pulls & host-mapped registry routes, APT `control.tar.xz`/`control.tar.zst`, and dynamic 26-format Go + Console TypeScript AST guardrails.
+- [x] **CI 26-Format Release Gate & Live Azurite Verification**: PR Fast 9 + path-sharded suites, full 26-format release matrix with four-state reporting (`passed`/`failed`/`skipped`/`missing_tool`), live Azurite 3.38.0 E2E in CI, and traceable `mixed-upload`/`hot-index` benchmarks.
 
 ---
 

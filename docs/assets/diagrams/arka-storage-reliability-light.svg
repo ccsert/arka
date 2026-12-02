@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="480" viewBox="0 0 1280 480" role="img" aria-labelledby="title desc" font-family="Arial, Helvetica, sans-serif">
+  <title id="title">Arka v1.0.0 storage reliability and generation-isolated Blob GC</title>
+  <desc id="desc">Four stages: stage archives and OCI chunks outside database write locks under renewed PostgreSQL write-intent leases; store immutable bytes by SHA-256 and generation key; commit asset, blob reference, quota, and transactional webhook outbox in one PostgreSQL transaction; sweep unreferenced blob generations after checking cross-pool backend_identity and active leases.</desc>
+  <rect x="0" y="0" width="1280" height="480" fill="#F8FAFC"/>
+  <rect x="0.5" y="0.5" width="1279" height="479" fill="none" stroke="#C8D5E7" rx="10"/>
+  <text x="44" y="32" fill="#1D4ED8" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="1.45">ARKA  /  STORAGE RELIABILITY</text>
+  <text x="44" y="66" fill="#0F172A" font-size="34" font-weight="700" letter-spacing="-.75">Write leases, atomic commit, and generation GC</text>
+  <text x="45" y="89" fill="#364760" font-size="14" font-weight="400">Stage bytes outside database write locks, commit catalog and webhooks atomically, and isolate orphan cleanup across pools.</text>
+
+  <g data-box="44 115 278 248">
+    <rect x="44.5" y="115.5" width="277" height="247" fill="#FFFFFF" stroke="#C8D5E7" rx="8"/>
+    <rect x="60.5" y="131.5" width="32" height="26" fill="#F4F8FE" stroke="#C8D5E7" rx="5"/>
+    <text x="76.5" y="149" fill="#1D4ED8" font-size="12" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">01</text>
+    <text x="104" y="148" fill="#364760" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="0.8">INGESTION</text>
+    <text x="60" y="188" fill="#0F172A" font-size="20" font-weight="700" letter-spacing="-.25">Stage outside locks</text>
+    <text x="60" y="212" fill="#364760" font-size="13.5" font-weight="400">Buffer archives and OCI chunks</text>
+    <text x="60" y="229" fill="#364760" font-size="13.5" font-weight="400">under renewed PostgreSQL</text>
+    <text x="60" y="246" fill="#364760" font-size="13.5" font-weight="400">write-intent leases.</text>
+    <path d="M60 272.5H306V272.5" fill="none" stroke="#C8D5E7"/>
+    <text x="60" y="294" fill="#1D4ED8" font-size="12.5" font-weight="600">FS · S3 / RustFS · Azure Blob</text>
+    <text x="60" y="314" fill="#1D4ED8" font-size="12.5" font-weight="600">Out-of-lock /tmp &amp; chunk staging</text>
+    <text x="60" y="334" fill="#1D4ED8" font-size="12.5" font-weight="600">No long-held repo write locks</text>
+  </g>
+
+  <path d="M325 239.5H345V239.5" fill="none" stroke="#1D4ED8"/>
+  <path d="M341 236.0L345 239.5l-4 3.5" fill="none" stroke="#1D4ED8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <g data-box="348 115 278 248">
+    <rect x="348.5" y="115.5" width="277" height="247" fill="#FFFFFF" stroke="#C8D5E7" rx="8"/>
+    <rect x="364.5" y="131.5" width="32" height="26" fill="#F4F8FE" stroke="#C8D5E7" rx="5"/>
+    <text x="380.5" y="149" fill="#036789" font-size="12" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">02</text>
+    <text x="408" y="148" fill="#364760" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="0.8">OBJECT LAYER</text>
+    <text x="364" y="188" fill="#0F172A" font-size="20" font-weight="700" letter-spacing="-.25">Generation key</text>
+    <text x="364" y="212" fill="#364760" font-size="13.5" font-weight="400">Address immutable bytes by</text>
+    <text x="364" y="229" fill="#364760" font-size="13.5" font-weight="400">SHA-256 plus generation key</text>
+    <text x="364" y="246" fill="#364760" font-size="13.5" font-weight="400">to isolate concurrent GC.</text>
+    <path d="M364 272.5H610V272.5" fill="none" stroke="#C8D5E7"/>
+    <text x="364" y="294" fill="#036789" font-size="12" font-weight="600" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace">blobs/&lt;shard&gt;/&lt;sha256&gt;@&lt;gen&gt;</text>
+    <text x="364" y="314" fill="#036789" font-size="12.5" font-weight="600">Same-digest self-healing on miss</text>
+    <text x="364" y="334" fill="#036789" font-size="12.5" font-weight="600">Explicit pool capabilities in /api/v1</text>
+  </g>
+
+  <path d="M629 239.5H649V239.5" fill="none" stroke="#1D4ED8"/>
+  <path d="M645 236.0L649 239.5l-4 3.5" fill="none" stroke="#1D4ED8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <g data-box="652 115 278 248">
+    <rect x="652.5" y="115.5" width="277" height="247" fill="#FFFFFF" stroke="#C8D5E7" rx="8"/>
+    <rect x="668.5" y="131.5" width="32" height="26" fill="#F4F8FE" stroke="#C8D5E7" rx="5"/>
+    <text x="684.5" y="149" fill="#965908" font-size="12" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">03</text>
+    <text x="712" y="148" fill="#364760" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="0.8">POSTGRESQL 16</text>
+    <text x="668" y="188" fill="#0F172A" font-size="20" font-weight="700" letter-spacing="-.25">Atomic PG commit</text>
+    <text x="668" y="212" fill="#364760" font-size="13.5" font-weight="400">Persist asset, blob ref, quota,</text>
+    <text x="668" y="229" fill="#364760" font-size="13.5" font-weight="400">and webhook outbox in one</text>
+    <text x="668" y="246" fill="#364760" font-size="13.5" font-weight="400">PostgreSQL transaction.</text>
+    <path d="M668 272.5H914V272.5" fill="none" stroke="#C8D5E7"/>
+    <text x="668" y="294" fill="#965908" font-size="12.5" font-weight="600">Transactional Outbox (0028)</text>
+    <text x="668" y="314" fill="#965908" font-size="12.5" font-weight="600">Stable event_id + per-attempt ID</text>
+    <text x="668" y="334" fill="#965908" font-size="12.5" font-weight="600">Phased worker drain on SIGTERM</text>
+  </g>
+
+  <path d="M933 239.5H953V239.5" fill="none" stroke="#1D4ED8"/>
+  <path d="M949 236.0L953 239.5l-4 3.5" fill="none" stroke="#1D4ED8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <g data-box="956 115 278 248">
+    <rect x="956.5" y="115.5" width="277" height="247" fill="#FFFFFF" stroke="#C8D5E7" rx="8"/>
+    <rect x="972.5" y="131.5" width="32" height="26" fill="#F4F8FE" stroke="#C8D5E7" rx="5"/>
+    <text x="988.5" y="149" fill="#047857" font-size="12" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">04</text>
+    <text x="1016" y="148" fill="#364760" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="0.8">BACKGROUND GC</text>
+    <text x="972" y="188" fill="#0F172A" font-size="20" font-weight="700" letter-spacing="-.25">Generation sweep</text>
+    <text x="972" y="212" fill="#364760" font-size="13.5" font-weight="400">Verify physical pool identity</text>
+    <text x="972" y="229" fill="#364760" font-size="13.5" font-weight="400">and active leases before</text>
+    <text x="972" y="246" fill="#364760" font-size="13.5" font-weight="400">reclaiming orphan bytes.</text>
+    <path d="M972 272.5H1218V272.5" fill="none" stroke="#C8D5E7"/>
+    <text x="972" y="294" fill="#047857" font-size="12.5" font-weight="600">Cross-pool backend_identity (0027)</text>
+    <text x="972" y="314" fill="#047857" font-size="12.5" font-weight="600">Paginated sweep + HNS dir filter</text>
+    <text x="972" y="334" fill="#047857" font-size="12.5" font-weight="600">Per-object backoff &amp; quiet re-sweep</text>
+  </g>
+
+  <g data-box="44 384 1190 64">
+    <rect x="44.5" y="384.5" width="1189" height="63" fill="#EAF2FF" stroke="#C8D5E7" rx="8"/>
+    <circle cx="64" cy="416" r="4" fill="#047857"/>
+    <text x="79" y="410" fill="#047857" font-size="10.5" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="1">STORAGE INVARIANTS · 0022–0028</text>
+    <text x="79" y="429" fill="#0F172A" font-size="14" font-weight="700">FS · S3 / RustFS · Azure Blob</text>
+    <path d="M388.5 398H388.5V434" fill="none" stroke="#C8D5E7"/>
+    <text x="414" y="422" fill="#0F172A" font-size="21" font-weight="700">3 backends</text>
+    <text x="536" y="421" fill="#364760" font-size="13.5" font-weight="400">Staging &amp; generation GC</text>
+    <path d="M726.5 398H726.5V434" fill="none" stroke="#C8D5E7"/>
+    <text x="752" y="422" fill="#0F172A" font-size="21" font-weight="700">1 TX</text>
+    <text x="807" y="421" fill="#364760" font-size="13.5" font-weight="400">Asset + Webhook Outbox</text>
+    <path d="M998.5 398H998.5V434" fill="none" stroke="#C8D5E7"/>
+    <text x="1024" y="422" fill="#0F172A" font-size="21" font-weight="700">0 races</text>
+    <text x="1106" y="421" fill="#364760" font-size="13.5" font-weight="400">Lease-guarded</text>
+  </g>
+</svg>

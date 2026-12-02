@@ -25,6 +25,7 @@ Arka protects recoverable secrets in PostgreSQL (upstream & proxy passwords, S3/
 - **OIDC (Authorization Code + PKCE)**: Verifies state, single-use nonce, JWKS signature, issuer, audience, expiry, and UserInfo subject match, with automatic external group sync to Teams (`/api/v1/auth/oidc/providers`).
 - **LDAP / Active Directory**: Pure-Go RFC 4511 over `ldaps://` or StartTLS with service bind + user DN re-bind and `memberOf` / `groupBaseDn` team synchronization. Test before enabling via `POST /api/v1/auth/ldap/providers/{id}/test`.
 - **Fail-Closed RBAC & Teams**: Grants attach to users or Teams with live role inheritance, path/coordinate prefixes, and Portable CSEL predicates. Group reads check permissions on both the Group and the resolved member path.
+- **Scoped API Token Ceilings**: Create least-privilege CI/CD tokens with `arkactl tokens create --name ci --scope read` (or `write`, `admin`). Scoped tokens intersect with the owner's live grants as an upper bound, cannot manage credentials, and cannot exchange for unscoped protocol sessions.
 - **Delegated Capabilities**: Teams can be delegated `audit:read`, `security:scan:read`, `security:waiver:manage`, `routing:manage`, `selector:manage`, and `repo:admin` without full platform admin privileges.
 
 ---

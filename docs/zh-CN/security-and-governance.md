@@ -25,6 +25,7 @@ Arka 以版本化 AES-256-GCM 信封（`enc:v1:<key-id>:...`）加密 PostgreSQL
 - **OIDC（授权码 + PKCE）**：校验 state、一次性 nonce、JWKS 签名、issuer、audience、有效期与 UserInfo subject，并自动同步外部组到本地 Teams（`/api/v1/auth/oidc/providers`）。
 - **LDAP / Active Directory**：纯 Go RFC 4511，优先使用 `ldaps://` 或 StartTLS，通过服务 bind 查用户 DN 再以用户 DN 重 bind，支持 `memberOf` / `groupBaseDn` 组同步；启用前用 `POST /api/v1/auth/ldap/providers/{id}/test` 验证。
 - **Fail-Closed RBAC 与 Teams**：支持用户/团队动态角色继承、路径/坐标前缀与 Portable CSEL 授权；经 Group 读取时会同时校验 Group 与成员仓库的访问权限。
+- **API Token 作用域上限**：通过 `arkactl tokens create --name ci --scope read`（可选 `read`、`write`、`admin`）签发最小权限 CI 令牌。作用域上限与所属账号实时权限取交集，受限 Token 不可管理凭据，也不可换取无作用域协议会话。
 - **Capability 委托**：可按团队下放 `audit:read`、`security:scan:read`、`security:waiver:manage`、`routing:manage`、`selector:manage`、`repo:admin`，避免过度授予平台管理员权限。
 
 ---

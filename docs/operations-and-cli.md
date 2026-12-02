@@ -47,7 +47,7 @@ arkactl pools usage "$POOL_ID" --json
 arkactl repo get "$REPO_ID" --json
 ```
 
-Repository quotas (`quotaBytes`, `quotaWarnPercent`) count logical bytes per repository; uploading past a hard quota fails atomically with `HTTP 507 quota_exceeded`. Unreferenced physical bytes are freed by Blob GC.
+Repository quotas (`quotaBytes`, `quotaWarnPercent`) count logical bytes per repository; uploading past a hard quota fails atomically with `HTTP 507 quota_exceeded`. Unreferenced physical bytes are freed by generation-isolated Blob GC. Each pool returned by `arkactl pools list --json` also reports its `capabilities` (`uploadStaging`, `generationCleanup`, `presignedDownload`) so operators can verify resumable upload staging, orphan sweep, and redirect support per backend.
 
 ---
 
@@ -78,14 +78,17 @@ arkactl jobs enqueue blob_gc --dry-run --json
   arkactl repo delete-directory "$REPO_ID" "$prefix" --confirm "$prefix" --json
   ```
 
-Default background schedules: `ARKA_RETENTION_SCHEDULE_INTERVAL=1h`, `ARKA_GC_SCHEDULE_INTERVAL=6h`.
+Default background schedules: `ARKA_RETENTION_SCHEDULE_INTERVAL=1h`, `ARKA_GC_SCHEDULE_INTERVAL=6h`. Blob GC protects active uploads with PostgreSQL write-intent leases, sweeps unreferenced blob generations with per-object retry backoff, and checks credential-free `backend_identity` before reclaiming objects across pools that might share a physical bucket, container, or filesystem mount.
+
+<ThemeDiagram name="storage-reliability" alt="Arka v1.0.0 storage reliability pipeline: upload and out-of-lock staging under write-intent leases, atomic PostgreSQL commit with blob generation key and webhook outbox, and generation-isolated orphan GC with backend identity checks." />
 
 ---
 
 ## 4. Prometheus Metrics & Health Probes
 
-- **Arka Server**: Liveness `GET /api/v1/health`, Readiness `GET /api/v1/ready`, Prometheus `GET /metrics` (dedicated port `:9090` in Helm/Kustomize prod, or `:8080` with `ARKA_METRICS_AUTH_TOKEN`). Grafana dashboard: `deploy/grafana/arka-dashboard.json`.
+- **Arka Server**: Liveness `GET /api/v1/health/live` (and `GET /api/v1/health`), Readiness `GET /api/v1/ready`, Prometheus `GET /metrics` (dedicated port `:9090` in Helm/Kustomize prod, or `:8080` with `ARKA_METRICS_AUTH_TOKEN`; set `ARKA_METRICS_REQUIRE_AUTH=true` to fail closed if the token is missing). Grafana dashboard: `deploy/grafana/arka-dashboard.json`.
 - **Arka Scanner**: Liveness `GET :8091/healthz`, Readiness `GET :8091/readyz`, Prometheus `GET :8091/metrics` (always HTTP `200`, even when `/readyz` returns `503`).
+- **Ephemeral `/tmp` & Webhook Outbox**: Keep at least **2 GiB** of writable `/tmp` ephemeral storage for out-of-lock upload staging. Webhook deliveries are recorded atomically in PostgreSQL's transactional outbox (`event_id` + per-attempt ID) and drained during bounded phased shutdown.
 
 | Signal | Prometheus Metrics |
 | :--- | :--- |
@@ -120,7 +123,7 @@ PostgreSQL is the consistency anchor; blobs are immutable and content-addressed 
 Run against isolated environments from a repository checkout:
 
 ```bash
-# 26-format native package manager matrix
+# 26-format native package manager matrix (four-state JSON report: passed/failed/skipped/missing_tool)
 ./scripts/cli-matrix-all.sh --wave all --report-dir "$(mktemp -d)"
 
 # Real-world npm/pnpm/Yarn, Go + sumdb, PyPI, and Maven workloads
@@ -128,4 +131,9 @@ Run against isolated environments from a repository checkout:
 
 # Live Sonatype Nexus OSS 3.76.1 migration & cutover suite
 ARKA_NEXUS_LIVE_EVIDENCE="$(mktemp -d)" ./scripts/verify-nexus3-live-migration.sh
+
+# Live PostgreSQL 16 + Azurite / RustFS storage & heavy-load benchmarks
+make test-e2e && make test-s3
+./scripts/bench.sh --scenario mixed-upload
+./scripts/bench.sh --scenario hot-index
 ```

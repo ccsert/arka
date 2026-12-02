@@ -21,4 +21,10 @@ digest=$(crane digest "$ref:1.0.0")
 crane pull "$ref@$digest" image.tar
 ```
 
-If login works but push returns 403, check that the target is writable Hosted, the image starts with the correct repository name, and the account has permission. If the client reaches an internal address, check the challenge `realm`, chunked-upload `Location`, and `ARKA_BASE_URL`. Reverse proxies must forward `/v2/`, including `/v2/token`, and support large request bodies. Use `crane --insecure` for local plain HTTP testing only. The production example uses HTTPS.
+If login works but push returns 403, check that the target is writable Hosted, the image starts with the correct repository name, and the account has permission. If the client reaches an internal address, check the challenge `realm`, chunked-upload `Location`, and `ARKA_BASE_URL`. Reverse proxies must forward `/v2/` (including `/v2/token`) and support large request bodies. Use `crane --insecure` for local plain HTTP testing only. The production example uses HTTPS.
+
+## Production host routes, anonymous pulls & limits
+
+- **Dedicated registry hostnames**: Configure `ARKA_OCI_HOST_ROUTES` to map a dedicated hostname (e.g. `registry.example.com/team/my-app:1.0.0`) directly to separate read/write OCI repositories without embedding the Arka repository prefix in image references. See [OCI / Docker registry hosts](../OPERATIONS.md#oci-docker-registry-hosts-and-anonymous-pulls).
+- **Anonymous cold pulls**: Repositories with `anonymousRead` enabled support unauthenticated `docker pull` and `crane pull` (including cold proxy misses) via short-lived, image-scoped `/v2/token` pull grants.
+- **Manifest size limit & safe deletion**: Manifest uploads exceeding **16 MiB** are rejected with `HTTP 413 MANIFEST_INVALID`. Deleting a manifest digest from one image uses per-image alias isolation so other images sharing the same digest remain intact, and OCI retention policies protect layers referenced by retained tagged manifests.

@@ -45,7 +45,7 @@ arkactl pools usage "$POOL_ID" --json
 arkactl repo get "$REPO_ID" --json
 ```
 
-仓库配额（`quotaBytes`、`quotaWarnPercent`）按逻辑字节计算，超额上传会原子返回 `HTTP 507 quota_exceeded`；存储池按已登记 Blob 去重统计物理占用，无引用对象由 Blob GC 回收。
+仓库配额（`quotaBytes`、`quotaWarnPercent`）按逻辑字节计算，超额上传会原子返回 `HTTP 507 quota_exceeded`；存储池按已登记 Blob 去重统计物理占用，无引用对象由世代隔离的 Blob GC 回收。`arkactl pools list --json` 还会返回每个存储池的 `capabilities`（`uploadStaging`、`generationCleanup`、`presignedDownload`），便于核对分块暂存、孤儿清扫与预签名直下能力。
 
 ---
 
@@ -76,14 +76,17 @@ arkactl jobs enqueue blob_gc --dry-run --json
   arkactl repo delete-directory "$REPO_ID" "$prefix" --confirm "$prefix" --json
   ```
 
-后台调度默认周期：`ARKA_RETENTION_SCHEDULE_INTERVAL=1h`、`ARKA_GC_SCHEDULE_INTERVAL=6h`。
+后台调度默认周期：`ARKA_RETENTION_SCHEDULE_INTERVAL=1h`、`ARKA_GC_SCHEDULE_INTERVAL=6h`。Blob GC 通过 PostgreSQL 写意向租约保护在途上传，按世代键与单对象退避清扫孤立对象，并在回收前基于无凭据的 `backend_identity` 防止共享同一物理桶/容器/挂载点的跨池误删。
+
+<ThemeDiagram name="storage-reliability" alt="Arka v1.0.0 存储可靠性与世代隔离 Blob GC 架构：写意向租约与写锁外暂存、PostgreSQL 单事务原子提交资产与 Webhook Outbox、以及带物理后端身份隔离的分页孤儿清扫。" />
 
 ---
 
 ## 4. Prometheus 指标与健康探针
 
-- **Arka 主服务**：存活 `GET /api/v1/health`，就绪 `GET /api/v1/ready`，指标 `GET /metrics`（Helm/Kustomize 生产默认独立监听 `:9090`，或在 `:8080` 配合 `ARKA_METRICS_AUTH_TOKEN`）。Grafana 仪表板见 `deploy/grafana/arka-dashboard.json`。
+- **Arka 主服务**：存活 `GET /api/v1/health/live`（兼容 `GET /api/v1/health`），就绪 `GET /api/v1/ready`，指标 `GET /metrics`（Helm/Kustomize 生产默认独立监听 `:9090`，或在 `:8080` 配合 `ARKA_METRICS_AUTH_TOKEN`；设置 `ARKA_METRICS_REQUIRE_AUTH=true` 后若未配置 Token 将在启动阶段 Fail-Closed 拒绝启动）。Grafana 仪表板见 `deploy/grafana/arka-dashboard.json`。
 - **Arka Scanner**：存活 `GET :8091/healthz`，就绪 `GET :8091/readyz`，指标 `GET :8091/metrics`（`/readyz` 503 时仍返回 HTTP `200`）。
+- **`/tmp` 临时盘预算与事务型 Webhook Outbox**：大包与分片上传会在数据库写锁外暂存，生产部署（Compose / Kustomize / Helm）请为 `/tmp` 预留至少 **2 GiB** 临时存储空间。Webhook 事件随发布事务原子落库（稳定 `event_id` 与独立重试 `attempt_id`），优雅停机时按阶段有界排空。
 
 | 观测维度 | 关键 Prometheus 指标 |
 | :--- | :--- |
@@ -118,7 +121,7 @@ PostgreSQL 是全库一致性锚点，Blob 在对象存储/文件系统中按 SH
 在仓库根目录于隔离环境执行：
 
 ```bash
-# 26 种原生包管理器全链路矩阵
+# 26 种原生包管理器全链路矩阵（输出四态 JSON 报告：passed/failed/skipped/missing_tool）
 ./scripts/cli-matrix-all.sh --wave all --report-dir "$(mktemp -d)"
 
 # 真实大型项目（npm/pnpm/Yarn 754 节点、Go + sumdb、PyPI、Maven）冷/热/离线安装
@@ -126,6 +129,11 @@ PostgreSQL 是全库一致性锚点，Blob 在对象存储/文件系统中按 SH
 
 # Sonatype Nexus OSS 3.76.1 实机迁移、502 重试与 CI 门禁验收
 ARKA_NEXUS_LIVE_EVIDENCE="$(mktemp -d)" ./scripts/verify-nexus3-live-migration.sh
+
+# 实时 PostgreSQL 16 + Azurite / RustFS 存储与重载基准验收
+make test-e2e && make test-s3
+./scripts/bench.sh --scenario mixed-upload
+./scripts/bench.sh --scenario hot-index
 ```
 
 更多排查指南见[常见安装与排障 FAQ](troubleshooting.md)与[发行版验签与离线部署指南](release-verification.md)。

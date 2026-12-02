@@ -1,10 +1,20 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { withBase } from 'vitepress'
 
-defineProps<{
-  name: 'architecture' | 'nexus3-cutover'
+const diagrams = {
+  architecture: { width: 1280, height: 700 },
+  'nexus3-cutover': { width: 1280, height: 420 },
+  'storage-reliability': { width: 1280, height: 480 },
+  'hot-index-pipeline': { width: 1280, height: 480 },
+} as const
+
+const props = defineProps<{
+  name: keyof typeof diagrams
   alt: string
 }>()
+
+const diagram = computed(() => diagrams[props.name])
 </script>
 
 <template>
@@ -13,8 +23,8 @@ defineProps<{
       <img
         :src="withBase('/assets/diagrams/arka-' + name + '-' + mode + '.svg')"
         :alt="alt"
-        width="1280"
-        :height="name === 'architecture' ? 700 : 420"
+        :width="diagram.width"
+        :height="diagram.height"
         loading="lazy"
         decoding="async"
       >

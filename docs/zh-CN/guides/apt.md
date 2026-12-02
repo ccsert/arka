@@ -27,7 +27,7 @@ curl -fsS -H "Authorization: Bearer $ARKA_WRITE_TOKEN" \
   -T widget_1.2.3_arm64.deb "$WRITE/widget_1.2.3_arm64.deb"
 ```
 
-在 `./widget/DEBIAN/control` 声明包名、版本、维护者、描述及真实架构。Arka 解析 gzip 压缩或未压缩的 control.tar，将裸文件名映射为 `pool/main/…`。索引里的 `Filename` 是实际下载路径。
+在 `./widget/DEBIAN/control` 声明包名、版本、维护者、描述及真实架构。Arka 原生解析 `control.tar.gz`、`control.tar.xz`、`control.tar.zst` 与未压缩 `control.tar`，将裸文件名映射为 `pool/main/…`。索引里的 `Filename` 是实际下载路径。
 
 ## 部署可信公钥并配置消费端
 
@@ -84,7 +84,7 @@ APT 通过可信 Release 签名验证索引，并按索引属性核对包。验�
 
 | 现象 | 定位与处理 |
 |---|---|
-| 上传返回 unsupported Debian control archive compression | 将构建切换为 `dpkg-deb -Zgzip`，再检查 control 压缩格式。 |
+| 上传拒绝 Debian control 归档 | 检查 `control.tar` 是否为 gzip、xz、zstd 或未压缩 tar，压缩前后体积不超过 16 MiB，且 `control` 文件不超过 1 MiB。 |
 | NO_PUBKEY 或仓库没有签名 | 核验签名密钥是否绑定到客户端访问的仓库、`dists/stable/InRelease` 和 keyring 指纹。矩阵的 `trusted=yes` 只用于未配置签名的临时实例。 |
 | Unable to locate package | 检查 `dpkg --print-architecture` 和 `dists/stable/main/binary-架构/Packages`，核对 Group 成员和包的 Architecture。 |
 
