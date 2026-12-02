@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="480" viewBox="0 0 1280 480" role="img" aria-labelledby="title desc" font-family="Arial, Helvetica, sans-serif">
+  <title id="title">Arka v1.1 enterprise supply chain: keyless CI OIDC, OCI 1.1 Referrers, immutable build promotion, and multi-cloud storage</title>
+  <desc id="desc">Four v1.1 pillars: CI Workload OIDC token exchange without static secrets; OCI Distribution 1.1 Referrers API and ORAS artifacts; custom artifact properties, Build Info lineage, and immutable policy-gated promotion; native GCS storage pools plus JFrog Artifactory and Harbor v2.0 migration drivers.</desc>
+  <rect x="0" y="0" width="1280" height="480" fill="#F8FAFC"/>
+  <rect x="0.5" y="0.5" width="1279" height="479" fill="none" stroke="#C8D5E7" rx="10"/>
+  <text x="44" y="32" fill="#1D4ED8" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="1.45">ARKA  /  v1.1 ENTERPRISE SUPPLY CHAIN</text>
+  <text x="44" y="66" fill="#0F172A" font-size="34" font-weight="700" letter-spacing="-.75">Keyless CI, OCI Referrers, and immutable promotion</text>
+  <text x="45" y="89" fill="#364760" font-size="14" font-weight="400">Authenticate CI workloads via OIDC, attach Cosign/SBOM referrers, store across 4 backends, and promote verified builds.</text>
+
+  <g data-box="44 115 278 248">
+    <rect x="44.5" y="115.5" width="277" height="247" fill="#FFFFFF" stroke="#C8D5E7" rx="8"/>
+    <rect x="60.5" y="131.5" width="32" height="26" fill="#F4F8FE" stroke="#C8D5E7" rx="5"/>
+    <text x="76.5" y="149" fill="#1D4ED8" font-size="12" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">01</text>
+    <text x="104" y="148" fill="#364760" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="0.8">KEYLESS CI</text>
+    <text x="60" y="188" fill="#0F172A" font-size="20" font-weight="700" letter-spacing="-.25">Workload OIDC</text>
+    <text x="60" y="212" fill="#364760" font-size="13.5" font-weight="400">Exchange GitHub, GitLab, or</text>
+    <text x="60" y="229" fill="#364760" font-size="13.5" font-weight="400">K8s SA JWTs for short-lived</text>
+    <text x="60" y="246" fill="#364760" font-size="13.5" font-weight="400">scoped Arka tokens (0032).</text>
+    <path d="M60 272.5H306V272.5" fill="none" stroke="#C8D5E7"/>
+    <text x="60" y="294" fill="#1D4ED8" font-size="12.5" font-weight="600">read / write ceiling · TTL ≤ 3600s</text>
+    <text x="60" y="314" fill="#1D4ED8" font-size="12.5" font-weight="600">Instant revoke on policy disable</text>
+    <text x="60" y="334" fill="#1D4ED8" font-size="12.5" font-weight="600">Dial-time SSRF IP guard</text>
+  </g>
+
+  <path d="M325 239.5H345V239.5" fill="none" stroke="#1D4ED8"/>
+  <path d="M341 236.0L345 239.5l-4 3.5" fill="none" stroke="#1D4ED8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <g data-box="348 115 278 248">
+    <rect x="348.5" y="115.5" width="277" height="247" fill="#FFFFFF" stroke="#C8D5E7" rx="8"/>
+    <rect x="364.5" y="131.5" width="32" height="26" fill="#F4F8FE" stroke="#C8D5E7" rx="5"/>
+    <text x="380.5" y="149" fill="#036789" font-size="12" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">02</text>
+    <text x="408" y="148" fill="#364760" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="0.8">OCI 1.1 &amp; ORAS</text>
+    <text x="364" y="188" fill="#0F172A" font-size="20" font-weight="700" letter-spacing="-.25">Referrers API</text>
+    <text x="364" y="212" fill="#364760" font-size="13.5" font-weight="400">Attach Cosign signatures and</text>
+    <text x="364" y="229" fill="#364760" font-size="13.5" font-weight="400">Syft SBOMs natively to image</text>
+    <text x="364" y="246" fill="#364760" font-size="13.5" font-weight="400">digests with subject indexing.</text>
+    <path d="M364 272.5H610V272.5" fill="none" stroke="#C8D5E7"/>
+    <text x="364" y="294" fill="#036789" font-size="12" font-weight="600" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace">GET /v2/&lt;name&gt;/referrers/&lt;sha&gt;</text>
+    <text x="364" y="314" fill="#036789" font-size="12.5" font-weight="600">Hosted · Proxy fallback · Group</text>
+    <text x="364" y="334" fill="#036789" font-size="12.5" font-weight="600">Graph retention protects referrers</text>
+  </g>
+
+  <path d="M629 239.5H649V239.5" fill="none" stroke="#1D4ED8"/>
+  <path d="M645 236.0L649 239.5l-4 3.5" fill="none" stroke="#1D4ED8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <g data-box="652 115 278 248">
+    <rect x="652.5" y="115.5" width="277" height="247" fill="#FFFFFF" stroke="#C8D5E7" rx="8"/>
+    <rect x="668.5" y="131.5" width="32" height="26" fill="#F4F8FE" stroke="#C8D5E7" rx="5"/>
+    <text x="684.5" y="149" fill="#965908" font-size="12" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">03</text>
+    <text x="712" y="148" fill="#364760" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="0.8">BUILDS &amp; PROPS</text>
+    <text x="668" y="188" fill="#0F172A" font-size="20" font-weight="700" letter-spacing="-.25">Immutable promote</text>
+    <text x="668" y="212" fill="#364760" font-size="13.5" font-weight="400">Record CI build lineage, tag</text>
+    <text x="668" y="229" fill="#364760" font-size="13.5" font-weight="400">key=value properties, and</text>
+    <text x="668" y="246" fill="#364760" font-size="13.5" font-weight="400">promote dev → prod (0033).</text>
+    <path d="M668 272.5H914V272.5" fill="none" stroke="#C8D5E7"/>
+    <text x="668" y="294" fill="#965908" font-size="12.5" font-weight="600">Zero-copy same-pool blob reuse</text>
+    <text x="668" y="314" fill="#965908" font-size="12.5" font-weight="600">Quarantine &amp; SPDX gate on promote</text>
+    <text x="668" y="334" fill="#965908" font-size="12.5" font-weight="600">Search ?property=key=value filter</text>
+  </g>
+
+  <path d="M933 239.5H953V239.5" fill="none" stroke="#1D4ED8"/>
+  <path d="M949 236.0L953 239.5l-4 3.5" fill="none" stroke="#1D4ED8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <g data-box="956 115 278 248">
+    <rect x="956.5" y="115.5" width="277" height="247" fill="#FFFFFF" stroke="#C8D5E7" rx="8"/>
+    <rect x="972.5" y="131.5" width="32" height="26" fill="#F4F8FE" stroke="#C8D5E7" rx="5"/>
+    <text x="988.5" y="149" fill="#047857" font-size="12" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" text-anchor="middle">04</text>
+    <text x="1016" y="148" fill="#364760" font-size="11" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="0.8">MULTI-CLOUD</text>
+    <text x="972" y="188" fill="#0F172A" font-size="20" font-weight="700" letter-spacing="-.25">GCS &amp; multi-source</text>
+    <text x="972" y="212" fill="#364760" font-size="13.5" font-weight="400">Run on GCS pools with V4</text>
+    <text x="972" y="229" fill="#364760" font-size="13.5" font-weight="400">signed downloads and migrate</text>
+    <text x="972" y="246" fill="#364760" font-size="13.5" font-weight="400">from Artifactory or Harbor.</text>
+    <path d="M972 272.5H1218V272.5" fill="none" stroke="#C8D5E7"/>
+    <text x="972" y="294" fill="#047857" font-size="12.5" font-weight="600">GCS ADC · SA JSON · V4 presign</text>
+    <text x="972" y="314" fill="#047857" font-size="12.5" font-weight="600">GCS/S3 unified backend_identity</text>
+    <text x="972" y="334" fill="#047857" font-size="12.5" font-weight="600">Artifactory &amp; Harbor v2.0 drivers</text>
+  </g>
+
+  <g data-box="44 384 1190 64">
+    <rect x="44.5" y="384.5" width="1189" height="63" fill="#EAF2FF" stroke="#C8D5E7" rx="8"/>
+    <circle cx="64" cy="416" r="4" fill="#047857"/>
+    <text x="79" y="410" fill="#047857" font-size="10.5" font-weight="700" font-family="Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" letter-spacing="1">ARKA v1.1 CAPABILITIES · 0032–0033</text>
+    <text x="79" y="429" fill="#0F172A" font-size="14" font-weight="700">Zero New Go Dependencies</text>
+    <path d="M388.5 398H388.5V434" fill="none" stroke="#C8D5E7"/>
+    <text x="414" y="422" fill="#0F172A" font-size="21" font-weight="700">4 pools</text>
+    <text x="498" y="421" fill="#364760" font-size="13.5" font-weight="400">FS · S3 · Azure · GCS</text>
+    <path d="M686.5 398H686.5V434" fill="none" stroke="#C8D5E7"/>
+    <text x="712" y="422" fill="#0F172A" font-size="21" font-weight="700">4 sources</text>
+    <text x="820" y="421" fill="#364760" font-size="13.5" font-weight="400">Nexus · Arka · JFrog · Harbor</text>
+    <path d="M1032.5 398H1032.5V434" fill="none" stroke="#C8D5E7"/>
+    <text x="1058" y="422" fill="#0F172A" font-size="21" font-weight="700">0 keys</text>
+    <text x="1132" y="421" fill="#364760" font-size="13.5" font-weight="400">Keyless CI</text>
+  </g>
+</svg>

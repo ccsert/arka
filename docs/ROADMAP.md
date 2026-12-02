@@ -17,7 +17,8 @@
 | **v0.5–v0.9** | Cutover Fidelity, 26 Formats & Enterprise Parity | **Done** | 26/26 official CLIs verified, generated SDK/CLI, Nexus 3 cutover workbench, Portable CSEL, outbound proxy, global search |
 | **v1.0.0-rc.1** | Unified Release, GA Ops Hardening & Offline Verification | **Done** | Dual-arch GHCR images, OCI Helm Chart, standalone `arkactl` (Unix + Windows), Cosign keyless + air-gapped verification, Scanner two-stage DB rotation & DB metrics |
 | **v1.0.0** | General Availability (GA) Reliability & Scale Hardening | **Done** | Generation-isolated Blob GC & `backend_identity`, cross-replica O(1) hot index cache & batch policy, Azure Blob staging/GC/capabilities, Transactional Webhook Outbox, Proxy `304` CAS, API Token scope ceilings, 26-format CI release gate & Azurite live E2E |
-| **v1.1+** | Post-GA Governance & Ecosystem Expansion | **In Progress** | SBOM License Compliance Gate (`off`/`audit`/`enforce`, pure-Go SPDX 2.3, expiring exemptions) shipped; ongoing post-GA governance & ecosystem integrations |
+| **v1.1** | Enterprise Supply Chain, Keyless CI & Multi-Cloud Parity | **Done** | SBOM License Gate, CI Workload OIDC token exchange (`0032`), OCI 1.1 Referrers & ORAS, GCS storage pools, Artifactory & Harbor v2.0 migration drivers, Custom Properties, Build Info & Immutable Build Promotion (`0033`), full Linear Console UI |
+| **v1.2+** | Multi-Region Distribution & Enterprise Federation | **Planned** | Official Terraform Provider, cross-region replication & Edge nodes, SAML 2.0 / SCIM 2.0, cross-pool live migration |
 
 ---
 

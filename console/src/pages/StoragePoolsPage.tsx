@@ -39,6 +39,7 @@ import { Modal } from '../components/ui/Modal';
 import { AppSelect } from '../components/ui/Select';
 import { AppSwitch } from '../components/ui/Switch';
 import { TableSkeleton } from '../components/ui/TableSkeleton';
+import { Textarea } from '../components/ui/Textarea';
 import { useToast } from '../components/ui/Toast';
 import { formatBytes, unwrap, unwrapVoid } from '../lib/api';
 import { useI18n } from '../lib/i18n';
@@ -62,6 +63,15 @@ import {
   type StoragePoolDriverM4,
   type StoragePoolFormValuesM4,
 } from '../lib/m4Payloads';
+import {
+  buildCreateGcsPoolBody,
+  buildUpdateGcsPoolBody,
+  resolveGcsAuthMode,
+  validateGcsPoolForm,
+  type GcsAuthMode,
+} from '../lib/v11Payloads';
+
+type StoragePoolDriverAll = StoragePoolDriverM4 | 'gcs';
 
 export function StoragePoolsPage() {
   const { t } = useI18n();
@@ -221,8 +231,10 @@ export function StoragePoolsPage() {
                 const probe = testResults[pool.id];
                 const isS3 = pool.driver === 's3';
                 const isAzure = pool.driver === 'azure_blob';
+                const isGcs = pool.driver === 'gcs';
                 const authMode = resolvePoolAuthMode(pool.config);
                 const azureAuthMode = resolveAzureAuthMode(pool.config);
+                const gcsAuthMode = resolveGcsAuthMode(pool.config);
                 return (
                   <tr key={pool.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
                     <td className="px-6 py-3">
@@ -275,7 +287,7 @@ export function StoragePoolsPage() {
                             color: 'var(--text-secondary)',
                           }}
                         >
-                          {isS3 ? 'S3 / RustFS' : isAzure ? 'Azure Blob' : 'FS'}
+                          {isS3 ? 'S3 / RustFS' : isAzure ? 'Azure Blob' : isGcs ? 'GCS' : 'FS'}
                         </span>
                         {isS3 &&
                           (authMode === 'aws_default' ? (
@@ -328,7 +340,41 @@ export function StoragePoolsPage() {
                               size="xs"
                             />
                           ))}
-                        {!isS3 && !isAzure && pool.config.fsAccelEnabled && (
+                        {isGcs &&
+                          (gcsAuthMode === 'adc' ? (
+                            <span
+                              title={t('pools.gcsAuthAdcDesc')}
+                              className="inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                              style={{
+                                backgroundColor: 'var(--status-info-bg)',
+                                borderColor: 'var(--status-info-border)',
+                                color: 'var(--status-info-text)',
+                              }}
+                            >
+                              <Cloud className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                              {t('pools.gcsAuthAdcBadge')}
+                            </span>
+                          ) : gcsAuthMode === 'service_account_json' ? (
+                            <CredentialStatusBadge
+                              configured={Boolean(pool.config.hasServiceAccountJson)}
+                              label={t('pools.gcsAuthSaConfigured')}
+                              unconfiguredLabel={t('cred.unconfigured')}
+                              size="xs"
+                            />
+                          ) : (
+                            <span
+                              title={t('pools.gcsAuthAnonDesc')}
+                              className="inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                              style={{
+                                backgroundColor: 'var(--bg-subtle)',
+                                borderColor: 'var(--border-subtle)',
+                                color: 'var(--text-muted)',
+                              }}
+                            >
+                              {t('pools.gcsAuthAnonBadge')}
+                            </span>
+                          ))}
+                        {!isS3 && !isAzure && !isGcs && pool.config.fsAccelEnabled && (
                           <span
                             className="inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium"
                             style={{
@@ -344,6 +390,34 @@ export function StoragePoolsPage() {
                           </span>
                         )}
                       </div>
+                      {pool.capabilities && (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {pool.capabilities.uploadStaging && (
+                            <span
+                              className="rounded px-1.5 py-0.5 font-mono text-[10px]"
+                              style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
+                            >
+                              {t('pools.capStaging')}
+                            </span>
+                          )}
+                          {pool.capabilities.generationCleanup && (
+                            <span
+                              className="rounded px-1.5 py-0.5 font-mono text-[10px]"
+                              style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
+                            >
+                              {t('pools.capGc')}
+                            </span>
+                          )}
+                          {pool.capabilities.presignedDownload && (
+                            <span
+                              className="rounded px-1.5 py-0.5 font-mono text-[10px]"
+                              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
+                            >
+                              {t('pools.capPresign')}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-xs">
                       {isS3 ? (
@@ -366,6 +440,19 @@ export function StoragePoolsPage() {
                           <div className="flex flex-wrap items-center gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                             {pool.config.prefix && <span className="font-mono">prefix: {pool.config.prefix}</span>}
                             {pool.config.endpoint && <span className="font-mono">{pool.config.endpoint}</span>}
+                          </div>
+                        </div>
+                      ) : isGcs ? (
+                        <div className="space-y-0.5">
+                          <div className="font-mono" style={{ color: 'var(--text-primary)' }}>
+                            gs://{pool.config.bucket || '—'}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                            {pool.config.prefix && <span className="font-mono">prefix: {pool.config.prefix}</span>}
+                            {pool.config.endpoint && <span className="font-mono">{pool.config.endpoint}</span>}
+                            {pool.config.publicEndpoint && (
+                              <span className="font-mono">presign: {pool.config.publicEndpoint}</span>
+                            )}
                           </div>
                         </div>
                       ) : (
@@ -495,12 +582,19 @@ function StoragePoolDialog({
   const isEdit = Boolean(initial);
   const initialMode = resolvePoolAuthMode(initial?.config);
   const initialAzureMode = resolveAzureAuthMode(initial?.config);
+  const initialGcsMode = resolveGcsAuthMode(initial?.config);
 
-  const initialDriver: StoragePoolDriverM4 =
-    initial?.driver === 'fs' ? 'fs' : initial?.driver === 'azure_blob' ? 'azure_blob' : 's3';
+  const initialDriver: StoragePoolDriverAll =
+    initial?.driver === 'fs'
+      ? 'fs'
+      : initial?.driver === 'azure_blob'
+        ? 'azure_blob'
+        : initial?.driver === 'gcs'
+          ? 'gcs'
+          : 's3';
 
   const [name, setName] = useState(initial?.name ?? '');
-  const [driver, setDriver] = useState<StoragePoolDriverM4>(initialDriver);
+  const [driver, setDriver] = useState<StoragePoolDriverAll>(initialDriver);
   const [isDefault, setIsDefault] = useState(Boolean(initial?.isDefault));
 
   // FS + Reverse-Proxy Zero-Copy Offload
@@ -533,6 +627,16 @@ function StoragePoolDialog({
   const [accountKey, setAccountKey] = useState('');
   const [sasToken, setSasToken] = useState('');
 
+  // GCS
+  const [gcsBucket, setGcsBucket] = useState(initial?.driver === 'gcs' ? initial.config.bucket ?? '' : '');
+  const [gcsPrefix, setGcsPrefix] = useState(initial?.driver === 'gcs' ? initial.config.prefix ?? '' : '');
+  const [gcsEndpoint, setGcsEndpoint] = useState(initial?.driver === 'gcs' ? initial.config.endpoint ?? '' : '');
+  const [gcsPublicEndpoint, setGcsPublicEndpoint] = useState(
+    initial?.driver === 'gcs' ? initial.config.publicEndpoint ?? '' : '',
+  );
+  const [gcsAuthMode, setGcsAuthMode] = useState<GcsAuthMode>(initialGcsMode);
+  const [gcsServiceAccountJson, setGcsServiceAccountJson] = useState('');
+
   const [formError, setFormError] = useState('');
   const [confirmAwsSwitchOpen, setConfirmAwsSwitchOpen] = useState(false);
 
@@ -550,7 +654,7 @@ function StoragePoolDialog({
 
   const currentFormValues: StoragePoolFormValuesM4 = {
     name,
-    driver,
+    driver: driver === 'gcs' ? 's3' : driver,
     isDefault,
     rootDir,
     fsAccelEnabled,
@@ -576,6 +680,31 @@ function StoragePoolDialog({
 
   const saveMut = useMutation({
     mutationFn: async () => {
+      if (driver === 'gcs') {
+        const gcsValues = {
+          name,
+          isDefault,
+          bucket: gcsBucket,
+          prefix: gcsPrefix,
+          endpoint: gcsEndpoint,
+          publicEndpoint: gcsPublicEndpoint,
+          authMode: gcsAuthMode,
+          serviceAccountJson: gcsServiceAccountJson,
+        };
+        if (isEdit && initial) {
+          return unwrap(
+            await updateStoragePool({
+              path: { id: initial.id },
+              body: buildUpdateGcsPoolBody(initial, gcsValues),
+            }),
+          );
+        }
+        return unwrap(
+          await createStoragePool({
+            body: buildCreateGcsPoolBody(gcsValues),
+          }),
+        );
+      }
       if (isEdit && initial) {
         return unwrap(
           await updateStoragePool({
@@ -595,6 +724,7 @@ function StoragePoolDialog({
       setSecretKey('');
       setAccountKey('');
       setSasToken('');
+      setGcsServiceAccountJson('');
       setConfirmAwsSwitchOpen(false);
       onSaved();
     },
@@ -666,6 +796,23 @@ function StoragePoolDialog({
         setFormError(t('pools.azureErrMissingSas'));
         return;
       }
+    } else if (driver === 'gcs') {
+      const gcsErr = validateGcsPoolForm({
+        isEdit,
+        initialMode: initialGcsMode,
+        hasServiceAccountJson: Boolean(initial?.config.hasServiceAccountJson),
+        bucket: gcsBucket,
+        authMode: gcsAuthMode,
+        serviceAccountJson: gcsServiceAccountJson,
+      });
+      if (gcsErr === 'invalid_bucket') {
+        setFormError(t('pools.gcsErrBucket'));
+        return;
+      }
+      if (gcsErr === 'missing_sa_json') {
+        setFormError(t('pools.gcsErrMissingSa'));
+        return;
+      }
     }
 
     saveMut.mutate();
@@ -688,7 +835,7 @@ function StoragePoolDialog({
               value={driver}
               disabled={isEdit}
               onValueChange={(v) => {
-                if (v === 's3' || v === 'fs' || v === 'azure_blob') {
+                if (v === 's3' || v === 'fs' || v === 'azure_blob' || v === 'gcs') {
                   setDriver(v);
                   setFormError('');
                 }
@@ -696,6 +843,7 @@ function StoragePoolDialog({
               options={[
                 { value: 's3', label: t('pools.driverS3') },
                 { value: 'azure_blob', label: t('pools.driverAzure') },
+                { value: 'gcs', label: t('pools.driverGcs') },
                 { value: 'fs', label: t('pools.driverFs') },
               ]}
             />
@@ -1018,6 +1166,94 @@ function StoragePoolDialog({
                     </p>
                   </div>
                 </div>
+              )}
+            </div>
+          ) : driver === 'gcs' ? (
+            <div className="space-y-3.5">
+              <AppSelect
+                label={t('pools.gcsAuthLabel')}
+                value={gcsAuthMode}
+                onValueChange={(v) => {
+                  if (v === 'adc' || v === 'service_account_json' || v === 'anonymous') {
+                    setGcsAuthMode(v);
+                    setFormError('');
+                  }
+                }}
+                options={[
+                  {
+                    value: 'adc',
+                    label: t('pools.gcsAuthAdc'),
+                    description: t('pools.gcsAuthAdcDesc'),
+                  },
+                  {
+                    value: 'service_account_json',
+                    label: t('pools.gcsAuthSa'),
+                    description: t('pools.gcsAuthSaDesc'),
+                  },
+                  {
+                    value: 'anonymous',
+                    label: t('pools.gcsAuthAnon'),
+                    description: t('pools.gcsAuthAnonDesc'),
+                  },
+                ]}
+              />
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <TextInput
+                  label={t('pools.gcsFieldBucket')}
+                  value={gcsBucket}
+                  onChange={(val) => {
+                    setGcsBucket(val);
+                    setFormError('');
+                  }}
+                  required
+                  placeholder="arka-artifacts-prod"
+                />
+                <TextInput
+                  label={t('pools.gcsFieldPrefix')}
+                  value={gcsPrefix}
+                  onChange={setGcsPrefix}
+                  placeholder="production"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <TextInput
+                  label={t('pools.gcsFieldEndpoint')}
+                  type="url"
+                  value={gcsEndpoint}
+                  onChange={setGcsEndpoint}
+                  placeholder={gcsAuthMode === 'anonymous' ? 'http://127.0.0.1:4443' : 'https://storage.googleapis.com'}
+                  leftIcon={<Globe className="h-3.5 w-3.5" />}
+                />
+                <TextInput
+                  label={t('pools.gcsFieldPublicEndpoint')}
+                  type="url"
+                  value={gcsPublicEndpoint}
+                  onChange={setGcsPublicEndpoint}
+                  placeholder="https://storage.googleapis.com"
+                  leftIcon={<Globe className="h-3.5 w-3.5" />}
+                />
+              </div>
+
+              {gcsAuthMode === 'service_account_json' && (
+                <Textarea
+                  label={t('pools.gcsFieldSaJson')}
+                  value={gcsServiceAccountJson}
+                  onChange={(val) => {
+                    setGcsServiceAccountJson(val);
+                    setFormError('');
+                  }}
+                  required={!isEdit || initialGcsMode !== 'service_account_json' || !initial?.config.hasServiceAccountJson}
+                  mono
+                  rows={5}
+                  placeholder='{"type":"service_account","client_email":"...","private_key":"..."}'
+                  hint={
+                    isEdit && initialGcsMode === 'service_account_json' && initial?.config.hasServiceAccountJson
+                      ? t('pools.gcsFieldSaJsonHint')
+                      : undefined
+                  }
+                />
               )}
             </div>
           ) : (

@@ -2,7 +2,7 @@ import { useRepositoryDirectory } from '../lib/repositoryQueries';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Download, Filter, Hash, Search, X } from 'lucide-react';
+import { Download, Filter, Hash, Plus, Search, Tag, X } from 'lucide-react';
 import { listFormats, searchAssets } from '../client/sdk.gen';
 import { Button } from '../components/ui/Button';
 import { CopyButton } from '../components/ui/CopyButton';
@@ -16,6 +16,7 @@ import { formatBytes, formatDate, unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useDebouncedValue } from '../lib/hooks';
 import { useI18n } from '../lib/i18n';
+import { formatPropertyFilter, parsePropertyFilter } from '../lib/v11Payloads';
 
 const PAGE_SIZE = 50;
 
@@ -32,13 +33,19 @@ export function SearchPage() {
   const [namespace, setNamespace] = useState(() => searchParams.get('namespace') ?? '');
   const [name, setName] = useState(() => searchParams.get('name') ?? '');
   const [version, setVersion] = useState(() => searchParams.get('version') ?? '');
+  const [properties, setProperties] = useState<string[]>(() =>
+    searchParams.getAll('property').filter((p) => Boolean(parsePropertyFilter(p))),
+  );
+  const [propDraft, setPropDraft] = useState('');
+  const [propError, setPropError] = useState('');
   const [offset, setOffset] = useState(() => Math.max(0, Number(searchParams.get('offset') ?? '0') || 0));
   const [showAdvanced, setShowAdvanced] = useState(() =>
     Boolean(
       searchParams.get('repo') ||
         searchParams.get('namespace') ||
         searchParams.get('name') ||
-        searchParams.get('version'),
+        searchParams.get('version') ||
+        searchParams.getAll('property').length > 0,
     ),
   );
 
@@ -51,6 +58,7 @@ export function SearchPage() {
     const nextNs = searchParams.get('namespace') ?? '';
     const nextName = searchParams.get('name') ?? '';
     const nextVer = searchParams.get('version') ?? '';
+    const nextProps = searchParams.getAll('property').filter((p) => Boolean(parsePropertyFilter(p)));
     const nextOffset = Math.max(0, Number(searchParams.get('offset') ?? '0') || 0);
 
     if (nextQ !== q) setQ(nextQ);
@@ -60,6 +68,7 @@ export function SearchPage() {
     if (nextNs !== namespace) setNamespace(nextNs);
     if (nextName !== name) setName(nextName);
     if (nextVer !== version) setVersion(nextVer);
+    if (nextProps.join('\0') !== properties.join('\0')) setProperties(nextProps);
     if (nextOffset !== offset) setOffset(nextOffset);
   }, [searchParams]);
 
@@ -79,6 +88,7 @@ export function SearchPage() {
     if (debouncedNamespace) next.set('namespace', debouncedNamespace);
     if (debouncedName) next.set('name', debouncedName);
     if (debouncedVersion) next.set('version', debouncedVersion);
+    for (const p of properties) next.append('property', p);
     if (offset > 0) next.set('offset', String(offset));
 
     if (next.toString() !== searchParams.toString()) {
@@ -92,6 +102,7 @@ export function SearchPage() {
     debouncedNamespace,
     debouncedName,
     debouncedVersion,
+    properties,
     offset,
     searchParams,
     setSearchParams,
@@ -115,6 +126,7 @@ export function SearchPage() {
         namespace: debouncedNamespace,
         name: debouncedName,
         version: debouncedVersion,
+        properties,
         offset,
       },
     ],
@@ -129,6 +141,7 @@ export function SearchPage() {
             namespace: debouncedNamespace || undefined,
             name: debouncedName || undefined,
             version: debouncedVersion || undefined,
+            property: properties.length > 0 ? properties : undefined,
             limit: PAGE_SIZE,
             offset,
           },
@@ -142,13 +155,25 @@ export function SearchPage() {
   const visibleRepos = (reposQuery.data?.items ?? []).filter((r) => isAuthenticated || r.anonymousRead);
 
   const resetOffset = () => setOffset(0);
-  const advCount = [
-    repo !== '__all__' ? repo : '',
-    namespace,
-    name,
-    version,
-  ].filter((v) => v.trim() !== '').length;
+  const advCount =
+    [repo !== '__all__' ? repo : '', namespace, name, version].filter((v) => v.trim() !== '').length +
+    properties.length;
   const hasAnyFilter = Boolean(q.trim() || format !== '__all__' || sha256.trim() || advCount > 0);
+
+  const addPropertyFilter = () => {
+    const parsed = parsePropertyFilter(propDraft);
+    if (!parsed) {
+      setPropError(t('search.propertyInvalid'));
+      return;
+    }
+    const formatted = formatPropertyFilter(parsed);
+    if (!properties.includes(formatted)) {
+      setProperties((prev) => [...prev, formatted]);
+      resetOffset();
+    }
+    setPropDraft('');
+    setPropError('');
+  };
 
   const clearAll = () => {
     setQ('');
@@ -158,6 +183,9 @@ export function SearchPage() {
     setNamespace('');
     setName('');
     setVersion('');
+    setProperties([]);
+    setPropDraft('');
+    setPropError('');
     setOffset(0);
   };
 
@@ -302,6 +330,73 @@ export function SearchPage() {
               clearable
               placeholder="1.0.0"
             />
+            <div className="space-y-1.5 sm:col-span-2 lg:col-span-4">
+              <div className="flex items-end gap-2">
+                <div className="flex-1">
+                  <TextInput
+                    label={t('search.fieldProperty')}
+                    value={propDraft}
+                    onChange={(val) => {
+                      setPropDraft(val);
+                      if (propError) setPropError('');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addPropertyFilter();
+                      }
+                    }}
+                    placeholder={t('search.propertyPlaceholder')}
+                    leftIcon={<Tag className="h-3.5 w-3.5" />}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={!propDraft.trim()}
+                  onClick={addPropertyFilter}
+                  className="h-8"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {t('search.propertyAdd')}
+                </Button>
+              </div>
+              {propError && (
+                <p className="text-[11px]" style={{ color: 'var(--status-danger-text)' }}>
+                  {propError}
+                </p>
+              )}
+              {properties.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {properties.map((p) => (
+                    <span
+                      key={p}
+                      className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px]"
+                      style={{
+                        borderColor: 'var(--border-subtle)',
+                        backgroundColor: 'var(--bg-surface)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      {p}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProperties((prev) => prev.filter((item) => item !== p));
+                          resetOffset();
+                        }}
+                        aria-label={`${t('common.delete')} ${p}`}
+                        className="cursor-pointer rounded p-0.5 hover:bg-[var(--bg-hover)]"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

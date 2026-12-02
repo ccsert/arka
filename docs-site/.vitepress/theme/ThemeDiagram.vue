@@ -7,6 +7,7 @@ const diagrams = {
   'nexus3-cutover': { width: 1280, height: 420 },
   'storage-reliability': { width: 1280, height: 480 },
   'hot-index-pipeline': { width: 1280, height: 480 },
+  'v11-supply-chain': { width: 1280, height: 480 },
 } as const
 
 const props = defineProps<{

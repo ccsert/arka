@@ -32,6 +32,7 @@ crane pull "$ref@$digest" image.tar
 - **独立域名路由（`ARKA_OCI_HOST_ROUTES`）**：可将专用域名（如 `registry.example.com/team/my-app:1.0.0`）映射到读写分离的 OCI 仓库，镜像引用无需携带 Arka 仓库名前缀。详见 [OCI 独立域名与匿名拉取运维配置](../../OPERATIONS.md#oci-docker-registry-hosts-and-anonymous-pulls)。
 - **匿名冷拉取**：开启 `anonymousRead` 的仓库支持免登录执行 `docker pull` / `crane pull`（含代理冷回源），由 `/v2/token` 自动签发仅限单镜像 `pull` 作用域的短期 Bearer Token。
 - **清单体积上限与按镜像安全删除**：超过 **16 MiB** 的 manifest 上传统一返回 `HTTP 413 MANIFEST_INVALID`；按 digest 删除单个镜像清单时采用按镜像隔离的别名与 tombstone，不会误伤同仓库内共享该摘要的其他镜像，保留策略也会自动保护被留存清单引用的共享 layer。
+- **OCI 1.1 Referrers API 与 ORAS 附件**：推送带合法 `subject` 的 manifest 时自动建立索引并返回 `OCI-Subject`，原生支持 `GET /v2/<image>/referrers/<digest>?artifactType=...`（含 `OCI-Filters-Applied`、Proxy 的 `sha256-<hex>` 标签回退与 Group 跨成员合并），开箱适配 `oras attach`/`oras discover`、Cosign 签名与 Syft SBOM，且保留策略会自动保护被留存镜像所挂载的附件。
 
 ## 排障
 

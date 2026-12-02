@@ -26,6 +26,7 @@ Arka protects recoverable secrets in PostgreSQL (upstream & proxy passwords, S3/
 - **LDAP / Active Directory**: Pure-Go RFC 4511 over `ldaps://` or StartTLS with service bind + user DN re-bind and `memberOf` / `groupBaseDn` team synchronization. Test before enabling via `POST /api/v1/auth/ldap/providers/{id}/test`.
 - **Fail-Closed RBAC & Teams**: Grants attach to users or Teams with live role inheritance, path/coordinate prefixes, and Portable CSEL predicates. Group reads check permissions on both the Group and the resolved member path.
 - **Scoped API Token Ceilings**: Create least-privilege CI/CD tokens with `arkactl tokens create --name ci --scope read` (or `write`, `admin`). Scoped tokens intersect with the owner's live grants as an upper bound, cannot manage credentials, and cannot exchange for unscoped protocol sessions.
+- **CI Workload OIDC Federation (`v1.1`)**: Configure trust policies (`/api/v1/auth/workload-providers` or **Console → Access → Workload OIDC**) so GitHub Actions, GitLab CI, and Kubernetes ServiceAccounts exchange short-lived OIDC JWTs (`POST /api/v1/auth/oidc/exchange` / `arkactl auth exchange-oidc`) for short-lived `read`/`write` tokens (TTL ≤ 3600s, zero static CI secrets). Every policy enforces a concrete identity constraint, dial-time SSRF protection, and immediate revocation when disabled or deleted.
 - **Delegated Capabilities**: Teams can be delegated `audit:read`, `security:scan:read`, `security:waiver:manage`, `routing:manage`, `selector:manage`, and `repo:admin` without full platform admin privileges.
 
 ---

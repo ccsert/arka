@@ -9,6 +9,11 @@ import { AppSelect } from '../../components/ui/Select';
 import { useToast } from '../../components/ui/Toast';
 import { unwrap } from '../../lib/api';
 import { useI18n } from '../../lib/i18n';
+import {
+  isMigrationDriverValue,
+  migrationDriverPlaceholder,
+  type MigrationDriverValue,
+} from '../../lib/v11Payloads';
 import type { MigrationDriver } from '../../client/types.gen';
 
 export function MigrationSourceDialog({ addDialogOpen, setAddDialogOpen, drivers, onSourceCreated }: {
@@ -21,7 +26,7 @@ export function MigrationSourceDialog({ addDialogOpen, setAddDialogOpen, drivers
   const toast = useToast();
   const qc = useQueryClient();
   const [name, setName] = useState('');
-  const [driver, setDriver] = useState<'nexus3' | 'arka'>('nexus3');
+  const [driver, setDriver] = useState<MigrationDriverValue>('nexus3');
   const [baseUrl, setBaseUrl] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -66,7 +71,7 @@ export function MigrationSourceDialog({ addDialogOpen, setAddDialogOpen, drivers
           label={t('mig.fieldDriver')}
           value={driver}
           onValueChange={(v) => {
-            if (v === 'nexus3' || v === 'arka') setDriver(v);
+            if (isMigrationDriverValue(v)) setDriver(v);
           }}
           options={drivers.map((d) => ({ value: d.driver, label: d.displayName }))}
         />
@@ -83,7 +88,7 @@ export function MigrationSourceDialog({ addDialogOpen, setAddDialogOpen, drivers
           value={baseUrl}
           onChange={setBaseUrl}
           required
-          placeholder="https://registry.internal"
+          placeholder={migrationDriverPlaceholder(driver)}
           leftIcon={<Globe className="h-3.5 w-3.5" />}
         />
         <div className="grid grid-cols-2 gap-3">

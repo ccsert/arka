@@ -18,6 +18,7 @@ import {
 export const ROUTE_LOADERS = {
   access: () => import('./pages/AccessPage').then((m) => ({ default: m.AccessPage })),
   audits: () => import('./pages/AuditsPage').then((m) => ({ default: m.AuditsPage })),
+  builds: () => import('./pages/BuildsPage').then((m) => ({ default: m.BuildsPage })),
   jobs: () => import('./pages/JobsPage').then((m) => ({ default: m.JobsPage })),
   login: () => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })),
   migrations: () => import('./pages/MigrationsPage').then((m) => ({ default: m.MigrationsPage })),
@@ -38,6 +39,7 @@ export const ROUTE_LOADERS = {
 
 const AccessPage = lazy(ROUTE_LOADERS.access);
 const AuditsPage = lazy(ROUTE_LOADERS.audits);
+const BuildsPage = lazy(ROUTE_LOADERS.builds);
 const JobsPage = lazy(ROUTE_LOADERS.jobs);
 const LoginPage = lazy(ROUTE_LOADERS.login);
 const MigrationsPage = lazy(ROUTE_LOADERS.migrations);
@@ -87,6 +89,7 @@ export function App() {
                 <Route index element={<OverviewPage />} />
                 <Route path="/repositories" element={<RepositoriesPage />} />
                 <Route path="/repositories/:id" element={<RepositoryDetailPage />} />
+                <Route path="/builds" element={<BuildsPage />} />
                 <Route
                   path="/storage-pools"
                   element={

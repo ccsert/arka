@@ -43,6 +43,7 @@ import type {
   DirectoryDeleteResponse,
   Repository,
 } from '../client/types.gen';
+import { AssetPropertiesSection } from './AssetPropertiesSection';
 import { AssetSbomSection } from './AssetSbomSection';
 import { LicenseOutcomeBadge, LicenseTerms } from './licenses/LicenseControls';
 import { buildAssetSbomQueryKey } from '../lib/m4Payloads';
@@ -1300,6 +1301,12 @@ function AssetInspectorPane({
 
       <AssetSbomSection assetId={detail.asset.id} filename={detail.filename || detail.asset.path} repo={repo}
         assessmentRepositoryId={assessmentRepositoryId} fallbackLicense={sec.license} />
+
+      <AssetPropertiesSection
+        repoId={detail.asset.repoId || repo.id}
+        assetId={detail.asset.id}
+        canEdit={canDelete}
+      />
 
       {/* Summary & Provenance */}
       <section className="px-6 py-4" style={{ borderColor: 'var(--border-subtle)' }}>

@@ -33,6 +33,7 @@ Policy mutations advance scoped counters in `policy_generations` within the writ
 | `fs` | Stores blobs on a filesystem with generation-isolated keys and device/inode `backend_identity`. With [filesystem offload](guides/filesystem-offload.md) configured behind a trusted reverse proxy, Arka can authorize the request and return `X-Accel-Redirect` for Nginx to serve the protected file. |
 | `s3` | Connects to S3-compatible services such as RustFS. Supports explicit keys or the AWS default credential chain (`aws_default`), cross-replica upload staging, paginated orphan generation sweep, and authorized presigned downloads. |
 | `azure_blob` | Stores data in [Azure Blob pools](guides/azure-blob.md), with account-key, SAS, or Azure default credential authentication, cross-replica OCI chunked upload staging, and paginated generation sweep (skipping HNS directory markers). Account-key pools can issue authorized download redirects. |
+| `gcs` | Stores data in Google Cloud Storage pools with `adc` (Workload Identity / ADC), AES-256-GCM encrypted `service_account_json`, or loopback emulator `anonymous` auth, cross-replica chunked staging, paginated generation sweep, V4 signed download redirects, and unified GCS/S3-interop `backend_identity`. |
 
 Object bytes deduplicate by SHA-256 inside a storage pool, while immutable blob generation keys isolate concurrent uploads from deletions. Writers stage large archives and resumable OCI chunks outside PostgreSQL write locks under renewed write-intent leases (`0022`–`0025`). Before sweeping orphans, Blob GC checks credential-free `storage_pools.backend_identity` (`0027`) under PostgreSQL locks so pools sharing a physical bucket, container, or filesystem mount never reclaim each other's live objects. Every pool exposes explicit `capabilities` (`uploadStaging`, `generationCleanup`, `presignedDownload`) through `/api/v1`. Retention policies act on catalog references through the kernel and can use format-specific grouping through the SPI. Replicas must share access to their pools and resumable upload staging. Deployment and pool settings are in the [deployment guide](../deploy/README.md).
 
@@ -51,6 +52,8 @@ Object bytes deduplicate by SHA-256 inside a storage pool, while immutable blob 
 Recoverable credentials use versioned `enc:v1:<key-id>:…` AES-256-GCM envelopes with random nonces and authenticated field scope. Replicas use the active key for writes and can read envelopes encrypted by configured previous keys during online rotation. Management APIs map typed domain models to response DTOs and expose credential presence flags in place of values. See [security and governance](security-and-governance.md) and the [operations handbook](OPERATIONS.md).
 
 ## Migration and cutover
+
+<ThemeDiagram name="v11-supply-chain" alt="Arka v1.1 enterprise supply chain: keyless CI Workload OIDC token exchange, OCI 1.1 Referrers API and ORAS artifacts, custom properties and immutable build promotion, and native GCS plus Artifactory and Harbor migration drivers." />
 
 Migration-source drivers are outbound adapters. They plug into the same kernel orchestration and destination format drivers.
 

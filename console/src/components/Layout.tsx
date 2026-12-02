@@ -11,6 +11,7 @@ import {
   FileClock,
   HardDrive,
   KeyRound,
+  Layers,
   LayoutDashboard,
   ListChecks,
   LogOut,
@@ -170,6 +171,7 @@ function LayoutShell() {
       items: [
         { to: '/', label: t('nav.overview'), icon: LayoutDashboard, end: true },
         { to: '/repositories', label: t('nav.repositories'), icon: Database, end: false },
+        { to: '/builds', label: t('nav.builds'), icon: Layers, end: false },
         { to: '/search', label: t('nav.search'), icon: Search, end: false },
       ],
     },
@@ -230,6 +232,7 @@ function LayoutShell() {
       ];
     }
     if (p.startsWith('/repositories')) return [{ label: t('nav.groupWorkspace'), to: '/' }, { label: t('nav.repositories') }];
+    if (p.startsWith('/builds')) return [{ label: t('nav.groupWorkspace'), to: '/' }, { label: t('nav.builds') }];
     if (p.startsWith('/search')) return [{ label: t('nav.groupWorkspace'), to: '/' }, { label: t('nav.search') }];
     if (p.startsWith('/storage-pools')) return [{ label: t('nav.groupOperations') }, { label: t('nav.storagePools') }];
     if (p.startsWith('/jobs')) return [{ label: t('nav.groupOperations') }, { label: t('nav.jobs') }];

@@ -8,6 +8,7 @@ import {
   listOidcProviders,
   listTeams,
   listUsers,
+  listWorkloadOidcProviders,
 } from '../client/sdk.gen';
 import { ContentSelectorsTab } from '../components/ContentSelectorsTab';
 import { SsoLdapTab } from '../components/SsoLdapTab';
@@ -21,6 +22,7 @@ import { AccessTeamsTab } from './access/AccessTeamsTab';
 import { AccessTokensTab } from './access/AccessTokensTab';
 import { AccessUsersTab } from './access/AccessUsersTab';
 import { ChangePassword } from './access/ChangePassword';
+import { WorkloadOidcTab } from './access/WorkloadOidcTab';
 
 export function AccessPage() {
   const { t } = useI18n();
@@ -39,7 +41,9 @@ export function AccessPage() {
           ? 'users'
           : (rawTab === 'sso' || rawTab === 'identity') && isAdmin
             ? 'sso'
-            : 'tokens';
+            : rawTab === 'workload-oidc' && isAdmin
+              ? 'workload-oidc'
+              : 'tokens';
 
   const handleTabChange = (nextTab: string) => {
     const next = new URLSearchParams(searchParams);
@@ -80,6 +84,12 @@ export function AccessPage() {
     queryKey: ['ldap', 'providers'],
     enabled: isAdmin,
     queryFn: async () => unwrap(await listLdapProviders()),
+  });
+
+  const workloadOidcCountQuery = useQuery({
+    queryKey: ['workload-oidc', 'providers'],
+    enabled: isAdmin,
+    queryFn: async () => unwrap(await listWorkloadOidcProviders()),
   });
 
   const tokens = tokensQuery.data?.items ?? [];
@@ -131,6 +141,11 @@ export function AccessPage() {
               {t('access.tabSso')} ({(oidcCountQuery.data?.items?.length ?? 0) + (ldapCountQuery.data?.items?.length ?? 0)})
             </AppTabTrigger>
           )}
+          {isAdmin && (
+            <AppTabTrigger value="workload-oidc">
+              {t('access.tabWorkloadOidc')} ({workloadOidcCountQuery.data?.items?.length ?? 0})
+            </AppTabTrigger>
+          )}
         </AppTabsList>
 
         <AccessTokensTab tokensQuery={tokensQuery} username={principal?.username ?? '<USERNAME>'} />
@@ -151,6 +166,9 @@ export function AccessPage() {
             <SsoLdapTab />
           </Tabs.Content>
         )}
+
+        {/* Tab 5: CI Workload OIDC (Admin-only) */}
+        {isAdmin && <WorkloadOidcTab users={users} />}
       </Tabs.Root>
     </div>
   );

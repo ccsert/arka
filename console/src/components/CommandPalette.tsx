@@ -12,6 +12,7 @@ import {
   HardDrive,
   KeyRound,
   Languages,
+  Layers,
   LayoutDashboard,
   ListChecks,
   Moon,
@@ -111,6 +112,7 @@ export function CommandPalette({
       ? [
           { id: 'nav-overview', group: gNav, label: t('nav.overview'), icon: <LayoutDashboard className="h-3.5 w-3.5" />, run: () => go('/') },
           { id: 'nav-repos', group: gNav, label: t('nav.repositories'), icon: <Database className="h-3.5 w-3.5" />, run: () => go('/repositories') },
+          { id: 'nav-builds', group: gNav, label: t('nav.builds'), icon: <Layers className="h-3.5 w-3.5" />, run: () => go('/builds') },
           { id: 'nav-search', group: gNav, label: t('nav.search'), icon: <Search className="h-3.5 w-3.5" />, run: () => go('/search') },
           ...(isAdmin
             ? [

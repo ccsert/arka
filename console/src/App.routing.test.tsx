@@ -51,6 +51,7 @@ describe('Route-level code splitting & Suspense fallback', () => {
   const expectedRoutes = [
     'access',
     'audits',
+    'builds',
     'jobs',
     'login',
     'migrations',
