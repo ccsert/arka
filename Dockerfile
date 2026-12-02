@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Stage 1: Build React + Vite Console SPA
-FROM node:24-alpine AS console-builder
+FROM node:25-alpine AS console-builder
 WORKDIR /src/console
 RUN corepack enable pnpm && corepack install --global pnpm@10.32.1
 COPY console/package.json console/pnpm-lock.yaml ./
