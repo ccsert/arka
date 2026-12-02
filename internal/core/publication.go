@@ -25,16 +25,19 @@ func (k *Kernel) runPublication(ctx context.Context, id domain.RepoID, singleAss
 		}
 		return write(ctx)
 	}
+	return withPublicationEvents(ctx, id, func(ctx context.Context) error {
+		if writer, ok := k.store.(interface {
+			WithAssetWrite(context.Context, domain.RepoID, func(context.Context) error) error
+		}); ok && singleAsset {
+			return writer.WithAssetWrite(ctx, id, write)
+		}
+		return domain.Publish(ctx, k.store, id, write)
+	})
+}
+
+func withPublicationEvents(ctx context.Context, id domain.RepoID, transact func(context.Context) error) error {
 	pending := &publicationEvents{repo: id, request: ctx}
-	txCtx := context.WithValue(ctx, afterCommitKey{}, pending)
-	var err error
-	if writer, ok := k.store.(interface {
-		WithAssetWrite(context.Context, domain.RepoID, func(context.Context) error) error
-	}); ok && singleAsset {
-		err = writer.WithAssetWrite(txCtx, id, write)
-	} else {
-		err = domain.Publish(txCtx, k.store, id, write)
-	}
+	err := transact(context.WithValue(ctx, afterCommitKey{}, pending))
 	callbacks := pending.committed
 	if err != nil {
 		callbacks = pending.rollback

@@ -23,7 +23,7 @@ func scanJob(row pgx.Row) (j domain.AsyncJob, err error) {
 }
 
 func (s *Store) EnqueueAsyncJob(ctx context.Context, job domain.AsyncJob) (domain.AsyncJob, error) {
-	return enqueueAsyncJob(ctx, s.pool, job)
+	return enqueueAsyncJob(ctx, s.readQueries(ctx), job)
 }
 
 func enqueueAsyncJob(ctx context.Context, db rowQuerier, job domain.AsyncJob) (domain.AsyncJob, error) {

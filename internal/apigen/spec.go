@@ -23,8 +23,9 @@ type document struct {
 }
 
 type schema struct {
-	Ref  string `json:"$ref"`
-	Type string
+	Ref   string `json:"$ref"`
+	Type  string
+	Items *schema
 }
 
 type content struct {
@@ -34,6 +35,7 @@ type content struct {
 type parameter struct {
 	Name, In, Description string
 	Required              bool
+	Explode               *bool
 	Schema                schema
 }
 
@@ -124,6 +126,10 @@ func (op *operation) resolve(types map[string]bool, schemas map[string]json.RawM
 			queryFields[name] = true
 			switch p.Schema.Type {
 			case "string", "integer", "number", "boolean":
+			case "array":
+				if p.Explode == nil || !*p.Explode || p.Schema.Items == nil || p.Schema.Items.Type != "string" {
+					return fmt.Errorf("array query parameter %s must use exploded string items", p.Name)
+				}
 			default:
 				return fmt.Errorf("unsupported query type %q for %s", p.Schema.Type, p.Name)
 			}

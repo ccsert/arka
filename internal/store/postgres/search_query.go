@@ -80,7 +80,8 @@ func exactSearch(f spi.AssetSearchFilters) bool {
 }
 
 func textOnly(f spi.AssetSearchFilters) bool {
-	return f.Query != "" && f == (spi.AssetSearchFilters{Query: f.Query})
+	return f.Query != "" && f.Namespace == "" && f.Name == "" && f.Version == "" &&
+		f.SHA256 == "" && f.SHA1 == "" && f.MD5 == "" && len(f.Properties) == 0
 }
 
 func coordinateContains(p string) string {
@@ -210,6 +211,7 @@ func (q *assetSearchSQL) direct(columns string) string {
 			clauses = append(clauses, v.column+"="+q.arg(v.value))
 		}
 	}
+	clauses = append(clauses, propertyPredicates(f.Properties, "asset_properties", "asset_id", "a.id", q.arg)...)
 	if f.Query != "" {
 		p := "lower(" + q.arg("%"+treeLikeEscape.Replace(f.Query)+"%") + ")"
 		clauses = append(clauses, "(lower(a.path) LIKE "+p+" OR lower(r.name) LIKE "+p+" OR "+coordinateContains(p)+")")
@@ -249,7 +251,8 @@ func (q *assetSearchSQL) fullPage(limit, offset int) string {
 	keys := q.keys()
 	hits := ", hits AS MATERIALIZED (" + keys + ")"
 	total := "SELECT count(*) AS n FROM hits"
-	if q.filters == (spi.AssetSearchFilters{}) {
+	if f := q.filters; f.Query == "" && f.Namespace == "" && f.Name == "" && f.Version == "" &&
+		f.SHA256 == "" && f.SHA1 == "" && f.MD5 == "" && len(f.Properties) == 0 {
 		// Accounting triggers keep these counters on the asset snapshot.
 		hits = ", hits AS NOT MATERIALIZED (" + keys + ")"
 		total = "SELECT coalesce(sum(asset_count),0)::bigint AS n FROM visible"

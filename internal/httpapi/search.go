@@ -24,11 +24,15 @@ func (s *Server) registerSearchRoutes() {
 		if input.CountMode == "exact" && input.Cursor != "" {
 			return nil, toAPIError(ctx, domain.InvalidInput("exact search cannot be combined with cursor"))
 		}
+		properties, err := domain.ParsePropertyFilters(input.Property)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
 		bounded := input.CountMode == "bounded" || input.Cursor != ""
 		page, err := s.kernel.SearchAssetPage(ctx, auth.PrincipalFrom(ctx), core.SearchAssetsQuery{
 			AssetSearchFilters: spi.AssetSearchFilters{
 				Query: input.Query, Namespace: input.Namespace, Name: input.Name, Version: input.Version,
-				SHA256: input.SHA256, SHA1: input.SHA1, MD5: input.MD5,
+				SHA256: input.SHA256, SHA1: input.SHA1, MD5: input.MD5, Properties: properties,
 			},
 			Format: input.Format, Repository: input.Repo, Limit: input.Limit, Offset: input.Offset, Cursor: input.Cursor, Bounded: bounded,
 		})

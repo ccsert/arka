@@ -320,7 +320,7 @@ func (s *Store) ListArtifacts(ctx context.Context, repoID domain.RepoID, query s
 
 func (s *Store) RepositoryStats(ctx context.Context, repoID domain.RepoID) (int64, int64, error) {
 	var count, bytes int64
-	err := s.pool.QueryRow(ctx, `
+	err := s.readQueries(ctx).QueryRow(ctx, `
 		SELECT coalesce(max(asset_count),0),coalesce(max(used_bytes),0) FROM repositories WHERE id=$1
 	`, repoID).Scan(&count, &bytes)
 	if err != nil {
@@ -345,7 +345,7 @@ func (s *Store) OverviewStats(ctx context.Context) (spi.OverviewStats, error) {
 
 func (s *Store) GetArtifactByID(ctx context.Context, repoID domain.RepoID, id domain.ArtifactID) (domain.Artifact, error) {
 	var a domain.Artifact
-	err := s.pool.QueryRow(ctx, `
+	err := s.readQueries(ctx).QueryRow(ctx, `
   SELECT id, repo_id, namespace, name, version, attributes, created_at, updated_at
   FROM artifacts WHERE repo_id = $1 AND id = $2
  `, repoID, id).Scan(&a.ID, &a.RepoID, &a.Namespace, &a.Name, &a.Version, &a.Attributes, &a.CreatedAt, &a.UpdatedAt)

@@ -138,7 +138,16 @@ func (o *options) operationWithBody(name, id, legacyArg string, fallback bodyBui
 		query := make(url.Values)
 		for _, p := range op.QueryParams {
 			flag := cmd.Flags().Lookup(kebab(p.Name))
-			if flag.Changed {
+			if !flag.Changed {
+				continue
+			}
+			if p.Type == "array" {
+				values, err := cmd.Flags().GetStringArray(flag.Name)
+				if err != nil {
+					return err
+				}
+				query[p.Name] = values
+			} else {
 				query.Set(p.Name, flag.Value.String())
 			}
 		}
@@ -181,6 +190,8 @@ func bindQueryFlags(cmd *cobra.Command, query []client.OperationParameter) {
 	for _, p := range query {
 		name, help := kebab(p.Name), firstNonempty(p.Description, "Set the "+p.Name+" query parameter")
 		switch p.Type {
+		case "array":
+			cmd.Flags().StringArray(name, nil, help)
 		case "integer":
 			cmd.Flags().Int(name, 0, help)
 		case "number":

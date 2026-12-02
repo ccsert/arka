@@ -3,19 +3,20 @@ package api
 import "time"
 
 type SearchAssetsInput struct {
-	Query     string `query:"q" doc:"Case-insensitive substring in the asset path, repository, or component coordinates"`
-	Format    string `query:"format"`
-	Repo      string `query:"repo" doc:"Repository name or UUID"`
-	Namespace string `query:"namespace"`
-	Name      string `query:"name"`
-	Version   string `query:"version"`
-	SHA256    string `query:"sha256"`
-	SHA1      string `query:"sha1"`
-	MD5       string `query:"md5"`
-	Limit     int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
-	CountMode string `query:"countMode" enum:",exact,bounded" doc:"Exact by default. Bounded pages walk by repository UUID and asset path with fixed scan limits and return a page count with a continuation cursor"`
-	Cursor    string `query:"cursor" doc:"Continue a bounded search using the previous nextCursor and identical filters"`
-	Offset    int    `query:"offset" default:"0" minimum:"0"`
+	Property  []string `query:"property,explode" nullable:"false" maxItems:"64" doc:"Repeatable exact key=value filters combined with AND"`
+	Query     string   `query:"q" doc:"Case-insensitive substring in the asset path, repository, or component coordinates"`
+	Format    string   `query:"format"`
+	Repo      string   `query:"repo" doc:"Repository name or UUID"`
+	Namespace string   `query:"namespace"`
+	Name      string   `query:"name"`
+	Version   string   `query:"version"`
+	SHA256    string   `query:"sha256"`
+	SHA1      string   `query:"sha1"`
+	MD5       string   `query:"md5"`
+	Limit     int      `query:"limit" default:"50" minimum:"1" maximum:"200"`
+	CountMode string   `query:"countMode" enum:",exact,bounded" doc:"Exact by default. Bounded pages walk by repository UUID and asset path with fixed scan limits and return a page count with a continuation cursor"`
+	Cursor    string   `query:"cursor" doc:"Continue a bounded search using the previous nextCursor and identical filters"`
+	Offset    int      `query:"offset" default:"0" minimum:"0"`
 }
 
 type SearchAssetItem struct {

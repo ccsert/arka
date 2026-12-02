@@ -30,6 +30,9 @@ func (s *Store) readQueries(ctx context.Context) readQueries {
 // Keep directory policy, effective grants, candidate paths, and their details
 // on the same committed snapshot. Nested reads reuse the already-held session.
 func (s *Store) WithReadSnapshot(ctx context.Context, read func(context.Context) error) error {
+	if p, ok := ctx.Value(publicationKey{}).(publication); ok && p.store == s {
+		return read(ctx)
+	}
 	if snap, ok := ctx.Value(snapshotKey{}).(readSnapshot); ok && snap.store == s {
 		return read(ctx)
 	}

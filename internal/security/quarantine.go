@@ -23,6 +23,18 @@ func (s *Service) CheckDownload(ctx context.Context, repo domain.Repository, ass
 	return err
 }
 
+// CheckPromotionDownload evaluates the same evidence without download-side auditing or metrics.
+func (s *Service) CheckPromotionDownload(ctx context.Context, repo domain.Repository, asset domain.Asset) error {
+	return s.withDownloadSnapshot(ctx, func(ctx context.Context) error {
+		var result licenseDownloadResult
+		err := s.evaluatePolicyAtSnapshot(ctx, repo, asset, &result)
+		if result.err != nil && result.assessment.Mode == domain.LicenseAudit {
+			return result.quarantineErr
+		}
+		return err
+	})
+}
+
 func (s *Service) CheckDownloadDelivery(ctx context.Context, repo domain.Repository, asset domain.Asset) (spi.DownloadDelivery, error) {
 	var result licenseDownloadResult
 	err := s.withDownloadSnapshot(ctx, func(ctx context.Context) error {

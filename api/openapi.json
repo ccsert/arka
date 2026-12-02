@@ -1332,6 +1332,365 @@
         ],
         "type": "object"
       },
+      "BlockedPromotionItem": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "BuildArtifact": {
+        "additionalProperties": false,
+        "properties": {
+          "assetId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "moduleName": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "repositoryId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "repositoryId",
+          "path",
+          "sha256",
+          "sizeBytes"
+        ],
+        "type": "object"
+      },
+      "BuildArtifactReference": {
+        "additionalProperties": false,
+        "properties": {
+          "assetId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "moduleName": {
+            "maxLength": 512,
+            "type": "string"
+          },
+          "path": {
+            "description": "Used to locate the asset when assetId is absent",
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "repositoryId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[A-Fa-f0-9]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repositoryId"
+        ],
+        "type": "object"
+      },
+      "BuildDependency": {
+        "additionalProperties": false,
+        "properties": {
+          "moduleName": {
+            "maxLength": 512,
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "repositoryId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "scope": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[A-Fa-f0-9]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "BuildDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/BuildDetail.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "artifactCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "artifacts": {
+            "items": {
+              "$ref": "#/components/schemas/BuildArtifact"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "ciUrl": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "dependencies": {
+            "items": {
+              "$ref": "#/components/schemas/BuildDependency"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "promotions": {
+            "items": {
+              "$ref": "#/components/schemas/BuildPromotion"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "properties": {
+            "items": {
+              "$ref": "#/components/schemas/PropertyEntry"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "vcsBranch": {
+            "type": "string"
+          },
+          "vcsRevision": {
+            "type": "string"
+          },
+          "vcsUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifacts",
+          "dependencies",
+          "properties",
+          "promotions",
+          "id",
+          "name",
+          "number",
+          "status",
+          "createdAt",
+          "artifactCount"
+        ],
+        "type": "object"
+      },
+      "BuildList": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/BuildList.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BuildSummary"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "BuildPromotion": {
+        "additionalProperties": false,
+        "properties": {
+          "buildId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "comment": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "promotedBy": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "promotedCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "skippedCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sourceRepositoryId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "targetRepositoryId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "buildId",
+          "sourceRepositoryId",
+          "targetRepositoryId",
+          "status",
+          "promotedCount",
+          "skippedCount",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "BuildSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "artifactCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "ciUrl": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "vcsBranch": {
+            "type": "string"
+          },
+          "vcsRevision": {
+            "type": "string"
+          },
+          "vcsUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "number",
+          "status",
+          "createdAt",
+          "artifactCount"
+        ],
+        "type": "object"
+      },
       "ChangePasswordRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1629,6 +1988,93 @@
         "required": [
           "token",
           "plaintext"
+        ],
+        "type": "object"
+      },
+      "CreateBuildRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/CreateBuildRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "artifacts": {
+            "items": {
+              "$ref": "#/components/schemas/BuildArtifactReference"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "ciUrl": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "dependencies": {
+            "items": {
+              "$ref": "#/components/schemas/BuildDependency"
+            },
+            "maxItems": 1000,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "number": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "properties": {
+            "items": {
+              "$ref": "#/components/schemas/PropertyEntry"
+            },
+            "maxItems": 64,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "vcsBranch": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "vcsRevision": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "vcsUrl": {
+            "maxLength": 2048,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "number",
+          "status",
+          "artifacts"
         ],
         "type": "object"
       },
@@ -4338,6 +4784,171 @@
         ],
         "type": "object"
       },
+      "PromoteBuildRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/PromoteBuildRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "comment": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "copyProperties": {
+            "type": "boolean"
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "enforcePolicyGate": {
+            "default": true,
+            "description": "Only administrators can disable the source download policy gate",
+            "type": "boolean"
+          },
+          "properties": {
+            "description": "Properties written on new target assets, overriding copied keys",
+            "items": {
+              "$ref": "#/components/schemas/PropertyEntry"
+            },
+            "maxItems": 64,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "sourceRepositoryId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "targetRepositoryId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sourceRepositoryId",
+          "targetRepositoryId"
+        ],
+        "type": "object"
+      },
+      "PromoteBuildResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/PromoteBuildResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "blockedItems": {
+            "description": "Any blocked item prevents the entire batch from committing",
+            "items": {
+              "$ref": "#/components/schemas/BlockedPromotionItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "promotedPaths": {
+            "description": "Eligible paths in a dry run, or committed paths in a real promotion",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "promotion": {
+            "$ref": "#/components/schemas/BuildPromotion"
+          },
+          "skippedPaths": {
+            "description": "Paths already holding the recorded content",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "planned",
+              "blocked",
+              "completed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "promotedPaths",
+          "skippedPaths",
+          "blockedItems"
+        ],
+        "type": "object"
+      },
+      "PropertyEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "pattern": "^[A-Za-z0-9._-]{1,128}$",
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 1024,
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "value"
+        ],
+        "type": "object"
+      },
+      "PropertyList": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/PropertyList.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PropertyEntry"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
       "ProvisionFromSourceRequest": {
         "additionalProperties": false,
         "properties": {
@@ -6148,6 +6759,42 @@
         },
         "required": [
           "repositoryId"
+        ],
+        "type": "object"
+      },
+      "SetAssetPropertiesRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/SetAssetPropertiesRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "mode": {
+            "default": "merge",
+            "enum": [
+              "merge",
+              "replace"
+            ],
+            "type": "string"
+          },
+          "properties": {
+            "items": {
+              "$ref": "#/components/schemas/PropertyEntry"
+            },
+            "maxItems": 64,
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "properties"
         ],
         "type": "object"
       },
@@ -9173,6 +9820,253 @@
         ]
       }
     },
+    "/api/v1/builds": {
+      "get": {
+        "operationId": "listBuilds",
+        "parameters": [
+          {
+            "description": "Exact build name",
+            "explode": false,
+            "in": "query",
+            "name": "name",
+            "schema": {
+              "description": "Exact build name",
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repeatable exact key=value filters combined with AND",
+            "explode": true,
+            "in": "query",
+            "name": "property",
+            "schema": {
+              "description": "Repeatable exact key=value filters combined with AND",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 64,
+              "type": "array"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuildList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List authorized builds",
+        "tags": [
+          "Builds"
+        ]
+      },
+      "post": {
+        "operationId": "createBuild",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBuildRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuildDetail"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Record a build",
+        "tags": [
+          "Builds"
+        ]
+      }
+    },
+    "/api/v1/builds/{id}": {
+      "delete": {
+        "operationId": "deleteBuild",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete build information",
+        "tags": [
+          "Builds"
+        ]
+      },
+      "get": {
+        "operationId": "getBuild",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuildDetail"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get build lineage and promotion history",
+        "tags": [
+          "Builds"
+        ]
+      }
+    },
+    "/api/v1/builds/{id}/promote": {
+      "post": {
+        "operationId": "promoteBuild",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromoteBuildRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromoteBuildResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Plan or commit an immutable build promotion",
+        "tags": [
+          "Builds"
+        ]
+      }
+    },
     "/api/v1/formats": {
       "get": {
         "operationId": "listFormats",
@@ -11218,6 +12112,169 @@
         ]
       }
     },
+    "/api/v1/repositories/{id}/assets/{assetId}/properties": {
+      "get": {
+        "operationId": "getAssetProperties",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "assetId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropertyList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get custom asset properties",
+        "tags": [
+          "Artifacts"
+        ]
+      },
+      "put": {
+        "operationId": "setAssetProperties",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "assetId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetAssetPropertiesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropertyList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Merge or replace custom asset properties",
+        "tags": [
+          "Artifacts"
+        ]
+      }
+    },
+    "/api/v1/repositories/{id}/assets/{assetId}/properties/{key}": {
+      "delete": {
+        "operationId": "deleteAssetProperty",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "assetId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._-]{1,128}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete a custom asset property",
+        "tags": [
+          "Artifacts"
+        ]
+      }
+    },
     "/api/v1/repositories/{id}/directories/delete": {
       "post": {
         "operationId": "deleteRepositoryDirectory",
@@ -12720,6 +13777,20 @@
       "get": {
         "operationId": "searchAssets",
         "parameters": [
+          {
+            "description": "Repeatable exact key=value filters combined with AND",
+            "explode": true,
+            "in": "query",
+            "name": "property",
+            "schema": {
+              "description": "Repeatable exact key=value filters combined with AND",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 64,
+              "type": "array"
+            }
+          },
           {
             "description": "Case-insensitive substring in the asset path, repository, or component coordinates",
             "explode": false,

@@ -38,7 +38,7 @@ func methods(header string, ops []operation) []byte {
 		b.WriteString("\"net/url\"\n")
 	}
 	if slices.ContainsFunc(ops, func(op operation) bool {
-		return slices.ContainsFunc(op.QueryParams, func(p parameter) bool { return p.Schema.Type != "string" })
+		return slices.ContainsFunc(op.QueryParams, func(p parameter) bool { return p.Schema.Type != "string" && p.Schema.Type != "array" })
 	}) {
 		b.WriteString("\"strconv\"\n")
 	}
@@ -115,6 +115,10 @@ func writeQuery(b *bytes.Buffer, params []parameter) {
 	b.WriteString("query := make(url.Values)\nif params != nil {\n")
 	for _, p := range params {
 		field := "params." + fieldName(p.Name)
+		if p.Schema.Type == "array" {
+			fmt.Fprintf(b, "for _, value := range %s { query.Add(%q, value) }\n", field, p.Name)
+			continue
+		}
 		value := field
 		if !p.Required {
 			fmt.Fprintf(b, "if %s != nil {\n", field)
@@ -137,6 +141,9 @@ func writeQuery(b *bytes.Buffer, params []parameter) {
 }
 
 func paramType(p parameter) string {
+	if p.Schema.Type == "array" {
+		return "[]string"
+	}
 	result := map[string]string{"string": "string", "integer": "int", "number": "float64", "boolean": "bool"}[p.Schema.Type]
 	if !p.Required {
 		return "*" + result
