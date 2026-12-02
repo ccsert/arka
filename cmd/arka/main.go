@@ -323,6 +323,7 @@ func runServer() error {
 		Webhooks:         webhookDispatcher,
 		Retention:        retentionSvc,
 		OIDC:             oidcSvc,
+		WorkloadOIDC:     pgStore,
 		LDAP:             ldapSvc,
 		ConsoleDistDir:   cfg.ConsoleDistDir,
 		DisableMetrics:   !cfg.MetricsEnabled,

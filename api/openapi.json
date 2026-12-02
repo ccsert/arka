@@ -2073,6 +2073,92 @@
         ],
         "type": "object"
       },
+      "CreateWorkloadOIDCProviderRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/CreateWorkloadOIDCProviderRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "audience": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "claimMatches": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "All configured string claims must match. Use a JSON Pointer for nested claims. Uses the same pattern syntax as subjectPattern. The iss, aud, exp, nbf, iat, and jti claims do not count toward the required identity constraint.",
+            "maxProperties": 32,
+            "type": "object"
+          },
+          "enabled": {
+            "description": "Defaults to true.",
+            "type": "boolean"
+          },
+          "issuerUrl": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "jwksUrl": {
+            "description": "Optional JWKS endpoint override",
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "maxTtlSeconds": {
+            "description": "Maximum credential lifetime in seconds. Defaults to 900.",
+            "format": "int64",
+            "maximum": 3600,
+            "minimum": 60,
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "principalUserId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "enum": [
+                "read",
+                "write"
+              ],
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ],
+            "uniqueItems": true
+          },
+          "subjectPattern": {
+            "description": "Whole subject match. Asterisk matches any sequence and question mark matches one character. The subject or at least one non-envelope claim pattern must contain a non-wildcard, non-whitespace character.",
+            "maxLength": 2048,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "issuerUrl",
+          "audience",
+          "principalUserId",
+          "scopes"
+        ],
+        "type": "object"
+      },
       "CurrentPrincipal": {
         "additionalProperties": false,
         "properties": {
@@ -2288,6 +2374,110 @@
         },
         "required": [
           "kind"
+        ],
+        "type": "object"
+      },
+      "ExchangeWorkloadOIDCTokenRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/ExchangeWorkloadOIDCTokenRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "jwt": {
+            "maxLength": 65536,
+            "minLength": 1,
+            "type": "string",
+            "writeOnly": true
+          },
+          "provider": {
+            "description": "Exact workload provider name.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "scopes": {
+            "description": "Defaults to the provider's scopes.",
+            "items": {
+              "enum": [
+                "read",
+                "write"
+              ],
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ],
+            "uniqueItems": true
+          },
+          "ttlSeconds": {
+            "description": "Defaults to the provider's maximum. Clamped to 60 seconds and the provider's maximum.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "provider",
+          "jwt"
+        ],
+        "type": "object"
+      },
+      "ExchangeWorkloadOIDCTokenResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/ExchangeWorkloadOIDCTokenResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "token": {
+            "type": "string"
+          },
+          "tokenType": {
+            "enum": [
+              "Bearer"
+            ],
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "tokenType",
+          "expiresAt",
+          "scopes",
+          "username",
+          "provider"
         ],
         "type": "object"
       },
@@ -7204,6 +7394,83 @@
         },
         "type": "object"
       },
+      "UpdateWorkloadOIDCProviderRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/UpdateWorkloadOIDCProviderRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "audience": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "claimMatches": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Replaces all claim assertions. An empty object clears them.",
+            "maxProperties": 32,
+            "type": "object"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "issuerUrl": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "jwksUrl": {
+            "description": "An empty string restores OIDC discovery.",
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "maxTtlSeconds": {
+            "format": "int64",
+            "maximum": 3600,
+            "minimum": 60,
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "principalUserId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "enum": [
+                "read",
+                "write"
+              ],
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ],
+            "uniqueItems": true
+          },
+          "subjectPattern": {
+            "description": "An empty string clears the subject constraint. The resulting policy must contain a concrete subject or non-envelope claim constraint.",
+            "maxLength": 2048,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "UpsertGrantRequest": {
         "additionalProperties": false,
         "properties": {
@@ -8382,6 +8649,119 @@
           "total"
         ],
         "type": "object"
+      },
+      "WorkloadOIDCProvider": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/WorkloadOIDCProvider.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "audience": {
+            "type": "string"
+          },
+          "claimMatches": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "issuerUrl": {
+            "type": "string"
+          },
+          "jwksUrl": {
+            "type": "string"
+          },
+          "maxTtlSeconds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "principalUserId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "subjectPattern": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "issuerUrl",
+          "audience",
+          "claimMatches",
+          "principalUserId",
+          "scopes",
+          "maxTtlSeconds",
+          "enabled",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "WorkloadOIDCProviderList": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/WorkloadOIDCProviderList.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WorkloadOIDCProvider"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -8940,6 +9320,54 @@
         ]
       }
     },
+    "/api/v1/auth/oidc/exchange": {
+      "post": {
+        "operationId": "exchangeWorkloadOIDCToken",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExchangeWorkloadOIDCTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExchangeWorkloadOIDCTokenResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Exchange a workload OIDC JWT for an Arka API token",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
     "/api/v1/auth/oidc/providers": {
       "get": {
         "operationId": "listOIDCProviders",
@@ -9168,6 +9596,241 @@
           }
         },
         "summary": "Change the authenticated local user's password",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/v1/auth/workload-providers": {
+      "get": {
+        "operationId": "listWorkloadOIDCProviders",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkloadOIDCProviderList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "summary": "List workload OIDC providers",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "post": {
+        "operationId": "createWorkloadOIDCProvider",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWorkloadOIDCProviderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkloadOIDCProvider"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "summary": "Create a workload OIDC provider",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/v1/auth/workload-providers/{id}": {
+      "delete": {
+        "operationId": "deleteWorkloadOIDCProvider",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "summary": "Delete a workload OIDC provider",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "get": {
+        "operationId": "getWorkloadOIDCProvider",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkloadOIDCProvider"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "summary": "Get a workload OIDC provider",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "patch": {
+        "operationId": "updateWorkloadOIDCProvider",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWorkloadOIDCProviderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkloadOIDCProvider"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "summary": "Update a workload OIDC provider",
         "tags": [
           "Auth"
         ]

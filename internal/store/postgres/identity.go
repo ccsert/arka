@@ -133,13 +133,19 @@ func (s *Store) CreateAPIToken(ctx context.Context, token domain.APIToken) (doma
 	if token.Scopes == nil {
 		token.Scopes = []string{}
 	}
+	return createAPIToken(ctx, s.pool, token)
+}
+
+func createAPIToken(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, token domain.APIToken) (domain.APIToken, error) {
 	var out domain.APIToken
-	err := s.pool.QueryRow(ctx, `
-		INSERT INTO api_tokens (id, user_id, name, token_prefix, token_hash, scopes, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING id, user_id, name, token_prefix, token_hash, scopes, expires_at, last_used_at, revoked_at, created_at
-	`, token.ID, token.UserID, token.Name, token.TokenPrefix, token.TokenHash, token.Scopes, token.ExpiresAt).Scan(
-		&out.ID, &out.UserID, &out.Name, &out.TokenPrefix, &out.TokenHash, &out.Scopes, &out.ExpiresAt, &out.LastUsedAt, &out.RevokedAt, &out.CreatedAt,
+	err := db.QueryRow(ctx, `
+		INSERT INTO api_tokens (id, user_id, name, token_prefix, token_hash, scopes, expires_at, workload_provider_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		RETURNING id, user_id, name, token_prefix, token_hash, scopes, expires_at, last_used_at, revoked_at, created_at, workload_provider_id
+	`, token.ID, token.UserID, token.Name, token.TokenPrefix, token.TokenHash, token.Scopes, token.ExpiresAt, token.WorkloadProviderID).Scan(
+		&out.ID, &out.UserID, &out.Name, &out.TokenPrefix, &out.TokenHash, &out.Scopes, &out.ExpiresAt, &out.LastUsedAt, &out.RevokedAt, &out.CreatedAt, &out.WorkloadProviderID,
 	)
 	if err != nil {
 		return domain.APIToken{}, domain.Internal("create api token", err)
@@ -147,13 +153,23 @@ func (s *Store) CreateAPIToken(ctx context.Context, token domain.APIToken) (doma
 	return out, nil
 }
 
+const activeTokenProvider = `AND (
+		    (t.workload_provider_id IS NULL AND NOT starts_with(t.token_prefix, 'workload_'))
+		    OR EXISTS (
+		        SELECT 1 FROM workload_oidc_providers p
+		        WHERE p.id=t.workload_provider_id AND p.enabled AND p.principal_user_id=t.user_id
+		          AND t.expires_at IS NOT NULL
+		          AND (p.tokens_revoked_at IS NULL OR t.created_at > p.tokens_revoked_at)
+		    )
+		  )`
+
 func (s *Store) FindActiveAPITokenByHash(ctx context.Context, hash string) (domain.APIToken, domain.User, error) {
 	var tok domain.APIToken
 	var usr domain.User
 	var role string
 	err := s.pool.QueryRow(ctx, `
 		SELECT
-			t.id, t.user_id, t.name, t.token_prefix, t.token_hash, t.scopes, t.expires_at, t.last_used_at, t.revoked_at, t.created_at,
+			t.id, t.user_id, t.name, t.token_prefix, t.token_hash, t.scopes, t.expires_at, t.last_used_at, t.revoked_at, t.created_at, t.workload_provider_id,
 			u.id, u.username, u.display_name, u.email, u.role, u.password_hash, u.disabled, u.created_at, u.updated_at
 		FROM api_tokens t
 		JOIN users u ON u.id = t.user_id
@@ -161,8 +177,9 @@ func (s *Store) FindActiveAPITokenByHash(ctx context.Context, hash string) (doma
 		  AND t.revoked_at IS NULL
 		  AND (t.expires_at IS NULL OR t.expires_at > NOW())
 		  AND u.disabled = FALSE
+		  `+activeTokenProvider+`
 	`, hash).Scan(
-		&tok.ID, &tok.UserID, &tok.Name, &tok.TokenPrefix, &tok.TokenHash, &tok.Scopes, &tok.ExpiresAt, &tok.LastUsedAt, &tok.RevokedAt, &tok.CreatedAt,
+		&tok.ID, &tok.UserID, &tok.Name, &tok.TokenPrefix, &tok.TokenHash, &tok.Scopes, &tok.ExpiresAt, &tok.LastUsedAt, &tok.RevokedAt, &tok.CreatedAt, &tok.WorkloadProviderID,
 		&usr.ID, &usr.Username, &usr.DisplayName, &usr.Email, &role, &usr.PasswordHash, &usr.Disabled, &usr.CreatedAt, &usr.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -178,10 +195,11 @@ func (s *Store) FindActiveAPITokenByHash(ctx context.Context, hash string) (doma
 func (s *Store) GetActiveAPITokenByID(ctx context.Context, id domain.TokenID, user domain.UserID) (domain.APIToken, error) {
 	token := domain.APIToken{ID: id, UserID: user}
 	err := s.readQueries(ctx).QueryRow(ctx, `
-		SELECT t.token_prefix, t.scopes FROM api_tokens t JOIN users u ON u.id=t.user_id
+		SELECT t.token_prefix, t.scopes, t.workload_provider_id FROM api_tokens t JOIN users u ON u.id=t.user_id
 		WHERE t.id=$1 AND t.user_id=$2 AND t.revoked_at IS NULL
 		  AND (t.expires_at IS NULL OR t.expires_at > statement_timestamp()) AND NOT u.disabled
-	`, id, user).Scan(&token.TokenPrefix, &token.Scopes)
+		  `+activeTokenProvider+`
+	`, id, user).Scan(&token.TokenPrefix, &token.Scopes, &token.WorkloadProviderID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.APIToken{}, domain.Unauthorized("invalid or expired token")
 	}
@@ -199,7 +217,7 @@ func (s *Store) TouchAPIToken(ctx context.Context, id domain.TokenID) error {
 func (s *Store) ListUserAPITokens(ctx context.Context, userID domain.UserID) ([]domain.APIToken, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, user_id, name, token_prefix, token_hash, scopes, expires_at, last_used_at, revoked_at, created_at
-		FROM api_tokens WHERE user_id = $1 ORDER BY created_at DESC
+		FROM api_tokens WHERE user_id = $1 AND workload_provider_id IS NULL ORDER BY created_at DESC
 	`, userID)
 	if err != nil {
 		return nil, domain.Internal("list api tokens", err)

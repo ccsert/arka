@@ -418,6 +418,20 @@ export const zCreateWebhookRequest = z.object({
     url: z.string().url()
 });
 
+export const zCreateWorkloadOidcProviderRequest = z.object({
+    $schema: z.string().url().readonly().optional(),
+    audience: z.string().min(1).max(2048),
+    claimMatches: z.record(z.string()).optional(),
+    enabled: z.boolean().optional(),
+    issuerUrl: z.string().min(1).max(2048),
+    jwksUrl: z.string().max(2048).optional(),
+    maxTtlSeconds: z.coerce.bigint().gte(BigInt(60)).lte(BigInt(3600)).optional(),
+    name: z.string().min(1).max(128),
+    principalUserId: z.string().uuid(),
+    scopes: z.array(z.enum(['read', 'write'])).min(1).max(2).nullable(),
+    subjectPattern: z.string().max(2048).optional()
+});
+
 export const zCurrentPrincipal = z.object({
     $schema: z.string().url().readonly().optional(),
     authMethod: z.string(),
@@ -463,6 +477,23 @@ export const zEnqueueJobRequest = z.object({
     limit: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(5000)).optional(),
     maxAttempts: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(10)).optional(),
     repoId: z.string().optional()
+});
+
+export const zExchangeWorkloadOidcTokenRequest = z.object({
+    $schema: z.string().url().readonly().optional(),
+    provider: z.string().min(1).max(128),
+    scopes: z.array(z.enum(['read', 'write'])).min(1).max(2).nullish(),
+    ttlSeconds: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }).optional()
+});
+
+export const zExchangeWorkloadOidcTokenResponse = z.object({
+    $schema: z.string().url().readonly().optional(),
+    expiresAt: z.string().datetime(),
+    provider: z.string(),
+    scopes: z.array(z.string()).nullable(),
+    token: z.string(),
+    tokenType: z.enum(['Bearer']),
+    username: z.string()
 });
 
 export const zFormatCapabilities = z.object({
@@ -1627,6 +1658,20 @@ export const zUpdateUserRequest = z.object({
     role: z.enum(['admin', 'member']).optional()
 });
 
+export const zUpdateWorkloadOidcProviderRequest = z.object({
+    $schema: z.string().url().readonly().optional(),
+    audience: z.string().min(1).max(2048).optional(),
+    claimMatches: z.record(z.string()).optional(),
+    enabled: z.boolean().optional(),
+    issuerUrl: z.string().min(1).max(2048).optional(),
+    jwksUrl: z.string().max(2048).optional(),
+    maxTtlSeconds: z.coerce.bigint().gte(BigInt(60)).lte(BigInt(3600)).optional(),
+    name: z.string().min(1).max(128).optional(),
+    principalUserId: z.string().uuid().optional(),
+    scopes: z.array(z.enum(['read', 'write'])).min(1).max(2).nullish(),
+    subjectPattern: z.string().max(2048).optional()
+});
+
 export const zUpsertGrantRequest = z.object({
     $schema: z.string().url().readonly().optional(),
     pathPrefix: z.string().optional(),
@@ -2011,6 +2056,29 @@ export const zWebhookList = z.object({
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
+export const zWorkloadOidcProvider = z.object({
+    $schema: z.string().url().readonly().optional(),
+    audience: z.string(),
+    claimMatches: z.record(z.string()),
+    createdAt: z.string().datetime(),
+    enabled: z.boolean(),
+    id: z.string().uuid(),
+    issuerUrl: z.string(),
+    jwksUrl: z.string().optional(),
+    maxTtlSeconds: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    name: z.string(),
+    principalUserId: z.string().uuid(),
+    scopes: z.array(z.string()).nullable(),
+    subjectPattern: z.string().optional(),
+    updatedAt: z.string().datetime()
+});
+
+export const zWorkloadOidcProviderList = z.object({
+    $schema: z.string().url().readonly().optional(),
+    items: z.array(zWorkloadOidcProvider).nullable(),
+    total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
+});
+
 export const zApiTokenListWritable = z.object({
     items: z.array(zApiToken).nullable(),
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
@@ -2306,6 +2374,19 @@ export const zCreateWebhookRequestWritable = z.object({
     url: z.string().url()
 });
 
+export const zCreateWorkloadOidcProviderRequestWritable = z.object({
+    audience: z.string().min(1).max(2048),
+    claimMatches: z.record(z.string()).optional(),
+    enabled: z.boolean().optional(),
+    issuerUrl: z.string().min(1).max(2048),
+    jwksUrl: z.string().max(2048).optional(),
+    maxTtlSeconds: z.coerce.bigint().gte(BigInt(60)).lte(BigInt(3600)).optional(),
+    name: z.string().min(1).max(128),
+    principalUserId: z.string().uuid(),
+    scopes: z.array(z.enum(['read', 'write'])).min(1).max(2).nullable(),
+    subjectPattern: z.string().max(2048).optional()
+});
+
 export const zCurrentPrincipalWritable = z.object({
     authMethod: z.string(),
     authenticated: z.boolean(),
@@ -2346,6 +2427,22 @@ export const zEnqueueJobRequestWritable = z.object({
     limit: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(5000)).optional(),
     maxAttempts: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(10)).optional(),
     repoId: z.string().optional()
+});
+
+export const zExchangeWorkloadOidcTokenRequestWritable = z.object({
+    jwt: z.string().min(1).max(65536),
+    provider: z.string().min(1).max(128),
+    scopes: z.array(z.enum(['read', 'write'])).min(1).max(2).nullish(),
+    ttlSeconds: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }).optional()
+});
+
+export const zExchangeWorkloadOidcTokenResponseWritable = z.object({
+    expiresAt: z.string().datetime(),
+    provider: z.string(),
+    scopes: z.array(z.string()).nullable(),
+    token: z.string(),
+    tokenType: z.enum(['Bearer']),
+    username: z.string()
 });
 
 export const zFormatListWritable = z.object({
@@ -3092,6 +3189,19 @@ export const zUpdateUserRequestWritable = z.object({
     role: z.enum(['admin', 'member']).optional()
 });
 
+export const zUpdateWorkloadOidcProviderRequestWritable = z.object({
+    audience: z.string().min(1).max(2048).optional(),
+    claimMatches: z.record(z.string()).optional(),
+    enabled: z.boolean().optional(),
+    issuerUrl: z.string().min(1).max(2048).optional(),
+    jwksUrl: z.string().max(2048).optional(),
+    maxTtlSeconds: z.coerce.bigint().gte(BigInt(60)).lte(BigInt(3600)).optional(),
+    name: z.string().min(1).max(128).optional(),
+    principalUserId: z.string().uuid().optional(),
+    scopes: z.array(z.enum(['read', 'write'])).min(1).max(2).nullish(),
+    subjectPattern: z.string().max(2048).optional()
+});
+
 export const zUpsertGrantRequestWritable = z.object({
     pathPrefix: z.string().optional(),
     permission: z.enum([
@@ -3372,6 +3482,27 @@ export const zWebhookListWritable = z.object({
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
+export const zWorkloadOidcProviderWritable = z.object({
+    audience: z.string(),
+    claimMatches: z.record(z.string()),
+    createdAt: z.string().datetime(),
+    enabled: z.boolean(),
+    id: z.string().uuid(),
+    issuerUrl: z.string(),
+    jwksUrl: z.string().optional(),
+    maxTtlSeconds: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    name: z.string(),
+    principalUserId: z.string().uuid(),
+    scopes: z.array(z.string()).nullable(),
+    subjectPattern: z.string().optional(),
+    updatedAt: z.string().datetime()
+});
+
+export const zWorkloadOidcProviderListWritable = z.object({
+    items: z.array(zWorkloadOidcProviderWritable).nullable(),
+    total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
+});
+
 export const zGetAssetSbomPath = z.object({
     id: z.string().uuid()
 });
@@ -3461,6 +3592,13 @@ export const zLoginResponse2 = zLoginResponse;
  */
 export const zGetCurrentPrincipalResponse = zCurrentPrincipal;
 
+export const zExchangeWorkloadOidcTokenBody = zExchangeWorkloadOidcTokenRequestWritable;
+
+/**
+ * OK
+ */
+export const zExchangeWorkloadOidcTokenResponse2 = zExchangeWorkloadOidcTokenResponse;
+
 /**
  * OK
  */
@@ -3508,6 +3646,47 @@ export const zChangeMyPasswordBody = zChangePasswordRequest;
  * No Content
  */
 export const zChangeMyPasswordResponse = z.void();
+
+/**
+ * OK
+ */
+export const zListWorkloadOidcProvidersResponse = zWorkloadOidcProviderList;
+
+export const zCreateWorkloadOidcProviderBody = zCreateWorkloadOidcProviderRequestWritable;
+
+/**
+ * Created
+ */
+export const zCreateWorkloadOidcProviderResponse = zWorkloadOidcProvider;
+
+export const zDeleteWorkloadOidcProviderPath = z.object({
+    id: z.string().uuid()
+});
+
+/**
+ * No Content
+ */
+export const zDeleteWorkloadOidcProviderResponse = z.void();
+
+export const zGetWorkloadOidcProviderPath = z.object({
+    id: z.string().uuid()
+});
+
+/**
+ * OK
+ */
+export const zGetWorkloadOidcProviderResponse = zWorkloadOidcProvider;
+
+export const zUpdateWorkloadOidcProviderBody = zUpdateWorkloadOidcProviderRequestWritable;
+
+export const zUpdateWorkloadOidcProviderPath = z.object({
+    id: z.string().uuid()
+});
+
+/**
+ * OK
+ */
+export const zUpdateWorkloadOidcProviderResponse = zWorkloadOidcProvider;
 
 /**
  * OK

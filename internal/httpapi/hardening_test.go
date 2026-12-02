@@ -80,7 +80,9 @@ func TestLoginHardening(t *testing.T) {
 	if json.Unmarshal(w.Body.Bytes(), &p) != nil || p.Status != 429 || p.Code != string(domain.ErrCodeQuotaExceeded) || p.RequestID == "" || p.RequestID != w.Header().Get("X-Request-Id") || w.Header().Get("Retry-After") != "60" || w.Header().Get("Content-Type") != "application/problem+json" {
 		t.Fatal("invalid 429 response", w.Body.String())
 	}
+	req("POST", "/api/v1/auth/oidc/exchange", "192.0.2.1:125", "", 429)
 	req("GET", "/api/v1/auth/me", "192.0.2.1:125", "", 204)
+	req("POST", "/api/v1/auth/oidc/exchange", "192.0.2.2:123", "", 204)
 	req("POST", "/api/v1/auth/login", "10.0.0.2:80", "203.0.113.2", 204)
 	req("POST", "/api/v1/auth/login", "10.0.0.2:80", "203.0.113.2", 204)
 	req("POST", "/api/v1/auth/login", "10.0.0.2:80", "203.0.113.3", 204)

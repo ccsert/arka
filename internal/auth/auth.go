@@ -292,6 +292,7 @@ func (s *Service) RefreshPrincipal(ctx context.Context, actor domain.Principal) 
 	p, err := s.resolveEffectivePrincipal(ctx, user, actor.AuthMethod)
 	p.APITokenPermission = actor.APITokenPermission
 	p.APITokenID = actor.APITokenID
+	p.WorkloadTokenExpiresAt = actor.WorkloadTokenExpiresAt
 	return p, err
 }
 
@@ -383,6 +384,12 @@ func (s *Service) authenticateAPIToken(ctx context.Context, r *http.Request, raw
 		p.APITokenPermission, err = ParseAPITokenScopes(tok.Scopes)
 		if err != nil {
 			return domain.Principal{}, domain.Unauthorized("invalid stored API token scopes")
+		}
+		if tok.WorkloadProviderID != nil {
+			if tok.ExpiresAt == nil || !tok.ExpiresAt.After(time.Now()) || validateWorkloadScopes(tok.Scopes) != nil {
+				return domain.Principal{}, domain.Unauthorized("invalid or expired workload token")
+			}
+			p.WorkloadTokenExpiresAt = tok.ExpiresAt
 		}
 	}
 	p.APITokenID = tok.ID

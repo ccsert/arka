@@ -27,7 +27,7 @@ func (o *options) auth() *cobra.Command {
 			return o.done(cmd, "Logged out of "+name)
 		},
 	}
-	return group("auth", "Manage operator authentication", o.login(), o.operation("whoami", "getCurrentPrincipal"), o.operation("change-password", "changeMyPassword"), logout)
+	return group("auth", "Manage operator authentication", o.login(), o.operation("whoami", "getCurrentPrincipal"), o.operation("change-password", "changeMyPassword"), logout, o.workloadOIDCProviders(), o.exchangeOIDC())
 }
 
 func (o *options) login() *cobra.Command {

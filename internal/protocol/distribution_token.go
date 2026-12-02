@@ -62,6 +62,15 @@ func (rt *Router) serveDistributionToken(w http.ResponseWriter, r *http.Request,
 	var expires time.Time
 	var err error
 	if principal.Authenticated {
+		if principal.WorkloadTokenExpiresAt != nil {
+			token, expiresIn, ok := workloadDistributionCredential(r, principal)
+			if !ok {
+				writeDistributionUnauthorized(w, `Basic realm="Arka"`)
+				return
+			}
+			writeDistributionToken(w, token, expiresIn, now)
+			return
+		}
 		if principal.APITokenPermission != "" || !principal.PublishRepoID.IsZero() {
 			writeDistributionUnauthorized(w, `Basic realm="Arka"`)
 			return
@@ -85,6 +94,10 @@ func (rt *Router) serveDistributionToken(w http.ResponseWriter, r *http.Request,
 		http.Error(w, "failed to issue token", http.StatusInternalServerError)
 		return
 	}
+	writeDistributionToken(w, token, max(60, int(expires.Sub(now).Seconds())), now)
+}
+
+func writeDistributionToken(w http.ResponseWriter, token string, expiresIn int, issuedAt time.Time) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(struct {
@@ -92,7 +105,37 @@ func (rt *Router) serveDistributionToken(w http.ResponseWriter, r *http.Request,
 		AccessToken string `json:"access_token"`
 		ExpiresIn   int    `json:"expires_in"`
 		IssuedAt    string `json:"issued_at"`
-	}{token, token, max(60, int(expires.Sub(now).Seconds())), now.Format(time.RFC3339)})
+	}{token, token, expiresIn, issuedAt.Format(time.RFC3339)})
+}
+
+// Reuse the authenticated credential so OCI clients preserve its live
+// revocation, RBAC and scope checks on each artifact request.
+func workloadDistributionCredential(r *http.Request, p domain.Principal) (string, int, bool) {
+	remaining := int(time.Until(*p.WorkloadTokenExpiresAt).Seconds())
+	if remaining <= 0 || r.ParseForm() != nil {
+		return "", 0, false
+	}
+	for _, scope := range r.Form["scope"] {
+		kind, target, _ := strings.Cut(scope, ":")
+		name, actions, ok := strings.Cut(target, ":")
+		if !ok || kind != "repository" || name == "" {
+			return "", 0, false
+		}
+		for action := range strings.SplitSeq(actions, ",") {
+			if action != "pull" && (action != "push" || !auth.APITokenAllows(p, domain.PermWrite)) {
+				return "", 0, false
+			}
+		}
+	}
+	raw, bearer := strings.CutPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer ")
+	if !bearer {
+		_, raw, _ = r.BasicAuth()
+	}
+	raw = strings.TrimSpace(raw)
+	if !strings.HasPrefix(raw, "arkat_") {
+		return "", 0, false
+	}
+	return raw, remaining, true
 }
 
 func (rt *Router) anonymousDistributionScope(r *http.Request, entry distributionEntry) (auth.DistributionPullScope, bool) {

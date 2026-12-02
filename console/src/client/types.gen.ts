@@ -644,6 +644,40 @@ export type CreateWebhookRequest = {
     url: string;
 };
 
+export type CreateWorkloadOidcProviderRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    audience: string;
+    /**
+     * All configured string claims must match. Use a JSON Pointer for nested claims. Uses the same pattern syntax as subjectPattern. The iss, aud, exp, nbf, iat, and jti claims do not count toward the required identity constraint.
+     */
+    claimMatches?: {
+        [key: string]: string;
+    };
+    /**
+     * Defaults to true.
+     */
+    enabled?: boolean;
+    issuerUrl: string;
+    /**
+     * Optional JWKS endpoint override
+     */
+    jwksUrl?: string;
+    /**
+     * Maximum credential lifetime in seconds. Defaults to 900.
+     */
+    maxTtlSeconds?: number;
+    name: string;
+    principalUserId: string;
+    scopes: Array<'read' | 'write'> | null;
+    /**
+     * Whole subject match. Asterisk matches any sequence and question mark matches one character. The subject or at least one non-envelope claim pattern must contain a non-wildcard, non-whitespace character.
+     */
+    subjectPattern?: string;
+};
+
 export type CurrentPrincipal = {
     /**
      * A URL to the JSON Schema for this object.
@@ -724,6 +758,38 @@ export type EnqueueJobRequest = {
      * Target repository UUID (required for retention_run and metadata_reindex)
      */
     repoId?: string;
+};
+
+export type ExchangeWorkloadOidcTokenRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Exact workload provider name.
+     */
+    provider: string;
+    /**
+     * Defaults to the provider's scopes.
+     */
+    scopes?: Array<'read' | 'write'> | null;
+    /**
+     * Defaults to the provider's maximum. Clamped to 60 seconds and the provider's maximum.
+     */
+    ttlSeconds?: number;
+};
+
+export type ExchangeWorkloadOidcTokenResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    expiresAt: string;
+    provider: string;
+    scopes: Array<string> | null;
+    token: string;
+    tokenType: 'Bearer';
+    username: string;
 };
 
 export type FormatCapabilities = {
@@ -2176,6 +2242,34 @@ export type UpdateUserRequest = {
     role?: 'admin' | 'member';
 };
 
+export type UpdateWorkloadOidcProviderRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    audience?: string;
+    /**
+     * Replaces all claim assertions. An empty object clears them.
+     */
+    claimMatches?: {
+        [key: string]: string;
+    };
+    enabled?: boolean;
+    issuerUrl?: string;
+    /**
+     * An empty string restores OIDC discovery.
+     */
+    jwksUrl?: string;
+    maxTtlSeconds?: number;
+    name?: string;
+    principalUserId?: string;
+    scopes?: Array<'read' | 'write'> | null;
+    /**
+     * An empty string clears the subject constraint. The resulting policy must contain a concrete subject or non-envelope claim constraint.
+     */
+    subjectPattern?: string;
+};
+
 export type UpsertGrantRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -2546,6 +2640,37 @@ export type WebhookList = {
     total: number;
 };
 
+export type WorkloadOidcProvider = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    audience: string;
+    claimMatches: {
+        [key: string]: string;
+    };
+    createdAt: string;
+    enabled: boolean;
+    id: string;
+    issuerUrl: string;
+    jwksUrl?: string;
+    maxTtlSeconds: number;
+    name: string;
+    principalUserId: string;
+    scopes: Array<string> | null;
+    subjectPattern?: string;
+    updatedAt: string;
+};
+
+export type WorkloadOidcProviderList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<WorkloadOidcProvider> | null;
+    total: number;
+};
+
 export type ApiTokenListWritable = {
     items: Array<ApiToken> | null;
     total: number;
@@ -2909,6 +3034,36 @@ export type CreateWebhookRequestWritable = {
     url: string;
 };
 
+export type CreateWorkloadOidcProviderRequestWritable = {
+    audience: string;
+    /**
+     * All configured string claims must match. Use a JSON Pointer for nested claims. Uses the same pattern syntax as subjectPattern. The iss, aud, exp, nbf, iat, and jti claims do not count toward the required identity constraint.
+     */
+    claimMatches?: {
+        [key: string]: string;
+    };
+    /**
+     * Defaults to true.
+     */
+    enabled?: boolean;
+    issuerUrl: string;
+    /**
+     * Optional JWKS endpoint override
+     */
+    jwksUrl?: string;
+    /**
+     * Maximum credential lifetime in seconds. Defaults to 900.
+     */
+    maxTtlSeconds?: number;
+    name: string;
+    principalUserId: string;
+    scopes: Array<'read' | 'write'> | null;
+    /**
+     * Whole subject match. Asterisk matches any sequence and question mark matches one character. The subject or at least one non-envelope claim pattern must contain a non-wildcard, non-whitespace character.
+     */
+    subjectPattern?: string;
+};
+
 export type CurrentPrincipalWritable = {
     authMethod: string;
     authenticated: boolean;
@@ -2969,6 +3124,31 @@ export type EnqueueJobRequestWritable = {
      * Target repository UUID (required for retention_run and metadata_reindex)
      */
     repoId?: string;
+};
+
+export type ExchangeWorkloadOidcTokenRequestWritable = {
+    jwt: string;
+    /**
+     * Exact workload provider name.
+     */
+    provider: string;
+    /**
+     * Defaults to the provider's scopes.
+     */
+    scopes?: Array<'read' | 'write'> | null;
+    /**
+     * Defaults to the provider's maximum. Clamped to 60 seconds and the provider's maximum.
+     */
+    ttlSeconds?: number;
+};
+
+export type ExchangeWorkloadOidcTokenResponseWritable = {
+    expiresAt: string;
+    provider: string;
+    scopes: Array<string> | null;
+    token: string;
+    tokenType: 'Bearer';
+    username: string;
 };
 
 export type FormatListWritable = {
@@ -3774,6 +3954,30 @@ export type UpdateUserRequestWritable = {
     role?: 'admin' | 'member';
 };
 
+export type UpdateWorkloadOidcProviderRequestWritable = {
+    audience?: string;
+    /**
+     * Replaces all claim assertions. An empty object clears them.
+     */
+    claimMatches?: {
+        [key: string]: string;
+    };
+    enabled?: boolean;
+    issuerUrl?: string;
+    /**
+     * An empty string restores OIDC discovery.
+     */
+    jwksUrl?: string;
+    maxTtlSeconds?: number;
+    name?: string;
+    principalUserId?: string;
+    scopes?: Array<'read' | 'write'> | null;
+    /**
+     * An empty string clears the subject constraint. The resulting policy must contain a concrete subject or non-envelope claim constraint.
+     */
+    subjectPattern?: string;
+};
+
 export type UpsertGrantRequestWritable = {
     pathPrefix?: string;
     permission: 'read' | 'write' | 'admin';
@@ -4050,6 +4254,29 @@ export type WebhookDeliveryListWritable = {
 
 export type WebhookListWritable = {
     items: Array<WebhookWritable> | null;
+    total: number;
+};
+
+export type WorkloadOidcProviderWritable = {
+    audience: string;
+    claimMatches: {
+        [key: string]: string;
+    };
+    createdAt: string;
+    enabled: boolean;
+    id: string;
+    issuerUrl: string;
+    jwksUrl?: string;
+    maxTtlSeconds: number;
+    name: string;
+    principalUserId: string;
+    scopes: Array<string> | null;
+    subjectPattern?: string;
+    updatedAt: string;
+};
+
+export type WorkloadOidcProviderListWritable = {
+    items: Array<WorkloadOidcProviderWritable> | null;
     total: number;
 };
 
@@ -4354,6 +4581,31 @@ export type GetCurrentPrincipalResponses = {
 
 export type GetCurrentPrincipalResponse = GetCurrentPrincipalResponses[keyof GetCurrentPrincipalResponses];
 
+export type ExchangeWorkloadOidcTokenData = {
+    body: ExchangeWorkloadOidcTokenRequestWritable;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/oidc/exchange';
+};
+
+export type ExchangeWorkloadOidcTokenErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ExchangeWorkloadOidcTokenError = ExchangeWorkloadOidcTokenErrors[keyof ExchangeWorkloadOidcTokenErrors];
+
+export type ExchangeWorkloadOidcTokenResponses = {
+    /**
+     * OK
+     */
+    200: ExchangeWorkloadOidcTokenResponse;
+};
+
+export type ExchangeWorkloadOidcTokenResponse2 = ExchangeWorkloadOidcTokenResponses[keyof ExchangeWorkloadOidcTokenResponses];
+
 export type ListOidcProvidersData = {
     body?: never;
     path?: never;
@@ -4509,6 +4761,137 @@ export type ChangeMyPasswordResponses = {
 };
 
 export type ChangeMyPasswordResponse = ChangeMyPasswordResponses[keyof ChangeMyPasswordResponses];
+
+export type ListWorkloadOidcProvidersData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/workload-providers';
+};
+
+export type ListWorkloadOidcProvidersErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListWorkloadOidcProvidersError = ListWorkloadOidcProvidersErrors[keyof ListWorkloadOidcProvidersErrors];
+
+export type ListWorkloadOidcProvidersResponses = {
+    /**
+     * OK
+     */
+    200: WorkloadOidcProviderList;
+};
+
+export type ListWorkloadOidcProvidersResponse = ListWorkloadOidcProvidersResponses[keyof ListWorkloadOidcProvidersResponses];
+
+export type CreateWorkloadOidcProviderData = {
+    body: CreateWorkloadOidcProviderRequestWritable;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/workload-providers';
+};
+
+export type CreateWorkloadOidcProviderErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type CreateWorkloadOidcProviderError = CreateWorkloadOidcProviderErrors[keyof CreateWorkloadOidcProviderErrors];
+
+export type CreateWorkloadOidcProviderResponses = {
+    /**
+     * Created
+     */
+    201: WorkloadOidcProvider;
+};
+
+export type CreateWorkloadOidcProviderResponse = CreateWorkloadOidcProviderResponses[keyof CreateWorkloadOidcProviderResponses];
+
+export type DeleteWorkloadOidcProviderData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/auth/workload-providers/{id}';
+};
+
+export type DeleteWorkloadOidcProviderErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type DeleteWorkloadOidcProviderError = DeleteWorkloadOidcProviderErrors[keyof DeleteWorkloadOidcProviderErrors];
+
+export type DeleteWorkloadOidcProviderResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteWorkloadOidcProviderResponse = DeleteWorkloadOidcProviderResponses[keyof DeleteWorkloadOidcProviderResponses];
+
+export type GetWorkloadOidcProviderData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/auth/workload-providers/{id}';
+};
+
+export type GetWorkloadOidcProviderErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetWorkloadOidcProviderError = GetWorkloadOidcProviderErrors[keyof GetWorkloadOidcProviderErrors];
+
+export type GetWorkloadOidcProviderResponses = {
+    /**
+     * OK
+     */
+    200: WorkloadOidcProvider;
+};
+
+export type GetWorkloadOidcProviderResponse = GetWorkloadOidcProviderResponses[keyof GetWorkloadOidcProviderResponses];
+
+export type UpdateWorkloadOidcProviderData = {
+    body: UpdateWorkloadOidcProviderRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/auth/workload-providers/{id}';
+};
+
+export type UpdateWorkloadOidcProviderErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type UpdateWorkloadOidcProviderError = UpdateWorkloadOidcProviderErrors[keyof UpdateWorkloadOidcProviderErrors];
+
+export type UpdateWorkloadOidcProviderResponses = {
+    /**
+     * OK
+     */
+    200: WorkloadOidcProvider;
+};
+
+export type UpdateWorkloadOidcProviderResponse = UpdateWorkloadOidcProviderResponses[keyof UpdateWorkloadOidcProviderResponses];
 
 export type ListFormatsData = {
     body?: never;

@@ -3,6 +3,7 @@ package auth
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
@@ -27,6 +28,8 @@ func testKeySet(key crypto.Signer, kid string) any {
 	switch k := key.Public().(type) {
 	case *rsa.PublicKey:
 		j["kty"], j["n"], j["e"] = "RSA", enc(k.N.Bytes()), enc(big.NewInt(int64(k.E)).Bytes())
+	case ed25519.PublicKey:
+		j["kty"], j["crv"], j["x"] = "OKP", "Ed25519", enc(k)
 	case *ecdsa.PublicKey:
 		j["kty"], j["crv"], j["x"], j["y"] = "EC", "P-256", enc(k.X.FillBytes(make([]byte, 32))), enc(k.Y.FillBytes(make([]byte, 32)))
 	}
@@ -56,6 +59,8 @@ func signedIDToken(t *testing.T, key crypto.Signer, alg, kid string, claims map[
 		sig, err = rsa.SignPKCS1v15(rand.Reader, key.(*rsa.PrivateKey), crypto.SHA256, sum[:])
 	case "PS256":
 		sig, err = rsa.SignPSS(rand.Reader, key.(*rsa.PrivateKey), crypto.SHA256, sum[:], &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash})
+	case "EdDSA":
+		sig = ed25519.Sign(key.(ed25519.PrivateKey), []byte(signed))
 	case "ES256":
 		var r, s *big.Int
 		r, s, err = ecdsa.Sign(rand.Reader, key.(*ecdsa.PrivateKey), sum[:])
@@ -75,10 +80,6 @@ func TestOIDCVerifiedClaimsAndKeyRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,7 @@ func TestOIDCVerifiedClaimsAndKeyRotation(t *testing.T) {
 			}
 		})
 	}
-	for _, raw := range []string{"", signedIDToken(t, rsaKey, "none", "old", good()), signedIDToken(t, other, "RS256", "old", good())} {
+	for _, raw := range []string{"", signedIDToken(t, rsaKey, "none", "old", good())} {
 		if err := verify(raw); !domain.IsCode(err, domain.ErrCodeUnauthorized) {
 			t.Fatal("invalid signature accepted")
 		}

@@ -165,3 +165,14 @@ func ParseSelectorID(s string) (SelectorID, error) {
 func (id SelectorID) IsZero() bool                 { return id.UUID == uuid.Nil }
 func (id *SelectorID) Scan(src any) error          { return scanUUID(&id.UUID, src) }
 func (id SelectorID) Value() (driver.Value, error) { return id.String(), nil }
+
+type WorkloadOIDCProviderID struct{ uuid.UUID }
+
+func NewWorkloadOIDCProviderID() WorkloadOIDCProviderID { return WorkloadOIDCProviderID{uuid.New()} }
+func ParseWorkloadOIDCProviderID(s string) (WorkloadOIDCProviderID, error) {
+	id, err := uuid.Parse(s)
+	return WorkloadOIDCProviderID{id}, err
+}
+func (id WorkloadOIDCProviderID) IsZero() bool                 { return id.UUID == uuid.Nil }
+func (id *WorkloadOIDCProviderID) Scan(src any) error          { return scanUUID(&id.UUID, src) }
+func (id WorkloadOIDCProviderID) Value() (driver.Value, error) { return id.String(), nil }

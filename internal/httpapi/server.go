@@ -136,6 +136,7 @@ type Server struct {
 	webhooks         *webhooks.Dispatcher
 	retention        *retention.Service
 	oidc             *auth.OIDCService
+	workloadOIDC     spi.WorkloadOIDCStore
 	ldap             *auth.LDAPService
 	metricsMode      string
 	metricsAuthToken string
@@ -161,6 +162,7 @@ type ServerOptions struct {
 	Webhooks             *webhooks.Dispatcher
 	Retention            *retention.Service
 	OIDC                 *auth.OIDCService
+	WorkloadOIDC         spi.WorkloadOIDCStore
 	LDAP                 *auth.LDAPService
 	ConsoleDistDir       string
 	DisableMetrics       bool
@@ -202,6 +204,7 @@ func NewServer(opts ServerOptions) *Server {
 		webhooks:         opts.Webhooks,
 		retention:        opts.Retention,
 		oidc:             opts.OIDC,
+		workloadOIDC:     opts.WorkloadOIDC,
 		ldap:             opts.LDAP,
 		metricsMode:      metricsModeDisabled,
 		metricsAuthToken: strings.TrimSpace(opts.MetricsAuthToken),
@@ -213,6 +216,7 @@ func NewServer(opts ServerOptions) *Server {
 	s.registerNexus3CompatStatus(opts.Nexus3CompatStatus)
 	s.registerDirectoryDeleteRoutes()
 	s.registerIdentityRoutes()
+	s.registerWorkloadOIDCRoutes()
 	s.registerRBACRoutes()
 	s.registerRepositoryRoutes()
 	s.registerSearchRoutes()

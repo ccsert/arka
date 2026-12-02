@@ -173,16 +173,17 @@ type User struct {
 
 // APIToken represents a hashed long-lived credential for CI/CD or CLI access.
 type APIToken struct {
-	ID          TokenID
-	UserID      UserID
-	Name        string
-	TokenPrefix string
-	TokenHash   string // Never exposed in API DTOs.
-	Scopes      []string
-	ExpiresAt   *time.Time
-	LastUsedAt  *time.Time
-	RevokedAt   *time.Time
-	CreatedAt   time.Time
+	ID                 TokenID
+	UserID             UserID
+	Name               string
+	TokenPrefix        string
+	TokenHash          string // Never exposed in API DTOs.
+	Scopes             []string
+	ExpiresAt          *time.Time
+	LastUsedAt         *time.Time
+	RevokedAt          *time.Time
+	CreatedAt          time.Time
+	WorkloadProviderID *WorkloadOIDCProviderID
 }
 
 // Grant binds a User to a Repository with a specific Permission.
@@ -200,15 +201,16 @@ type Grant struct {
 
 // Principal is the authenticated actor attached to a request context.
 type Principal struct {
-	UserID             UserID
-	Username           string
-	Role               Role
-	Authenticated      bool
-	Teams              []string
-	AuthMethod         string     // "session", "token", "basic", "anonymous"
-	APITokenPermission Permission // Empty for legacy unscoped tokens and other credentials.
-	APITokenID         TokenID    // Authenticated credential identity for live revocation checks.
-	PublishRepoID      RepoID     // Set only for a native short-lived publication token.
+	UserID                 UserID
+	Username               string
+	Role                   Role
+	Authenticated          bool
+	Teams                  []string
+	AuthMethod             string     // "session", "token", "basic", "anonymous"
+	APITokenPermission     Permission // Empty for legacy unscoped tokens and other credentials.
+	APITokenID             TokenID    // Authenticated credential identity for live revocation checks.
+	WorkloadTokenExpiresAt *time.Time // Set only for a verified workload OIDC credential.
+	PublishRepoID          RepoID     // Set only for a native short-lived publication token.
 }
 
 const RepositoryPublishTokenPrefix = "arkapub"

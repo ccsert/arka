@@ -15,12 +15,16 @@ type rowExecer interface {
 }
 
 func (s *Store) InsertAuditEvent(ctx context.Context, ev domain.AuditEvent) error {
-	if ev.ID.IsZero() {
-		ev.ID = domain.NewAuditEventID()
-	}
 	writer := rowExecer(s.pool)
 	if p, ok := ctx.Value(publicationKey{}).(publication); ok && p.store == s {
 		writer = p.tx
+	}
+	return insertAuditEvent(ctx, writer, ev)
+}
+
+func insertAuditEvent(ctx context.Context, writer rowExecer, ev domain.AuditEvent) error {
+	if ev.ID.IsZero() {
+		ev.ID = domain.NewAuditEventID()
 	}
 	_, err := writer.Exec(ctx, `
 		INSERT INTO audit_events (id, actor, action, resource_type, resource_id, outcome, detail, request_id, created_at)

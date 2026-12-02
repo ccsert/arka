@@ -26,10 +26,22 @@ const oidcFederatedPasswordSentinel = "!oidc-federated!"
 type oidcDiscoveryDoc struct {
 	JWKSURI               string `json:"jwks_uri"`
 	keys                  *keySet
+	workload              bool
 	Issuer                string `json:"issuer"`
 	AuthorizationEndpoint string `json:"authorization_endpoint"`
 	TokenEndpoint         string `json:"token_endpoint"`
 	UserInfoEndpoint      string `json:"userinfo_endpoint"`
+}
+
+type discoveryKey struct {
+	issuer, jwksURL string
+	workload        bool // Separate the caches across the two outbound trust policies.
+}
+
+type discoveryFlight struct {
+	done chan struct{}
+	doc  oidcDiscoveryDoc
+	err  error
 }
 
 type cachedDiscovery struct {
@@ -69,16 +81,19 @@ type oidcLoginStore interface {
 
 // OIDCService implements a pure standard-library OpenID Connect Authorization Code + PKCE (S256) client.
 type OIDCService struct {
-	auth       *Service
-	oidcStore  oidcLoginStore
-	idStore    spi.IdentityStore
-	teamStore  spi.TeamStore
-	httpClient *http.Client
-	signingKey []byte
-	stateTTL   time.Duration
+	auth                   *Service
+	oidcStore              oidcLoginStore
+	idStore                spi.IdentityStore
+	teamStore              spi.TeamStore
+	httpClient             *http.Client
+	workloadClient         *http.Client
+	workloadLoopbackClient *http.Client
+	signingKey             []byte
+	stateTTL               time.Duration
 
-	mu        sync.RWMutex
-	discCache map[string]cachedDiscovery
+	mu          sync.Mutex
+	discCache   map[discoveryKey]cachedDiscovery
+	discFlights map[discoveryKey]*discoveryFlight
 }
 
 func NewOIDCService(authSvc *Service, oidcStore oidcLoginStore, idStore spi.IdentityStore, httpClient *http.Client) *OIDCService {
@@ -89,20 +104,23 @@ func NewOIDCService(authSvc *Service, oidcStore oidcLoginStore, idStore spi.Iden
 	if authSvc != nil {
 		key = authSvc.signingKey
 	}
-	// Discovery, token and key requests can carry secrets or establish trust.
-	// Follow only endpoints explicitly supplied by the configured provider.
-	client := *httpClient
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	teams, _ := idStore.(spi.TeamStore)
+	// Preserve the browser login transport, including enterprise proxies,
+	// while blocking redirects so credentials cannot follow them.
+	browserClient := *httpClient
+	browserClient.CheckRedirect = oidcNoRedirect
 	return &OIDCService{
-		auth:       authSvc,
-		oidcStore:  oidcStore,
-		idStore:    idStore,
-		teamStore:  teams,
-		httpClient: &client,
-		signingKey: key,
-		stateTTL:   10 * time.Minute,
-		discCache:  make(map[string]cachedDiscovery),
+		auth:                   authSvc,
+		oidcStore:              oidcStore,
+		idStore:                idStore,
+		teamStore:              teams,
+		httpClient:             &browserClient,
+		workloadClient:         newWorkloadOIDCHTTPClient(httpClient, false),
+		workloadLoopbackClient: newWorkloadOIDCHTTPClient(httpClient, true),
+		signingKey:             key,
+		stateTTL:               10 * time.Minute,
+		discCache:              make(map[discoveryKey]cachedDiscovery),
+		discFlights:            make(map[discoveryKey]*discoveryFlight),
 	}
 }
 
@@ -241,26 +259,70 @@ func (s *OIDCService) CompleteCallback(ctx context.Context, providerName, code, 
 func (s *OIDCService) SetTeamStore(store spi.TeamStore) { s.teamStore = store }
 
 func (s *OIDCService) discover(ctx context.Context, issuerURL string) (oidcDiscoveryDoc, error) {
-	issuer := issuerURL
-	if !validOIDCEndpoint(issuer) {
-		return oidcDiscoveryDoc{}, domain.InvalidInput("invalid oidc issuer_url")
-	}
+	return s.discoverOIDC(ctx, discoveryKey{issuer: issuerURL})
+}
 
-	s.mu.RLock()
-	if cached, ok := s.discCache[issuer]; ok && time.Now().UTC().Before(cached.expiresAt) {
-		s.mu.RUnlock()
+func (s *OIDCService) discoverOIDC(ctx context.Context, key discoveryKey) (oidcDiscoveryDoc, error) {
+	if !key.validEndpoint(key.issuer) ||
+		(key.jwksURL != "" && !key.validEndpoint(key.jwksURL)) {
+		return oidcDiscoveryDoc{}, domain.InvalidInput("invalid oidc issuer or JWKS URL")
+	}
+	now := time.Now()
+	s.mu.Lock()
+	if cached, ok := s.discCache[key]; ok && now.Before(cached.expiresAt) {
+		s.mu.Unlock()
 		return cached.doc, nil
 	}
-	s.mu.RUnlock()
+	if flight := s.discFlights[key]; flight != nil {
+		s.mu.Unlock()
+		select {
+		case <-flight.done:
+			return flight.doc, flight.err
+		case <-ctx.Done():
+			return oidcDiscoveryDoc{}, ctx.Err()
+		}
+	}
+	for k, entry := range s.discCache {
+		if !now.Before(entry.expiresAt) {
+			delete(s.discCache, k)
+		}
+	}
+	if len(s.discCache)+len(s.discFlights) >= issuerCacheLimit {
+		s.mu.Unlock()
+		return oidcDiscoveryDoc{}, domain.UpstreamError("oidc issuer cache capacity reached", nil)
+	}
+	flight := &discoveryFlight{done: make(chan struct{})}
+	s.discFlights[key] = flight
+	s.mu.Unlock()
 
-	wellKnown := strings.TrimRight(issuer, "/") + "/.well-known/openid-configuration"
+	doc := oidcDiscoveryDoc{Issuer: key.issuer, JWKSURI: key.jwksURL}
+	var err error
+	if key.jwksURL == "" {
+		doc, err = s.fetchDiscovery(ctx, key)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err == nil {
+		doc.workload = key.workload
+		doc.keys = &keySet{}
+		s.discCache[key] = cachedDiscovery{doc: doc, expiresAt: time.Now().Add(jwksLifetime)}
+	}
+	flight.doc, flight.err = doc, err
+	delete(s.discFlights, key)
+	close(flight.done)
+	return doc, err
+}
+
+func (s *OIDCService) fetchDiscovery(ctx context.Context, key discoveryKey) (oidcDiscoveryDoc, error) {
+	wellKnown := strings.TrimRight(key.issuer, "/") + "/.well-known/openid-configuration"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, wellKnown, nil)
 	if err != nil {
 		return oidcDiscoveryDoc{}, domain.UpstreamError("build oidc discovery request", err)
 	}
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := s.httpClient.Do(req)
+	resp, err := s.oidcClient(key.issuer, key.workload).Do(req)
 	if err != nil {
 		return oidcDiscoveryDoc{}, domain.UpstreamError("fetch oidc discovery document", err)
 	}
@@ -269,34 +331,19 @@ func (s *OIDCService) discover(ctx context.Context, issuerURL string) (oidcDisco
 	if resp.StatusCode != http.StatusOK {
 		return oidcDiscoveryDoc{}, domain.UpstreamError(fmt.Sprintf("oidc discovery returned HTTP %d", resp.StatusCode), nil)
 	}
-
 	var doc oidcDiscoveryDoc
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&doc); err != nil {
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
+	if err != nil || len(raw) > 1<<20 || json.Unmarshal(raw, &doc) != nil {
 		return oidcDiscoveryDoc{}, domain.UpstreamError("decode oidc discovery document", err)
 	}
-	if doc.Issuer != issuer || !validOIDCEndpoint(doc.AuthorizationEndpoint) || !validOIDCEndpoint(doc.TokenEndpoint) || !validOIDCEndpoint(doc.JWKSURI) || doc.UserInfoEndpoint != "" && !validOIDCEndpoint(doc.UserInfoEndpoint) {
+	if doc.Issuer != key.issuer || !key.validEndpoint(doc.JWKSURI) {
 		return oidcDiscoveryDoc{}, domain.UpstreamError("invalid oidc discovery issuer or endpoints", nil)
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for k, entry := range s.discCache {
-		if !time.Now().Before(entry.expiresAt) {
-			delete(s.discCache, k)
-		}
+	if !key.workload && (!validOIDCEndpoint(doc.AuthorizationEndpoint) ||
+		!validOIDCEndpoint(doc.TokenEndpoint) ||
+		(doc.UserInfoEndpoint != "" && !validOIDCEndpoint(doc.UserInfoEndpoint))) {
+		return oidcDiscoveryDoc{}, domain.UpstreamError("invalid oidc login discovery endpoints", nil)
 	}
-	if entry, ok := s.discCache[issuer]; ok {
-		return entry.doc, nil
-	}
-	if len(s.discCache) >= issuerCacheLimit {
-		return oidcDiscoveryDoc{}, domain.UpstreamError("oidc issuer cache capacity reached", nil)
-	}
-	doc.keys = &keySet{}
-	s.discCache[issuer] = cachedDiscovery{
-		doc:       doc,
-		expiresAt: time.Now().UTC().Add(15 * time.Minute),
-	}
-
 	return doc, nil
 }
 
