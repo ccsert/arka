@@ -87,6 +87,9 @@ func TestPreflightAndTopology(t *testing.T) {
 			var got []string
 			for _, r := range report.Repositories {
 				got = append(got, r.Format)
+				if r.Public == nil || *r.Public {
+					t.Errorf("authenticated Artifactory inventory did not mark %q private", r.Name)
+				}
 			}
 			want := []string{"maven", "maven", "maven", "oci", "apt", "rubygems", "raw", "", ""}
 			if !reflect.DeepEqual(got, want) || report.Repositories[1].UpstreamURL != "https://repo.maven.apache.org/maven2/" ||
@@ -239,7 +242,7 @@ func TestIvyRequiresMavenLayout(t *testing.T) {
 	report, err := d.Preflight(t.Context(), src)
 	if err != nil || report.SupportedCount != 1 || report.UnsupportedCount != 1 ||
 		report.Repositories[0].Supported || !strings.Contains(report.Repositories[0].Unsupported, "maven-2-default") ||
-		report.Repositories[1].Format != "maven" {
+		report.Repositories[1].Format != "maven" || report.Repositories[1].Public != nil {
 		t.Fatalf("Ivy layout compatibility %+v, %v", report, err)
 	}
 	if _, err := d.ListAssets(t.Context(), src, "ivy-native", ""); !domain.IsCode(err, domain.ErrCodeInvalidInput) {

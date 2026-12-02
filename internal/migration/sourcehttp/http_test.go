@@ -62,27 +62,45 @@ func TestCrossOriginRedirectRequiresPublicHTTPSDial(t *testing.T) {
 		"https://[fe80::1]/blob",
 	} {
 		t.Run(endpoint, func(t *testing.T) {
-			client := Client(true)
-			transport := client.Transport.(*assetTransport)
-			transport.direct = testRoundTripper(func(r *http.Request) (*http.Response, error) {
-				if r.URL.Host != "source.example" {
-					t.Errorf("used the unrestricted transport for %s", r.URL.Host)
-					return nil, errors.New("unexpected request")
-				}
-				return &http.Response{
-					StatusCode: http.StatusTemporaryRedirect, Body: http.NoBody,
-					Header: http.Header{"Location": {endpoint}},
-				}, nil
-			})
-			req, err := Request(t.Context(), "https://source.example/artifact", "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			resp, err := Do(client, req, "test download")
-			if resp != nil || err == nil || !strings.Contains(err.Error(), errUnsafeRedirect.Error()) {
-				t.Fatalf("unsafe redirect produced response %v, error %v", resp, err)
-			}
+			assertRedirectRejected(t, "https://source.example/artifact", endpoint)
 		})
+	}
+}
+
+func TestLoopbackSourceRedirectRequiresPublicNonLoopbackDial(t *testing.T) {
+	for _, endpoint := range []string{
+		"https://10.0.0.1/blob",
+		"https://169.254.169.254/blob",
+		"https://[fe80::1]/blob",
+		"https://168.63.129.16/blob",
+	} {
+		t.Run(endpoint, func(t *testing.T) {
+			assertRedirectRejected(t, "http://127.0.0.1/artifact", endpoint)
+		})
+	}
+}
+
+func assertRedirectRejected(t *testing.T, source, endpoint string) {
+	t.Helper()
+	client := Client(true)
+	transport := client.Transport.(*assetTransport)
+	transport.direct = testRoundTripper(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != source {
+			t.Errorf("used the unrestricted transport for %s", r.URL.Host)
+			return nil, errors.New("unexpected request")
+		}
+		return &http.Response{
+			StatusCode: http.StatusTemporaryRedirect, Body: http.NoBody,
+			Header: http.Header{"Location": {endpoint}},
+		}, nil
+	})
+	req, err := Request(t.Context(), source, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := Do(client, req, "test download")
+	if resp != nil || err == nil || !strings.Contains(err.Error(), errUnsafeRedirect.Error()) {
+		t.Fatalf("unsafe redirect produced response %v, error %v", resp, err)
 	}
 }
 

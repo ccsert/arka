@@ -62,47 +62,20 @@ func TestLivePostgresArtifactoryHarborMigration(t *testing.T) {
 			}
 			discovered, err := cli.DiscoverMigrationSourceRepositories(f.ctx, source.ID)
 			mustV10(t, err)
-			if discovered.Total != 1 || (driver == "harbor" && (discovered.Items[0].Public == nil || *discovered.Items[0].Public)) {
+			if discovered.Total != 1 || discovered.Items[0].Public == nil || *discovered.Items[0].Public {
 				t.Fatalf("discovery %+v", discovered)
 			}
-			if driver == "harbor" {
-				exposed, err := cli.CreateRepository(f.ctx, api.CreateRepositoryRequest{
-					Name: "public-project", Format: "oci", Type: "hosted", AnonymousRead: true,
-				})
-				mustV10(t, err)
-				_, err = cli.ProvisionFromMigrationSource(f.ctx, source.ID, api.ProvisionFromSourceRequest{NamePrefix: "public-"})
-				expectArkaStatus(t, err, http.StatusConflict)
-				_, err = cli.StartMigrationJob(f.ctx, api.StartMigrationJobRequest{
-					SourceID: source.ID, SourceRepoName: "project", TargetRepoID: exposed.ID,
-				})
-				expectArkaStatus(t, err, http.StatusConflict)
-
-				sourceID, err := domain.ParseMigrationSourceID(source.ID)
-				mustV10(t, err)
-				targetID, err := domain.ParseRepoID(exposed.ID)
-				mustV10(t, err)
-				queued, err := f.store.CreateMigrationJob(f.ctx, domain.MigrationJob{
-					SourceID: sourceID, TargetRepoID: targetID, SourceRepoName: "project",
-				})
-				mustV10(t, err)
-				if err := f.kernel.ExecuteMigrationJobByID(f.ctx, queued.ID, "admin"); err == nil {
-					t.Fatal("worker accepted a private project and an anonymous target")
-				}
-				queued, err = f.store.GetMigrationJob(f.ctx, queued.ID)
-				mustV10(t, err)
-				if queued.Status != domain.MigrationStatusFailed || queued.ImportedCount != 0 ||
-					!strings.Contains(queued.LastError, "anonymous read enabled") {
-					t.Fatalf("worker did not block the anonymous target: %+v", queued)
-				}
-			}
-			provisioned, err := cli.ProvisionFromMigrationSource(f.ctx, source.ID, api.ProvisionFromSourceRequest{AnonymousRead: true})
+			assertPrivateSourceRejectsPublicTarget(t, f, cli, source, discovered.Items[0].Format)
+			_, err = cli.ProvisionFromMigrationSource(f.ctx, source.ID, api.ProvisionFromSourceRequest{AnonymousRead: true})
+			expectArkaStatus(t, err, http.StatusConflict)
+			provisioned, err := cli.ProvisionFromMigrationSource(f.ctx, source.ID, api.ProvisionFromSourceRequest{})
 			mustV10(t, err)
 			if provisioned.Created != 1 || provisioned.Failed != 0 {
 				t.Fatalf("provision %+v", provisioned)
 			}
 			repo, err := f.store.GetRepositoryByName(f.ctx, "project")
 			mustV10(t, err)
-			if repo.Type != domain.RepoTypeHosted || (driver == "harbor" && repo.AnonymousRead) {
+			if repo.Type != domain.RepoTypeHosted || repo.AnonymousRead {
 				t.Fatalf("provisioned repository %s type=%s public=%v", repo.Name, repo.Type, repo.AnonymousRead)
 			}
 
@@ -166,6 +139,38 @@ func TestLivePostgresArtifactoryHarborMigration(t *testing.T) {
 			}
 			verify(totalCount)
 		})
+	}
+}
+
+func assertPrivateSourceRejectsPublicTarget(t *testing.T, f v10Fixture, cli *client.Client, source api.MigrationSource, format string) {
+	t.Helper()
+	exposed, err := cli.CreateRepository(f.ctx, api.CreateRepositoryRequest{
+		Name: "public-project", Format: format, Type: "hosted", AnonymousRead: true,
+	})
+	mustV10(t, err)
+	_, err = cli.ProvisionFromMigrationSource(f.ctx, source.ID, api.ProvisionFromSourceRequest{NamePrefix: "public-"})
+	expectArkaStatus(t, err, http.StatusConflict)
+	_, err = cli.StartMigrationJob(f.ctx, api.StartMigrationJobRequest{
+		SourceID: source.ID, SourceRepoName: "project", TargetRepoID: exposed.ID,
+	})
+	expectArkaStatus(t, err, http.StatusConflict)
+
+	sourceID, err := domain.ParseMigrationSourceID(source.ID)
+	mustV10(t, err)
+	targetID, err := domain.ParseRepoID(exposed.ID)
+	mustV10(t, err)
+	queued, err := f.store.CreateMigrationJob(f.ctx, domain.MigrationJob{
+		SourceID: sourceID, TargetRepoID: targetID, SourceRepoName: "project",
+	})
+	mustV10(t, err)
+	if err := f.kernel.ExecuteMigrationJobByID(f.ctx, queued.ID, "admin"); err == nil {
+		t.Fatal("worker accepted a private project and an anonymous target")
+	}
+	queued, err = f.store.GetMigrationJob(f.ctx, queued.ID)
+	mustV10(t, err)
+	if queued.Status != domain.MigrationStatusFailed || queued.ImportedCount != 0 ||
+		!strings.Contains(queued.LastError, "anonymous read enabled") {
+		t.Fatalf("worker did not block the anonymous target: %+v", queued)
 	}
 }
 

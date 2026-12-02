@@ -25,7 +25,8 @@ func (t *assetTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, errors.New("migration asset request is missing its origin")
 	}
 	transport := t.direct
-	if !SameOrigin(origin, req.URL) && !loopbackHost(origin.Hostname()) {
+	localRedirect := loopbackHost(origin.Hostname()) && loopbackHost(req.URL.Hostname())
+	if !SameOrigin(origin, req.URL) && !localRedirect {
 		transport = t.public
 	}
 	ctx, cancel := context.WithCancel(req.Context())

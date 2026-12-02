@@ -953,3 +953,20 @@ func TestPromoteProxyToHosted(t *testing.T) {
 		t.Fatalf("unexpected promote audit detail: %+v", detail)
 	}
 }
+
+func TestProvisionPrivateSourceRejectsAnonymousRead(t *testing.T) {
+	driver := &stubMigrationDriver{repos: []spi.RemoteRepository{
+		{Name: "private", Format: "raw", Type: "hosted", Public: new(false), Online: true},
+	}}
+	k, store, admin, src := newWorkflowTestEnv(t, driver)
+
+	for _, dryRun := range []bool{true, false} {
+		input := ProvisionFromSourceInput{SourceID: src.ID, AnonymousRead: true, DryRun: dryRun}
+		if _, err := k.ProvisionFromMigrationSource(t.Context(), admin, input); !domain.IsCode(err, domain.ErrCodeConflict) {
+			t.Fatalf("expected conflict when dryRun=%t, got %v", dryRun, err)
+		}
+		if _, err := store.GetRepositoryByName(t.Context(), "private"); !domain.IsCode(err, domain.ErrCodeNotFound) {
+			t.Fatalf("repository was created after a rejected provision request: %v", err)
+		}
+	}
+}

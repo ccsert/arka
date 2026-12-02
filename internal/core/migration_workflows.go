@@ -231,7 +231,7 @@ func (k *Kernel) provisionMigrationRepository(ctx context.Context, actor domain.
 	}
 	existing, err := k.store.GetRepositoryByName(ctx, targetName)
 	if err == nil {
-		if err := validateMigrationVisibility(remote, existing); err != nil {
+		if err := validateMigrationVisibility(remote, existing.Name, existing.AnonymousRead); err != nil {
 			return ProvisionedRepository{}, err
 		}
 		k.recordProvisionExisting(ctx, &item, existing, preserve, members, results)
@@ -247,6 +247,9 @@ func (k *Kernel) provisionMigrationRepository(ctx context.Context, actor domain.
 	if !step.selected {
 		item.Outcome, item.Reason = "failed", fmt.Sprintf("local repository %q is absent and the member was not selected for provisioning", targetName)
 		return item, nil
+	}
+	if err := validateMigrationVisibility(remote, targetName, in.AnonymousRead); err != nil {
+		return ProvisionedRepository{}, err
 	}
 	if !validRepoNameRe.MatchString(targetName) {
 		item.Outcome, item.Reason = "failed", "repository name must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
@@ -285,12 +288,12 @@ func (k *Kernel) provisionMigrationRepository(ctx context.Context, actor domain.
 	}
 	created, err := k.CreateRepository(ctx, actor, CreateRepositoryInput{
 		Name: targetName, Format: remote.Format, Type: targetType, PoolID: in.PoolID,
-		Description: description, AnonymousRead: in.AnonymousRead && (remote.Public == nil || *remote.Public),
+		Description: description, AnonymousRead: in.AnonymousRead,
 		Upstream: upstream, MemberIDs: members,
 	})
 	if domain.IsCode(err, domain.ErrCodeConflict) {
 		if raced, lookupErr := k.store.GetRepositoryByName(ctx, targetName); lookupErr == nil {
-			if err := validateMigrationVisibility(remote, raced); err != nil {
+			if err := validateMigrationVisibility(remote, raced.Name, raced.AnonymousRead); err != nil {
 				return ProvisionedRepository{}, err
 			}
 			k.recordProvisionExisting(ctx, &item, raced, preserve, members, results)

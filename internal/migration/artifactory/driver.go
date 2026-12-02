@@ -139,6 +139,11 @@ func (d *Driver) discover(ctx context.Context, src domain.MigrationSource, base 
 			Name: row.Key, RawFormat: row.PackageType, Format: normalizeFormat(row.PackageType, row.Layout),
 			URL: base + "/" + url.PathEscape(row.Key), Online: true,
 		}
+		// The repository inventory does not establish anonymous readability
+		// when it was fetched using source credentials.
+		if src.Username != "" || src.Password != "" || src.BearerToken != "" {
+			r.Public = new(false)
+		}
 		switch strings.ToLower(row.Type) {
 		case "local":
 			r.Type = string(domain.RepoTypeHosted)

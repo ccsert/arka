@@ -208,9 +208,9 @@ func (k *Kernel) StartMigrationJob(ctx context.Context, actor domain.Principal, 
 	return job, nil
 }
 
-func validateMigrationVisibility(remote spi.RemoteRepository, target domain.Repository) error {
-	if target.AnonymousRead && remote.Public != nil && !*remote.Public {
-		return domain.Conflict(fmt.Sprintf("private source repository %q cannot use target %q with anonymous read enabled", remote.Name, target.Name))
+func validateMigrationVisibility(remote spi.RemoteRepository, targetName string, anonymousRead bool) error {
+	if anonymousRead && remote.Public != nil && !*remote.Public {
+		return domain.Conflict(fmt.Sprintf("private source repository %q cannot use target %q with anonymous read enabled", remote.Name, targetName))
 	}
 	return nil
 }
@@ -227,7 +227,7 @@ func checkMigrationTargetVisibility(ctx context.Context, driver spi.MigrationSou
 	for _, remote := range repositories {
 		if remote.Name == name {
 			found = true
-			if err := validateMigrationVisibility(remote, target); err != nil {
+			if err := validateMigrationVisibility(remote, target.Name, target.AnonymousRead); err != nil {
 				return err
 			}
 		}
