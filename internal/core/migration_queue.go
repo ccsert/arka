@@ -88,7 +88,9 @@ func (k *Kernel) ExecuteMigrationJobByID(ctx context.Context, id domain.Migratio
 	}
 	if job.Status == domain.MigrationStatusFailed {
 		// A failed pass may have checkpointed past individual download failures.
-		job.ContinuationToken = ""
+		driver, _ := k.migrationDrivers.Get(src.Driver)
+		_, since := splitMigrationCheckpoint(driver, job.ContinuationToken)
+		job.ContinuationToken = migrationCheckpoint("", since)
 		job.FailedCount = 0
 		job.LastError = ""
 	}

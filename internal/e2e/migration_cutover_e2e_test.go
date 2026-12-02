@@ -165,7 +165,7 @@ func TestLivePostgresNexusCutoverRetryIncrementalGovernance(t *testing.T) {
 	checkCutoverCLI(t, ctx, binary, c, job.ID, "blocked", 1)
 	recon := cutoverReconciliation(t, ctx, c, job.ID)
 	initialWatermark := recon.Watermark
-	if initialWatermark == nil || recon.FailedTotal != 2 || recon.VerifiedAt != nil {
+	if initialWatermark != nil || recon.FailedTotal != 2 || recon.VerifiedAt != nil {
 		t.Fatalf("unexpected initial report: %+v", recon)
 	}
 	csel := reconciliationItem(t, recon, "content_selector", "private")
@@ -189,7 +189,7 @@ func TestLivePostgresNexusCutoverRetryIncrementalGovernance(t *testing.T) {
 	recon = cutoverReconciliation(t, ctx, c, job.ID)
 	if recon.FailedTotal != 1 || reconciliationItem(t, recon, "asset", "public/b.txt").RetryCount != 1 ||
 		reconciliationItem(t, recon, "asset", "public/a.txt").RetryCount != 0 ||
-		reconciliationItem(t, recon, "asset", "private/c.txt").RetryCount != 0 || !recon.Watermark.Equal(*initialWatermark) {
+		reconciliationItem(t, recon, "asset", "private/c.txt").RetryCount != 0 || recon.Watermark != nil {
 		t.Fatalf("targeted retry changed unrelated rows or watermark: %+v", recon)
 	}
 	_, err = c.RetryFailedMigrationItems(ctx, job.ID, api.RetryFailedMigrationRequest{})
@@ -215,7 +215,7 @@ func TestLivePostgresNexusCutoverRetryIncrementalGovernance(t *testing.T) {
 	n.mu.Lock()
 	n.legacy = false
 	n.mu.Unlock()
-	wrongWatermark := initialWatermark.Add(time.Hour)
+	wrongWatermark := time.Now().Add(time.Hour)
 	if _, err = c.SyncMigrationCutover(ctx, job.ID, api.MigrationSyncRequest{Since: &wrongWatermark}); err == nil {
 		t.Fatal("future since accepted")
 	}
@@ -225,7 +225,7 @@ func TestLivePostgresNexusCutoverRetryIncrementalGovernance(t *testing.T) {
 		t.Fatalf("unchanged incremental pass: %+v", j)
 	}
 	recon = cutoverReconciliation(t, ctx, c, job.ID)
-	if !recon.Watermark.After(*initialWatermark) || recon.VerifiedAt == nil ||
+	if recon.Watermark == nil || recon.VerifiedAt == nil ||
 		reconciliationItem(t, recon, "asset", "private/c.txt").RetryCount != 1 {
 		t.Fatalf("incremental checkpoint or retry history: %+v", recon)
 	}

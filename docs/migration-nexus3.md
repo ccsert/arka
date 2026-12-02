@@ -54,7 +54,7 @@ arkactl migration reconciliation "$JOB_ID" --kind asset --status failed --json
 
 ## 4. Sync changes and satisfy the CI gate
 
-Use the saved watermark to sync changes. Supply `--since` with the expected RFC3339 watermark if the pipeline must reject a stale checkpoint. Review the new watermark, counts, failures, and bytes. Freeze Nexus writes before the final sync.
+Use the saved watermark to sync changes. Supply `--since` with the expected RFC3339 watermark if the pipeline must reject a stale checkpoint. Review the watermark, counts, failures, and bytes. The watermark advances only after a verified sync. Freeze Nexus writes before the final sync.
 
 ```bash
 arkactl migration sync "$JOB_ID" --json

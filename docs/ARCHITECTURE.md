@@ -52,12 +52,16 @@ Recoverable credentials use versioned `enc:v1:<key-id>:…` AES-256-GCM envelope
 
 ## Migration and cutover
 
-Migration-source drivers are outbound adapters. Both plug into the same kernel orchestration and destination format drivers.
+Migration-source drivers are outbound adapters. They plug into the same kernel orchestration and destination format drivers.
 
 | Source driver | Import path |
 | --- | --- |
 | `nexus3` | Discovers source capabilities and topology, imports with checksum verification and resumable checkpoints, reconciles governance and asset evidence, and syncs increments from a watermark. The cutover gate fails closed on incomplete, stale, unsupported, or mismatched evidence. Review source-wide reconciliation before switching traffic. See the [Nexus cutover guide](migration-nexus3.md). |
 | `arka` | Discovers remote repositories using the native management API and imports artifacts from another Arka registry. Preflight checks remote readiness and reads source format and repository metadata. |
+| `artifactory` | Reads repository topology and deep File List inventories. Maps Artifactory package types to Arka formats and imports with the source checksums. |
+| `harbor` | Maps Harbor projects to Hosted OCI repositories and imports tags, manifests, referenced manifests, and blobs through OCI Distribution. |
+
+See [operations and CLI](operations-and-cli.md#artifactory-and-harbor-imports) for source credentials and incremental imports.
 
 ## Scanner sidecar
 

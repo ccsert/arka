@@ -132,8 +132,12 @@ func (k *Kernel) ProvisionFromMigrationSource(ctx context.Context, actor domain.
 	}
 
 	preserve := mode == ProvisionModePreserveTopology
+	steps := migrationProvisionOrder(discovered, nameFilter, preserve)
+	if err := k.validateProvisionBatchVisibility(ctx, in, steps); err != nil {
+		return ProvisionFromSourceResult{}, err
+	}
 	results := make(map[string]ProvisionedRepository)
-	for _, step := range migrationProvisionOrder(discovered, nameFilter, preserve) {
+	for _, step := range steps {
 		item, err := k.provisionMigrationRepository(ctx, actor, src, in, step, results)
 		if err != nil {
 			return ProvisionFromSourceResult{}, err
@@ -171,6 +175,49 @@ func (k *Kernel) ProvisionFromMigrationSource(ctx context.Context, actor domain.
 	})
 
 	return res, nil
+}
+
+func (k *Kernel) validateProvisionBatchVisibility(ctx context.Context, in ProvisionFromSourceInput, steps []*migrationTopologyStep) error {
+	for _, step := range steps {
+		remote := step.remote
+		if !remote.Supported || step.issue != "" || remote.Public == nil || *remote.Public {
+			continue
+		}
+		driver, ok := k.formats.Get(remote.Format)
+		if !ok {
+			continue
+		}
+		targetType := domain.RepoTypeHosted
+		switch in.Mode {
+		case ProvisionModePullThroughProxy:
+			targetType = domain.RepoTypeProxy
+		case ProvisionModePreserveTopology:
+			targetType = domain.RepoType(remote.Type)
+		}
+		caps := driver.Descriptor().Capabilities
+		if !((targetType == domain.RepoTypeHosted && caps.Hosted) ||
+			(targetType == domain.RepoTypeProxy && caps.Proxy) ||
+			(targetType == domain.RepoTypeGroup && caps.Group)) {
+			continue
+		}
+		targetName := in.NamePrefix + remote.Name
+		existing, err := k.store.GetRepositoryByName(ctx, targetName)
+		if err == nil {
+			if err := validateMigrationVisibility(remote, existing.Name, existing.AnonymousRead); err != nil {
+				return err
+			}
+			continue
+		}
+		if !domain.IsCode(err, domain.ErrCodeNotFound) {
+			return err
+		}
+		if step.selected {
+			if err := validateMigrationVisibility(remote, targetName, in.AnonymousRead); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (k *Kernel) provisionMigrationRepository(ctx context.Context, actor domain.Principal, src domain.MigrationSource, in ProvisionFromSourceInput,
@@ -231,6 +278,9 @@ func (k *Kernel) provisionMigrationRepository(ctx context.Context, actor domain.
 	}
 	existing, err := k.store.GetRepositoryByName(ctx, targetName)
 	if err == nil {
+		if err := validateMigrationVisibility(remote, existing.Name, existing.AnonymousRead); err != nil {
+			return ProvisionedRepository{}, err
+		}
 		k.recordProvisionExisting(ctx, &item, existing, preserve, members, results)
 		return item, nil
 	}
@@ -244,6 +294,9 @@ func (k *Kernel) provisionMigrationRepository(ctx context.Context, actor domain.
 	if !step.selected {
 		item.Outcome, item.Reason = "failed", fmt.Sprintf("local repository %q is absent and the member was not selected for provisioning", targetName)
 		return item, nil
+	}
+	if err := validateMigrationVisibility(remote, targetName, in.AnonymousRead); err != nil {
+		return ProvisionedRepository{}, err
 	}
 	if !validRepoNameRe.MatchString(targetName) {
 		item.Outcome, item.Reason = "failed", "repository name must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
@@ -282,10 +335,14 @@ func (k *Kernel) provisionMigrationRepository(ctx context.Context, actor domain.
 	}
 	created, err := k.CreateRepository(ctx, actor, CreateRepositoryInput{
 		Name: targetName, Format: remote.Format, Type: targetType, PoolID: in.PoolID,
-		Description: description, AnonymousRead: in.AnonymousRead, Upstream: upstream, MemberIDs: members,
+		Description: description, AnonymousRead: in.AnonymousRead,
+		Upstream: upstream, MemberIDs: members,
 	})
 	if domain.IsCode(err, domain.ErrCodeConflict) {
 		if raced, lookupErr := k.store.GetRepositoryByName(ctx, targetName); lookupErr == nil {
+			if err := validateMigrationVisibility(remote, raced.Name, raced.AnonymousRead); err != nil {
+				return ProvisionedRepository{}, err
+			}
 			k.recordProvisionExisting(ctx, &item, raced, preserve, members, results)
 			return item, nil
 		}
@@ -319,15 +376,17 @@ func (k *Kernel) ResumeMigrationJob(ctx context.Context, actor domain.Principal,
 	if err != nil {
 		return domain.MigrationJob{}, err
 	}
-	if job.Status != domain.MigrationStatusFailed && job.Status != domain.MigrationStatusCanceled {
-		return domain.MigrationJob{}, domain.InvalidState(fmt.Sprintf("migration job %s has status %q; only failed or canceled jobs can be resumed", job.ID, job.Status))
+	legacyPartial := job.Status == domain.MigrationStatusCompleted && job.FailedCount > 0
+	if job.Status != domain.MigrationStatusFailed && job.Status != domain.MigrationStatusCanceled && !legacyPartial {
+		return domain.MigrationJob{}, domain.InvalidState(fmt.Sprintf("migration job %s has status %q and has no resumable failures", job.ID, job.Status))
 	}
 
 	src, err := k.store.GetMigrationSource(ctx, job.SourceID)
 	if err != nil {
 		return domain.MigrationJob{}, err
 	}
-	if _, ok := k.migrationDrivers.Get(src.Driver); !ok {
+	driver, ok := k.migrationDrivers.Get(src.Driver)
+	if !ok {
 		return domain.MigrationJob{}, domain.InvalidState("migration driver not registered: " + src.Driver)
 	}
 	target, err := k.store.GetRepository(ctx, job.TargetRepoID)
@@ -341,7 +400,14 @@ func (k *Kernel) ResumeMigrationJob(ctx context.Context, actor domain.Principal,
 		return domain.MigrationJob{}, domain.UnsupportedFormat(target.Format)
 	}
 
+	if err := checkMigrationTargetVisibility(ctx, driver, src, job.SourceRepoName, target); err != nil {
+		return domain.MigrationJob{}, err
+	}
 	previousStatus := job.Status
+	if _, since := splitMigrationCheckpoint(driver, job.ContinuationToken); job.FailedCount > 0 || (since != nil && job.Status == domain.MigrationStatusFailed) {
+		job.ContinuationToken = migrationCheckpoint("", since)
+		job.FailedCount = 0
+	}
 	job.Status = domain.MigrationStatusPending
 	job.LastError = ""
 	job.CompletedAt = nil

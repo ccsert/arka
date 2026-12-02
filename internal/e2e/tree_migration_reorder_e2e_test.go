@@ -153,7 +153,13 @@ func TestLivePostgresArkaRemoteMigration(t *testing.T) {
 	expectArkaStatus(t, err, http.StatusUnauthorized)
 	drivers, err := targetAdmin.ListMigrationDrivers(ctx)
 	mustV10(t, err)
-	if drivers.Total != 2 || len(drivers.Items) != 2 || drivers.Items[0] != (api.MigrationDriver{Driver: "arka", DisplayName: "Arka Remote Registry"}) || drivers.Items[1].Driver != "nexus3" {
+	wantDrivers := []api.MigrationDriver{
+		{Driver: "arka", DisplayName: "Arka Remote Registry"},
+		{Driver: "artifactory", DisplayName: "JFrog Artifactory"},
+		{Driver: "harbor", DisplayName: "Harbor"},
+		{Driver: "nexus3", DisplayName: "Sonatype Nexus Repository 3"},
+	}
+	if drivers.Total != len(wantDrivers) || !slices.Equal(drivers.Items, wantDrivers) {
 		t.Fatalf("migration drivers: %+v", drivers)
 	}
 	defaultSource, err := targetAdmin.CreateMigrationSource(ctx, api.CreateMigrationSourceRequest{Name: "default", BaseURL: sourceAdmin.BaseURL})

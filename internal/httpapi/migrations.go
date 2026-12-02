@@ -330,6 +330,7 @@ func (s *Server) registerMigrationRoutes() {
 				Type:        r.Type,
 				URL:         r.URL,
 				Online:      r.Online,
+				Public:      r.Public,
 				Supported:   r.Supported,
 				Unsupported: r.Unsupported,
 			})
@@ -382,6 +383,7 @@ func (s *Server) registerMigrationRoutes() {
 			TargetRepoID:   targetID,
 			DryRun:         input.Body.DryRun,
 			Cutover:        input.Body.Cutover,
+			Since:          input.Body.Since,
 		})
 		if err != nil {
 			return nil, toAPIError(ctx, err)

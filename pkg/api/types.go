@@ -400,7 +400,7 @@ type UpsertGrantRequest struct {
 type MigrationSource struct {
 	ID             string    `json:"id"`
 	Name           string    `json:"name"`
-	Driver         string    `json:"driver" enum:"nexus3,arka"`
+	Driver         string    `json:"driver" enum:"nexus3,arka,artifactory,harbor"`
 	BaseURL        string    `json:"baseUrl"`
 	Username       string    `json:"username,omitempty"`
 	HasPassword    bool      `json:"hasPassword"`
@@ -426,10 +426,10 @@ type MigrationSourceList struct {
 
 type CreateMigrationSourceRequest struct {
 	Name        string `json:"name" required:"true" minLength:"1" maxLength:"64"`
-	Driver      string `json:"driver,omitempty" default:"nexus3" enum:"nexus3,arka"`
+	Driver      string `json:"driver,omitempty" default:"nexus3" enum:"nexus3,arka,artifactory,harbor"`
 	BaseURL     string `json:"baseUrl" required:"true" format:"uri"`
 	Username    string `json:"username,omitempty"`
-	Password    string `json:"password,omitempty"`
+	Password    string `json:"password,omitempty" doc:"Source password, or Artifactory API key when username is omitted"`
 	BearerToken string `json:"bearerToken,omitempty"`
 }
 
@@ -445,6 +445,7 @@ type RemoteRepository struct {
 	Type        string `json:"type"`
 	URL         string `json:"url"`
 	Online      bool   `json:"online"`
+	Public      *bool  `json:"public,omitempty" doc:"Whether the source repository allows anonymous reads, when reported"`
 	Supported   bool   `json:"supported"`
 	Unsupported string `json:"unsupported,omitempty"`
 }
@@ -479,11 +480,12 @@ type MigrationJobList struct {
 }
 
 type StartMigrationJobRequest struct {
-	SourceID       string `json:"sourceId" required:"true"`
-	SourceRepoName string `json:"sourceRepoName" required:"true" minLength:"1"`
-	TargetRepoID   string `json:"targetRepoId" required:"true"`
-	DryRun         bool   `json:"dryRun,omitempty"`
-	Cutover        bool   `json:"cutover,omitempty" doc:"Reconcile Nexus governance and persist an incremental cutover checkpoint"`
+	SourceID       string     `json:"sourceId" required:"true"`
+	SourceRepoName string     `json:"sourceRepoName" required:"true" minLength:"1"`
+	TargetRepoID   string     `json:"targetRepoId" required:"true"`
+	DryRun         bool       `json:"dryRun,omitempty"`
+	Cutover        bool       `json:"cutover,omitempty" doc:"Reconcile Nexus governance and persist an incremental cutover checkpoint"`
+	Since          *time.Time `json:"since,omitempty" doc:"Inclusive source timestamp for an incremental Artifactory or Harbor import"`
 }
 
 type AuditEvent struct {

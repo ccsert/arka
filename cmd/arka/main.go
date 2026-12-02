@@ -49,6 +49,8 @@ import (
 	"github.com/ccsert/arka/internal/httpapi"
 	"github.com/ccsert/arka/internal/jobs"
 	arkamigration "github.com/ccsert/arka/internal/migration/arka"
+	"github.com/ccsert/arka/internal/migration/artifactory"
+	"github.com/ccsert/arka/internal/migration/harbor"
 	"github.com/ccsert/arka/internal/migration/nexus3"
 	"github.com/ccsert/arka/internal/observability"
 	"github.com/ccsert/arka/internal/retention"
@@ -254,6 +256,8 @@ func runServer() error {
 	migrationRegistry := spi.NewMigrationSourceRegistry()
 	migrationRegistry.MustRegister(nexus3.New())
 	migrationRegistry.MustRegister(arkamigration.New())
+	migrationRegistry.MustRegister(artifactory.New())
+	migrationRegistry.MustRegister(harbor.New())
 
 	// 5. Micro-kernel + Enterprise + Observability composition root.
 	metrics := observability.NewMetrics()
