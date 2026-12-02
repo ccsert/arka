@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/core"
@@ -13,6 +14,17 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 )
 
+type emptyPropertyQueryKey struct{}
+
+// Huma treats an empty first query value as an omitted optional parameter.
+func checkEmptyPropertyQuery(ctx huma.Context, next func(huma.Context)) {
+	u := ctx.URL()
+	if slices.Contains(u.Query()["property"], "") {
+		ctx = huma.WithValue(ctx, emptyPropertyQueryKey{}, true)
+	}
+	next(ctx)
+}
+
 func (s *Server) registerSearchRoutes() {
 	huma.Register(s.humaAPI, huma.Operation{
 		OperationID: "searchAssets",
@@ -20,9 +32,13 @@ func (s *Server) registerSearchRoutes() {
 		Path:        "/api/v1/search",
 		Summary:     "Search assets across repositories",
 		Tags:        []string{"Artifacts"},
+		Middlewares: huma.Middlewares{checkEmptyPropertyQuery},
 	}, func(ctx context.Context, input *api.SearchAssetsInput) (*struct{ Body api.SearchAssetList }, error) {
 		if input.CountMode == "exact" && input.Cursor != "" {
 			return nil, toAPIError(ctx, domain.InvalidInput("exact search cannot be combined with cursor"))
+		}
+		if ctx.Value(emptyPropertyQueryKey{}) == true {
+			return nil, toAPIError(ctx, domain.InvalidInput("property filters must use key=value"))
 		}
 		properties, err := domain.ParsePropertyFilters(input.Property)
 		if err != nil {

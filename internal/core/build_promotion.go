@@ -2,6 +2,9 @@ package core
 
 import (
 	"context"
+	"maps"
+	"slices"
+	"time"
 
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/domain"
@@ -64,11 +67,12 @@ func (k *Kernel) PromoteBuild(ctx context.Context, actor domain.Principal, id do
 		return plan.result, err
 	}
 	if len(plan.result.BlockedItems) != 0 {
-		plan.result.PromotedPaths = []string{}
-		return plan.result, nil
+		err := plan.result.rejectBlockedPromotion()
+		return plan.result, err
 	}
 
 	copied, err := k.copyPromotionBlobs(ctx, plan)
+	defer copied.close(ctx)
 	if err != nil {
 		return BuildPromotionResult{}, err
 	}
@@ -84,13 +88,22 @@ func (k *Kernel) PromoteBuild(ctx context.Context, actor domain.Principal, id do
 			}
 			result = plan.result
 			if len(result.BlockedItems) != 0 {
-				result.PromotedPaths = []string{}
-				return nil
+				return result.rejectBlockedPromotion()
 			}
 			return k.commitPromotion(ctx, store, actor, id, req, plan, copied, &result)
 		})
 	})
 	return result, err
+}
+
+func (result *BuildPromotionResult) rejectBlockedPromotion() error {
+	result.PromotedPaths = []string{}
+	for _, item := range result.BlockedItems {
+		if item.Code == domain.ErrCodeQuotaExceeded {
+			return domain.QuotaExceeded(item.Message)
+		}
+	}
+	return nil
 }
 
 func (k *Kernel) planPromotion(ctx context.Context, store spi.BuildStore, actor domain.Principal, id domain.BuildID, req PromoteBuildRequest, lock bool) (promotionPlan, error) {
@@ -233,54 +246,120 @@ func mergePromotionProperties(source, overrides []domain.PropertyEntry) []domain
 	return items
 }
 
-func (k *Kernel) copyPromotionBlobs(ctx context.Context, plan promotionPlan) (map[string]domain.Blob, error) {
+type promotionBlobs map[string]stagedBlobWrite
+
+func (blobs promotionBlobs) close(ctx context.Context) {
+	for _, staged := range blobs {
+		staged.close(ctx, false)
+	}
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	for _, staged := range blobs {
+		// Successful registration consumes the intent. A rollback or a changed
+		// plan leaves the uniquely keyed object for normal blob GC.
+		staged.confirmUnpublished(cleanup)
+	}
+}
+
+func (k *Kernel) copyPromotionBlobs(ctx context.Context, plan promotionPlan) (promotionBlobs, error) {
 	if plan.source.PoolID == plan.target.PoolID || len(plan.candidates) == 0 {
 		return nil, nil
+	}
+	writer, ok := k.store.(spi.PublicationBlobWriteStore)
+	if !ok {
+		return nil, domain.InvalidState("atomic cross-pool blob publication is unavailable")
 	}
 	source, err := k.blobStoreForPool(ctx, plan.source.PoolID)
 	if err != nil {
 		return nil, err
 	}
-	copied := make(map[string]domain.Blob)
+	target, err := k.blobStoreForPool(ctx, plan.target.PoolID)
+	if err != nil {
+		return nil, err
+	}
+	copied := make(promotionBlobs)
 	for _, c := range plan.candidates {
 		a := c.asset
 		if _, exists := copied[a.SHA256]; exists {
 			continue
 		}
-		blob, err := k.copyPromotionBlob(ctx, source, plan.target, a)
+		staged, err := k.copyPromotionBlob(ctx, writer, source, target, plan.target, a)
 		if err != nil {
-			return nil, err
+			return copied, err
 		}
-		copied[a.SHA256] = blob
+		copied[a.SHA256] = staged
 	}
 	return copied, nil
 }
 
-func (k *Kernel) copyPromotionBlob(ctx context.Context, source spi.BlobStore, target domain.Repository, asset domain.Asset) (domain.Blob, error) {
+func (k *Kernel) copyPromotionBlob(ctx context.Context, writer spi.BlobWriteStore, source, target spi.BlobStore, repo domain.Repository, asset domain.Asset) (stagedBlobWrite, error) {
 	body, err := source.Open(ctx, asset.ObjectKey())
 	if err != nil {
-		return domain.Blob{}, domain.StorageError("open promotion source blob", err)
+		return stagedBlobWrite{}, domain.StorageError("open promotion source blob", err)
 	}
 	defer body.Close()
-	return k.preparePublicationAsset(ctx, spi.PutAssetRequest{
-		Repository: target, RelPath: asset.Path, Body: body, ExpectedSHA256: asset.SHA256,
+	staged, err := k.stageBlobWrite(ctx, writer, target, spi.PutAssetRequest{
+		Repository: repo, RelPath: asset.Path, Body: body, ExpectedSHA256: asset.SHA256,
 	})
+	if err != nil {
+		return stagedBlobWrite{}, err
+	}
+	// A confirmed write can be released for GC if object verification fails.
+	exists, err := target.Exists(ctx, staged.blob.ObjectKey())
+	if err != nil || !exists {
+		staged.close(ctx, true)
+		if err != nil {
+			return stagedBlobWrite{}, domain.StorageError("verify copied blob bytes", err)
+		}
+		return stagedBlobWrite{}, domain.Conflict("copied blob changed during promotion; retry")
+	}
+	return staged, nil
 }
 
-func (k *Kernel) commitPromotion(ctx context.Context, store spi.BuildStore, actor domain.Principal, id domain.BuildID, req PromoteBuildRequest, plan promotionPlan, copied map[string]domain.Blob, result *BuildPromotionResult) error {
+func (k *Kernel) registerPromotionBlobs(ctx context.Context, plan promotionPlan, blobs promotionBlobs) (map[string]domain.Blob, error) {
+	if plan.source.PoolID == plan.target.PoolID || len(plan.candidates) == 0 {
+		return nil, nil
+	}
+	writer, ok := k.store.(spi.PublicationBlobWriteStore)
+	if !ok {
+		return nil, domain.InvalidState("atomic cross-pool blob publication is unavailable")
+	}
+	registered := make(map[string]domain.Blob)
+	for _, c := range plan.candidates {
+		a := c.asset
+		staged := blobs[a.SHA256]
+		if staged.blob.ID.IsZero() || staged.blob.PoolID != plan.target.PoolID || staged.blob.SizeBytes != a.SizeBytes {
+			return nil, domain.Conflict("promotion repositories or candidate assets changed during preparation; retry")
+		}
+		registered[a.SHA256] = staged.blob
+	}
+	// Promotions into different repositories in the same pool can share digests.
+	// Take the digest locks in a stable order before writing any asset rows.
+	for _, digest := range slices.Sorted(maps.Keys(registered)) {
+		blob, err := blobs[digest].commit(ctx, writer.CommitBlobWriteInPublication)
+		if err != nil {
+			return nil, err
+		}
+		registered[digest] = blob
+	}
+	return registered, nil
+}
+
+func (k *Kernel) commitPromotion(ctx context.Context, store spi.BuildStore, actor domain.Principal, id domain.BuildID, req PromoteBuildRequest, plan promotionPlan, copied promotionBlobs, result *BuildPromotionResult) error {
 	driver, ok := k.formats.Get(plan.target.Format)
 	if !ok {
 		return domain.UnsupportedFormat(plan.target.Format)
+	}
+	registered, err := k.registerPromotionBlobs(ctx, plan, copied)
+	if err != nil {
+		return err
 	}
 	for _, c := range plan.candidates {
 		a := c.asset
 		blob := domain.Blob{ID: a.BlobID, PoolID: plan.source.PoolID, StorageKey: a.StorageKey,
 			SHA256: a.SHA256, SHA512: a.SHA512, SHA1: a.SHA1, MD5: a.MD5, SizeBytes: a.SizeBytes}
 		if plan.source.PoolID != plan.target.PoolID {
-			blob = copied[a.SHA256]
-			if blob.ID.IsZero() || blob.PoolID != plan.target.PoolID || blob.SizeBytes != a.SizeBytes {
-				return domain.Conflict("promotion repositories or candidate assets changed during preparation; retry")
-			}
+			blob = registered[a.SHA256]
 		}
 		var coordinate *spi.Coordinate
 		if a.ArtifactID != nil {

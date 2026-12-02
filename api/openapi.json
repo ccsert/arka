@@ -1428,7 +1428,7 @@
             "type": "string"
           },
           "repositoryId": {
-            "format": "uuid",
+            "description": "Repository UUID; omitted or empty for external dependencies",
             "type": "string"
           },
           "scope": {
@@ -1436,13 +1436,13 @@
             "type": "string"
           },
           "sha256": {
+            "description": "Derived from the stored asset when omitted for a repository dependency",
             "pattern": "^[A-Fa-f0-9]{64}$",
             "type": "string"
           }
         },
         "required": [
-          "path",
-          "sha256"
+          "path"
         ],
         "type": "object"
       },

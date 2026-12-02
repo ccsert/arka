@@ -16,6 +16,7 @@ import (
 	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/events"
+	"github.com/ccsert/arka/internal/formats/npm"
 	"github.com/ccsert/arka/internal/httpapi"
 	"github.com/ccsert/arka/internal/jobs"
 	"github.com/ccsert/arka/internal/security"
@@ -45,6 +46,7 @@ func (p promotionBlobProbe) PutWithKey(ctx context.Context, body io.Reader, prep
 
 func TestLiveBuildPropertiesAndPromotion(t *testing.T) {
 	f := newOperationsFixture(t)
+	f.kernel.Formats().MustRegister(npm.New())
 	ctx := f.ctx
 	bus := events.NewBus()
 	guard := security.NewService(f.db, f.db, f.kernel.ResolveBlobStore, bus)
@@ -188,7 +190,7 @@ func TestLiveBuildPropertiesAndPromotion(t *testing.T) {
 
 	req := api.CreateBuildRequest{Name: "ci-" + a.ID.String(), Number: "1", Status: "success", VCSRevision: "abc123",
 		Artifacts:    []api.BuildArtifactReference{{RepositoryID: source.ID, Path: path, SHA256: a.SHA256, ModuleName: "main"}},
-		Dependencies: []api.BuildDependency{{Path: "third-party", SHA256: hidden.SHA256, Scope: "test"}},
+		Dependencies: []api.BuildDependency{{RepositoryID: &source.ID, Path: path}, {RepositoryID: new(""), Path: "third-party", SHA256: hidden.SHA256, Scope: "test"}},
 		Properties:   []api.PropertyEntry{{Key: "branch", Value: "main"}, {Key: "pipeline", Value: "nightly"}}}
 	var b api.BuildDetail
 
@@ -202,13 +204,29 @@ func TestLiveBuildPropertiesAndPromotion(t *testing.T) {
 		_, err = viewer.CreateBuild(ctx, denied)
 		assertBuildProblem(t, err, http.StatusForbidden, "forbidden")
 
+		dependency := req
+		dependency.Dependencies = []api.BuildDependency{{RepositoryID: &source.ID, Path: "example/missing.jar"}}
+		_, err = viewer.CreateBuild(ctx, dependency)
+		assertBuildProblem(t, err, http.StatusNotFound, "not_found")
+		dependency.Dependencies[0] = api.BuildDependency{RepositoryID: &source.ID, Path: path, SHA256: hidden.SHA256}
+		_, err = viewer.CreateBuild(ctx, dependency)
+		assertBuildProblem(t, err, http.StatusBadRequest, "invalid_input")
+		dependency.Name += "-private-dependency"
+		dependency.Dependencies[0] = api.BuildDependency{RepositoryID: &conflict.ID, Path: path}
+		privateDependency, err := admin.CreateBuild(ctx, dependency)
+		mustOperations(t, err)
+		defer func() { mustOperations(t, admin.DeleteBuild(ctx, privateDependency.ID)) }()
+		_, err = viewer.GetBuild(ctx, privateDependency.ID)
+		assertBuildProblem(t, err, http.StatusForbidden, "forbidden")
+		assertBuildProblem(t, viewer.DeleteBuild(ctx, privateDependency.ID), http.StatusForbidden, "forbidden")
+
 		b, err = viewer.CreateBuild(ctx, req)
 		mustOperations(t, err)
 		_, err = admin.CreateBuild(ctx, req)
 		assertBuildProblem(t, err, http.StatusConflict, "conflict")
 		detail, err := viewer.GetBuild(ctx, b.ID)
 		mustOperations(t, err)
-		if detail.VCSRevision != "abc123" || len(detail.Artifacts) != 1 || len(detail.Dependencies) != 1 ||
+		if detail.VCSRevision != "abc123" || len(detail.Artifacts) != 1 || len(detail.Dependencies) != 2 || detail.Dependencies[0].SHA256 != a.SHA256 ||
 			detail.Artifacts[0].AssetID == nil || *detail.Artifacts[0].AssetID != a.ID.String() || detail.Artifacts[0].SizeBytes != int64(len(payload)) {
 			t.Fatalf("lineage detail: %+v", detail)
 		}
@@ -220,7 +238,7 @@ func TestLiveBuildPropertiesAndPromotion(t *testing.T) {
 		assertBuildProblem(t, err, http.StatusForbidden, "forbidden")
 		err = viewer.DeleteBuild(ctx, private.ID)
 		assertBuildProblem(t, err, http.StatusForbidden, "forbidden")
-		filter := &client.ListBuildsParams{Property: []string{"branch=main", "pipeline=nightly"}, Limit: new(1)}
+		filter := &client.ListBuildsParams{Name: &req.Name, Property: []string{"branch=main", "pipeline=nightly"}, Limit: new(1)}
 		page, err := viewer.ListBuilds(ctx, filter)
 		mustOperations(t, err)
 		if len(page.Items) != 1 || page.Total != 1 || page.Items[0].ID != b.ID {
@@ -295,6 +313,41 @@ func TestLiveBuildPropertiesAndPromotion(t *testing.T) {
 		}
 	})
 
+	t.Run("cross-pool registration rolls back with catalog", func(t *testing.T) {
+		_, err := f.db.Pool().Exec(ctx, `
+			CREATE FUNCTION reject_fixture_promotion() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				IF NEW.comment = 'rollback fixture' THEN
+					RAISE EXCEPTION 'promotion commit rejected by fixture';
+				END IF;
+				RETURN NEW;
+			END;
+			$$;
+			CREATE TRIGGER reject_fixture_promotion BEFORE INSERT ON build_promotions
+			FOR EACH ROW EXECUTE FUNCTION reject_fixture_promotion();
+		`)
+		mustOperations(t, err)
+		defer func() {
+			_, err := f.db.Pool().Exec(ctx, "DROP TRIGGER reject_fixture_promotion ON build_promotions; DROP FUNCTION reject_fixture_promotion()")
+			mustOperations(t, err)
+		}()
+		failing := p
+		failing.TargetRepositoryID, failing.Comment = cross.ID, "rollback fixture"
+		_, err = admin.PromoteBuild(ctx, b.ID, failing)
+		assertBuildProblem(t, err, http.StatusInternalServerError, "internal_error")
+		var count, released int
+		mustOperations(t, f.db.Pool().QueryRow(ctx, "SELECT count(*) FROM blobs WHERE pool_id=$1", crossPool.ID).Scan(&count))
+		mustOperations(t, f.db.Pool().QueryRow(ctx, `SELECT count(*) FROM pending_blob_deletes
+			WHERE pool_id=$1 AND sha256=$2 AND NOT write_unconfirmed AND lease_expires_at IS NULL`, crossPool.ID, a.SHA256).Scan(&released))
+		if count != 0 || released != 1 {
+			t.Fatalf("target blob rows=%d, released write intents=%d", count, released)
+		}
+		_, err = getAsset(cross)
+		if !domain.IsCode(err, domain.ErrCodeNotFound) {
+			t.Fatalf("rollback left a target asset: %v", err)
+		}
+	})
+
 	t.Run("cross-pool copy verifies source bytes", func(t *testing.T) {
 		p.TargetRepositoryID = cross.ID
 		corrupt.Store(1)
@@ -319,6 +372,12 @@ func TestLiveBuildPropertiesAndPromotion(t *testing.T) {
 		}
 		_, err = viewer.GetBuild(ctx, b.ID)
 		assertBuildProblem(t, err, http.StatusForbidden, "forbidden")
+		assertBuildProblem(t, viewer.DeleteBuild(ctx, b.ID), http.StatusForbidden, "forbidden")
+		grant(cross, "read", "example/")
+		_, err = viewer.GetBuild(ctx, b.ID)
+		mustOperations(t, err)
+		assertBuildProblem(t, viewer.DeleteBuild(ctx, b.ID), http.StatusForbidden, "forbidden")
+
 	})
 
 	t.Run("mixed batch leaves all target assets unchanged", func(t *testing.T) {
@@ -371,6 +430,9 @@ func TestLiveBuildPropertiesAndPromotion(t *testing.T) {
 			t.Fatalf("conflict overwrote target: %+v", still)
 		}
 		assertBlock(limited, true, "quota_exceeded", "quota")
+		p.DryRun = false
+		_, err = admin.PromoteBuild(ctx, b.ID, p)
+		assertBuildProblem(t, err, http.StatusInsufficientStorage, "quota_exceeded")
 		policy := api.UpsertSecurityPolicyRequest{ScannerDriver: "grype", QuarantineEnabled: true, BlockUnscanned: true, BlockSeverity: "high"}
 		_, err = admin.UpsertRepositorySecurityPolicy(ctx, source.ID, policy)
 		mustOperations(t, err)
@@ -420,6 +482,7 @@ func TestLiveBuildPropertiesAndPromotion(t *testing.T) {
 		if props.Total != 3 {
 			t.Fatalf("property audits: %+v", props)
 		}
+		grant(cross, "write", "example/")
 		mustOperations(t, viewer.DeleteBuild(ctx, b.ID))
 		_, err = admin.GetBuild(ctx, b.ID)
 		assertBuildProblem(t, err, http.StatusNotFound, "not_found")
@@ -428,6 +491,10 @@ func TestLiveBuildPropertiesAndPromotion(t *testing.T) {
 		_, err = getAsset(target)
 		mustOperations(t, err)
 	})
+	t.Run("npm packuments preserve existing versions and tags", func(t *testing.T) {
+		testNPMBuildPromotion(t, f, k, admin)
+	})
+
 }
 
 func assertBuildProblem(t *testing.T, err error, status int, code string) {

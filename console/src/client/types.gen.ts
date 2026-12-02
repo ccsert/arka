@@ -411,9 +411,15 @@ export type BuildArtifactReference = {
 export type BuildDependency = {
     moduleName?: string;
     path: string;
+    /**
+     * Repository UUID; omitted or empty for external dependencies
+     */
     repositoryId?: string;
     scope?: string;
-    sha256: string;
+    /**
+     * Derived from the stored asset when omitted for a repository dependency
+     */
+    sha256?: string;
 };
 
 export type BuildDetail = {

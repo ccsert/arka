@@ -44,8 +44,8 @@ func validateBuild(b domain.Build) error {
 		}
 	}
 	for _, d := range b.Dependencies {
-		if d.Path == "" || strings.ContainsRune(d.Path, 0) || !validBuildSHA256(d.SHA256) {
-			return domain.InvalidInput("build dependencies require a path and SHA-256")
+		if d.Path == "" || strings.ContainsRune(d.Path, 0) || ((d.RepositoryID == nil || d.SHA256 != "") && !validBuildSHA256(d.SHA256)) {
+			return domain.InvalidInput("invalid build dependency path or SHA-256; external dependencies require SHA-256")
 		}
 	}
 	return domain.ValidateProperties(b.Properties)
@@ -88,12 +88,22 @@ func (k *Kernel) CreateBuild(ctx context.Context, actor domain.Principal, b doma
 			b.Artifacts[i] = a
 		}
 		read := k.buildPathCheck(ctx, actor, domain.PermRead)
-		for _, d := range b.Dependencies {
-			if d.RepositoryID != nil {
-				if err := read(*d.RepositoryID, d.Path); err != nil {
-					return err
-				}
+		for i := range b.Dependencies {
+			d := &b.Dependencies[i]
+			if d.RepositoryID == nil {
+				continue
 			}
+			if err := read(*d.RepositoryID, d.Path); err != nil {
+				return err
+			}
+			asset, err := k.store.GetAssetByPath(ctx, *d.RepositoryID, d.Path)
+			if err != nil {
+				return err
+			}
+			if d.SHA256 != "" && d.SHA256 != asset.SHA256 {
+				return domain.InvalidInput("build dependency SHA-256 does not match the existing asset")
+			}
+			d.SHA256 = asset.SHA256
 		}
 		var err error
 		saved, err = store.InsertBuild(ctx, b)
@@ -184,28 +194,33 @@ func authorizeBuild(actor domain.Principal, b domain.Build, perm domain.Permissi
 			return err
 		}
 	}
-	if perm == domain.PermWrite {
-		return nil
-	}
-	repositoryDependencies := 0
-	for _, d := range b.Dependencies {
-		if d.RepositoryID != nil {
-			repositoryDependencies++
-			if err := check(*d.RepositoryID, d.Path); err != nil {
-				return err
-			}
-		}
-	}
-	if repositoryDependencies != b.RepositoryDependencyCount {
-		return domain.Forbidden("build dependency scope is no longer available")
-	}
-	for _, p := range b.Promotions {
-		for _, a := range b.Artifacts {
-			if a.RepositoryID == p.SourceRepositoryID {
-				if err := check(p.TargetRepositoryID, a.Path); err != nil {
+	if perm == domain.PermRead {
+		repositoryDependencies := 0
+		for _, d := range b.Dependencies {
+			if d.RepositoryID != nil {
+				repositoryDependencies++
+				if err := check(*d.RepositoryID, d.Path); err != nil {
 					return err
 				}
 			}
+		}
+		if repositoryDependencies != b.RepositoryDependencyCount {
+			return domain.Forbidden("build dependency scope is no longer available")
+		}
+	}
+	for _, p := range b.Promotions {
+		found := false
+		for _, a := range b.Artifacts {
+			if a.RepositoryID != p.SourceRepositoryID {
+				continue
+			}
+			found = true
+			if err := check(p.TargetRepositoryID, a.Path); err != nil {
+				return err
+			}
+		}
+		if !found {
+			return domain.Forbidden("build promotion target scope is no longer available")
 		}
 	}
 	return nil
@@ -276,6 +291,9 @@ func (k *Kernel) DeleteBuild(ctx context.Context, actor domain.Principal, id dom
 	return store.WithBuildWrite(ctx, nil, domain.RepoID{}, func(ctx context.Context) error {
 		b, err := store.GetBuild(ctx, id, true)
 		if err != nil {
+			return err
+		}
+		if err := authorizeBuild(actor, b, domain.PermRead, k.buildPathCheck(ctx, actor, domain.PermRead)); err != nil {
 			return err
 		}
 		if err := authorizeBuild(actor, b, domain.PermWrite, k.buildPathCheck(ctx, actor, domain.PermWrite)); err != nil {

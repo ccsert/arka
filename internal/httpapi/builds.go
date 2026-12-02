@@ -156,7 +156,7 @@ func inputBuild(req api.CreateBuildRequest) (domain.Build, error) {
 	}
 	for _, ref := range req.Dependencies {
 		d := domain.BuildDependency{Path: ref.Path, SHA256: ref.SHA256, Scope: ref.Scope, ModuleName: ref.ModuleName}
-		if ref.RepositoryID != nil {
+		if ref.RepositoryID != nil && *ref.RepositoryID != "" {
 			id, err := parseBuildRepoID(*ref.RepositoryID)
 			if err != nil {
 				return b, err

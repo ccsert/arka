@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -301,9 +303,8 @@ func scopedPackument(pkg string, doc map[string]json.RawMessage, allowed map[str
 		return nil, domain.Internal("invalid stored npm packument versions", err)
 	}
 	allVersions := len(versions)
-	_, name := splitScopeAndName(pkg)
 	for version, manifest := range versions {
-		if !allowed[pkg+"/-/"+resolveTarballFilename(name, version, manifest)] {
+		if !allowed[packumentTarballPath(pkg, version, manifest)] {
 			delete(versions, version)
 		}
 	}
@@ -589,6 +590,27 @@ func isPackumentVersion(raw json.RawMessage) bool {
 	return len(raw) > 0 && raw[0] == '{'
 }
 
+// Prefer the exact stored hosted path for legacy scoped tarballs. Metadata
+// from other sources falls back to the ordinary filename rewrite.
+func packumentTarballPath(pkg, version string, manifest map[string]json.RawMessage) string {
+	if dist, ok := parseDistMap(manifest); ok {
+		var reference string
+		if json.Unmarshal(dist["tarball"], &reference) == nil {
+			if u, err := url.Parse(reference); err == nil {
+				prefix := "/" + pkg + "/-/"
+				if _, tail, ok := strings.Cut(u.Path, prefix); ok {
+					candidate := pkg + "/-/" + tail
+					if path.Clean(candidate) == candidate && !strings.Contains(candidate, "\\") && isTarballSegs(strings.Split(candidate, "/")) {
+						return candidate
+					}
+				}
+			}
+		}
+	}
+	_, name := splitScopeAndName(pkg)
+	return pkg + "/-/" + resolveTarballFilename(name, version, manifest)
+}
+
 func rewritePackumentTarballs(raw []byte, baseURL, repoName, pkg string, canonical bool) ([]byte, error) {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
@@ -607,15 +629,15 @@ func rewritePackumentTarballs(raw []byte, baseURL, repoName, pkg string, canonic
 		if vObj == nil {
 			return nil, domain.Internal("invalid stored npm version manifest", nil)
 		}
-		filename := resolveTarballFilename(pkgName, ver, vObj)
-		if canonical {
-			filename = defaultTarballFilename(pkgName, ver)
+		tarballURL := buildTarballURL(baseURL, repoName, pkg, defaultTarballFilename(pkgName, ver))
+		if !canonical {
+			tarballURL = spi.AssetDownloadURL(baseURL, domain.Repository{Name: repoName}, domain.Asset{Path: packumentTarballPath(pkg, ver, vObj)})
 		}
 		distMap, _ := parseDistMap(vObj)
 		if distMap == nil {
 			distMap = make(map[string]json.RawMessage)
 		}
-		distMap["tarball"] = mustMarshalRaw(buildTarballURL(baseURL, repoName, pkg, filename))
+		distMap["tarball"] = mustMarshalRaw(tarballURL)
 		vObj["dist"] = mustMarshalRaw(distMap)
 		versions[ver] = vObj
 	}

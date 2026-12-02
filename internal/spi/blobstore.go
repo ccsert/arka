@@ -58,6 +58,13 @@ type BlobWriteStore interface {
 	ConfirmUnpublishedBlobWrite(context.Context, domain.BlobID) error
 }
 
+// PublicationBlobWriteStore registers a staged generation in the active catalog
+// transaction. The caller retains responsibility for releasing unused intents.
+type PublicationBlobWriteStore interface {
+	BlobWriteStore
+	CommitBlobWriteInPublication(context.Context, domain.Blob, *domain.Blob) (domain.Blob, error)
+}
+
 // Bound physical writes and allow a quiet interval for an ambiguous storage response.
 const (
 	BlobWriteLease        = time.Minute

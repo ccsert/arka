@@ -82,8 +82,24 @@ func (s *Store) RenewBlobWriteLease(ctx context.Context, id domain.BlobID) error
 }
 
 func (s *Store) CommitBlobWrite(ctx context.Context, candidate domain.Blob, missing *domain.Blob) (domain.Blob, error) {
+	return commitBlobWrite(ctx, candidate, missing, func(commit func(pgx.Tx) error) error {
+		return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, commit)
+	})
+}
+
+func (s *Store) CommitBlobWriteInPublication(ctx context.Context, candidate domain.Blob, missing *domain.Blob) (domain.Blob, error) {
+	p, ok := ctx.Value(publicationKey{}).(publication)
+	if !ok || p.store != s {
+		return domain.Blob{}, domain.InvalidState("blob registration requires a catalog transaction")
+	}
+	return commitBlobWrite(ctx, candidate, missing, func(commit func(pgx.Tx) error) error {
+		return commit(p.tx)
+	})
+}
+
+func commitBlobWrite(ctx context.Context, candidate domain.Blob, missing *domain.Blob, transact func(func(pgx.Tx) error) error) (domain.Blob, error) {
 	var blob domain.Blob
-	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	err := transact(func(tx pgx.Tx) error {
 		if err := lockBlob(ctx, tx, candidate); err != nil {
 			return err
 		}

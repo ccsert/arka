@@ -297,9 +297,9 @@ export const zBuildArtifactReference = z.object({
 export const zBuildDependency = z.object({
     moduleName: z.string().max(512).optional(),
     path: z.string().min(1).max(4096),
-    repositoryId: z.string().uuid().optional(),
+    repositoryId: z.string().optional(),
     scope: z.string().max(128).optional(),
-    sha256: z.string().regex(/^[A-Fa-f0-9]{64}$/)
+    sha256: z.string().regex(/^[A-Fa-f0-9]{64}$/).optional()
 });
 
 export const zBuildPromotion = z.object({

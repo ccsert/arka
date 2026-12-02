@@ -50,9 +50,9 @@ type BuildArtifact struct {
 }
 
 type BuildDependency struct {
-	RepositoryID *string `json:"repositoryId,omitempty" format:"uuid"`
+	RepositoryID *string `json:"repositoryId,omitempty" doc:"Repository UUID; omitted or empty for external dependencies"`
 	Path         string  `json:"path" minLength:"1" maxLength:"4096"`
-	SHA256       string  `json:"sha256" pattern:"^[A-Fa-f0-9]{64}$"`
+	SHA256       string  `json:"sha256,omitempty" doc:"Derived from the stored asset when omitted for a repository dependency" pattern:"^[A-Fa-f0-9]{64}$"`
 	Scope        string  `json:"scope,omitempty" maxLength:"128"`
 	ModuleName   string  `json:"moduleName,omitempty" maxLength:"512"`
 }
