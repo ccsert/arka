@@ -31,7 +31,7 @@ func validOIDCEndpoint(raw string) bool {
 	return u.Scheme == "https" || (u.Scheme == "http" && loopbackOIDCHost(u.Hostname()))
 }
 
-func validOIDCProviderEndpoint(issuer, endpoint string) bool {
+func validWorkloadOIDCEndpoint(issuer, endpoint string) bool {
 	if !validOIDCEndpoint(endpoint) {
 		return false
 	}
@@ -51,7 +51,7 @@ func allowedOIDCIP(ip netip.Addr, loopback bool) bool {
 		(ip != azurePlatformIP && netpolicy.IsPublicIP(ip))
 }
 
-func newOIDCHTTPClient(base *http.Client, allowLoopback bool) *http.Client {
+func newWorkloadOIDCHTTPClient(base *http.Client, allowLoopback bool) *http.Client {
 	client := *base
 	transport, ok := base.Transport.(*http.Transport)
 	if !ok || transport == nil {
@@ -68,7 +68,7 @@ func newOIDCHTTPClient(base *http.Client, allowLoopback bool) *http.Client {
 		return dialOIDCTarget(ctx, network, address, allowLoopback, net.DefaultResolver.LookupNetIP, dialer.DialContext)
 	}
 	client.Transport = transport
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	client.CheckRedirect = oidcNoRedirect
 	return &client
 }
 
@@ -113,9 +113,23 @@ func dialOIDCTarget(ctx context.Context, network, address string, allowLoopback 
 	return nil, errors.New("no resolved OIDC address")
 }
 
-func (s *OIDCService) oidcClient(issuer string) *http.Client {
-	if loopbackOIDCIssuer(issuer) {
-		return s.loopbackClient
+func oidcNoRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+func (key discoveryKey) validEndpoint(endpoint string) bool {
+	if key.workload {
+		return validWorkloadOIDCEndpoint(key.issuer, endpoint)
 	}
-	return s.httpClient
+	return validOIDCEndpoint(endpoint)
+}
+
+func (s *OIDCService) oidcClient(issuer string, workload bool) *http.Client {
+	if !workload {
+		return s.httpClient
+	}
+	if loopbackOIDCIssuer(issuer) {
+		return s.workloadLoopbackClient
+	}
+	return s.workloadClient
 }

@@ -25,8 +25,8 @@ func ValidateWorkloadOIDCProvider(p domain.WorkloadOIDCProvider) error {
 	if !workloadProviderName.MatchString(p.Name) || strings.TrimSpace(p.Audience) == "" || p.PrincipalUserID.IsZero() {
 		return domain.InvalidInput("valid provider name, audience, and principal user are required")
 	}
-	if !validOIDCProviderEndpoint(p.IssuerURL, p.IssuerURL) || workloadIssuerHasQuery(p.IssuerURL) ||
-		(p.JWKSURL != "" && !validOIDCProviderEndpoint(p.IssuerURL, p.JWKSURL)) {
+	if !validWorkloadOIDCEndpoint(p.IssuerURL, p.IssuerURL) || workloadIssuerHasQuery(p.IssuerURL) ||
+		(p.JWKSURL != "" && !validWorkloadOIDCEndpoint(p.IssuerURL, p.JWKSURL)) {
 		return domain.InvalidInput("invalid workload OIDC issuer or JWKS URL")
 	}
 	if p.MaxTTLSeconds < 60 || p.MaxTTLSeconds > 3600 {
@@ -40,12 +40,25 @@ func ValidateWorkloadOIDCProvider(p domain.WorkloadOIDCProvider) error {
 		if claim == "" || len(claim) > 128 || len(pattern) > 2048 {
 			return domain.InvalidInput("invalid workload OIDC claim assertion")
 		}
-		concrete = concrete || concreteWorkloadPattern(pattern)
+		concrete = concrete || (!workloadEnvelopeClaim(claim) && concreteWorkloadPattern(pattern))
 	}
 	if !concrete {
 		return domain.InvalidInput("workload OIDC policy requires at least one concrete identity constraint")
 	}
 	return validateWorkloadScopes(p.Scopes)
+}
+
+func workloadEnvelopeClaim(claim string) bool {
+	// JSON Pointer assertions may address the same top-level envelope claim.
+	if pointer, ok := strings.CutPrefix(claim, "/"); ok {
+		claim, _, _ = strings.Cut(pointer, "/")
+	}
+	switch claim {
+	case "iss", "aud", "exp", "nbf", "iat", "jti":
+		return true
+	default:
+		return false
+	}
 }
 
 func concreteWorkloadPattern(pattern string) bool {
@@ -120,7 +133,7 @@ func (s *OIDCService) ExchangeWorkloadToken(ctx context.Context, store spi.Workl
 		return WorkloadOIDCCredential{}, invalid
 	}
 
-	doc, err := s.discoverOIDC(ctx, discoveryKey{issuer: p.IssuerURL, jwksURL: p.JWKSURL})
+	doc, err := s.discoverOIDC(ctx, discoveryKey{issuer: p.IssuerURL, jwksURL: p.JWKSURL, workload: true})
 	if err != nil {
 		return WorkloadOIDCCredential{}, err
 	}

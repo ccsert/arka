@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -12,6 +13,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,21 +36,29 @@ func TestOIDCDiscoveryRejectsNonPublicJWKS(t *testing.T) {
 	} {
 		t.Run(endpoint, func(t *testing.T) {
 			svc := NewOIDCService(nil, nil, nil, nil)
-			raw, err := json.Marshal(oidcDiscoveryDoc{Issuer: issuer, JWKSURI: endpoint})
+			raw, err := json.Marshal(oidcDiscoveryDoc{
+				Issuer: issuer, JWKSURI: endpoint, AuthorizationEndpoint: issuer + "/auth", TokenEndpoint: issuer + "/token",
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			svc.httpClient.Transport = oidcTestTransport(func(req *http.Request) (*http.Response, error) {
+			mock := oidcTestTransport(func(req *http.Request) (*http.Response, error) {
 				if req.URL.String() != issuer+"/.well-known/openid-configuration" {
 					t.Fatal("unexpected outbound request")
 				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(raw)))}, nil
 			})
-			_, err = svc.discoverOIDC(t.Context(), discoveryKey{issuer: issuer})
+			svc.httpClient.Transport, svc.workloadClient.Transport = mock, mock
+			if validOIDCEndpoint(endpoint) {
+				if _, err := svc.discover(t.Context(), issuer); err != nil {
+					t.Fatalf("could not seed browser cache: %v", err)
+				}
+			}
+			_, err = svc.discoverOIDC(t.Context(), discoveryKey{issuer: issuer, workload: true})
 			if !domain.IsCode(err, domain.ErrCodeUpstreamError) {
 				t.Fatalf("untrusted discovered JWKS was accepted: %v", err)
 			}
-			_, err = svc.discoverOIDC(t.Context(), discoveryKey{issuer: issuer, jwksURL: endpoint})
+			_, err = svc.discoverOIDC(t.Context(), discoveryKey{issuer: issuer, jwksURL: endpoint, workload: true})
 			if !domain.IsCode(err, domain.ErrCodeInvalidInput) {
 				t.Fatalf("untrusted explicit JWKS was accepted: %v", err)
 			}
@@ -107,7 +118,7 @@ func TestOIDCDiscoveryCoalescesColdAndExpiredRequests(t *testing.T) {
 		time.Sleep(30 * time.Millisecond)
 		_ = json.NewEncoder(w).Encode(oidcDiscoveryDoc{Issuer: srv.URL, JWKSURI: srv.URL + "/keys"})
 	})
-	key := discoveryKey{issuer: srv.URL}
+	key := discoveryKey{issuer: srv.URL, workload: true}
 	svc := NewOIDCService(nil, nil, nil, srv.Client())
 	for want := int32(1); want <= 2; want++ {
 		var group sync.WaitGroup
@@ -152,7 +163,7 @@ func TestOIDCJWKSSameKeyIDRotationAndCooldown(t *testing.T) {
 	}))
 	defer srv.Close()
 	svc := NewOIDCService(nil, nil, nil, srv.Client())
-	doc := oidcDiscoveryDoc{Issuer: srv.URL, JWKSURI: srv.URL, keys: &keySet{}}
+	doc := oidcDiscoveryDoc{Issuer: srv.URL, JWKSURI: srv.URL, workload: true, keys: &keySet{}}
 	verify := func(signer *ecdsa.PrivateKey) error {
 		jwt := signedIDToken(t, signer, "ES256", "stable", validTestClaims(srv.URL, "arka", ""))
 		_, err := svc.verifyOIDCJWT(t.Context(), jwt, doc, "ES256")
@@ -172,5 +183,113 @@ func TestOIDCJWKSSameKeyIDRotationAndCooldown(t *testing.T) {
 	}
 	if reads.Load() != 2 {
 		t.Fatalf("wrong number of JWKS fetches during cooldown: %d", reads.Load())
+	}
+}
+
+func TestBrowserOIDCPreservesConfiguredIntranetTransport(t *testing.T) {
+	const issuer = "https://10.0.0.25/realms/team"
+	const audience = "arka-web"
+	const providerName = "intranet"
+	keys, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := oidcDiscoveryDoc{
+		Issuer: issuer, JWKSURI: issuer + "/keys", AuthorizationEndpoint: issuer + "/authorize",
+		TokenEndpoint: issuer + "/token", UserInfoEndpoint: issuer + "/userinfo",
+	}
+	var nonce string
+	var calls []string
+	configured := &http.Client{Transport: oidcTestTransport(func(r *http.Request) (*http.Response, error) {
+		target := r.URL.String()
+		calls = append(calls, target)
+		var body any
+		switch target {
+		case issuer + "/.well-known/openid-configuration":
+			body = doc
+		case doc.TokenEndpoint:
+			claims := validTestClaims(issuer, audience, nonce)
+			claims["preferred_username"] = "intranet-user"
+			body = oidcTokenResponse{IDToken: signedIDToken(t, keys, "ES256", "browser", claims), AccessToken: "userinfo-access"}
+		case doc.JWKSURI:
+			body = testKeySet(keys, "browser")
+		case doc.UserInfoEndpoint:
+			body = oidcClaims{Subject: "subject", PreferredUsername: "intranet-user"}
+		default:
+			t.Fatalf("unexpected browser OIDC request to %s", target)
+		}
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(raw))}, nil
+	})}
+	ids, providers := newMemIdentityStore(), newMemOIDCStore()
+	_, err = providers.UpsertOIDCProvider(t.Context(), domain.OIDCProvider{
+		Name: providerName, Enabled: true, IssuerURL: issuer, ClientID: audience,
+		RedirectURL: "https://arka.example/callback", DefaultRole: domain.RoleMember,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewOIDCService(NewService(ids, "test-signing-key", time.Hour), providers, ids, configured)
+	authURL, state, err := svc.StartLogin(t.Context(), providerName)
+	if err != nil {
+		t.Fatalf("browser discovery failed: %v", err)
+	}
+	parsed, err := url.Parse(authURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce = parsed.Query().Get("nonce")
+	user, token, _, err := svc.CompleteCallback(t.Context(), providerName, "code", state)
+	if err != nil || user.Username != "intranet-user" || token == "" {
+		t.Fatalf("browser login through configured transport failed: %v", err)
+	}
+	if !slices.Equal(calls, []string{issuer + "/.well-known/openid-configuration", doc.TokenEndpoint, doc.JWKSURI, doc.UserInfoEndpoint}) {
+		t.Fatalf("unexpected browser request sequence: %v", calls)
+	}
+	for _, blocked := range []string{issuer, "https://169.254.169.254", "https://[fe80::1]"} {
+		_, err := svc.discoverOIDC(t.Context(), discoveryKey{issuer: blocked, workload: true})
+		if !domain.IsCode(err, domain.ErrCodeInvalidInput) {
+			t.Fatalf("workload accepted private issuer %s: %v", blocked, err)
+		}
+	}
+	if len(calls) != 4 {
+		t.Fatal("workload discovery reached the browser transport")
+	}
+}
+
+func TestBrowserOIDCRetainsProxyAndBlocksRedirects(t *testing.T) {
+	var proxyCalled atomic.Bool
+	proxyErr := errors.New("test proxy hook")
+	transport := &http.Transport{Proxy: func(*http.Request) (*url.URL, error) {
+		proxyCalled.Store(true)
+		return nil, proxyErr
+	}}
+	svc := NewOIDCService(nil, nil, nil, &http.Client{Transport: transport})
+	_, err := svc.discover(t.Context(), "https://10.0.0.25")
+	if !errors.Is(err, proxyErr) || !proxyCalled.Load() {
+		t.Fatalf("browser discovery bypassed its configured proxy: %v", err)
+	}
+	if svc.workloadClient.Transport.(*http.Transport).Proxy != nil {
+		t.Fatal("workload transport retained the browser proxy")
+	}
+	var redirected atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirected" {
+			redirected.Store(true)
+		}
+		http.Redirect(w, r, "/redirected", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	svc = NewOIDCService(nil, nil, nil, srv.Client())
+	_, err = svc.discover(t.Context(), srv.URL)
+	if !domain.IsCode(err, domain.ErrCodeUpstreamError) || redirected.Load() {
+		t.Fatalf("browser discovery followed a redirect: %v", err)
+	}
+	_, err = svc.discover(t.Context(), "http://10.0.0.25")
+	if !domain.IsCode(err, domain.ErrCodeInvalidInput) {
+		t.Fatalf("browser discovery accepted non-loopback HTTP: %v", err)
 	}
 }

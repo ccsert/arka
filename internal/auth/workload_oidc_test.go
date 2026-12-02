@@ -201,6 +201,13 @@ func TestWorkloadOIDCPolicyRequiresConcreteConstraint(t *testing.T) {
 		valid     bool
 	}{
 		{name: "omitted"},
+		{name: "issuer only", claims: map[string]string{"iss": "https://token.actions.githubusercontent.com"}},
+		{name: "audience only", claims: map[string]string{"aud": "arka"}},
+		{name: "envelope JSON pointer", claims: map[string]string{"/iss": "https://token.actions.githubusercontent.com"}},
+		{name: "envelope claims only", sub: "**", claims: map[string]string{
+			"exp": "2000000000", "/nbf": "1900000000", "iat": "1900000000", "jti": "run-42",
+		}},
+		{name: "envelope plus identity claim", claims: map[string]string{"iss": "https://token.actions.githubusercontent.com", "repository": "org/project"}, valid: true},
 		{name: "subject wildcard", sub: "*"},
 		{name: "only whitespace and wildcards", sub: " * ? **  ", claims: map[string]string{"ref": "**", "repository": " "}},
 		{name: "only empty claim", claims: map[string]string{"ref": ""}},

@@ -106,6 +106,8 @@ func TestLiveWorkloadOIDCExchange(t *testing.T) {
 	for _, constraints := range []string{
 		`{}`,
 		`{"subjectPattern":"*","claimMatches":{"ref":"**"}}`,
+		`{"claimMatches":{"iss":"https://token.actions.githubusercontent.com"}}`,
+		`{"claimMatches":{"aud":"arka"}}`,
 	} {
 		var input api.CreateWorkloadOIDCProviderRequest
 		mustOperations(t, json.Unmarshal([]byte(constraints), &input))
@@ -120,7 +122,12 @@ func TestLiveWorkloadOIDCExchange(t *testing.T) {
 		ClaimMatches: map[string]string{"ref": "refs/heads/main"}, Scopes: []string{"read"},
 	})
 	mustOperations(t, err)
-	for _, body := range []string{`{"claimMatches":{}}`, `{"claimMatches":{"ref":"*"}}`} {
+	for _, body := range []string{
+		`{"claimMatches":{}}`,
+		`{"claimMatches":{"ref":"*"}}`,
+		`{"claimMatches":{"iss":"https://token.actions.githubusercontent.com"}}`,
+		`{"claimMatches":{"aud":"arka"}}`,
+	} {
 		endpoint.request(t, http.MethodPatch, providers+"/"+claimOnly.ID, admin.Token, body, http.StatusBadRequest)
 	}
 	mustOperations(t, admin.DeleteWorkloadOIDCProvider(f.ctx, claimOnly.ID))

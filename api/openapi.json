@@ -2094,7 +2094,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "All configured string claims must match. Use a JSON Pointer for nested claims. Uses the same pattern syntax as subjectPattern.",
+            "description": "All configured string claims must match. Use a JSON Pointer for nested claims. Uses the same pattern syntax as subjectPattern. The iss, aud, exp, nbf, iat, and jti claims do not count toward the required identity constraint.",
             "maxProperties": 32,
             "type": "object"
           },
@@ -2145,7 +2145,7 @@
             "uniqueItems": true
           },
           "subjectPattern": {
-            "description": "Whole subject match. Asterisk matches any sequence and question mark matches one character. The subject or at least one claim pattern must contain a non-wildcard, non-whitespace character.",
+            "description": "Whole subject match. Asterisk matches any sequence and question mark matches one character. The subject or at least one non-envelope claim pattern must contain a non-wildcard, non-whitespace character.",
             "maxLength": 2048,
             "type": "string"
           }
@@ -7464,7 +7464,7 @@
             "uniqueItems": true
           },
           "subjectPattern": {
-            "description": "An empty string clears the subject constraint. The resulting policy must contain a concrete subject or claim constraint.",
+            "description": "An empty string clears the subject constraint. The resulting policy must contain a concrete subject or non-envelope claim constraint.",
             "maxLength": 2048,
             "type": "string"
           }

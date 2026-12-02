@@ -130,7 +130,7 @@ func (s *OIDCService) refreshOIDCKeys(ctx context.Context, doc oidcDiscoveryDoc,
 	if err != nil {
 		return domain.UpstreamError("invalid oidc jwks_uri", err)
 	}
-	resp, err := s.oidcClient(doc.Issuer).Do(req)
+	resp, err := s.oidcClient(doc.Issuer, doc.workload).Do(req)
 	if err != nil {
 		return domain.UpstreamError("fetch oidc signing keys", err)
 	}

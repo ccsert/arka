@@ -651,7 +651,7 @@ export type CreateWorkloadOidcProviderRequest = {
     readonly $schema?: string;
     audience: string;
     /**
-     * All configured string claims must match. Use a JSON Pointer for nested claims. Uses the same pattern syntax as subjectPattern.
+     * All configured string claims must match. Use a JSON Pointer for nested claims. Uses the same pattern syntax as subjectPattern. The iss, aud, exp, nbf, iat, and jti claims do not count toward the required identity constraint.
      */
     claimMatches?: {
         [key: string]: string;
@@ -673,7 +673,7 @@ export type CreateWorkloadOidcProviderRequest = {
     principalUserId: string;
     scopes: Array<'read' | 'write'> | null;
     /**
-     * Whole subject match. Asterisk matches any sequence and question mark matches one character. The subject or at least one claim pattern must contain a non-wildcard, non-whitespace character.
+     * Whole subject match. Asterisk matches any sequence and question mark matches one character. The subject or at least one non-envelope claim pattern must contain a non-wildcard, non-whitespace character.
      */
     subjectPattern?: string;
 };
@@ -2265,7 +2265,7 @@ export type UpdateWorkloadOidcProviderRequest = {
     principalUserId?: string;
     scopes?: Array<'read' | 'write'> | null;
     /**
-     * An empty string clears the subject constraint. The resulting policy must contain a concrete subject or claim constraint.
+     * An empty string clears the subject constraint. The resulting policy must contain a concrete subject or non-envelope claim constraint.
      */
     subjectPattern?: string;
 };
@@ -3037,7 +3037,7 @@ export type CreateWebhookRequestWritable = {
 export type CreateWorkloadOidcProviderRequestWritable = {
     audience: string;
     /**
-     * All configured string claims must match. Use a JSON Pointer for nested claims. Uses the same pattern syntax as subjectPattern.
+     * All configured string claims must match. Use a JSON Pointer for nested claims. Uses the same pattern syntax as subjectPattern. The iss, aud, exp, nbf, iat, and jti claims do not count toward the required identity constraint.
      */
     claimMatches?: {
         [key: string]: string;
@@ -3059,7 +3059,7 @@ export type CreateWorkloadOidcProviderRequestWritable = {
     principalUserId: string;
     scopes: Array<'read' | 'write'> | null;
     /**
-     * Whole subject match. Asterisk matches any sequence and question mark matches one character. The subject or at least one claim pattern must contain a non-wildcard, non-whitespace character.
+     * Whole subject match. Asterisk matches any sequence and question mark matches one character. The subject or at least one non-envelope claim pattern must contain a non-wildcard, non-whitespace character.
      */
     subjectPattern?: string;
 };
@@ -3973,7 +3973,7 @@ export type UpdateWorkloadOidcProviderRequestWritable = {
     principalUserId?: string;
     scopes?: Array<'read' | 'write'> | null;
     /**
-     * An empty string clears the subject constraint. The resulting policy must contain a concrete subject or claim constraint.
+     * An empty string clears the subject constraint. The resulting policy must contain a concrete subject or non-envelope claim constraint.
      */
     subjectPattern?: string;
 };
