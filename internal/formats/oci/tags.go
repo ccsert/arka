@@ -297,7 +297,7 @@ func collectUpstreamTags(budget *upstreamTagBudget, rt spi.Runtime, repo domain.
 				}
 			}
 		}
-		next, err := upstreamTagNext(repo, endpoint, response)
+		next, err := upstreamListingNext(repo, endpoint, response)
 		if err != nil {
 			return err
 		}
@@ -327,7 +327,7 @@ var (
 	linkRelation = regexp.MustCompile(`(?i)(?:^|;)\s*rel\s*=\s*(?:"([^"]*)"|([^;,\s]+))`)
 )
 
-func upstreamTagNext(repo domain.Repository, endpoint string, response *spi.UpstreamResponse) (string, error) {
+func upstreamListingNext(repo domain.Repository, endpoint string, response *spi.UpstreamResponse) (string, error) {
 	for _, header := range response.Header.Values("Link") {
 		for _, match := range upstreamLink.FindAllStringSubmatch(header, -1) {
 			rel := linkRelation.FindStringSubmatch(match[2])
@@ -345,12 +345,12 @@ func upstreamTagNext(repo domain.Repository, endpoint string, response *spi.Upst
 			current, currentErr := url.Parse(base)
 			reference, err := url.Parse(match[1])
 			if currentErr != nil || err != nil {
-				return "", domain.UpstreamError("invalid upstream tag continuation", nil)
+				return "", domain.UpstreamError("invalid upstream listing continuation", nil)
 			}
 			next := current.ResolveReference(reference)
 			if next.Scheme != current.Scheme || !strings.EqualFold(next.Host, current.Host) || next.User != nil ||
 				next.EscapedPath() != current.EscapedPath() || next.RawQuery == "" {
-				return "", domain.UpstreamError("upstream tag continuation left the listing endpoint", nil)
+				return "", domain.UpstreamError("upstream continuation left the listing endpoint", nil)
 			}
 			return endpoint + "?" + next.RawQuery, nil
 		}
