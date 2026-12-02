@@ -117,11 +117,22 @@ func oidcNoRedirect(*http.Request, []*http.Request) error {
 	return http.ErrUseLastResponse
 }
 
+func validBrowserOIDCEndpoint(issuer, endpoint string) bool {
+	if !validOIDCEndpoint(endpoint) {
+		return false
+	}
+	u, _ := url.Parse(endpoint)
+	if u.Scheme == "http" {
+		return loopbackOIDCIssuer(issuer) && loopbackOIDCHost(u.Hostname())
+	}
+	return true
+}
+
 func (key discoveryKey) validEndpoint(endpoint string) bool {
 	if key.workload {
 		return validWorkloadOIDCEndpoint(key.issuer, endpoint)
 	}
-	return validOIDCEndpoint(endpoint)
+	return validBrowserOIDCEndpoint(key.issuer, endpoint)
 }
 
 func (s *OIDCService) oidcClient(issuer string, workload bool) *http.Client {

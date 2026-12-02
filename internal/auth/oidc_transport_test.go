@@ -49,7 +49,7 @@ func TestOIDCDiscoveryRejectsNonPublicJWKS(t *testing.T) {
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(raw)))}, nil
 			})
 			svc.httpClient.Transport, svc.workloadClient.Transport = mock, mock
-			if validOIDCEndpoint(endpoint) {
+			if validBrowserOIDCEndpoint(issuer, endpoint) {
 				if _, err := svc.discover(t.Context(), issuer); err != nil {
 					t.Fatalf("could not seed browser cache: %v", err)
 				}
@@ -291,5 +291,73 @@ func TestBrowserOIDCRetainsProxyAndBlocksRedirects(t *testing.T) {
 	_, err = svc.discover(t.Context(), "http://10.0.0.25")
 	if !domain.IsCode(err, domain.ErrCodeInvalidInput) {
 		t.Fatalf("browser discovery accepted non-loopback HTTP: %v", err)
+	}
+}
+
+func TestBrowserOIDCRejectsLoopbackHTTPEndpointsForNonLoopbackIssuer(t *testing.T) {
+	const issuer = "https://idp.internal.example"
+	cases := []struct {
+		name string
+		doc  oidcDiscoveryDoc
+	}{
+		{
+			name: "jwks_uri",
+			doc: oidcDiscoveryDoc{
+				Issuer:                issuer,
+				JWKSURI:               "http://127.0.0.1:8080/jwks",
+				AuthorizationEndpoint: issuer + "/authorize",
+				TokenEndpoint:         issuer + "/token",
+			},
+		},
+		{
+			name: "authorization_endpoint",
+			doc: oidcDiscoveryDoc{
+				Issuer:                issuer,
+				JWKSURI:               issuer + "/jwks",
+				AuthorizationEndpoint: "http://127.0.0.1:8080/authorize",
+				TokenEndpoint:         issuer + "/token",
+			},
+		},
+		{
+			name: "token_endpoint",
+			doc: oidcDiscoveryDoc{
+				Issuer:                issuer,
+				JWKSURI:               issuer + "/jwks",
+				AuthorizationEndpoint: issuer + "/authorize",
+				TokenEndpoint:         "http://localhost:8080/token",
+			},
+		},
+		{
+			name: "userinfo_endpoint",
+			doc: oidcDiscoveryDoc{
+				Issuer:                issuer,
+				JWKSURI:               issuer + "/jwks",
+				AuthorizationEndpoint: issuer + "/authorize",
+				TokenEndpoint:         issuer + "/token",
+				UserInfoEndpoint:      "http://127.0.0.1:8080/userinfo",
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			payload, err := json.Marshal(tc.doc)
+			if err != nil {
+				t.Fatalf("marshal discovery doc: %v", err)
+			}
+			client := &http.Client{
+				Transport: oidcTestTransport(func(req *http.Request) (*http.Response, error) {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(string(payload))),
+						Request:    req,
+					}, nil
+				}),
+			}
+			svc := NewOIDCService(nil, nil, nil, client)
+			if _, err := svc.discover(t.Context(), issuer); !domain.IsCode(err, domain.ErrCodeUpstreamError) {
+				t.Fatalf("expected non-loopback browser discovery to reject loopback HTTP %s, got %v", tc.name, err)
+			}
+		})
 	}
 }

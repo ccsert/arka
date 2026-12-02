@@ -339,9 +339,9 @@ func (s *OIDCService) fetchDiscovery(ctx context.Context, key discoveryKey) (oid
 	if doc.Issuer != key.issuer || !key.validEndpoint(doc.JWKSURI) {
 		return oidcDiscoveryDoc{}, domain.UpstreamError("invalid oidc discovery issuer or endpoints", nil)
 	}
-	if !key.workload && (!validOIDCEndpoint(doc.AuthorizationEndpoint) ||
-		!validOIDCEndpoint(doc.TokenEndpoint) ||
-		(doc.UserInfoEndpoint != "" && !validOIDCEndpoint(doc.UserInfoEndpoint))) {
+	if !key.workload && (!key.validEndpoint(doc.AuthorizationEndpoint) ||
+		!key.validEndpoint(doc.TokenEndpoint) ||
+		(doc.UserInfoEndpoint != "" && !key.validEndpoint(doc.UserInfoEndpoint))) {
 		return oidcDiscoveryDoc{}, domain.UpstreamError("invalid oidc login discovery endpoints", nil)
 	}
 	return doc, nil
