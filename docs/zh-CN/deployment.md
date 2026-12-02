@@ -33,7 +33,7 @@ kubectl -n arka create secret generic arka-runtime \
 
 ### 镜像版本与 Digest 继承规则
 
-Helm Chart（`deploy/helm/arka/Chart.yaml`，`version: 1.0.0-rc.1`，`appVersion: "1.0.0-rc.1"`）对服务端与扫描器均采用结构化配置：
+Helm Chart（`deploy/helm/arka/Chart.yaml`，`version: 1.0.0`，`appVersion: "1.0.0"`）对服务端与扫描器均采用结构化配置：
 
 - 服务端：`image.{repository, tag, digest, pullPolicy}`（默认仓库 `ghcr.io/ccsert/arka`）
 - 扫描器：`scanner.image.{repository, tag, digest, pullPolicy}`（默认仓库 `ghcr.io/ccsert/arka-scanner`）
@@ -49,7 +49,7 @@ replicaCount: 2
 
 image:
   repository: ghcr.io/ccsert/arka
-  tag: ""          # 留空自动继承 Chart.AppVersion（例如 1.0.0-rc.1）
+  tag: ""          # 留空自动继承 Chart.AppVersion（例如 1.0.0）
   digest: ""       # 可选：填写 sha256:...，优先级高于 tag
   pullPolicy: IfNotPresent
 
@@ -152,7 +152,7 @@ kubectl kustomize "$stage"
 ```bash
 # 直接从官方 OCI Helm Chart 安装（显式固定版本号）
 helm upgrade --install arka oci://ghcr.io/ccsert/charts/arka \
-  --version 1.0.0-rc.1 \
+  --version 1.0.0 \
   -n arka \
   -f values-prod.yaml \
   --post-renderer ./arka-post-renderer \
@@ -163,7 +163,7 @@ kubectl -n arka rollout status deployment/arka
 curl -fsS https://registry.example.com/api/v1/ready
 ```
 
-> **本地源码或离线 Chart 归档安装**：把 `oci://ghcr.io/ccsert/charts/arka --version 1.0.0-rc.1` 替换为 `./deploy/helm/arka` 或已验签的 `./arka-1.0.0-rc.1.tgz` 即可。
+> **本地源码或离线 Chart 归档安装**：把 `oci://ghcr.io/ccsert/charts/arka --version 1.0.0` 替换为 `./deploy/helm/arka` 或已验签的 `./arka-1.0.0.tgz` 即可。
 
 ### 迁移模式、水平扩缩与密钥更新
 
@@ -203,7 +203,7 @@ scanner:
   replicaCount: 1
   image:
     repository: ghcr.io/ccsert/arka-scanner
-    tag: ""       # 自动继承 Chart.AppVersion（如 1.0.0-rc.1）
+    tag: ""       # 自动继承 Chart.AppVersion（如 1.0.0）
     digest: ""
     pullPolicy: IfNotPresent
   existingSecret: arka-scanner
@@ -264,7 +264,7 @@ scrape_configs:
 
 ## 4. 使用 Kustomize 部署
 
-Kustomize 基线（`deploy/kustomize/base/`）当前默认镜像为 `ghcr.io/ccsert/arka:1.0.0-rc.1`，使用 `initContainer` 执行迁移。
+Kustomize 基线（`deploy/kustomize/base/`）当前默认镜像为 `ghcr.io/ccsert/arka:1.0.0`，使用 `initContainer` 执行迁移。
 
 1. 预建命名空间 `arka`、包含 `ARKA_CREDENTIAL_KEY` 的 Secret `arka-runtime` 与 TLS Secret `arka-tls`。
 2. 编辑 `deploy/kustomize/overlays/prod/configmap.yaml`（设置真实 `ARKA_BASE_URL`、`ARKA_S3_ENDPOINT`、`ARKA_S3_PUBLIC_ENDPOINT`）与 `ingress.yaml`（域名与 TLS），并在 `kustomization.yaml` 的 `patches` 中引入 `credential-env.patch.yaml`。

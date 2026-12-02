@@ -1,6 +1,6 @@
 # Arka v1.0 Scale, Benchmarks & Tuning Guide
 
-The default build version in the [Makefile](../Makefile) is **`1.0.0-rc.1`**. This guide covers benchmarks and tuning for 1,000+ repositories, concurrent CI/CD pipelines, and RustFS / S3 object storage.
+The default build version in the [Makefile](../Makefile) is **`1.0.0`**. This guide covers benchmarks and tuning for 1,000+ repositories, concurrent CI/CD pipelines, and RustFS / S3 object storage.
 
 ---
 

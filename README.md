@@ -139,10 +139,10 @@ Pick the path that fits your environment—every path is self-contained with cop
 
 | Path | Best For | Key Command / Entry | Full Guide |
 | :--- | :--- | :--- | :--- |
-| **Path A · 3-Min Local Tryout (Docker Compose)** | Try Arka locally with PostgreSQL 16 + RustFS + Console on `127.0.0.1:18080` (`admin` / `arka-admin-dev`) | `ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0-rc.1 ./scripts/quickstart.sh --verify` (or `--build --verify` from source) | [Quickstart · Path A](docs/quickstart.md#path-a) |
-| **Path B · Single Host / VM (Binary + PG 16)** | Linux / macOS host without Kubernetes (`arka-v1.0.0-rc.1-*.tar.gz` + PostgreSQL 16 + `ARKA_CREDENTIAL_KEY`) | Download release tarball → verify `SHA256SUMS.txt` → `arka migrate` → `arka serve` → `GET /api/v1/ready` | [Quickstart · Path B](docs/quickstart.md#path-b) |
-| **Path C · Production Kubernetes (OCI Helm)** | Multi-replica HA with external PostgreSQL 16, S3/RustFS/Azure, Ingress TLS & optional `arka-scanner` + DB rotation | `helm upgrade --install arka oci://ghcr.io/ccsert/charts/arka --version 1.0.0-rc.1 -n arka -f values-prod.yaml --post-renderer ./arka-post-renderer` | [Production Deployment](deploy/README.md) |
-| **Path D · Client Only (`arkactl`)** | Manage an existing Arka server from Linux, macOS, or **Windows (`amd64.zip`)** | Download `arkactl-v1.0.0-rc.1-*` → verify checksum/Cosign → `arkactl --url https://... login` | [Quickstart · Path D](docs/quickstart.md#path-d) |
+| **Path A · 3-Min Local Tryout (Docker Compose)** | Try Arka locally with PostgreSQL 16 + RustFS + Console on `127.0.0.1:18080` (`admin` / `arka-admin-dev`) | `ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0 ./scripts/quickstart.sh --verify` (or `--build --verify` from source) | [Quickstart · Path A](docs/quickstart.md#path-a) |
+| **Path B · Single Host / VM (Binary + PG 16)** | Linux / macOS host without Kubernetes (`arka-v1.0.0-*.tar.gz` + PostgreSQL 16 + `ARKA_CREDENTIAL_KEY`) | Download release tarball → verify `SHA256SUMS.txt` → `arka migrate` → `arka serve` → `GET /api/v1/ready` | [Quickstart · Path B](docs/quickstart.md#path-b) |
+| **Path C · Production Kubernetes (OCI Helm)** | Multi-replica HA with external PostgreSQL 16, S3/RustFS/Azure, Ingress TLS & optional `arka-scanner` + DB rotation | `helm upgrade --install arka oci://ghcr.io/ccsert/charts/arka --version 1.0.0 -n arka -f values-prod.yaml --post-renderer ./arka-post-renderer` | [Production Deployment](deploy/README.md) |
+| **Path D · Client Only (`arkactl`)** | Manage an existing Arka server from Linux, macOS, or **Windows (`amd64.zip`)** | Download `arkactl-v1.0.0-*` → verify checksum/Cosign → `arkactl --url https://... login` | [Quickstart · Path D](docs/quickstart.md#path-d) |
 
 > **Pre-release & offline verification**: Dual-arch images (`linux/amd64`, `linux/arm64`) publish to `ghcr.io/ccsert/arka:<version>` and `ghcr.io/ccsert/arka-scanner:<version>`. Pre-releases (`-rc.*`) **never** move `:latest`—always pin an explicit version or `@sha256:...` digest. For online Cosign verification or 100% air-gapped verification (`scripts/verify-release-offline.sh`), see [Release Verification & Offline Deployment](docs/release-verification.md).
 
@@ -173,7 +173,7 @@ curl -fsS -u admin:arka-admin-dev "$BASE/repository/my-raw/hello.txt"
 
 ---
 
-## Capabilities (`v1.0.0-rc.1` & `v1.1+`)
+## Capabilities (`v1.0.0` & `v1.1+`)
 
 - **26 Self-Contained Format Plugins** (Hosted / Proxy / Group, zero core switches, zero format SQL enums): `raw`, `maven`, `npm`, `pypi`, `oci` (Docker/OCI v2), `go` (+ offline `sumdb` proxy), `cargo`, `helm`, `conan`, `nuget` (v3), `apt` (Debian/Ubuntu + OpenPGP auto-refresh), `rpm` (YUM/DNF + split indices + OpenPGP), `composer` (Packagist v2), `rubygems`, `huggingface` (AI Models + Git LFS), `alpine` (APK), `conda`, `terraform` (Provider & Module), `ohpm` (OpenHarmony), `gitlfs`, `pub` (Dart/Flutter v2), `swift` (SE-0292), `cocoapods` (CDN Trunk), `cran` (R), `ansible` (Galaxy v3), and `hex` (Elixir/Erlang).
 - **Unified Multi-Arch Delivery & Air-Gapped Verification**: Dual-arch (`linux/amd64`, `linux/arm64`) `ghcr.io/ccsert/arka` & `arka-scanner` images, OCI Helm Chart (`oci://ghcr.io/ccsert/charts/arka`), Unix + Windows `arkactl` standalone archives, Cosign Keyless OIDC signatures, and zero-network verification via `scripts/verify-release-offline.sh`.

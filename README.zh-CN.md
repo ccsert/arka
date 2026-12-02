@@ -139,10 +139,10 @@ flowchart LR
 
 | 路径 | 适用场景 | 关键命令 / 入口 | 完整指南 |
 | :--- | :--- | :--- | :--- |
-| **路径 A · 本机 3 分钟体验（Docker Compose）** | 本机拉起 PostgreSQL 16 + RustFS + 管理台（`127.0.0.1:18080`，`admin` / `arka-admin-dev`） | `ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0-rc.1 ./scripts/quickstart.sh --verify`（源码构建用 `--build --verify`） | [安装与快速开始 · 路径 A](docs/zh-CN/quickstart.md#path-a) |
-| **路径 B · 单机 / VM 部署（二进制 + PG 16）** | 无 Kubernetes 的 Linux / macOS 主机（`arka-v1.0.0-rc.1-*.tar.gz` + PG 16 + `ARKA_CREDENTIAL_KEY`） | 下载归档 → 核对 `SHA256SUMS.txt` → `arka migrate` → `arka serve` → `GET /api/v1/ready` | [安装与快速开始 · 路径 B](docs/zh-CN/quickstart.md#path-b) |
-| **路径 C · 生产 Kubernetes（OCI Helm Chart）** | 多副本高可用、外置 PostgreSQL 16 + S3/RustFS/Azure + Ingress TLS + 可选 `arka-scanner` 与漏洞库自动轮换 | `helm upgrade --install arka oci://ghcr.io/ccsert/charts/arka --version 1.0.0-rc.1 -n arka -f values-prod.yaml --post-renderer ./arka-post-renderer` | [生产 Kubernetes 部署](docs/zh-CN/deployment.md) |
-| **路径 D · 仅安装客户端 `arkactl`** | Linux / macOS / **Windows（`amd64.zip`）** 运维与 CI 节点管理已有 Arka 服务 | 下载 `arkactl-v1.0.0-rc.1-*` → 验签 → `arkactl --url https://... login` | [安装与快速开始 · 路径 D](docs/zh-CN/quickstart.md#path-d) |
+| **路径 A · 本机 3 分钟体验（Docker Compose）** | 本机拉起 PostgreSQL 16 + RustFS + 管理台（`127.0.0.1:18080`，`admin` / `arka-admin-dev`） | `ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0 ./scripts/quickstart.sh --verify`（源码构建用 `--build --verify`） | [安装与快速开始 · 路径 A](docs/zh-CN/quickstart.md#path-a) |
+| **路径 B · 单机 / VM 部署（二进制 + PG 16）** | 无 Kubernetes 的 Linux / macOS 主机（`arka-v1.0.0-*.tar.gz` + PG 16 + `ARKA_CREDENTIAL_KEY`） | 下载归档 → 核对 `SHA256SUMS.txt` → `arka migrate` → `arka serve` → `GET /api/v1/ready` | [安装与快速开始 · 路径 B](docs/zh-CN/quickstart.md#path-b) |
+| **路径 C · 生产 Kubernetes（OCI Helm Chart）** | 多副本高可用、外置 PostgreSQL 16 + S3/RustFS/Azure + Ingress TLS + 可选 `arka-scanner` 与漏洞库自动轮换 | `helm upgrade --install arka oci://ghcr.io/ccsert/charts/arka --version 1.0.0 -n arka -f values-prod.yaml --post-renderer ./arka-post-renderer` | [生产 Kubernetes 部署](docs/zh-CN/deployment.md) |
+| **路径 D · 仅安装客户端 `arkactl`** | Linux / macOS / **Windows（`amd64.zip`）** 运维与 CI 节点管理已有 Arka 服务 | 下载 `arkactl-v1.0.0-*` → 验签 → `arkactl --url https://... login` | [安装与快速开始 · 路径 D](docs/zh-CN/quickstart.md#path-d) |
 
 > **Pre-release 与断网离线验签**：双架构镜像（`linux/amd64` + `linux/arm64`）发布至 `ghcr.io/ccsert/arka:<version>` 与 `ghcr.io/ccsert/arka-scanner:<version>`。**`-rc.*` 预发布版绝不移动 `:latest`**，生产请务必固定版本或 `@sha256:...` 摘要。联网 Cosign 验签与纯断网离线验签（`scripts/verify-release-offline.sh`）见[发行版验签与离线部署指南](docs/zh-CN/release-verification.md)。
 
@@ -173,7 +173,7 @@ curl -fsS -u admin:arka-admin-dev "$BASE/repository/my-raw/hello.txt"
 
 ---
 
-## 功能全景（`v1.0.0-rc.1` & `v1.1+`）
+## 功能全景（`v1.0.0` & `v1.1+`）
 
 - **26 个独立格式插件**。覆盖 Hosted、Proxy 和 Group，按驱动能力启用：包括 `raw`、`maven`、`npm`、`pypi`、`oci`（Docker/OCI v2）、`go`（含离线 `sumdb` 代理）、`cargo`、`helm`、`conan`、`nuget`（v3）、`apt`（Debian/Ubuntu + OpenPGP 自动刷新）、`rpm`（YUM/DNF + 分拆索引 + OpenPGP）、`composer`（Packagist v2）、`rubygems`、`huggingface`（AI 模型 + Git LFS）、`alpine`（APK）、`conda`、`terraform`（Provider 与 Module）、`ohpm`（OpenHarmony）、`gitlfs`、`pub`（Dart/Flutter v2）、`swift`（SE-0292）、`cocoapods`（CDN Trunk）、`cran`（R）、`ansible`（Galaxy v3）和 `hex`（Elixir/Erlang）。
 - **统一双架构交付与离线验签**。双架构（`linux/amd64` + `linux/arm64`）`ghcr.io/ccsert/arka` 与 `arka-scanner` 镜像、OCI Helm Chart（`oci://ghcr.io/ccsert/charts/arka`）、Unix + Windows 独立 `arkactl` 归档、Cosign Keyless OIDC 签名，以及零外网 `scripts/verify-release-offline.sh` 离线校验。

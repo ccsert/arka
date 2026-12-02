@@ -26,7 +26,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: scanner
-          image: ghcr.io/ccsert/arka-scanner:1.0.0-rc.1
+          image: ghcr.io/ccsert/arka-scanner:1.0.0
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

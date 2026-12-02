@@ -33,7 +33,7 @@ kubectl -n arka create secret generic arka-runtime \
 
 ### Image Tag & Digest Rules
 
-The Helm Chart (`deploy/helm/arka/Chart.yaml`, `version: 1.0.0-rc.1`, `appVersion: "1.0.0-rc.1"`) uses structured image blocks for both the server and the optional scanner:
+The Helm Chart (`deploy/helm/arka/Chart.yaml`, `version: 1.0.0`, `appVersion: "1.0.0"`) uses structured image blocks for both the server and the optional scanner:
 
 - `image.{repository, tag, digest, pullPolicy}` (default repository: `ghcr.io/ccsert/arka`)
 - `scanner.image.{repository, tag, digest, pullPolicy}` (default repository: `ghcr.io/ccsert/arka-scanner`)
@@ -51,7 +51,7 @@ replicaCount: 2
 
 image:
   repository: ghcr.io/ccsert/arka
-  tag: ""          # Empty inherits Chart.AppVersion (e.g. 1.0.0-rc.1)
+  tag: ""          # Empty inherits Chart.AppVersion (e.g. 1.0.0)
   digest: ""       # Optional: pin sha256:... (overrides tag)
   pullPolicy: IfNotPresent
 
@@ -154,7 +154,7 @@ kubectl kustomize "$stage"
 ```bash
 # Install directly from the published OCI Helm Chart (pin the release version)
 helm upgrade --install arka oci://ghcr.io/ccsert/charts/arka \
-  --version 1.0.0-rc.1 \
+  --version 1.0.0 \
   -n arka \
   -f values-prod.yaml \
   --post-renderer ./arka-post-renderer \
@@ -165,7 +165,7 @@ kubectl -n arka rollout status deployment/arka
 curl -fsS https://registry.example.com/api/v1/ready
 ```
 
-> **Deploying from a local checkout or air-gapped `.tgz`**: Replace `oci://ghcr.io/ccsert/charts/arka --version 1.0.0-rc.1` with `./deploy/helm/arka` or the verified `./arka-1.0.0-rc.1.tgz` chart archive from GitHub Releases.
+> **Deploying from a local checkout or air-gapped `.tgz`**: Replace `oci://ghcr.io/ccsert/charts/arka --version 1.0.0` with `./deploy/helm/arka` or the verified `./arka-1.0.0.tgz` chart archive from GitHub Releases.
 
 > The manifests in this checkout require an Arka server image that implements `/api/v1/health/live` and `ARKA_METRICS_REQUIRE_AUTH`. Pin a compatible published tag or digest, or build the image from this checkout. Verify that a request to the liveness path returns the JSON health response. When the Console is enabled, older images can return HTTP 200 with `index.html` for the unknown path.
 
@@ -208,7 +208,7 @@ scanner:
   replicaCount: 1
   image:
     repository: ghcr.io/ccsert/arka-scanner
-    tag: ""       # Inherits Chart.AppVersion (e.g. 1.0.0-rc.1)
+    tag: ""       # Inherits Chart.AppVersion (e.g. 1.0.0)
     digest: ""
     pullPolicy: IfNotPresent
   existingSecret: arka-scanner
@@ -270,7 +270,7 @@ For full manual air-gap DB seeding, all 5 `arka_scanner_db_*` metrics, and SBOM 
 
 ## 4. Deploy with Kustomize
 
-The Kustomize base (`deploy/kustomize/base/`) pins `ghcr.io/ccsert/arka:1.0.0-rc.1` and uses an `initContainer` for migrations.
+The Kustomize base (`deploy/kustomize/base/`) pins `ghcr.io/ccsert/arka:1.0.0` and uses an `initContainer` for migrations.
 
 1. Create namespace `arka`, Secret `arka-runtime` (with `ARKA_CREDENTIAL_KEY`), and TLS Secret `arka-tls`.
 2. In `deploy/kustomize/overlays/prod/`, update `configmap.yaml` (`ARKA_BASE_URL`, `ARKA_S3_ENDPOINT`, `ARKA_S3_PUBLIC_ENDPOINT`), update `ingress.yaml` host/TLS, and add `credential-env.patch.yaml` to `patches` in `kustomization.yaml`.

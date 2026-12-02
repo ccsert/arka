@@ -103,7 +103,7 @@ test('Raw Hosted upload persists after reload and the downloaded bytes match SHA
   const expectedRuntimeVersion = process.env.ARKA_CONSOLE_E2E_EXPECT_VERSION;
   if (expectedRuntimeVersion) expect(version).toBe(expectedRuntimeVersion);
   await expect(page.getByTestId('registry-version')).toHaveText(
-    version === 'dev' ? 'v1.0.0-rc.1' : `v${version.replace(/^v/, '')}`,
+    version === 'dev' ? 'v1.0.0' : `v${version.replace(/^v/, '')}`,
   );
   const repo = await createRawRepository(page, 'smoke-raw');
   const filename = 'console-smoke.txt';

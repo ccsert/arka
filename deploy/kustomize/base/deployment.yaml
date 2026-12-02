@@ -41,7 +41,7 @@ spec:
               app.kubernetes.io/component: server
       initContainers:
         - name: migrate
-          image: ghcr.io/ccsert/arka:1.0.0-rc.1
+          image: ghcr.io/ccsert/arka:1.0.0
           args: ["migrate"]
           securityContext:
             allowPrivilegeEscalation: false
@@ -68,7 +68,7 @@ spec:
               mountPath: /tmp
       containers:
         - name: arka
-          image: ghcr.io/ccsert/arka:1.0.0-rc.1
+          image: ghcr.io/ccsert/arka:1.0.0
           args: ["serve"]
           securityContext:
             allowPrivilegeEscalation: false

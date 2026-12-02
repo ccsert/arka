@@ -31,7 +31,7 @@
 将 `SHA256SUMS.txt`、`SHA256SUMS.txt.bundle`、`release-manifest.json` 以及你需要的平台归档下载到同一目录：
 
 ```bash
-TAG="v1.0.0-rc.1"
+TAG="v1.0.0"
 VER="${TAG#v}"
 BASE="https://github.com/ccsert/arka/releases/download/${TAG}"
 mkdir -p arka-release && cd arka-release
@@ -79,7 +79,7 @@ done
 
 1. 下载该版本的全部 Release 资产（归档、`arka-<version>.tgz`、`SHA256SUMS.txt`、`SHA256SUMS.txt.bundle`、`release-manifest.json`、`sigstore-trusted-root.json`）：
    ```bash
-   TAG="v1.0.0-rc.1"
+   TAG="v1.0.0"
    mkdir -p airgap-bundle/assets airgap-bundle/images
    gh release download "$TAG" --repo ccsert/arka --pattern '*' --dir airgap-bundle/assets
    ```
@@ -129,7 +129,7 @@ TRUSTED_ROOT="/trusted/path/sigstore-trusted-root.json"
 使用 `cosign load` 将已验证的镜像（连同签名）推送到内网镜像库（如 `registry.internal.example.com`）：
 
 ```bash
-VER="1.0.0-rc.1"
+VER="1.0.0"
 cosign load --dir ./airgap-bundle/images/arka "registry.internal.example.com/arka/arka:${VER}"
 cosign load --dir ./airgap-bundle/images/arka-scanner "registry.internal.example.com/arka/arka-scanner:${VER}"
 
@@ -141,7 +141,7 @@ SERVER_DIGEST="$(jq -er '.serverImageDigest' ./airgap-bundle/assets/release-mani
   --image "registry.internal.example.com/arka/arka@${SERVER_DIGEST}"
 ```
 
-随后在 `values-prod.yaml` 中指定内网镜像仓库与不可变 `digest`，并使用已验签的本地 `arka-1.0.0-rc.1.tgz` 安装：
+随后在 `values-prod.yaml` 中指定内网镜像仓库与不可变 `digest`，并使用已验签的本地 `arka-1.0.0.tgz` 安装：
 
 ```yaml
 image:
@@ -154,7 +154,7 @@ scanner:
 ```
 
 ```bash
-helm upgrade --install arka ./airgap-bundle/assets/arka-1.0.0-rc.1.tgz \
+helm upgrade --install arka ./airgap-bundle/assets/arka-1.0.0.tgz \
   -n arka -f values-prod.yaml --post-renderer ./arka-post-renderer --wait --timeout 10m
 ```
 

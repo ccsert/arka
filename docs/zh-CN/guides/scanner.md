@@ -25,7 +25,7 @@ scanner:
   replicaCount: 1
   image:
     repository: ghcr.io/ccsert/arka-scanner
-    tag: ""       # 留空自动继承 Chart.AppVersion（如 1.0.0-rc.1）；设置 digest 时优先于 tag
+    tag: ""       # 留空自动继承 Chart.AppVersion（如 1.0.0）；设置 digest 时优先于 tag
     digest: ""
     pullPolicy: IfNotPresent
   existingSecret: arka-scanner             # 必须包含键 `token`（>= 16 位无空白字符）
@@ -110,10 +110,10 @@ groups:
 
 ## 3. 纯断网手动搬运漏洞库（无 CronJob / Docker Compose）
 
-在联网中转机上使用与内网**完全相同的已发布扫描器镜像**（`ghcr.io/ccsert/arka-scanner:1.0.0-rc.1`）更新漏洞库，确保 Grype schema 版本一致：
+在联网中转机上使用与内网**完全相同的已发布扫描器镜像**（`ghcr.io/ccsert/arka-scanner:1.0.0`）更新漏洞库，确保 Grype schema 版本一致：
 
 ```bash
-export SCANNER_IMAGE="ghcr.io/ccsert/arka-scanner:1.0.0-rc.1"
+export SCANNER_IMAGE="ghcr.io/ccsert/arka-scanner:1.0.0"
 export DB_STAGE="$(mktemp -d)"
 mkdir "$DB_STAGE/grype"
 
@@ -130,7 +130,7 @@ docker run --rm --entrypoint /usr/local/bin/grype --user "$(id -u):$(id -g)" \
 
 ```bash
 # Docker Compose 叠加启动（离线不拉取、不构建）
-export ARKA_SCANNER_IMAGE="ghcr.io/ccsert/arka-scanner:1.0.0-rc.1"
+export ARKA_SCANNER_IMAGE="ghcr.io/ccsert/arka-scanner:1.0.0"
 export ARKA_SCANNER_DB_PATH="$PWD/arka-grype-db"
 export ARKA_SCANNER_TOKEN="$(openssl rand -hex 24)"
 

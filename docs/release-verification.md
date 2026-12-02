@@ -31,7 +31,7 @@ Requires `cosign` (v2/v3), `jq`, and `sha256sum` (or `shasum -a 256` on macOS).
 Download `SHA256SUMS.txt`, `SHA256SUMS.txt.bundle`, `release-manifest.json`, and whichever archives you need into one directory:
 
 ```bash
-TAG="v1.0.0-rc.1"
+TAG="v1.0.0"
 VER="${TAG#v}"
 BASE="https://github.com/ccsert/arka/releases/download/${TAG}"
 mkdir -p arka-release && cd arka-release
@@ -79,7 +79,7 @@ In a completely disconnected network, `cosign` cannot reach Sigstore Fulcio, Rek
 
 1. Download the release assets (archives, `arka-<version>.tgz`, `SHA256SUMS.txt`, `SHA256SUMS.txt.bundle`, `release-manifest.json`, and `sigstore-trusted-root.json`):
    ```bash
-   TAG="v1.0.0-rc.1"
+   TAG="v1.0.0"
    mkdir -p airgap-bundle/assets airgap-bundle/images
    gh release download "$TAG" --repo ccsert/arka --pattern '*' --dir airgap-bundle/assets
    ```
@@ -129,7 +129,7 @@ What `verify-release-offline.sh` enforces:
 Load the verified layouts (with signatures preserved) into your internal container registry (`registry.internal.example.com`):
 
 ```bash
-VER="1.0.0-rc.1"
+VER="1.0.0"
 cosign load --dir ./airgap-bundle/images/arka "registry.internal.example.com/arka/arka:${VER}"
 cosign load --dir ./airgap-bundle/images/arka-scanner "registry.internal.example.com/arka/arka-scanner:${VER}"
 
@@ -141,7 +141,7 @@ SERVER_DIGEST="$(jq -er '.serverImageDigest' ./airgap-bundle/assets/release-mani
   --image "registry.internal.example.com/arka/arka@${SERVER_DIGEST}"
 ```
 
-Then install from the verified local Chart tarball (`arka-1.0.0-rc.1.tgz`), overriding `image.repository` and pinning `image.digest` (and `scanner.image.*` if enabled):
+Then install from the verified local Chart tarball (`arka-1.0.0.tgz`), overriding `image.repository` and pinning `image.digest` (and `scanner.image.*` if enabled):
 
 ```yaml
 image:
@@ -154,7 +154,7 @@ scanner:
 ```
 
 ```bash
-helm upgrade --install arka ./airgap-bundle/assets/arka-1.0.0-rc.1.tgz \
+helm upgrade --install arka ./airgap-bundle/assets/arka-1.0.0.tgz \
   -n arka -f values-prod.yaml --post-renderer ./arka-post-renderer --wait --timeout 10m
 ```
 

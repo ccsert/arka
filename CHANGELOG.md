@@ -4,6 +4,32 @@ All notable changes to Arka are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-02
+
+First general availability (GA) release of Arka.
+
+### Added
+
+- **Blob GC generation isolation & cross-pool physical backend identity (`0022`–`0025`, `0027`).** Added immutable blob generation keys, PostgreSQL write-intent leases with background renewal, per-object deletion backoff, FS/S3 orphan generation sweep, and same-digest missing-object self-healing. Added credential-free `storage_pools.backend_identity` resolution across encrypted S3 (path-style, virtual-hosted, dualstack, and global endpoints; conservative handling for Access Point aliases), Azure SAS container URLs, and FS device/inode handles, coordinated via PostgreSQL locks.
+- **Hot index catalog revision cache & batch policy evaluation (`0029`–`0031`).** Added cross-replica readable catalog revision fingerprints and batch download-policy evaluation for APT, RPM, and PyPI, reducing hot `200`/`304` SQL round trips from `O(assets)` (641–642 queries at 128 assets) to `O(1)` (3–4 queries single-repo; 8 queries across 8-leaf × 32-component nested groups, including `Packages.gz`-only upstreams). Unified shared evidence revision lock ordering (`0031`) and pre-response catalog/token re-checks.
+- **Azure Blob full staging, generation enumeration & explicit storage capabilities.** Implemented cross-replica OCI chunked upload staging, checksum-verified commit, late-write quiet-period re-sweep (`ContainerNotFound`/`BlobNotFound` handling and starvation-free retry ordering), paginated generation enumeration with cycle detection and HNS directory filtering, capability-accurate observability wrappers, and typed `StoragePool.Capabilities` fields in `/api/v1`.
+- **Transactional Webhook Outbox (`0028`).** Persisted webhook delivery events atomically inside publication transactions with stable event IDs, idempotent `(event_id, webhook_id)` enqueueing, distinct attempt IDs, and graceful shutdown draining before closing PostgreSQL.
+- **OCI distribution & APT format upgrades.** Added anonymous OCI cold pulls and host-mapped registry routes, dedicated per-image derived alias keys with per-image tombstones for unattributed legacy global digests, unified 16 MiB `413 MANIFEST_INVALID` enforcement, discovery-authorized `tags/list` and `_catalog` pagination, and native APT `control.tar.xz` / `control.tar.zst` decoding.
+- **Server-side directory pagination, API Token scope ceilings & dynamic architecture guardrails.** Added server-side repository directory pagination, B-tree `(repo_id, path)` range pushdown for scoped search with encrypted cursors, unified API Token `read`/`write`/`admin` scope intersection ceilings, and dynamic 26-format Go AST + Console TypeScript AST guardrails.
+- **CI 26-format release gate, Azurite live E2E & traceable benchmarks.** Split native client verification into PR Fast 9 + path-sharded suites and a full 26-format release gate with structured four-state reporting (`passed`/`failed`/`skipped`/`missing_tool`), added live Azurite 3.38.0 enforcement in CI, and added runner/server-traceable heavy-load benchmark scenarios (`mixed-upload`, `hot-index`) plus `LISTEN`-aware PostgreSQL connection budgets.
+
+### Changed
+
+- **Runtime, deployment & Console upgrades.** Upgraded server, scanner, and quickstart base images to **Alpine 3.24**; added explicit `/tmp` 2 GiB ephemeral-storage budgets across Compose, Kustomize, and Helm (with backward-compatible upgrade defaults). Upgraded Console to **Vite 7.3.8**, `@vitejs/plugin-react` 5.2.0, and Vitest 5.1.2 (16/16 test suites, 102/102 tests passing); added SHA-256-bound batch asset evidence, lazy-loaded tabs with dual in-place retry / reload recovery, cross-repository delete safety, >200-file artifact expansion pagination, and bilingual ARIA controls.
+- **Bounded phased shutdown & operational probes.** Separated `/api/v1/health/live` and `/api/v1/ready`, enforced `ARKA_METRICS_REQUIRE_AUTH` fail-closed on dedicated metrics ports, and shortened repository write locks by moving OCI upload assembly, semantic retention planning, and shared package archive blob staging outside write transactions.
+
+### Fixed
+
+- Hardened Proxy `304` CAS with final upstream URL SHA-256 fingerprinting (`0026`), singleflight waiter decoupling, and per-hop stall timeouts.
+- Closed publish atomicity, validation, and truncation gaps across npm (`dist-tags` union check, cooldown cache search, routing query isolation, `null` version safety), Cargo (atomic crate + strict index validation), NuGet (transactional publish/delete), Helm (128 MiB bounded disk spooling), Maven (scoped artifact and version-level SNAPSHOT metadata synthesis and group merge), Go, and Conan.
+- Eliminated nested advisory-lock permit deadlocks under `pool_max_conns=2` and preserved outer advisory sessions across SQL/transaction-boundary child cancellations.
+- Tightened migration cutover parity gates (rejecting `206` partial responses, surfacing `parityBlockers`, and topologically sorting nested `preserve_topology` groups).
+
 ## [1.0.0-rc.1]
 
 Release candidate pending publication. The date will be recorded when the version is tagged.

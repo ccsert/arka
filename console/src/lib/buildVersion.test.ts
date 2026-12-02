@@ -3,7 +3,7 @@ import { formatRegistryVersion } from './buildVersion';
 
 it('uses the release baseline while the runtime version is absent or a development build', () => {
   for (const version of [undefined, '', '  ', 'dev', ' vDEV ']) {
-    expect(formatRegistryVersion(version)).toBe('v1.0.0-rc.1');
+    expect(formatRegistryVersion(version)).toBe('v1.0.0');
   }
 });
 

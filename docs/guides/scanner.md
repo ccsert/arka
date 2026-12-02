@@ -25,7 +25,7 @@ scanner:
   replicaCount: 1
   image:
     repository: ghcr.io/ccsert/arka-scanner
-    tag: ""       # Empty inherits Chart.AppVersion (e.g. 1.0.0-rc.1); digest overrides tag
+    tag: ""       # Empty inherits Chart.AppVersion (e.g. 1.0.0); digest overrides tag
     digest: ""
     pullPolicy: IfNotPresent
   existingSecret: arka-scanner         # Must contain key `token` (>= 16 chars)
@@ -110,10 +110,10 @@ groups:
 
 ## 3. Manual Air-Gapped Transfer (No CronJob / Docker Compose)
 
-Use the **exact same published scanner image** (`ghcr.io/ccsert/arka-scanner:1.0.0-rc.1`) on a connected staging host so the Grype schema version matches:
+Use the **exact same published scanner image** (`ghcr.io/ccsert/arka-scanner:1.0.0`) on a connected staging host so the Grype schema version matches:
 
 ```bash
-export SCANNER_IMAGE="ghcr.io/ccsert/arka-scanner:1.0.0-rc.1"
+export SCANNER_IMAGE="ghcr.io/ccsert/arka-scanner:1.0.0"
 export DB_STAGE="$(mktemp -d)"
 mkdir "$DB_STAGE/grype"
 
@@ -130,7 +130,7 @@ Keep the entire `grype` directory (including `import.json`). Package it as a tar
 
 ```bash
 # Docker Compose overlay with local quickstart
-export ARKA_SCANNER_IMAGE="ghcr.io/ccsert/arka-scanner:1.0.0-rc.1"
+export ARKA_SCANNER_IMAGE="ghcr.io/ccsert/arka-scanner:1.0.0"
 export ARKA_SCANNER_DB_PATH="$PWD/arka-grype-db"
 export ARKA_SCANNER_TOKEN="$(openssl rand -hex 24)"
 
