@@ -119,10 +119,24 @@ func (s *Store) IssueWorkloadOIDCToken(ctx context.Context, provider domain.Work
 		if !active {
 			return pgx.ErrNoRows
 		}
+		token.WorkloadProviderID = &provider.ID
 		if _, err := createAPIToken(ctx, tx, token); err != nil {
 			return err
 		}
-		return insertAuditEvent(ctx, tx, audit)
+		if err := insertAuditEvent(ctx, tx, audit); err != nil {
+			return err
+		}
+		// Remove expired credentials in bounded batches without waiting on
+		// rows being revoked or removed by another exchange or provider delete.
+		_, err := tx.Exec(ctx, `
+			WITH expired AS (
+				SELECT id FROM api_tokens
+				WHERE workload_provider_id IS NOT NULL AND expires_at <= NOW()
+				ORDER BY expires_at LIMIT 128 FOR UPDATE SKIP LOCKED
+			)
+			DELETE FROM api_tokens t USING expired WHERE t.id=expired.id
+		`)
+		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Unauthorized("workload OIDC policy or principal is unavailable")

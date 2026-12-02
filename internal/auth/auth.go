@@ -385,7 +385,7 @@ func (s *Service) authenticateAPIToken(ctx context.Context, r *http.Request, raw
 		if err != nil {
 			return domain.Principal{}, domain.Unauthorized("invalid stored API token scopes")
 		}
-		if strings.HasPrefix(tok.TokenPrefix, workloadTokenPrefix) {
+		if tok.WorkloadProviderID != nil {
 			if tok.ExpiresAt == nil || !tok.ExpiresAt.After(time.Now()) || validateWorkloadScopes(tok.Scopes) != nil {
 				return domain.Principal{}, domain.Unauthorized("invalid or expired workload token")
 			}

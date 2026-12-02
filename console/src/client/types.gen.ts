@@ -673,7 +673,7 @@ export type CreateWorkloadOidcProviderRequest = {
     principalUserId: string;
     scopes: Array<'read' | 'write'> | null;
     /**
-     * Whole subject match. Asterisk matches any sequence and question mark matches one character.
+     * Whole subject match. Asterisk matches any sequence and question mark matches one character. The subject or at least one claim pattern must contain a non-wildcard, non-whitespace character.
      */
     subjectPattern?: string;
 };
@@ -2265,7 +2265,7 @@ export type UpdateWorkloadOidcProviderRequest = {
     principalUserId?: string;
     scopes?: Array<'read' | 'write'> | null;
     /**
-     * An empty string clears the subject constraint.
+     * An empty string clears the subject constraint. The resulting policy must contain a concrete subject or claim constraint.
      */
     subjectPattern?: string;
 };
@@ -3059,7 +3059,7 @@ export type CreateWorkloadOidcProviderRequestWritable = {
     principalUserId: string;
     scopes: Array<'read' | 'write'> | null;
     /**
-     * Whole subject match. Asterisk matches any sequence and question mark matches one character.
+     * Whole subject match. Asterisk matches any sequence and question mark matches one character. The subject or at least one claim pattern must contain a non-wildcard, non-whitespace character.
      */
     subjectPattern?: string;
 };
@@ -3973,7 +3973,7 @@ export type UpdateWorkloadOidcProviderRequestWritable = {
     principalUserId?: string;
     scopes?: Array<'read' | 'write'> | null;
     /**
-     * An empty string clears the subject constraint.
+     * An empty string clears the subject constraint. The resulting policy must contain a concrete subject or claim constraint.
      */
     subjectPattern?: string;
 };

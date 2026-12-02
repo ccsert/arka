@@ -14,8 +14,6 @@ import (
 	"io"
 	"math/big"
 	"net/http"
-	"net/netip"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -30,18 +28,6 @@ const (
 	jwksRefreshInterval = 30 * time.Second
 	tokenClockSkew      = 60 * time.Second
 )
-
-func validOIDCEndpoint(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || u.Hostname() == "" || u.Fragment != "" {
-		return false
-	}
-	if u.Scheme == "https" {
-		return true
-	}
-	ip, _ := netip.ParseAddr(u.Hostname())
-	return u.Scheme == "http" && (ip.IsLoopback() || u.Hostname() == "localhost")
-}
 
 type oidcJWK struct {
 	Kty, Kid, Use, Alg, Crv, N, E, X, Y string
@@ -88,6 +74,7 @@ func (j oidcJWK) publicKey(alg string) crypto.PublicKey {
 type keySet struct {
 	mu                   sync.Mutex
 	keys                 []oidcJWK
+	version              uint64
 	expires, nextRefresh time.Time
 }
 
@@ -107,30 +94,45 @@ func (ks *keySet) selectKey(kid, alg string) crypto.PublicKey {
 	return selected
 }
 
-// Each discovered issuer has its own cache and refresh lock. An unknown kid may
-// trigger one early refetch, with a cooldown shared by all kids for that issuer.
-func (s *OIDCService) verificationKey(ctx context.Context, doc oidcDiscoveryDoc, kid, alg string) (crypto.PublicKey, error) {
+// A cached key rejected by signature verification may be refreshed once.
+// Sharing the refresh lock and cooldown bounds IdP traffic across unknown kids
+// and invalid signatures. A concurrent refresh is reused via the key version.
+func (s *OIDCService) verificationKey(ctx context.Context, doc oidcDiscoveryDoc, kid, alg string, rejectedVersion uint64) (crypto.PublicKey, uint64, error) {
 	ks := doc.keys
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 	now := time.Now()
 	fresh := now.Before(ks.expires)
-	if fresh {
+	if fresh && ks.version != rejectedVersion {
 		if key := ks.selectKey(kid, alg); key != nil {
-			return key, nil
+			return key, ks.version, nil
 		}
 	}
 	if now.Before(ks.nextRefresh) {
-		return nil, domain.Unauthorized("unknown oidc signing key")
+		return nil, 0, domain.Unauthorized("unknown or invalid oidc signing key")
 	}
 	ks.nextRefresh = now.Add(jwksRefreshInterval)
+	if err := s.refreshOIDCKeys(ctx, doc, now); err != nil {
+		return nil, 0, err
+	}
+	if key := ks.selectKey(kid, alg); key != nil {
+		if !fresh && rejectedVersion == 0 {
+			ks.nextRefresh = time.Time{}
+		}
+		// A key fetched directly for this verification needs no second fetch.
+		return key, 0, nil
+	}
+	return nil, 0, domain.Unauthorized("unknown oidc signing key")
+}
+
+func (s *OIDCService) refreshOIDCKeys(ctx context.Context, doc oidcDiscoveryDoc, now time.Time) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, doc.JWKSURI, nil)
 	if err != nil {
-		return nil, domain.UpstreamError("invalid oidc jwks_uri", err)
+		return domain.UpstreamError("invalid oidc jwks_uri", err)
 	}
-	resp, err := s.httpClient.Do(req)
+	resp, err := s.oidcClient(doc.Issuer).Do(req)
 	if err != nil {
-		return nil, domain.UpstreamError("fetch oidc signing keys", err)
+		return domain.UpstreamError("fetch oidc signing keys", err)
 	}
 	defer resp.Body.Close()
 	var result struct {
@@ -138,17 +140,12 @@ func (s *OIDCService) verificationKey(ctx context.Context, doc oidcDiscoveryDoc,
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, (256<<10)+1))
 	if err != nil || resp.StatusCode != http.StatusOK || len(raw) > 256<<10 || json.Unmarshal(raw, &result) != nil || len(result.Keys) == 0 || len(result.Keys) > 128 {
-		return nil, domain.UpstreamError("invalid oidc signing key set", nil)
+		return domain.UpstreamError("invalid oidc signing key set", nil)
 	}
-	ks.keys = result.Keys
-	ks.expires = now.Add(jwksLifetime)
-	if key := ks.selectKey(kid, alg); key != nil {
-		if !fresh {
-			ks.nextRefresh = time.Time{}
-		}
-		return key, nil
-	}
-	return nil, domain.Unauthorized("unknown oidc signing key")
+	doc.keys.keys = result.Keys
+	doc.keys.expires = now.Add(jwksLifetime)
+	doc.keys.version++
+	return nil
 }
 
 type idTokenClaims struct {
@@ -232,13 +229,19 @@ func (s *OIDCService) verifyOIDCJWT(ctx context.Context, raw string, doc oidcDis
 	if len(header.Crit) != 0 || header.B64 != nil || !slices.Contains(algorithms, header.Alg) {
 		return nil, invalid
 	}
-	key, err := s.verificationKey(ctx, doc, header.Kid, header.Alg)
+	key, version, err := s.verificationKey(ctx, doc, header.Kid, header.Alg, 0)
 	if err != nil {
 		return nil, err
 	}
 	message := []byte(parts[0] + "." + parts[1])
 	if err := verifyIDSignature(key, header.Alg, message, signature); err != nil {
-		return nil, invalid
+		if version == 0 {
+			return nil, invalid
+		}
+		next, _, err := s.verificationKey(ctx, doc, header.Kid, header.Alg, version)
+		if err != nil || verifyIDSignature(next, header.Alg, message, signature) != nil {
+			return nil, invalid
+		}
 	}
 	payload, err := dec.DecodeString(parts[1])
 	if err != nil {

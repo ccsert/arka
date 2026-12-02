@@ -103,6 +103,27 @@ func TestLiveWorkloadOIDCExchange(t *testing.T) {
 	const providers = "/api/v1/auth/workload-providers"
 	endpoint.request(t, http.MethodGet, providers, "", "", http.StatusUnauthorized)
 	endpoint.request(t, http.MethodGet, providers, userSession.Token, "", http.StatusForbidden)
+	for _, constraints := range []string{
+		`{}`,
+		`{"subjectPattern":"*","claimMatches":{"ref":"**"}}`,
+	} {
+		var input api.CreateWorkloadOIDCProviderRequest
+		mustOperations(t, json.Unmarshal([]byte(constraints), &input))
+		input.Name, input.IssuerURL, input.Audience, input.PrincipalUserID = "invalid-policy", issuer, "arka", user.ID
+		input.Scopes = []string{"read"}
+		body, err := json.Marshal(input)
+		mustOperations(t, err)
+		endpoint.request(t, http.MethodPost, providers, admin.Token, string(body), http.StatusBadRequest)
+	}
+	claimOnly, err := admin.CreateWorkloadOIDCProvider(f.ctx, api.CreateWorkloadOIDCProviderRequest{
+		Name: "claim-only", IssuerURL: issuer, Audience: "arka", PrincipalUserID: user.ID,
+		ClaimMatches: map[string]string{"ref": "refs/heads/main"}, Scopes: []string{"read"},
+	})
+	mustOperations(t, err)
+	for _, body := range []string{`{"claimMatches":{}}`, `{"claimMatches":{"ref":"*"}}`} {
+		endpoint.request(t, http.MethodPatch, providers+"/"+claimOnly.ID, admin.Token, body, http.StatusBadRequest)
+	}
+	mustOperations(t, admin.DeleteWorkloadOIDCProvider(f.ctx, claimOnly.ID))
 	p, err := admin.CreateWorkloadOIDCProvider(f.ctx, api.CreateWorkloadOIDCProviderRequest{
 		Name: "github-build", IssuerURL: issuer, Audience: "arka", PrincipalUserID: user.ID,
 		SubjectPattern: "repo:acme/build:ref:refs/heads/*", ClaimMatches: map[string]string{"ref": "refs/heads/main"},
@@ -111,6 +132,12 @@ func TestLiveWorkloadOIDCExchange(t *testing.T) {
 	mustOperations(t, err)
 	if !p.Enabled || p.MaxTTLSeconds != 900 {
 		t.Fatal("provider defaults were not applied")
+	}
+	for _, body := range []string{
+		`{"subjectPattern":"","claimMatches":{}}`,
+		`{"subjectPattern":"*","claimMatches":{"ref":"**"}}`,
+	} {
+		endpoint.request(t, http.MethodPatch, providers+"/"+p.ID, admin.Token, body, http.StatusBadRequest)
 	}
 	list, err := admin.ListWorkloadOIDCProviders(f.ctx)
 	mustOperations(t, err)
@@ -192,6 +219,20 @@ func TestLiveWorkloadOIDCExchange(t *testing.T) {
 	_, err = admin.UpdateUser(f.ctx, user.ID, api.UpdateUserRequest{Disabled: &falsity})
 	mustOperations(t, err)
 
+	userClient := client.New(server.URL, userSession.Token)
+	generation := func() int64 {
+		t.Helper()
+		value, err := f.peer.PolicyGeneration(f.ctx, "rbac")
+		mustOperations(t, err)
+		return value
+	}
+	initialGeneration := generation()
+	personal, err := userClient.CreateMyToken(f.ctx, api.CreateAPITokenRequest{Name: "personal"})
+	mustOperations(t, err)
+	beforeExchange := generation()
+	if beforeExchange <= initialGeneration {
+		t.Fatal("normal token creation did not advance RBAC generation")
+	}
 	shortTTL, longTTL := 25, 3600
 	before := time.Now()
 	read := exchange(jwt, []string{"read"}, &shortTTL, http.StatusOK)
@@ -201,6 +242,15 @@ func TestLiveWorkloadOIDCExchange(t *testing.T) {
 		read.ExpiresAt.Before(before.Add(time.Minute-time.Second)) || read.ExpiresAt.After(time.Now().Add(time.Minute)) ||
 		write.ExpiresAt.Before(before.Add(119*time.Second)) || write.ExpiresAt.After(time.Now().Add(120*time.Second)) {
 		t.Fatal("exchange did not enforce scope selection and TTL bounds")
+	}
+
+	if generation() != beforeExchange {
+		t.Fatal("workload issuance advanced the global RBAC generation")
+	}
+	myTokens, err := userClient.ListMyTokens(f.ctx)
+	mustOperations(t, err)
+	if myTokens.Total != 1 || len(myTokens.Items) != 1 || myTokens.Items[0].ID != personal.Token.ID {
+		t.Fatal("personal token list included workload credentials")
 	}
 
 	const object = "/repository/federated-raw/workload.txt"
@@ -253,12 +303,50 @@ func TestLiveWorkloadOIDCExchange(t *testing.T) {
 
 	readToken, _, err := f.db.FindActiveAPITokenByHash(f.ctx, auth.HashAPIToken(read.Token))
 	mustOperations(t, err)
-	mustOperations(t, client.New(server.URL, userSession.Token).RevokeToken(f.ctx, readToken.ID.String()))
+	beforeRevocation := generation()
+	mustOperations(t, userClient.RevokeToken(f.ctx, readToken.ID.String()))
+	if generation() <= beforeRevocation {
+		t.Fatal("revoking an active workload credential did not invalidate RBAC")
+	}
 	endpoint.request(t, http.MethodGet, object, read.Token, "", http.StatusUnauthorized)
 	_, err = f.db.Pool().Exec(f.ctx, "UPDATE api_tokens SET expires_at=now() WHERE token_hash=$1", auth.HashAPIToken(write.Token))
 	mustOperations(t, err)
 	endpoint.request(t, http.MethodGet, object, write.Token, "", http.StatusUnauthorized)
 	endpoint.request(t, http.MethodGet, ociTokenPath(ociScope+"pull"), user.Username+":"+write.Token, "", http.StatusUnauthorized)
+
+	beforePrune := generation()
+	bound := exchange(jwt, []string{"read"}, nil, http.StatusOK)
+	if generation() != beforePrune {
+		t.Fatal("expired workload cleanup advanced the global RBAC generation")
+	}
+	assertTokenRow := func(credential string, want bool) {
+		t.Helper()
+		var exists bool
+		mustOperations(t, f.peer.Pool().QueryRow(f.ctx, `SELECT EXISTS(SELECT 1 FROM api_tokens WHERE token_hash=$1)`,
+			auth.HashAPIToken(credential)).Scan(&exists))
+		if exists != want {
+			t.Fatalf("token row exists=%v, want %v", exists, want)
+		}
+	}
+	assertTokenRow(write.Token, false)
+	endpoint.request(t, http.MethodGet, object, bound.Token, "", http.StatusOK)
+	boundToken, _, err := f.db.FindActiveAPITokenByHash(f.ctx, auth.HashAPIToken(bound.Token))
+	mustOperations(t, err)
+	if boundToken.WorkloadProviderID == nil || *boundToken.WorkloadProviderID != policyID {
+		t.Fatal("issued token is missing its provider binding")
+	}
+	_, err = admin.UpdateWorkloadOIDCProvider(f.ctx, p.ID, api.UpdateWorkloadOIDCProviderRequest{Enabled: &falsity})
+	mustOperations(t, err)
+	if generation() <= beforePrune {
+		t.Fatal("provider disable did not advance the global RBAC generation")
+	}
+	endpoint.request(t, http.MethodGet, object, bound.Token, "", http.StatusUnauthorized)
+	if _, err := f.peer.GetActiveAPITokenByID(f.ctx, boundToken.ID, boundToken.UserID); !domain.IsCode(err, domain.ErrCodeUnauthorized) {
+		t.Fatalf("token recheck accepted a disabled provider: %v", err)
+	}
+	_, err = admin.UpdateWorkloadOIDCProvider(f.ctx, p.ID, api.UpdateWorkloadOIDCProviderRequest{Enabled: &truth})
+	mustOperations(t, err)
+	endpoint.request(t, http.MethodGet, object, bound.Token, "", http.StatusUnauthorized)
 
 	cleared := map[string]string{}
 	got, err = admin.UpdateWorkloadOIDCProvider(f.ctx, p.ID, api.UpdateWorkloadOIDCProviderRequest{ClaimMatches: &cleared})
@@ -266,7 +354,17 @@ func TestLiveWorkloadOIDCExchange(t *testing.T) {
 	if len(got.ClaimMatches) != 0 {
 		t.Fatal("patch did not clear claim match policy")
 	}
+	toDelete := exchange(jwt, nil, nil, http.StatusOK)
+	endpoint.request(t, http.MethodGet, object, toDelete.Token, "", http.StatusOK)
+	beforeDelete := generation()
 	mustOperations(t, admin.DeleteWorkloadOIDCProvider(f.ctx, p.ID))
+	if generation() <= beforeDelete {
+		t.Fatal("provider deletion did not advance the global RBAC generation")
+	}
+	endpoint.request(t, http.MethodGet, object, toDelete.Token, "", http.StatusUnauthorized)
+	assertTokenRow(toDelete.Token, false)
+	assertTokenRow(bound.Token, false)
+	assertTokenRow(personal.Plaintext, true)
 	endpoint.request(t, http.MethodGet, fmt.Sprintf("%s/%s", providers, p.ID), admin.Token, "", http.StatusNotFound)
 	exchange(jwt, nil, nil, http.StatusUnauthorized)
 }

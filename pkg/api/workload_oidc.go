@@ -28,7 +28,7 @@ type CreateWorkloadOIDCProviderRequest struct {
 	IssuerURL       string            `json:"issuerUrl" minLength:"1" maxLength:"2048"`
 	Audience        string            `json:"audience" minLength:"1" maxLength:"2048"`
 	JWKSURL         string            `json:"jwksUrl,omitempty" maxLength:"2048" doc:"Optional JWKS endpoint override"`
-	SubjectPattern  string            `json:"subjectPattern,omitempty" maxLength:"2048" doc:"Whole subject match. Asterisk matches any sequence and question mark matches one character."`
+	SubjectPattern  string            `json:"subjectPattern,omitempty" maxLength:"2048" doc:"Whole subject match. Asterisk matches any sequence and question mark matches one character. The subject or at least one claim pattern must contain a non-wildcard, non-whitespace character."`
 	ClaimMatches    map[string]string `json:"claimMatches,omitempty" maxProperties:"32" doc:"All configured string claims must match. Use a JSON Pointer for nested claims. Uses the same pattern syntax as subjectPattern."`
 	PrincipalUserID string            `json:"principalUserId" format:"uuid"`
 	Scopes          []string          `json:"scopes" minItems:"1" maxItems:"2" uniqueItems:"true" enum:"read,write"`
@@ -41,7 +41,7 @@ type UpdateWorkloadOIDCProviderRequest struct {
 	IssuerURL       *string            `json:"issuerUrl,omitempty" minLength:"1" maxLength:"2048"`
 	Audience        *string            `json:"audience,omitempty" minLength:"1" maxLength:"2048"`
 	JWKSURL         *string            `json:"jwksUrl,omitempty" maxLength:"2048" doc:"An empty string restores OIDC discovery."`
-	SubjectPattern  *string            `json:"subjectPattern,omitempty" maxLength:"2048" doc:"An empty string clears the subject constraint."`
+	SubjectPattern  *string            `json:"subjectPattern,omitempty" maxLength:"2048" doc:"An empty string clears the subject constraint. The resulting policy must contain a concrete subject or claim constraint."`
 	ClaimMatches    *map[string]string `json:"claimMatches,omitempty" maxProperties:"32" doc:"Replaces all claim assertions. An empty object clears them."`
 	PrincipalUserID *string            `json:"principalUserId,omitempty" format:"uuid"`
 	Scopes          []string           `json:"scopes,omitempty" minItems:"1" maxItems:"2" uniqueItems:"true" enum:"read,write"`

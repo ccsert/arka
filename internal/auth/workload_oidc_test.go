@@ -80,7 +80,7 @@ func TestWorkloadOIDCExchange(t *testing.T) {
 	svc := NewOIDCService(nil, nil, store, issuer.Client())
 	policy := domain.WorkloadOIDCProvider{
 		ID: domain.NewWorkloadOIDCProviderID(), Name: "ci", IssuerURL: issuer.URL, Audience: "arka-ci",
-		PrincipalUserID: store.user.ID, Scopes: []string{"read"}, MaxTTLSeconds: 900, Enabled: true,
+		PrincipalUserID: store.user.ID, SubjectPattern: "subject", Scopes: []string{"read"}, MaxTTLSeconds: 900, Enabled: true,
 	}
 	for _, tc := range []struct {
 		name, alg, jwks, subject, pattern string
@@ -97,7 +97,7 @@ func TestWorkloadOIDCExchange(t *testing.T) {
 			map[string]any{"aud": []string{"another", "arka-ci"}, "kubernetes.io": map[string]any{
 				"namespace": "deploy", "serviceaccount": map[string]string{"name": "publisher"},
 			}}, map[string]string{"/kubernetes.io/namespace": "deploy", "/kubernetes.io/serviceaccount/name": "publisher"}},
-		{"EdDSA", "EdDSA", "/ed", "ci", "", edKey, nil, nil},
+		{"EdDSA", "EdDSA", "/ed", "ci", "ci", edKey, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store.provider = policy
@@ -191,5 +191,30 @@ func TestWorkloadOIDCExchange(t *testing.T) {
 	_, err = svc.ExchangeWorkloadToken(t.Context(), store, WorkloadOIDCExchange{Provider: policy.Name, JWT: jwt})
 	if !domain.IsCode(err, domain.ErrCodeUnauthorized) {
 		t.Fatalf("workload exchange unexpectedly accepted PS256: %v", err)
+	}
+}
+
+func TestWorkloadOIDCPolicyRequiresConcreteConstraint(t *testing.T) {
+	for _, tc := range []struct {
+		name, sub string
+		claims    map[string]string
+		valid     bool
+	}{
+		{name: "omitted"},
+		{name: "subject wildcard", sub: "*"},
+		{name: "only whitespace and wildcards", sub: " * ? **  ", claims: map[string]string{"ref": "**", "repository": " "}},
+		{name: "only empty claim", claims: map[string]string{"ref": ""}},
+		{name: "concrete subject", sub: "repo:org/project:*", valid: true},
+		{name: "concrete claim", sub: "*", claims: map[string]string{"repository": "org/project"}, valid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := domain.WorkloadOIDCProvider{Name: "ci", IssuerURL: "https://issuer.example",
+				Audience: "arka", PrincipalUserID: domain.NewUserID(), MaxTTLSeconds: 900,
+				Scopes: []string{"read"}, SubjectPattern: tc.sub, ClaimMatches: tc.claims}
+			err := ValidateWorkloadOIDCProvider(p)
+			if tc.valid && err != nil || !tc.valid && !domain.IsCode(err, domain.ErrCodeInvalidInput) {
+				t.Fatalf("valid=%v, got %v", tc.valid, err)
+			}
+		})
 	}
 }

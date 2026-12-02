@@ -2145,7 +2145,7 @@
             "uniqueItems": true
           },
           "subjectPattern": {
-            "description": "Whole subject match. Asterisk matches any sequence and question mark matches one character.",
+            "description": "Whole subject match. Asterisk matches any sequence and question mark matches one character. The subject or at least one claim pattern must contain a non-wildcard, non-whitespace character.",
             "maxLength": 2048,
             "type": "string"
           }
@@ -7464,7 +7464,7 @@
             "uniqueItems": true
           },
           "subjectPattern": {
-            "description": "An empty string clears the subject constraint.",
+            "description": "An empty string clears the subject constraint. The resulting policy must contain a concrete subject or claim constraint.",
             "maxLength": 2048,
             "type": "string"
           }

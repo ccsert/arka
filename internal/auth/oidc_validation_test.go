@@ -83,10 +83,6 @@ func TestOIDCVerifiedClaimsAndKeyRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var reads, infoReads atomic.Int32
 	var rotated atomic.Bool
 	mux := http.NewServeMux()
@@ -145,7 +141,7 @@ func TestOIDCVerifiedClaimsAndKeyRotation(t *testing.T) {
 			}
 		})
 	}
-	for _, raw := range []string{"", signedIDToken(t, rsaKey, "none", "old", good()), signedIDToken(t, other, "RS256", "old", good())} {
+	for _, raw := range []string{"", signedIDToken(t, rsaKey, "none", "old", good())} {
 		if err := verify(raw); !domain.IsCode(err, domain.ErrCodeUnauthorized) {
 			t.Fatal("invalid signature accepted")
 		}

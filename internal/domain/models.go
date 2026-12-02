@@ -173,16 +173,17 @@ type User struct {
 
 // APIToken represents a hashed long-lived credential for CI/CD or CLI access.
 type APIToken struct {
-	ID          TokenID
-	UserID      UserID
-	Name        string
-	TokenPrefix string
-	TokenHash   string // Never exposed in API DTOs.
-	Scopes      []string
-	ExpiresAt   *time.Time
-	LastUsedAt  *time.Time
-	RevokedAt   *time.Time
-	CreatedAt   time.Time
+	ID                 TokenID
+	UserID             UserID
+	Name               string
+	TokenPrefix        string
+	TokenHash          string // Never exposed in API DTOs.
+	Scopes             []string
+	ExpiresAt          *time.Time
+	LastUsedAt         *time.Time
+	RevokedAt          *time.Time
+	CreatedAt          time.Time
+	WorkloadProviderID *WorkloadOIDCProviderID
 }
 
 // Grant binds a User to a Repository with a specific Permission.
