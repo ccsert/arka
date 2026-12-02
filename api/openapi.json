@@ -1655,7 +1655,9 @@
             "default": "nexus3",
             "enum": [
               "nexus3",
-              "arka"
+              "arka",
+              "artifactory",
+              "harbor"
             ],
             "type": "string"
           },
@@ -1665,6 +1667,7 @@
             "type": "string"
           },
           "password": {
+            "description": "Source password, or Artifactory API key when username is omitted",
             "type": "string"
           },
           "username": {
@@ -3674,7 +3677,9 @@
           "driver": {
             "enum": [
               "nexus3",
-              "arka"
+              "arka",
+              "artifactory",
+              "harbor"
             ],
             "type": "string"
           },
@@ -4744,6 +4749,10 @@
             "type": "string"
           },
           "online": {
+            "type": "boolean"
+          },
+          "public": {
+            "description": "Whether the source repository allows anonymous reads, when reported",
             "type": "boolean"
           },
           "rawFormat": {
@@ -6329,6 +6338,11 @@
           },
           "dryRun": {
             "type": "boolean"
+          },
+          "since": {
+            "description": "Inclusive source timestamp for an incremental Artifactory or Harbor import",
+            "format": "date-time",
+            "type": "string"
           },
           "sourceId": {
             "type": "string"

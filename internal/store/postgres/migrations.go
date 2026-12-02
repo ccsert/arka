@@ -110,12 +110,12 @@ func createMigrationJob(ctx context.Context, db rowQuerier, job domain.Migration
 	var out domain.MigrationJob
 	var status string
 	err := db.QueryRow(ctx, `
-		INSERT INTO migration_jobs (id, source_id, source_repo_name, target_repo_id, status, dry_run)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO migration_jobs (id, source_id, source_repo_name, target_repo_id, status, dry_run, continuation_token)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING id, source_id, source_repo_name, target_repo_id, status, dry_run, continuation_token,
 		          total_discovered, imported_count, skipped_count, failed_count, bytes_transferred,
 		          last_error, started_at, completed_at, created_at, updated_at
-	`, job.ID, job.SourceID, job.SourceRepoName, job.TargetRepoID, string(job.Status), job.DryRun).Scan(
+	`, job.ID, job.SourceID, job.SourceRepoName, job.TargetRepoID, string(job.Status), job.DryRun, job.ContinuationToken).Scan(
 		&out.ID, &out.SourceID, &out.SourceRepoName, &out.TargetRepoID, &status, &out.DryRun, &out.ContinuationToken,
 		&out.TotalDiscovered, &out.ImportedCount, &out.SkippedCount, &out.FailedCount, &out.BytesTransferred,
 		&out.LastError, &out.StartedAt, &out.CompletedAt, &out.CreatedAt, &out.UpdatedAt,
@@ -229,7 +229,8 @@ func (s *Store) QueueMigrationJob(ctx context.Context, migration domain.Migratio
 			return domain.MigrationJob{}, domain.Conflict("migration job is already queued or running")
 		}
 		err = tx.QueryRow(ctx, `UPDATE migration_jobs SET status = 'pending', last_error = '', completed_at = NULL,
-			updated_at = NOW() WHERE id = $1 RETURNING updated_at`, migration.ID).Scan(&migration.UpdatedAt)
+			continuation_token = $2, failed_count = $3, updated_at = NOW() WHERE id = $1 RETURNING updated_at`,
+			migration.ID, migration.ContinuationToken, migration.FailedCount).Scan(&migration.UpdatedAt)
 		if err != nil {
 			return domain.MigrationJob{}, domain.Internal("reset migration job", err)
 		}

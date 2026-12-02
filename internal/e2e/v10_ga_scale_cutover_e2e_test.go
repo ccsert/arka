@@ -28,6 +28,8 @@ import (
 	"github.com/ccsert/arka/internal/formats/maven"
 	"github.com/ccsert/arka/internal/formats/raw"
 	"github.com/ccsert/arka/internal/httpapi"
+	"github.com/ccsert/arka/internal/migration/artifactory"
+	"github.com/ccsert/arka/internal/migration/harbor"
 	"github.com/ccsert/arka/internal/migration/nexus3"
 	"github.com/ccsert/arka/internal/spi"
 	s3store "github.com/ccsert/arka/internal/storage/s3"
@@ -115,6 +117,8 @@ func newV10Kernel(t testing.TB, ctx context.Context, store *postgres.Store, conf
 	}
 	migrations := spi.NewMigrationSourceRegistry()
 	migrations.MustRegister(nexus3.New())
+	migrations.MustRegister(artifactory.New())
+	migrations.MustRegister(harbor.New())
 	authn := auth.NewService(store, "v10-e2e-auth-key", time.Hour)
 	kernel := core.NewKernel(core.KernelOptions{
 		Store: store, Formats: formats, BlobStores: blobs, MigrationDrivers: migrations,

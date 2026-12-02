@@ -128,6 +128,7 @@ type StartMigrationJobInput struct {
 	TargetRepoID   domain.RepoID
 	DryRun         bool
 	Cutover        bool
+	Since          *time.Time
 }
 
 func (k *Kernel) StartMigrationJob(ctx context.Context, actor domain.Principal, in StartMigrationJobInput) (domain.MigrationJob, error) {
@@ -141,6 +142,14 @@ func (k *Kernel) StartMigrationJob(ctx context.Context, actor domain.Principal, 
 	target, err := k.store.GetRepository(ctx, in.TargetRepoID)
 	if err != nil {
 		return domain.MigrationJob{}, err
+	}
+	var checkpoint string
+	if in.Since != nil {
+		driver, _ := k.migrationDrivers.Get(src.Driver)
+		if _, ok := driver.(spi.MigrationIncrementalDriver); !ok || in.Cutover || in.Since.IsZero() {
+			return domain.MigrationJob{}, domain.InvalidInput("since requires an incremental migration source and a valid timestamp")
+		}
+		checkpoint = migrationCheckpoint("", in.Since)
 	}
 	if in.Cutover {
 		if _, ok := k.formats.Get(target.Format); !ok {
@@ -160,12 +169,13 @@ func (k *Kernel) StartMigrationJob(ctx context.Context, actor domain.Principal, 
 	}
 
 	job, err := k.queueMigrationJob(ctx, actor, domain.MigrationJob{
-		ID:             domain.NewMigrationJobID(),
-		SourceID:       src.ID,
-		SourceRepoName: strings.TrimSpace(in.SourceRepoName),
-		TargetRepoID:   target.ID,
-		Status:         domain.MigrationStatusPending,
-		DryRun:         in.DryRun,
+		ID:                domain.NewMigrationJobID(),
+		SourceID:          src.ID,
+		SourceRepoName:    strings.TrimSpace(in.SourceRepoName),
+		TargetRepoID:      target.ID,
+		Status:            domain.MigrationStatusPending,
+		DryRun:            in.DryRun,
+		ContinuationToken: checkpoint,
 	}, false)
 	if err != nil {
 		return domain.MigrationJob{}, err
@@ -209,7 +219,7 @@ func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, sr
 	}
 
 	var checksumIndex migrationChecksumIndex
-	token := job.ContinuationToken
+	token, since := splitMigrationCheckpoint(drv, job.ContinuationToken)
 	seenTokens := map[string]struct{}{token: {}}
 	_, hasPlanner := fmtDrv.(spi.MigrationImportPlanner)
 	for {
@@ -226,7 +236,7 @@ func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, sr
 			return
 		}
 
-		page, err := drv.ListAssets(ctx, src, job.SourceRepoName, token)
+		page, err := listMigrationAssets(ctx, drv, src, job.SourceRepoName, token, since)
 		if err != nil {
 			k.failMigrationJob(ctx, &job, err.Error())
 			return
@@ -356,7 +366,7 @@ func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, sr
 			}
 			seenTokens[next] = struct{}{}
 		}
-		job.ContinuationToken = page.ContinuationToken
+		job.ContinuationToken = migrationCheckpoint(page.ContinuationToken, since)
 		if err := k.store.UpdateMigrationJob(ctx, job); err != nil {
 			return
 		}
@@ -378,7 +388,7 @@ func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, sr
 
 	doneAt := time.Now().UTC()
 	job.CompletedAt = &doneAt
-	if job.FailedCount > 0 && job.ImportedCount == 0 {
+	if job.FailedCount > 0 && (job.ImportedCount == 0 || since != nil) {
 		job.Status = domain.MigrationStatusFailed
 	} else {
 		job.Status = domain.MigrationStatusCompleted

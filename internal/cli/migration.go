@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/ccsert/arka/pkg/api"
 	"github.com/spf13/cobra"
@@ -21,9 +22,17 @@ func (o *options) migration() *cobra.Command {
 	provisionCmd.Flags().BoolVar(&provision.DryRun, "dry-run", false, "Preview the provisioning plan")
 
 	var start api.StartMigrationJobRequest
+	var since string
 	startCmd := o.operationWithBody("start", "startMigrationJob", "", func(_ *cobra.Command, _ []string) (any, error) {
 		if start.SourceID == "" || start.SourceRepoName == "" || start.TargetRepoID == "" {
 			return nil, fmt.Errorf("provide --source-id, --source-repo and --target-repo-id or a JSON body")
+		}
+		if since != "" {
+			watermark, err := time.Parse(time.RFC3339Nano, since)
+			if err != nil {
+				return nil, fmt.Errorf("--since must be an RFC3339 timestamp: %w", err)
+			}
+			start.Since = &watermark
 		}
 		return start, nil
 	})
@@ -31,6 +40,7 @@ func (o *options) migration() *cobra.Command {
 	startCmd.Flags().StringVar(&start.SourceRepoName, "source-repo", "", "Source repository name")
 	startCmd.Flags().StringVar(&start.TargetRepoID, "target-repo-id", "", "Target repository ID")
 	startCmd.Flags().BoolVar(&start.DryRun, "dry-run", false, "Discover and count assets without writing bytes")
+	startCmd.Flags().StringVar(&since, "since", "", "Inclusive RFC3339 timestamp for an incremental import")
 	startCmd.Flags().BoolVar(&start.Cutover, "cutover", false, "Reconcile Nexus governance and maintain an incremental checkpoint")
 
 	sources := group("sources", "Manage migration sources", o.operation("list", "listMigrationSources"),
@@ -58,7 +68,7 @@ func (o *options) migrationSourceAdd(name string) *cobra.Command {
 	cmd.Flags().StringVar(&in.Driver, "driver", "nexus3", "Migration source driver")
 	cmd.Flags().StringVar(&in.BaseURL, "base-url", "", "Source base URL")
 	cmd.Flags().StringVar(&in.Username, "username", "", "Source username")
-	cmd.Flags().StringVar(&in.Password, "password", "", "Source password")
+	cmd.Flags().StringVar(&in.Password, "password", "", "Source password, or Artifactory API key without --username")
 	cmd.Flags().StringVar(&in.BearerToken, "bearer-token", "", "Source bearer token")
 	return cmd
 }

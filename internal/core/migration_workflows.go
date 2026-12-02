@@ -282,7 +282,8 @@ func (k *Kernel) provisionMigrationRepository(ctx context.Context, actor domain.
 	}
 	created, err := k.CreateRepository(ctx, actor, CreateRepositoryInput{
 		Name: targetName, Format: remote.Format, Type: targetType, PoolID: in.PoolID,
-		Description: description, AnonymousRead: in.AnonymousRead, Upstream: upstream, MemberIDs: members,
+		Description: description, AnonymousRead: in.AnonymousRead && (remote.Public == nil || *remote.Public),
+		Upstream: upstream, MemberIDs: members,
 	})
 	if domain.IsCode(err, domain.ErrCodeConflict) {
 		if raced, lookupErr := k.store.GetRepositoryByName(ctx, targetName); lookupErr == nil {
@@ -327,7 +328,8 @@ func (k *Kernel) ResumeMigrationJob(ctx context.Context, actor domain.Principal,
 	if err != nil {
 		return domain.MigrationJob{}, err
 	}
-	if _, ok := k.migrationDrivers.Get(src.Driver); !ok {
+	driver, ok := k.migrationDrivers.Get(src.Driver)
+	if !ok {
 		return domain.MigrationJob{}, domain.InvalidState("migration driver not registered: " + src.Driver)
 	}
 	target, err := k.store.GetRepository(ctx, job.TargetRepoID)
@@ -342,6 +344,10 @@ func (k *Kernel) ResumeMigrationJob(ctx context.Context, actor domain.Principal,
 	}
 
 	previousStatus := job.Status
+	if _, since := splitMigrationCheckpoint(driver, job.ContinuationToken); since != nil && job.Status == domain.MigrationStatusFailed {
+		job.ContinuationToken = migrationCheckpoint("", since)
+		job.FailedCount = 0
+	}
 	job.Status = domain.MigrationStatusPending
 	job.LastError = ""
 	job.CompletedAt = nil

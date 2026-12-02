@@ -4,6 +4,10 @@ All notable changes to Arka are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+### Added
+
+- Added Artifactory and Harbor migration sources with preflight, topology discovery, checksum-verified streaming imports, and incremental imports using `arkactl migration start --since`.
+
 ## [1.0.0] - 2026-12-02
 
 First general availability (GA) release of Arka.

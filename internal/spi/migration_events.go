@@ -21,6 +21,7 @@ type RemoteRepository struct {
 	URL         string
 	UpstreamURL string
 	MemberNames []string // nil when topology settings are unavailable
+	Public      *bool    // nil when the source does not report anonymous visibility
 	Online      bool
 	Supported   bool
 	Unsupported string
@@ -55,6 +56,12 @@ type MigrationSourceDriver interface {
 	ListRepositories(ctx context.Context, src domain.MigrationSource) ([]RemoteRepository, error)
 	ListAssets(ctx context.Context, src domain.MigrationSource, remoteRepo string, continuationToken string) (RemoteAssetPage, error)
 	DownloadAsset(ctx context.Context, src domain.MigrationSource, asset RemoteAsset) (io.ReadCloser, string, error)
+}
+
+// MigrationIncrementalDriver filters an inventory by an inclusive source timestamp.
+// Continuation tokens retain the same ordering and meaning throughout one pass.
+type MigrationIncrementalDriver interface {
+	ListAssetsSince(context.Context, domain.MigrationSource, string, string, *time.Time) (RemoteAssetPage, error)
 }
 
 // MigrationSourceRegistry stores all registered MigrationSourceDrivers.

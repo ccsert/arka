@@ -343,7 +343,12 @@ export const zCreateMigrationSourceRequest = z.object({
     $schema: z.string().url().readonly().optional(),
     baseUrl: z.string().url(),
     bearerToken: z.string().optional(),
-    driver: z.enum(['nexus3', 'arka']).optional().default('nexus3'),
+    driver: z.enum([
+        'nexus3',
+        'arka',
+        'artifactory',
+        'harbor'
+    ]).optional().default('nexus3'),
     name: z.string().min(1).max(64),
     password: z.string().optional(),
     username: z.string().optional()
@@ -863,7 +868,12 @@ export const zMigrationSource = z.object({
     $schema: z.string().url().readonly().optional(),
     baseUrl: z.string(),
     createdAt: z.string().datetime(),
-    driver: z.enum(['nexus3', 'arka']),
+    driver: z.enum([
+        'nexus3',
+        'arka',
+        'artifactory',
+        'harbor'
+    ]),
     hasBearerToken: z.boolean(),
     hasPassword: z.boolean(),
     id: z.string(),
@@ -1119,6 +1129,7 @@ export const zRemoteRepository = z.object({
     format: z.string(),
     name: z.string(),
     online: z.boolean(),
+    public: z.boolean().optional(),
     rawFormat: z.string(),
     supported: z.boolean(),
     type: z.string(),
@@ -1448,6 +1459,7 @@ export const zStartMigrationJobRequest = z.object({
     $schema: z.string().url().readonly().optional(),
     cutover: z.boolean().optional(),
     dryRun: z.boolean().optional(),
+    since: z.string().datetime().optional(),
     sourceId: z.string(),
     sourceRepoName: z.string().min(1),
     targetRepoId: z.string()
@@ -2234,7 +2246,12 @@ export const zCreateApiTokenResponseWritable = z.object({
 export const zCreateMigrationSourceRequestWritable = z.object({
     baseUrl: z.string().url(),
     bearerToken: z.string().optional(),
-    driver: z.enum(['nexus3', 'arka']).optional().default('nexus3'),
+    driver: z.enum([
+        'nexus3',
+        'arka',
+        'artifactory',
+        'harbor'
+    ]).optional().default('nexus3'),
     name: z.string().min(1).max(64),
     password: z.string().optional(),
     username: z.string().optional()
@@ -2518,7 +2535,12 @@ export const zMigrationReconciliationResponseWritable = z.object({
 export const zMigrationSourceWritable = z.object({
     baseUrl: z.string(),
     createdAt: z.string().datetime(),
-    driver: z.enum(['nexus3', 'arka']),
+    driver: z.enum([
+        'nexus3',
+        'arka',
+        'artifactory',
+        'harbor'
+    ]),
     hasBearerToken: z.boolean(),
     hasPassword: z.boolean(),
     id: z.string(),
@@ -2961,6 +2983,7 @@ export const zSigningPublicKeyWritable = z.object({
 export const zStartMigrationJobRequestWritable = z.object({
     cutover: z.boolean().optional(),
     dryRun: z.boolean().optional(),
+    since: z.string().datetime().optional(),
     sourceId: z.string(),
     sourceRepoName: z.string().min(1),
     targetRepoId: z.string()

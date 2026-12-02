@@ -480,8 +480,11 @@ export type CreateMigrationSourceRequest = {
     readonly $schema?: string;
     baseUrl: string;
     bearerToken?: string;
-    driver?: 'nexus3' | 'arka';
+    driver?: 'nexus3' | 'arka' | 'artifactory' | 'harbor';
     name: string;
+    /**
+     * Source password, or Artifactory API key when username is omitted
+     */
     password?: string;
     username?: string;
 };
@@ -1129,7 +1132,7 @@ export type MigrationSource = {
     readonly $schema?: string;
     baseUrl: string;
     createdAt: string;
-    driver: 'nexus3' | 'arka';
+    driver: 'nexus3' | 'arka' | 'artifactory' | 'harbor';
     hasBearerToken: boolean;
     hasPassword: boolean;
     id: string;
@@ -1442,6 +1445,10 @@ export type RemoteRepository = {
     format: string;
     name: string;
     online: boolean;
+    /**
+     * Whether the source repository allows anonymous reads, when reported
+     */
+    public?: boolean;
     rawFormat: string;
     supported: boolean;
     type: string;
@@ -1918,6 +1925,10 @@ export type StartMigrationJobRequest = {
      */
     cutover?: boolean;
     dryRun?: boolean;
+    /**
+     * Inclusive source timestamp for an incremental Artifactory or Harbor import
+     */
+    since?: string;
     sourceId: string;
     sourceRepoName: string;
     targetRepoId: string;
@@ -2761,8 +2772,11 @@ export type CreateApiTokenResponseWritable = {
 export type CreateMigrationSourceRequestWritable = {
     baseUrl: string;
     bearerToken?: string;
-    driver?: 'nexus3' | 'arka';
+    driver?: 'nexus3' | 'arka' | 'artifactory' | 'harbor';
     name: string;
+    /**
+     * Source password, or Artifactory API key when username is omitted
+     */
     password?: string;
     username?: string;
 };
@@ -3153,7 +3167,7 @@ export type MigrationReconciliationResponseWritable = {
 export type MigrationSourceWritable = {
     baseUrl: string;
     createdAt: string;
-    driver: 'nexus3' | 'arka';
+    driver: 'nexus3' | 'arka' | 'artifactory' | 'harbor';
     hasBearerToken: boolean;
     hasPassword: boolean;
     id: string;
@@ -3611,6 +3625,10 @@ export type StartMigrationJobRequestWritable = {
      */
     cutover?: boolean;
     dryRun?: boolean;
+    /**
+     * Inclusive source timestamp for an incremental Artifactory or Harbor import
+     */
+    since?: string;
     sourceId: string;
     sourceRepoName: string;
     targetRepoId: string;
