@@ -31,7 +31,7 @@ func testNPMBuildPromotion(t *testing.T, f operationsFixture, k *core.Kernel, ad
 	}
 	dev, prod, empty := repo("npm-dev"), repo("npm-prod"), repo("npm-empty")
 
-	publish := func(r api.Repository, version string, tags map[string]string) []byte {
+	publish := func(r api.Repository, version string, tags map[string]string, status int) []byte {
 		t.Helper()
 		manifest := fmt.Sprintf(`{"name":%q,"version":%q,"dependencies":{"left-pad":"^1.0.0"}}`, pkg, version)
 		tgz := migrationTarGzip(t, "package/package.json", manifest)
@@ -54,11 +54,16 @@ func testNPMBuildPromotion(t *testing.T, f operationsFixture, k *core.Kernel, ad
 		mustOperations(t, err)
 		req.Header.Set("Authorization", "Bearer "+admin.Token)
 		req.Header.Set("Content-Type", "application/json")
-		nexusDo(t, req, http.StatusOK)
+		nexusDo(t, req, status)
 		return tgz
 	}
-	publish(prod, "1.0.0", map[string]string{"latest": "1.0.0", "stable": "1.0.0"})
-	tgz := publish(dev, "2.0.0", map[string]string{"latest": "2.0.0"})
+	publish(prod, "1.0.0", map[string]string{"latest": "1.0.0", "stable": "1.0.0"}, http.StatusOK)
+	tgz := publish(dev, "2.0.0", map[string]string{"latest": "2.0.0"}, http.StatusOK)
+	prod, err := admin.GetRepository(ctx, prod.ID)
+	mustOperations(t, err)
+	quota := prod.TotalBytes + int64(len(tgz))
+	prod, err = admin.UpdateRepository(ctx, prod.ID, api.UpdateRepositoryRequest{QuotaBytes: &quota})
+	mustOperations(t, err)
 
 	type packument struct {
 		Tags     map[string]string `json:"dist-tags"`
@@ -103,9 +108,21 @@ func testNPMBuildPromotion(t *testing.T, f operationsFixture, k *core.Kernel, ad
 		if list.Total != 1 {
 			t.Fatalf("reindex job for %s: %+v", r.Name, list)
 		}
-		f.awaitJob(t, list.Items[0].ID, func(j api.AsyncJob) bool { return j.Status == "succeeded" })
+		job := f.awaitJob(t, list.Items[0].ID, func(j api.AsyncJob) bool {
+			return j.Status == "succeeded" || j.LastError != ""
+		})
+		if job.Status != "succeeded" {
+			t.Fatalf("reindex job for %s failed: %s", r.Name, job.LastError)
+		}
 	}
 
+	prod, err = admin.GetRepository(ctx, prod.ID)
+	mustOperations(t, err)
+	if prod.QuotaBytes != quota || prod.TotalBytes <= quota {
+		t.Fatalf("the synthesized metadata must be accounted for at the original quota: used=%d quota=%d, wanted quota=%d",
+			prod.TotalBytes, prod.QuotaBytes, quota)
+	}
+	publish(prod, "3.0.0", map[string]string{"latest": "3.0.0"}, http.StatusInsufficientStorage)
 	merged := read(prod)
 	if len(merged.Versions) != 2 || merged.Tags["latest"] != "1.0.0" || merged.Tags["stable"] != "1.0.0" ||
 		merged.Versions["1.0.0"].Dist != before.Versions["1.0.0"].Dist {

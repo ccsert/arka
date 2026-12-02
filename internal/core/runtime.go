@@ -46,7 +46,34 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 	}
 	return prepared(ctx)
 }
-func (k *Kernel) recordAsset(ctx context.Context, req spi.PutAssetRequest, blob domain.Blob) (domain.Asset, error) {
+
+type reindexRepositoryKey struct{}
+
+func (k *Kernel) PutReindexMetadata(ctx context.Context, req spi.PutAssetRequest) (domain.Asset, error) {
+	repo, ok := ctx.Value(reindexRepositoryKey{}).(domain.Repository)
+	if !ok || repo.ID != req.Repository.ID || repo.Type != domain.RepoTypeHosted || req.IsProxyCache || req.Coordinate != nil {
+		return domain.Asset{}, domain.InvalidState("generated metadata requires an active hosted repository reindex")
+	}
+	driver, ok := k.formats.Get(repo.Format)
+	if !ok {
+		return domain.Asset{}, domain.UnsupportedFormat(repo.Format)
+	}
+	classifier, ok := driver.(interface{ AllowsOverwrite(string) bool })
+	if !ok || !classifier.AllowsOverwrite(req.RelPath) {
+		return domain.Asset{}, domain.InvalidInput("path is not mutable repository metadata")
+	}
+	if _, ok := k.store.(spi.ReindexMetadataStore); !ok {
+		return domain.Asset{}, domain.InvalidState("generated metadata storage is unavailable")
+	}
+	req.Repository = repo
+	prepared, err := k.prepareAsset(ctx, req, true)
+	if err != nil {
+		return domain.Asset{}, err
+	}
+	return prepared(ctx)
+}
+
+func (k *Kernel) recordAsset(ctx context.Context, req spi.PutAssetRequest, blob domain.Blob, reindexMetadata bool) (domain.Asset, error) {
 	var err error
 	var artifactID *domain.ArtifactID
 	if req.Coordinate != nil && req.Coordinate.Name != "" {
@@ -117,7 +144,13 @@ func (k *Kernel) recordAsset(ctx context.Context, req spi.PutAssetRequest, blob 
 	if store, ok := k.store.(spi.QuotaAwareArtifactStore); ok {
 		var saved domain.Asset
 		var projected int64
-		if writer, ok := store.(interface {
+		if reindexMetadata {
+			writer, ok := store.(spi.ReindexMetadataStore)
+			if !ok {
+				return domain.Asset{}, domain.InvalidState("generated metadata storage is unavailable")
+			}
+			saved, projected, err = writer.WriteReindexMetadata(ctx, asset)
+		} else if writer, ok := store.(interface {
 			WriteAsset(context.Context, domain.Asset, bool) (domain.Asset, int64, error)
 		}); ok {
 			var mutable bool

@@ -44,7 +44,7 @@ func (s *Store) flushMigrationWrites(batch []*migrationWrite) {
 		}
 	}
 	for _, w := range live {
-		w.saved, w.bytes, w.err = s.upsertAccountedAsset(w.ctx, w.asset, w.mutable)
+		w.saved, w.bytes, w.err = s.upsertAccountedAsset(w.ctx, w.asset, w.mutable, false)
 	}
 }
 

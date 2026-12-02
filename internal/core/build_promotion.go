@@ -369,7 +369,7 @@ func (k *Kernel) commitPromotion(ctx context.Context, store spi.BuildStore, acto
 			}
 			coordinate = &spi.Coordinate{Namespace: art.Namespace, Name: art.Name, Version: art.Version, Attributes: art.Attributes}
 		}
-		saved, err := k.recordAsset(ctx, spi.PutAssetRequest{Repository: plan.target, RelPath: a.Path, ContentType: a.ContentType, Coordinate: coordinate}, blob)
+		saved, err := k.recordAsset(ctx, spi.PutAssetRequest{Repository: plan.target, RelPath: a.Path, ContentType: a.ContentType, Coordinate: coordinate}, blob, false)
 		if err != nil {
 			return err
 		}

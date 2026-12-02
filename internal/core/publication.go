@@ -78,6 +78,10 @@ func (k *Kernel) WithPreparedPublication(ctx context.Context, id domain.RepoID, 
 // PrepareAsset completes object storage I/O before returning a catalog-only
 // commit function. The caller can join multiple prepared assets in one publication.
 func (k *Kernel) PrepareAsset(ctx context.Context, req spi.PutAssetRequest) (func(context.Context) (domain.Asset, error), error) {
+	return k.prepareAsset(ctx, req, false)
+}
+
+func (k *Kernel) prepareAsset(ctx context.Context, req spi.PutAssetRequest, reindexMetadata bool) (func(context.Context) (domain.Asset, error), error) {
 	blob, err := k.preparePublicationAsset(ctx, req)
 	if err != nil {
 		return nil, err
@@ -85,7 +89,7 @@ func (k *Kernel) PrepareAsset(ctx context.Context, req spi.PutAssetRequest) (fun
 	req.Body = nil
 	return func(ctx context.Context) (saved domain.Asset, err error) {
 		err = k.runPublication(ctx, req.Repository.ID, true, func(ctx context.Context) error {
-			saved, err = k.recordAsset(ctx, req, blob)
+			saved, err = k.recordAsset(ctx, req, blob, reindexMetadata)
 			return err
 		})
 		return saved, err

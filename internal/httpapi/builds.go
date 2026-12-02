@@ -23,6 +23,7 @@ func (s *Server) registerBuildRoutes() {
 	}, s.createBuild)
 	huma.Register(s.humaAPI, huma.Operation{
 		OperationID: "listBuilds", Method: http.MethodGet, Path: path, Summary: "List authorized builds", Tags: tags,
+		Middlewares: huma.Middlewares{checkEmptyPropertyQuery},
 	}, s.listBuilds)
 	huma.Register(s.humaAPI, huma.Operation{
 		OperationID: "getBuild", Method: http.MethodGet, Path: path + "/{id}", Summary: "Get build lineage and promotion history", Tags: tags,
@@ -64,7 +65,7 @@ func (s *Server) createBuild(ctx context.Context, in *api.CreateBuildInput) (*bu
 }
 
 func (s *Server) listBuilds(ctx context.Context, in *api.ListBuildsInput) (*buildListOutput, error) {
-	entries, err := domain.ParsePropertyFilters(in.Property)
+	entries, err := parsePropertyQuery(ctx, in.Property)
 	if err != nil {
 		return nil, toAPIError(ctx, err)
 	}

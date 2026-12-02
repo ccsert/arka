@@ -123,7 +123,13 @@ func (d *Driver) reindexPackument(ctx context.Context, rt spi.Runtime, repo doma
 		if err != nil {
 			return err
 		}
-		_, err = rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: key, ContentType: "application/json", Body: bytes.NewReader(packument)})
+		writer, ok := rt.(spi.ReindexMetadataWriter)
+		if !ok {
+			return domain.InvalidState("npm reindex requires generated metadata storage")
+		}
+		_, err = writer.PutReindexMetadata(ctx, spi.PutAssetRequest{
+			Repository: repo, RelPath: key, ContentType: "application/json", Body: bytes.NewReader(packument),
+		})
 		updated = err == nil
 		return err
 	})

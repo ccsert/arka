@@ -81,3 +81,20 @@ CREATE TABLE IF NOT EXISTS build_promotions (
 CREATE INDEX IF NOT EXISTS build_promotions_build_idx ON build_promotions (build_id, created_at, id);
 CREATE INDEX IF NOT EXISTS build_promotions_source_idx ON build_promotions (source_repository_id);
 CREATE INDEX IF NOT EXISTS build_promotions_target_idx ON build_promotions (target_repository_id);
+
+-- A reindex can grow generated metadata after the last upload fills the
+-- repository. Count its bytes, and scope the exception to the repository
+-- named by the catalog transaction for the duration of that metadata write.
+CREATE OR REPLACE FUNCTION arka_apply_asset_usage(repo uuid, n bigint, bytes bigint)
+RETURNS void LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+DECLARE projected numeric;
+BEGIN
+    UPDATE repositories SET asset_count=asset_count+n, used_bytes=used_bytes+bytes
+    WHERE id=repo AND (quota_bytes=0 OR used_bytes::numeric+bytes<=quota_bytes
+        OR current_setting('arka.reindex_metadata_repository', true)=repo::text);
+    IF NOT FOUND THEN
+        SELECT used_bytes::numeric+bytes INTO projected FROM repositories WHERE id=repo;
+        RAISE EXCEPTION 'repository storage quota exceeded'
+            USING ERRCODE='AK001', DETAIL=projected::text;
+    END IF;
+END $$;

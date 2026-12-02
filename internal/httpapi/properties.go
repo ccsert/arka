@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/domain"
@@ -11,6 +12,24 @@ import (
 )
 
 const assetPropertiesPath = "/api/v1/repositories/{id}/assets/{assetId}/properties"
+
+type emptyPropertyQueryKey struct{}
+
+// Huma treats an empty first query value as an omitted optional parameter.
+func checkEmptyPropertyQuery(ctx huma.Context, next func(huma.Context)) {
+	u := ctx.URL()
+	if slices.Contains(u.Query()["property"], "") {
+		ctx = huma.WithValue(ctx, emptyPropertyQueryKey{}, true)
+	}
+	next(ctx)
+}
+
+func parsePropertyQuery(ctx context.Context, values []string) ([]domain.PropertyEntry, error) {
+	if ctx.Value(emptyPropertyQueryKey{}) == true {
+		return nil, domain.InvalidInput("property filters must use key=value")
+	}
+	return domain.ParsePropertyFilters(values)
+}
 
 type propertyListOutput struct{ Body api.PropertyList }
 

@@ -153,7 +153,7 @@ func (k *Kernel) finalizeUpload(ctx context.Context, s uploadStore, stage spi.St
 			if err := checkWritableUpload(*u, r, target, snapshot.Offset); err != nil {
 				return err
 			}
-			if _, err := k.recordAsset(ctx, req, blob); err != nil {
+			if _, err := k.recordAsset(ctx, req, blob, false); err != nil {
 				return err
 			}
 			u.Offset += tail.read
