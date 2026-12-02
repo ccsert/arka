@@ -171,13 +171,13 @@ func (k *Kernel) recordAsset(ctx context.Context, req spi.PutAssetRequest, blob 
 		actor := auth.PrincipalFrom(ctx)
 		if domain.IsCode(err, domain.ErrCodeQuotaExceeded) {
 			afterPublication(ctx, false, func(ctx context.Context) {
-				k.emit(ctx, actor, "repository.quota.exceeded", "repository", asset.RepoID.String(), "rejected", detail)
+				k.emit(ctx, actor, "repository.quota.exceeded", "repository", asset.RepoID.String(), "rejected", detail, req.Repository)
 			})
 		}
 		if err == nil && detail.QuotaBytes > 0 &&
 			100*float64(projected)/float64(detail.QuotaBytes) >= float64(quotaWarnPercent(req.Repository.QuotaWarnPercent)) {
 			afterPublication(ctx, true, func(ctx context.Context) {
-				k.emit(ctx, actor, "repository.quota.warning", "repository", asset.RepoID.String(), "warning", detail)
+				k.emit(ctx, actor, "repository.quota.warning", "repository", asset.RepoID.String(), "warning", detail, req.Repository)
 			})
 		}
 		if err == nil {
@@ -205,16 +205,13 @@ func (k *Kernel) publishAsset(ctx context.Context, req spi.PutAssetRequest, asse
 	if err != nil {
 		return err
 	}
-	ev := spi.Event{
+	ev := (spi.Event{
 		ID: spi.NewWebhookEventID(), Action: "asset.published", Actor: auth.PrincipalFrom(ctx).Username,
 		ResourceType: "asset", ResourceID: asset.ID.String(), Outcome: "success", RequestID: auth.RequestIDFrom(ctx),
 		Detail: detail, OccurredAt: time.Now().UTC(),
-	}
-	if outbox, ok := k.store.(spi.PublicationOutbox); ok {
-		if err := outbox.EnqueuePublicationEvent(ctx, ev); err != nil {
-			return err
-		}
-		ev.WebhookPersisted = true
+	}).WithRepository(req.Repository)
+	if err := k.enqueuePublicationWebhook(ctx, &ev); err != nil {
+		return err
 	}
 	afterPublication(ctx, true, func(ctx context.Context) {
 		updateMigrationInventory(ctx, asset.RepoID, asset.Path, &asset)
@@ -318,6 +315,11 @@ func (k *Kernel) DeleteAsset(ctx context.Context, repo domain.Repository, relPat
 	err := k.store.DeleteAssetByPath(ctx, repo.ID, relPath)
 	if err == nil {
 		updateMigrationInventory(ctx, repo.ID, relPath, nil)
+		afterPublication(ctx, true, func(ctx context.Context) {
+			k.emit(ctx, auth.PrincipalFrom(ctx), "asset.deleted", "asset", relPath, "success", struct {
+				Path string `json:"path"`
+			}{relPath}, repo)
+		})
 	}
 	return err
 }

@@ -44,14 +44,17 @@ type ProvisionFromSourceResponse struct {
 // --- Webhooks DTOs ---
 
 type Webhook struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	URL       string    `json:"url"`
-	HasSecret bool      `json:"hasSecret"`
-	Events    []string  `json:"events"`
-	Enabled   bool      `json:"enabled"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	RepositoryIDs []string  `json:"repositoryIds" nullable:"false" doc:"Empty matches all repositories"`
+	Formats       []string  `json:"formats" nullable:"false" doc:"Empty matches all formats"`
+	HeaderNames   []string  `json:"headerNames" nullable:"false" doc:"Sorted custom header names"`
+	ID            string    `json:"id"`
+	Name          string    `json:"name"`
+	URL           string    `json:"url"`
+	HasSecret     bool      `json:"hasSecret"`
+	Events        []string  `json:"events"`
+	Enabled       bool      `json:"enabled"`
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
 type WebhookList struct {
@@ -60,11 +63,41 @@ type WebhookList struct {
 }
 
 type CreateWebhookRequest struct {
-	Name    string   `json:"name" required:"true" minLength:"1" maxLength:"64"`
-	URL     string   `json:"url" required:"true" format:"uri"`
-	Secret  string   `json:"secret,omitempty" maxLength:"256"`
-	Events  []string `json:"events" required:"true" minItems:"1" doc:"Event actions to subscribe to (e.g. '*', 'repository.create', 'migration_job.complete')"`
-	Enabled *bool    `json:"enabled,omitempty"`
+	RepositoryIDs []string          `json:"repositoryIds,omitempty" doc:"Repository UUIDs to match"`
+	Formats       []string          `json:"formats,omitempty" doc:"Package formats to match"`
+	Headers       map[string]string `json:"headers,omitempty" doc:"Custom receiver headers stored as credentials"`
+	Name          string            `json:"name" required:"true" minLength:"1" maxLength:"64"`
+	URL           string            `json:"url" required:"true" format:"uri"`
+	Secret        string            `json:"secret,omitempty" maxLength:"256"`
+	Events        []string          `json:"events" required:"true" minItems:"1" doc:"Event actions to subscribe to (e.g. '*', 'repository.create', 'migration_job.complete')"`
+	Enabled       *bool             `json:"enabled,omitempty"`
+}
+
+type UpdateWebhookRequest struct {
+	Name          *string            `json:"name,omitempty" minLength:"1" maxLength:"64"`
+	URL           *string            `json:"url,omitempty" format:"uri"`
+	Events        *[]string          `json:"events,omitempty" minItems:"1"`
+	Enabled       *bool              `json:"enabled,omitempty"`
+	RepositoryIDs *[]string          `json:"repositoryIds,omitempty" doc:"An empty array clears the repository scope"`
+	Formats       *[]string          `json:"formats,omitempty" doc:"An empty array clears the format scope"`
+	Secret        *string            `json:"secret,omitempty" maxLength:"256"`
+	ClearSecret   bool               `json:"clearSecret,omitempty"`
+	Headers       *map[string]string `json:"headers,omitempty" doc:"Replace custom headers. An empty object clears them."`
+	ClearHeaders  bool               `json:"clearHeaders,omitempty"`
+}
+
+type WebhookEventCatalogEntry struct {
+	Action                   string          `json:"action"`
+	Category                 string          `json:"category"`
+	Description              string          `json:"description"`
+	SupportsRepositoryFilter bool            `json:"supportsRepositoryFilter"`
+	SupportsFormatFilter     bool            `json:"supportsFormatFilter"`
+	ExampleDetail            json.RawMessage `json:"exampleDetail"`
+}
+
+type WebhookEventCatalogList struct {
+	Items []WebhookEventCatalogEntry `json:"items"`
+	Total int                        `json:"total"`
 }
 
 type WebhookDelivery struct {

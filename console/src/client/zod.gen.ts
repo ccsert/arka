@@ -487,7 +487,10 @@ export const zCreateWebhookRequest = z.object({
     $schema: z.string().url().readonly().optional(),
     enabled: z.boolean().optional(),
     events: z.array(z.string()).min(1).nullable(),
+    formats: z.array(z.string()).nullish(),
+    headers: z.record(z.string()).optional(),
     name: z.string().min(1).max(64),
+    repositoryIds: z.array(z.string()).nullish(),
     secret: z.string().max(256).optional(),
     url: z.string().url()
 });
@@ -1822,6 +1825,20 @@ export const zUpdateUserRequest = z.object({
     role: z.enum(['admin', 'member']).optional()
 });
 
+export const zUpdateWebhookRequest = z.object({
+    $schema: z.string().url().readonly().optional(),
+    clearHeaders: z.boolean().optional(),
+    clearSecret: z.boolean().optional(),
+    enabled: z.boolean().optional(),
+    events: z.array(z.string()).min(1).optional(),
+    formats: z.array(z.string()).optional(),
+    headers: z.record(z.string()).optional(),
+    name: z.string().min(1).max(64).optional(),
+    repositoryIds: z.array(z.string()).optional(),
+    secret: z.string().max(256).optional(),
+    url: z.string().url().optional()
+});
+
 export const zUpdateWorkloadOidcProviderRequest = z.object({
     $schema: z.string().url().readonly().optional(),
     audience: z.string().min(1).max(2048).optional(),
@@ -2188,9 +2205,12 @@ export const zWebhook = z.object({
     createdAt: z.string().datetime(),
     enabled: z.boolean(),
     events: z.array(z.string()).nullable(),
+    formats: z.array(z.string()),
     hasSecret: z.boolean(),
+    headerNames: z.array(z.string()),
     id: z.string(),
     name: z.string(),
+    repositoryIds: z.array(z.string()),
     updatedAt: z.string().datetime(),
     url: z.string()
 });
@@ -2211,6 +2231,21 @@ export const zWebhookDelivery = z.object({
 export const zWebhookDeliveryList = z.object({
     $schema: z.string().url().readonly().optional(),
     items: z.array(zWebhookDelivery).nullable(),
+    total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
+});
+
+export const zWebhookEventCatalogEntry = z.object({
+    action: z.string(),
+    category: z.string(),
+    description: z.string(),
+    exampleDetail: z.unknown(),
+    supportsFormatFilter: z.boolean(),
+    supportsRepositoryFilter: z.boolean()
+});
+
+export const zWebhookEventCatalogList = z.object({
+    $schema: z.string().url().readonly().optional(),
+    items: z.array(zWebhookEventCatalogEntry).nullable(),
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
@@ -2581,7 +2616,10 @@ export const zCreateUserRequestWritable = z.object({
 export const zCreateWebhookRequestWritable = z.object({
     enabled: z.boolean().optional(),
     events: z.array(z.string()).min(1).nullable(),
+    formats: z.array(z.string()).nullish(),
+    headers: z.record(z.string()).optional(),
     name: z.string().min(1).max(64),
+    repositoryIds: z.array(z.string()).nullish(),
     secret: z.string().max(256).optional(),
     url: z.string().url()
 });
@@ -3473,6 +3511,19 @@ export const zUpdateUserRequestWritable = z.object({
     role: z.enum(['admin', 'member']).optional()
 });
 
+export const zUpdateWebhookRequestWritable = z.object({
+    clearHeaders: z.boolean().optional(),
+    clearSecret: z.boolean().optional(),
+    enabled: z.boolean().optional(),
+    events: z.array(z.string()).min(1).optional(),
+    formats: z.array(z.string()).optional(),
+    headers: z.record(z.string()).optional(),
+    name: z.string().min(1).max(64).optional(),
+    repositoryIds: z.array(z.string()).optional(),
+    secret: z.string().max(256).optional(),
+    url: z.string().url().optional()
+});
+
 export const zUpdateWorkloadOidcProviderRequestWritable = z.object({
     audience: z.string().min(1).max(2048).optional(),
     claimMatches: z.record(z.string()).optional(),
@@ -3737,9 +3788,12 @@ export const zWebhookWritable = z.object({
     createdAt: z.string().datetime(),
     enabled: z.boolean(),
     events: z.array(z.string()).nullable(),
+    formats: z.array(z.string()),
     hasSecret: z.boolean(),
+    headerNames: z.array(z.string()),
     id: z.string(),
     name: z.string(),
+    repositoryIds: z.array(z.string()),
     updatedAt: z.string().datetime(),
     url: z.string()
 });
@@ -3758,6 +3812,11 @@ export const zWebhookDeliveryWritable = z.object({
 
 export const zWebhookDeliveryListWritable = z.object({
     items: z.array(zWebhookDeliveryWritable).nullable(),
+    total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
+});
+
+export const zWebhookEventCatalogListWritable = z.object({
+    items: z.array(zWebhookEventCatalogEntry).nullable(),
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
@@ -5134,6 +5193,11 @@ export const zCreateWebhookBody = zCreateWebhookRequestWritable;
  */
 export const zCreateWebhookResponse = zWebhook;
 
+/**
+ * OK
+ */
+export const zListWebhookEventsResponse = zWebhookEventCatalogList;
+
 export const zDeleteWebhookPath = z.object({
     id: z.string().uuid()
 });
@@ -5142,6 +5206,26 @@ export const zDeleteWebhookPath = z.object({
  * No Content
  */
 export const zDeleteWebhookResponse = z.void();
+
+export const zGetWebhookPath = z.object({
+    id: z.string().uuid()
+});
+
+/**
+ * OK
+ */
+export const zGetWebhookResponse = zWebhook;
+
+export const zUpdateWebhookBody = zUpdateWebhookRequestWritable;
+
+export const zUpdateWebhookPath = z.object({
+    id: z.string().uuid()
+});
+
+/**
+ * OK
+ */
+export const zUpdateWebhookResponse = zWebhook;
 
 export const zListWebhookDeliveriesPath = z.object({
     id: z.string().uuid()
@@ -5155,3 +5239,12 @@ export const zListWebhookDeliveriesQuery = z.object({
  * OK
  */
 export const zListWebhookDeliveriesResponse = zWebhookDeliveryList;
+
+export const zTestWebhookPath = z.object({
+    id: z.string().uuid()
+});
+
+/**
+ * OK
+ */
+export const zTestWebhookResponse = zWebhookDelivery;

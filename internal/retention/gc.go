@@ -240,7 +240,7 @@ func (s *Service) finishRetention(ctx context.Context, actor domain.Principal, r
 		}
 	}
 
-	s.emit(ctx, actor, "retention.run", "repository", repo.ID.String(), "success", retentionAuditDetail{
+	s.emit(ctx, actor, repo, "retention.run", "repository", repo.ID.String(), "success", retentionAuditDetail{
 		RepoName:       repo.Name,
 		DryRun:         res.DryRun,
 		EvaluatedCount: res.EvaluatedCount,
@@ -288,7 +288,7 @@ func (s *Service) runBlobGC(ctx context.Context, actor domain.Principal, dryRun 
 	if failures != nil {
 		outcome = "failed"
 	}
-	s.emit(ctx, actor, "blob_gc.run", "blob_gc", "global", outcome, blobGCAuditDetail{
+	s.emit(ctx, actor, domain.Repository{}, "blob_gc.run", "blob_gc", "global", outcome, blobGCAuditDetail{
 		DryRun: dryRun, OrphanedBlobs: res.OrphanedBlobs, DeletedBlobs: res.DeletedBlobs, ReclaimedBytes: res.ReclaimedBytes,
 	})
 	return res, failures
@@ -389,7 +389,7 @@ func assetTimestamp(a domain.Asset) time.Time {
 	return a.CreatedAt
 }
 
-func (s *Service) emit(ctx context.Context, actor domain.Principal, action, resourceType, resourceID, outcome string, detail any) {
+func (s *Service) emit(ctx context.Context, actor domain.Principal, repo domain.Repository, action, resourceType, resourceID, outcome string, detail any) {
 	if s.events == nil {
 		return
 	}
@@ -397,7 +397,7 @@ func (s *Service) emit(ctx context.Context, actor domain.Principal, action, reso
 	if detail != nil {
 		raw, _ = json.Marshal(detail)
 	}
-	s.events.Publish(ctx, spi.Event{
+	s.events.Publish(ctx, (spi.Event{
 		Action:       action,
 		Actor:        actor.Username,
 		ResourceType: resourceType,
@@ -406,5 +406,5 @@ func (s *Service) emit(ctx context.Context, actor domain.Principal, action, reso
 		RequestID:    auth.RequestIDFrom(ctx),
 		Detail:       raw,
 		OccurredAt:   s.now().UTC(),
-	})
+	}).WithRepository(repo))
 }

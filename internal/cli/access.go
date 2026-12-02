@@ -63,22 +63,3 @@ func (o *options) security() *cobra.Command {
 			publicKey, o.operation("delete", "deleteSigningKey")),
 	)
 }
-
-func (o *options) webhooks() *cobra.Command {
-	var in api.CreateWebhookRequest
-	create := o.operationWithBody("create", "createWebhook", "", func(_ *cobra.Command, _ []string) (any, error) {
-		if in.Name == "" || in.URL == "" {
-			return nil, fmt.Errorf("provide --name and --target-url or a JSON body")
-		}
-		return in, nil
-	})
-	create.Flags().StringVar(&in.Name, "name", "", "Webhook name")
-	create.Flags().StringVar(&in.URL, "target-url", "", "Callback URL")
-	create.Flags().StringVar(&in.Secret, "secret", "", "HMAC signing secret")
-	create.Flags().StringSliceVar(&in.Events, "event", []string{"*"}, "Event actions to subscribe to")
-	cmd := group("webhook", "Manage domain event webhooks", o.operation("list", "listWebhooks"), create,
-		o.operation("delete", "deleteWebhook"), o.operation("deliveries", "listWebhookDeliveries"),
-		o.operation("replay", "replayWebhookDelivery"))
-	cmd.Aliases = []string{"webhooks"}
-	return cmd
-}

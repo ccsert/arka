@@ -49,16 +49,29 @@ func (id RetentionPolicyID) Value() (driver.Value, error) { return id.UUID.Strin
 func (id *OIDCProviderID) Scan(src any) error             { return scanUUID(&id.UUID, src) }
 func (id OIDCProviderID) Value() (driver.Value, error)    { return id.UUID.String(), nil }
 
-// Webhook subscribes to domain EventBus actions (e.g. "asset.upload", "repository.create", "*" for all).
+// WebhookUpdate changes only the supplied subscription and credential fields.
+type WebhookUpdate struct {
+	Name, URL, Secret         *string
+	Events, Formats           *[]string
+	RepositoryIDs             *[]RepoID
+	Enabled                   *bool
+	Headers                   *map[string]string
+	ClearSecret, ClearHeaders bool
+}
+
+// Webhook subscribes to domain EventBus actions and optional repository and format scopes.
 type Webhook struct {
-	ID        WebhookID
-	Name      string
-	URL       string
-	Secret    string // HMAC-SHA256 signing secret; never returned in API DTOs.
-	Events    []string
-	Enabled   bool
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	RepositoryIDs []RepoID
+	Formats       []string
+	Headers       map[string]string
+	ID            WebhookID
+	Name          string
+	URL           string
+	Secret        string // HMAC-SHA256 signing secret; never returned in API DTOs.
+	Events        []string
+	Enabled       bool
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // WebhookDelivery records a single delivery attempt for auditability and replay.

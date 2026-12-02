@@ -87,6 +87,7 @@ func (k *Kernel) VerifyMigrationParity(ctx context.Context, actor domain.Princip
 	if input.MaxDiffItems == 0 {
 		input.MaxDiffItems = 50
 	}
+	var target domain.Repository
 	defer func() {
 		outcome := "failed"
 		if err == nil {
@@ -105,7 +106,7 @@ func (k *Kernel) VerifyMigrationParity(ctx context.Context, actor domain.Princip
 			SkippedGeneratedCount: result.SkippedGeneratedCount,
 			ChecksumMismatchCount: result.ChecksumMismatchCount, ExtraInArkaCount: result.ExtraInArkaCount,
 			ShadowReadFailed: result.ShadowReadFailed, BlockerCodes: codes,
-		})
+		}, target)
 	}()
 
 	source, err := k.store.GetMigrationSource(ctx, sourceID)
@@ -116,7 +117,7 @@ func (k *Kernel) VerifyMigrationParity(ctx context.Context, actor domain.Princip
 	if !ok {
 		return result, domain.InvalidState("migration driver unavailable")
 	}
-	target, err := k.store.GetRepository(ctx, input.TargetRepoID)
+	target, err = k.store.GetRepository(ctx, input.TargetRepoID)
 	if err != nil {
 		return result, err
 	}

@@ -165,7 +165,7 @@ func NewKernel(opts KernelOptions) *Kernel {
 	// Wire audit recording & GC metrics cleanly via EventBus — zero cross-layer coupling.
 	if k.events != nil {
 		k.events.Subscribe(func(ctx context.Context, ev spi.Event) {
-			if k.store != nil {
+			if k.store != nil && !ev.AuditPersisted {
 				_ = k.store.InsertAuditEvent(ctx, domain.AuditEvent{
 					ID:           domain.NewAuditEventID(),
 					Actor:        ev.Actor,
@@ -363,7 +363,7 @@ func (k *Kernel) CreateRepository(ctx context.Context, actor domain.Principal, i
 		"name":   repo.Name,
 		"format": repo.Format,
 		"type":   string(repo.Type), "writePolicy": string(repo.WritePolicy),
-	})
+	}, repo)
 	return repo, nil
 }
 
@@ -491,7 +491,7 @@ func (k *Kernel) UpdateRepository(ctx context.Context, actor domain.Principal, i
 	if err != nil {
 		return domain.Repository{}, err
 	}
-	k.emit(ctx, actor, "repository.update", "repository", updated.ID.String(), "success", map[string]string{"name": updated.Name, "previousWritePolicy": string(previousPolicy), "writePolicy": string(updated.WritePolicy)})
+	k.emit(ctx, actor, "repository.update", "repository", updated.ID.String(), "success", map[string]string{"name": updated.Name, "previousWritePolicy": string(previousPolicy), "writePolicy": string(updated.WritePolicy)}, updated)
 	return updated, nil
 }
 
@@ -499,10 +499,14 @@ func (k *Kernel) DeleteRepository(ctx context.Context, actor domain.Principal, i
 	if err := auth.RequireAdmin(actor); err != nil {
 		return err
 	}
+	repo, err := k.store.GetRepository(ctx, id)
+	if err != nil {
+		return err
+	}
 	if err := k.store.DeleteRepository(ctx, id); err != nil {
 		return err
 	}
-	k.emit(ctx, actor, "repository.delete", "repository", id.String(), "success", nil)
+	k.emit(ctx, actor, "repository.delete", "repository", id.String(), "success", nil, repo)
 	return nil
 }
 
@@ -511,7 +515,7 @@ func (k *Kernel) ListRepositories(ctx context.Context, actor domain.Principal, f
 	return repos, err
 }
 
-func (k *Kernel) emit(ctx context.Context, actor domain.Principal, action, resourceType, resourceID, outcome string, detail any) {
+func (k *Kernel) emit(ctx context.Context, actor domain.Principal, action, resourceType, resourceID, outcome string, detail any, repos ...domain.Repository) {
 	if k.events == nil {
 		return
 	}
@@ -519,7 +523,7 @@ func (k *Kernel) emit(ctx context.Context, actor domain.Principal, action, resou
 	if detail != nil {
 		raw, _ = json.Marshal(detail)
 	}
-	k.events.Publish(ctx, spi.Event{
+	ev := spi.Event{
 		Action:       action,
 		Actor:        actor.Username,
 		ResourceType: resourceType,
@@ -528,5 +532,9 @@ func (k *Kernel) emit(ctx context.Context, actor domain.Principal, action, resou
 		RequestID:    auth.RequestIDFrom(ctx),
 		Detail:       raw,
 		OccurredAt:   time.Now().UTC(),
-	})
+	}
+	if len(repos) != 0 {
+		ev = ev.WithRepository(repos[0])
+	}
+	k.events.Publish(ctx, ev)
 }

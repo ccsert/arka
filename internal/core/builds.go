@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/hex"
+	"slices"
 	"strings"
 
 	"github.com/ccsert/arka/internal/auth"
@@ -74,42 +75,75 @@ func (k *Kernel) CreateBuild(ctx context.Context, actor domain.Principal, b doma
 	b.ID, b.CreatedBy, b.ArtifactCount = domain.NewBuildID(), &actor.UserID, len(b.Artifacts)
 	b.Promotions = nil
 	var saved domain.Build
-	err = store.WithBuildWrite(ctx, repos, domain.RepoID{}, func(ctx context.Context) error {
-		seen := make(map[domain.AssetID]bool, len(b.Artifacts))
-		for i, ref := range b.Artifacts {
-			a, err := k.resolveBuildArtifact(ctx, store, actor, ref)
+	err = withPublicationEvents(ctx, domain.RepoID{}, func(ctx context.Context) error {
+		return store.WithBuildWrite(ctx, repos, domain.RepoID{}, func(ctx context.Context) error {
+			seen := make(map[domain.AssetID]bool, len(b.Artifacts))
+			for i, ref := range b.Artifacts {
+				a, err := k.resolveBuildArtifact(ctx, store, actor, ref)
+				if err != nil {
+					return err
+				}
+				if seen[*a.AssetID] {
+					return domain.InvalidInput("duplicate produced asset")
+				}
+				seen[*a.AssetID] = true
+				b.Artifacts[i] = a
+			}
+			read := k.buildPathCheck(ctx, actor, domain.PermRead)
+			for i := range b.Dependencies {
+				d := &b.Dependencies[i]
+				if d.RepositoryID == nil {
+					continue
+				}
+				if err := read(*d.RepositoryID, d.Path); err != nil {
+					return err
+				}
+				asset, err := k.store.GetAssetByPath(ctx, *d.RepositoryID, d.Path)
+				if err != nil {
+					return err
+				}
+				if d.SHA256 != "" && d.SHA256 != asset.SHA256 {
+					return domain.InvalidInput("build dependency SHA-256 does not match the existing asset")
+				}
+				d.SHA256 = asset.SHA256
+			}
+			var err error
+			saved, err = store.InsertBuild(ctx, b)
 			if err != nil {
 				return err
 			}
-			if seen[*a.AssetID] {
-				return domain.InvalidInput("duplicate produced asset")
-			}
-			seen[*a.AssetID] = true
-			b.Artifacts[i] = a
-		}
-		read := k.buildPathCheck(ctx, actor, domain.PermRead)
-		for i := range b.Dependencies {
-			d := &b.Dependencies[i]
-			if d.RepositoryID == nil {
-				continue
-			}
-			if err := read(*d.RepositoryID, d.Path); err != nil {
-				return err
-			}
-			asset, err := k.store.GetAssetByPath(ctx, *d.RepositoryID, d.Path)
-			if err != nil {
-				return err
-			}
-			if d.SHA256 != "" && d.SHA256 != asset.SHA256 {
-				return domain.InvalidInput("build dependency SHA-256 does not match the existing asset")
-			}
-			d.SHA256 = asset.SHA256
-		}
-		var err error
-		saved, err = store.InsertBuild(ctx, b)
-		return err
+			return k.publishBuild(ctx, actor, saved, repos)
+		})
 	})
 	return saved, err
+}
+
+func (k *Kernel) publishBuild(ctx context.Context, actor domain.Principal, b domain.Build, repos []domain.RepoID) error {
+	ev := spi.Event{Action: "build.published", Actor: actor.Username, ResourceType: "build", ResourceID: b.ID.String(), Outcome: "success"}
+	seen := make(map[domain.RepoID]bool, len(repos))
+	for _, id := range repos {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		repo, err := k.store.GetRepository(ctx, id)
+		if err != nil {
+			return err
+		}
+		ev.RepositoryIDs = append(ev.RepositoryIDs, id.String())
+		if !slices.Contains(ev.Formats, repo.Format) {
+			ev.Formats = append(ev.Formats, repo.Format)
+		}
+	}
+	detail := struct {
+		BuildID       domain.BuildID `json:"buildId"`
+		Name          string         `json:"name"`
+		Number        string         `json:"number"`
+		Status        string         `json:"status"`
+		ArtifactCount int            `json:"artifactCount"`
+		RepositoryIDs []string       `json:"repositoryIds"`
+	}{b.ID, b.Name, b.Number, b.Status, b.ArtifactCount, ev.RepositoryIDs}
+	return k.persistAuditedEvent(ctx, ev, ev.Action, detail)
 }
 
 func (k *Kernel) resolveBuildArtifact(ctx context.Context, store spi.BuildStore, actor domain.Principal, ref domain.BuildArtifact) (domain.BuildArtifact, error) {

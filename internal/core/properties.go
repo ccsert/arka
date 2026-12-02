@@ -2,18 +2,13 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 )
 
-func (k *Kernel) propertyAsset(ctx context.Context, store spi.AssetPropertyStore, actor domain.Principal, repoID domain.RepoID, assetID domain.AssetID, perm domain.Permission) error {
-	repo, err := k.store.GetRepository(ctx, repoID)
-	if err != nil {
-		return err
-	}
+func (k *Kernel) propertyAsset(ctx context.Context, store spi.AssetPropertyStore, actor domain.Principal, repo domain.Repository, assetID domain.AssetID, perm domain.Permission) error {
 	check, err := k.auth.RepositoryAccess(ctx, actor, repo, perm)
 	if err != nil {
 		return err
@@ -25,7 +20,7 @@ func (k *Kernel) propertyAsset(ctx context.Context, store spi.AssetPropertyStore
 	if err != nil {
 		return err
 	}
-	if asset.RepoID != repoID {
+	if asset.RepoID != repo.ID {
 		return domain.NotFound("asset not found")
 	}
 	if !check(k.AssetScope(repo, asset.Path, nil)) {
@@ -41,10 +36,13 @@ func (k *Kernel) GetAssetProperties(ctx context.Context, actor domain.Principal,
 	}
 	var entries []domain.PropertyEntry
 	err := k.withReadSnapshot(ctx, func(ctx context.Context) error {
-		if err := k.propertyAsset(ctx, store, actor, repo, asset, domain.PermRead); err != nil {
+		repository, err := k.store.GetRepository(ctx, repo)
+		if err != nil {
 			return err
 		}
-		var err error
+		if err := k.propertyAsset(ctx, store, actor, repository, asset, domain.PermRead); err != nil {
+			return err
+		}
 		entries, err = store.ListAssetProperties(ctx, asset)
 		return err
 	})
@@ -84,28 +82,28 @@ func (k *Kernel) mutateProperties(ctx context.Context, actor domain.Principal, r
 	if !ok {
 		return domain.InvalidState("asset properties are unavailable")
 	}
-	return store.WithBuildWrite(ctx, []domain.RepoID{repo}, repo, func(ctx context.Context) error {
-		if err := k.propertyAsset(ctx, store, actor, repo, asset, domain.PermWrite); err != nil {
-			return err
-		}
-		if err := apply(ctx, store); err != nil {
-			return err
-		}
-		detail := struct {
-			RepositoryID domain.RepoID `json:"repositoryId"`
-			Mode         string        `json:"mode"`
-		}{repo, mode}
-		return k.recordBuildAudit(ctx, actor, "asset.properties.updated", "asset", asset.String(), detail)
-	})
-}
-
-func (k *Kernel) recordBuildAudit(ctx context.Context, actor domain.Principal, action, resourceType, resourceID string, detail any) error {
-	raw, err := json.Marshal(detail)
-	if err != nil {
-		return domain.Internal("encode audit detail", err)
-	}
-	return k.store.InsertAuditEvent(ctx, domain.AuditEvent{
-		Actor: actor.Username, Action: action, ResourceType: resourceType, ResourceID: resourceID,
-		Outcome: "success", RequestID: auth.RequestIDFrom(ctx), Detail: raw,
+	return withPublicationEvents(ctx, repo, func(ctx context.Context) error {
+		return store.WithBuildWrite(ctx, []domain.RepoID{repo}, repo, func(ctx context.Context) error {
+			repository, err := k.store.GetRepository(ctx, repo)
+			if err != nil {
+				return err
+			}
+			if err := k.propertyAsset(ctx, store, actor, repository, asset, domain.PermWrite); err != nil {
+				return err
+			}
+			if err := apply(ctx, store); err != nil {
+				return err
+			}
+			detail := struct {
+				RepositoryID domain.RepoID `json:"repositoryId"`
+				Mode         string        `json:"mode"`
+			}{repo, mode}
+			action := "asset.properties.updated"
+			if mode == "delete" {
+				action = "asset.properties.deleted"
+			}
+			ev := (spi.Event{Action: action, Actor: actor.Username, ResourceType: "asset", ResourceID: asset.String(), Outcome: "success"}).WithRepository(repository)
+			return k.persistAuditedEvent(ctx, ev, "asset.properties.updated", detail)
+		})
 	})
 }

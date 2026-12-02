@@ -760,7 +760,21 @@ export type CreateWebhookRequest = {
      * Event actions to subscribe to (e.g. '*', 'repository.create', 'migration_job.complete')
      */
     events: Array<string> | null;
+    /**
+     * Package formats to match
+     */
+    formats?: Array<string> | null;
+    /**
+     * Custom receiver headers stored as credentials
+     */
+    headers?: {
+        [key: string]: string;
+    };
     name: string;
+    /**
+     * Repository UUIDs to match
+     */
+    repositoryIds?: Array<string> | null;
     secret?: string;
     url: string;
 };
@@ -2436,6 +2450,34 @@ export type UpdateUserRequest = {
     role?: 'admin' | 'member';
 };
 
+export type UpdateWebhookRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    clearHeaders?: boolean;
+    clearSecret?: boolean;
+    enabled?: boolean;
+    events?: Array<string>;
+    /**
+     * An empty array clears the format scope
+     */
+    formats?: Array<string>;
+    /**
+     * Replace custom headers. An empty object clears them.
+     */
+    headers?: {
+        [key: string]: string;
+    };
+    name?: string;
+    /**
+     * An empty array clears the repository scope
+     */
+    repositoryIds?: Array<string>;
+    secret?: string;
+    url?: string;
+};
+
 export type UpdateWorkloadOidcProviderRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -2793,9 +2835,21 @@ export type Webhook = {
     createdAt: string;
     enabled: boolean;
     events: Array<string> | null;
+    /**
+     * Empty matches all formats
+     */
+    formats: Array<string>;
     hasSecret: boolean;
+    /**
+     * Sorted custom header names
+     */
+    headerNames: Array<string>;
     id: string;
     name: string;
+    /**
+     * Empty matches all repositories
+     */
+    repositoryIds: Array<string>;
     updatedAt: string;
     url: string;
 };
@@ -2822,6 +2876,24 @@ export type WebhookDeliveryList = {
      */
     readonly $schema?: string;
     items: Array<WebhookDelivery> | null;
+    total: number;
+};
+
+export type WebhookEventCatalogEntry = {
+    action: string;
+    category: string;
+    description: string;
+    exampleDetail: unknown;
+    supportsFormatFilter: boolean;
+    supportsRepositoryFilter: boolean;
+};
+
+export type WebhookEventCatalogList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<WebhookEventCatalogEntry> | null;
     total: number;
 };
 
@@ -3268,7 +3340,21 @@ export type CreateWebhookRequestWritable = {
      * Event actions to subscribe to (e.g. '*', 'repository.create', 'migration_job.complete')
      */
     events: Array<string> | null;
+    /**
+     * Package formats to match
+     */
+    formats?: Array<string> | null;
+    /**
+     * Custom receiver headers stored as credentials
+     */
+    headers?: {
+        [key: string]: string;
+    };
     name: string;
+    /**
+     * Repository UUIDs to match
+     */
+    repositoryIds?: Array<string> | null;
     secret?: string;
     url: string;
 };
@@ -4268,6 +4354,30 @@ export type UpdateUserRequestWritable = {
     role?: 'admin' | 'member';
 };
 
+export type UpdateWebhookRequestWritable = {
+    clearHeaders?: boolean;
+    clearSecret?: boolean;
+    enabled?: boolean;
+    events?: Array<string>;
+    /**
+     * An empty array clears the format scope
+     */
+    formats?: Array<string>;
+    /**
+     * Replace custom headers. An empty object clears them.
+     */
+    headers?: {
+        [key: string]: string;
+    };
+    name?: string;
+    /**
+     * An empty array clears the repository scope
+     */
+    repositoryIds?: Array<string>;
+    secret?: string;
+    url?: string;
+};
+
 export type UpdateWorkloadOidcProviderRequestWritable = {
     audience?: string;
     /**
@@ -4542,9 +4652,21 @@ export type WebhookWritable = {
     createdAt: string;
     enabled: boolean;
     events: Array<string> | null;
+    /**
+     * Empty matches all formats
+     */
+    formats: Array<string>;
     hasSecret: boolean;
+    /**
+     * Sorted custom header names
+     */
+    headerNames: Array<string>;
     id: string;
     name: string;
+    /**
+     * Empty matches all repositories
+     */
+    repositoryIds: Array<string>;
     updatedAt: string;
     url: string;
 };
@@ -4563,6 +4685,11 @@ export type WebhookDeliveryWritable = {
 
 export type WebhookDeliveryListWritable = {
     items: Array<WebhookDeliveryWritable> | null;
+    total: number;
+};
+
+export type WebhookEventCatalogListWritable = {
+    items: Array<WebhookEventCatalogEntry> | null;
     total: number;
 };
 
@@ -8486,6 +8613,31 @@ export type CreateWebhookResponses = {
 
 export type CreateWebhookResponse = CreateWebhookResponses[keyof CreateWebhookResponses];
 
+export type ListWebhookEventsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/webhooks/events';
+};
+
+export type ListWebhookEventsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListWebhookEventsError = ListWebhookEventsErrors[keyof ListWebhookEventsErrors];
+
+export type ListWebhookEventsResponses = {
+    /**
+     * OK
+     */
+    200: WebhookEventCatalogList;
+};
+
+export type ListWebhookEventsResponse = ListWebhookEventsResponses[keyof ListWebhookEventsResponses];
+
 export type DeleteWebhookData = {
     body?: never;
     path: {
@@ -8512,6 +8664,60 @@ export type DeleteWebhookResponses = {
 };
 
 export type DeleteWebhookResponse = DeleteWebhookResponses[keyof DeleteWebhookResponses];
+
+export type GetWebhookData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/webhooks/{id}';
+};
+
+export type GetWebhookErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetWebhookError = GetWebhookErrors[keyof GetWebhookErrors];
+
+export type GetWebhookResponses = {
+    /**
+     * OK
+     */
+    200: Webhook;
+};
+
+export type GetWebhookResponse = GetWebhookResponses[keyof GetWebhookResponses];
+
+export type UpdateWebhookData = {
+    body: UpdateWebhookRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/webhooks/{id}';
+};
+
+export type UpdateWebhookErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type UpdateWebhookError = UpdateWebhookErrors[keyof UpdateWebhookErrors];
+
+export type UpdateWebhookResponses = {
+    /**
+     * OK
+     */
+    200: Webhook;
+};
+
+export type UpdateWebhookResponse = UpdateWebhookResponses[keyof UpdateWebhookResponses];
 
 export type ListWebhookDeliveriesData = {
     body?: never;
@@ -8541,3 +8747,30 @@ export type ListWebhookDeliveriesResponses = {
 };
 
 export type ListWebhookDeliveriesResponse = ListWebhookDeliveriesResponses[keyof ListWebhookDeliveriesResponses];
+
+export type TestWebhookData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/webhooks/{id}/test';
+};
+
+export type TestWebhookErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type TestWebhookError = TestWebhookErrors[keyof TestWebhookErrors];
+
+export type TestWebhookResponses = {
+    /**
+     * OK
+     */
+    200: WebhookDelivery;
+};
+
+export type TestWebhookResponse = TestWebhookResponses[keyof TestWebhookResponses];

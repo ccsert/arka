@@ -70,7 +70,7 @@ func (s *Service) AssetLicense(ctx context.Context, repo domain.Repository, asse
 	return assessment, err
 }
 
-func (s *Service) recordLicenseDownload(ctx context.Context, result licenseDownloadResult, asset domain.Asset) {
+func (s *Service) recordLicenseDownload(ctx context.Context, result licenseDownloadResult, repo domain.Repository, asset domain.Asset) {
 	v := result.assessment
 	if v.Mode == "" || v.Mode == domain.LicenseOff {
 		return
@@ -95,7 +95,7 @@ func (s *Service) recordLicenseDownload(ctx context.Context, result licenseDownl
 	for _, item := range v.Violations {
 		violations = append(violations, auditViolation(item))
 	}
-	s.emit(ctx, "asset.download.license_evaluated", "asset", asset.ID.String(), outcome, struct {
+	s.emit(ctx, repo, "asset.download.license_evaluated", "asset", asset.ID.String(), outcome, struct {
 		RepoID                domain.RepoID            `json:"repoId"`
 		SourceRepoID          domain.RepoID            `json:"sourceRepoId"`
 		Path                  string                   `json:"path"`

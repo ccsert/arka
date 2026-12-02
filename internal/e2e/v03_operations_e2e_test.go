@@ -54,6 +54,10 @@ type operationsFixture struct {
 }
 
 func newOperationsFixture(t *testing.T) operationsFixture {
+	return newOperationsFixtureWithWebhookPolicy(t, false)
+}
+
+func newOperationsFixtureWithWebhookPolicy(t *testing.T, allowPrivateNetworks bool) operationsFixture {
 	t.Helper()
 	dsn := os.Getenv("ARKA_E2E_DATABASE_URL")
 	if dsn == "" {
@@ -105,7 +109,7 @@ func newOperationsFixture(t *testing.T) operationsFixture {
 		mustOperations(t, peerKernel.Shutdown(context.Background()))
 	})
 	mustOperations(t, kernel.BootstrapAdmin(ctx, "admin", "operations-test-password"))
-	dispatch := webhooks.NewDispatcher(db, nil)
+	dispatch := webhooks.NewDispatcher(db, webhooks.NewSafeHTTPClient(allowPrivateNetworks))
 	dispatch.SetEnqueuer(db)
 	dispatch.Attach(bus)
 	t.Cleanup(func() { mustOperations(t, dispatch.Shutdown(context.Background())) })

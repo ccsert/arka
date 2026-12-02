@@ -145,7 +145,7 @@ func (k *Kernel) ServeAsset(w http.ResponseWriter, r *http.Request, repo domain.
 					Path:       asset.Path,
 					SizeBytes:  asset.SizeBytes,
 					SHA256:     asset.SHA256,
-				})
+				}, repo)
 				maps.Copy(w.Header(), headers)
 				w.Header().Set("Location", presignedURL)
 				w.Header().Set("Cache-Control", "private, no-store")

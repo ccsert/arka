@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -53,7 +54,13 @@ type Dispatcher struct {
 
 func NewDispatcher(store spi.WebhookStore, httpClient *http.Client) *Dispatcher {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 10 * time.Second}
+		httpClient = NewSafeHTTPClient(false)
+	} else {
+		// Keep the caller's transport, timeout and cookie jar while enforcing the
+		// same redirect policy for every dispatcher.
+		client := *httpClient
+		client.CheckRedirect = stopWebhookRedirect
+		httpClient = &client
 	}
 	bgCtx, cancel := context.WithCancel(context.Background())
 	persistenceCtx, cancelPersistence := context.WithCancel(context.Background())
@@ -216,6 +223,36 @@ func (d *Dispatcher) ReplayDelivery(ctx context.Context, deliveryID domain.Webho
 	return d.deliver(ctx, wh, orig.EventAction, eventID, orig.Payload)
 }
 
+func (d *Dispatcher) ValidateURL(raw string) error {
+	transport, _ := d.httpClient.Transport.(*safeTransport)
+	return ValidateURL(raw, transport != nil && transport.allowPrivate)
+}
+
+func (d *Dispatcher) TestWebhook(ctx context.Context, id domain.WebhookID, actor string) (domain.WebhookDelivery, error) {
+	ctx, finish, err := d.startDelivery(ctx)
+	if err != nil {
+		return domain.WebhookDelivery{}, err
+	}
+	defer finish()
+	wh, err := d.store.GetWebhook(ctx, id)
+	if err != nil {
+		return domain.WebhookDelivery{}, err
+	}
+	detail, _ := json.Marshal(struct {
+		WebhookName string `json:"webhookName"`
+		Test        bool   `json:"test"`
+	}{wh.Name, true})
+	ev := spi.Event{
+		ID: spi.NewWebhookEventID(), Action: "webhook.ping", Actor: actor, Outcome: "success",
+		ResourceType: "webhook", ResourceID: id.String(), Detail: detail,
+	}
+	payload, err := spi.MarshalWebhookEvent(ev)
+	if err != nil {
+		return domain.WebhookDelivery{}, err
+	}
+	return d.deliver(ctx, wh, ev.Action, ev.ID, payload)
+}
+
 type attemptStore interface {
 	RecordWebhookAttempt(context.Context, domain.WebhookDelivery, spi.WebhookEventID) error
 	WebhookAttemptEventID(context.Context, domain.WebhookDeliveryID) (spi.WebhookEventID, error)
@@ -308,7 +345,7 @@ func (d *Dispatcher) dispatchMatching(ctx context.Context, ev spi.Event, send fu
 		return
 	}
 	for _, wh := range hooks {
-		if wh.Enabled && matchesEvent(wh.Events, ev.Action) {
+		if matchesWebhook(wh, ev) {
 			send(wh, payload)
 		}
 	}
@@ -326,6 +363,18 @@ func (d *Dispatcher) DeliverQueued(ctx context.Context, input spi.WebhookJobPayl
 	}
 	if !wh.Enabled {
 		return domain.WebhookDelivery{}, domain.InvalidState("webhook is disabled")
+	}
+	// A queued event can predate a scope change. Recheck scoped webhooks using
+	// the original event metadata before sending the payload to the current URL.
+	if len(wh.RepositoryIDs) != 0 || len(wh.Formats) != 0 {
+		var payload spi.WebhookEventPayload
+		if err := json.Unmarshal(input.Payload, &payload); err != nil {
+			return domain.WebhookDelivery{}, domain.InvalidInput("invalid queued webhook event payload")
+		}
+		ev := spi.Event{RepositoryID: payload.RepositoryID, RepositoryIDs: payload.RepositoryIDs, Format: payload.Format, Formats: payload.Formats}
+		if !matchesRepositoryScope(wh.RepositoryIDs, ev) || !matchesFormatScope(wh.Formats, ev) {
+			return domain.WebhookDelivery{}, domain.InvalidState("queued event no longer matches the webhook scope")
+		}
 	}
 	delivery, err := d.deliver(ctx, wh, input.EventAction, input.EventID, input.Payload)
 	if err == nil && !delivery.Success {
@@ -346,12 +395,22 @@ func (d *Dispatcher) deliver(ctx context.Context, wh domain.Webhook, eventAction
 		CreatedAt:   time.Now().UTC(),
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, wh.URL, bytes.NewReader(payload))
+	var req *http.Request
+	err := d.ValidateURL(wh.URL)
+	if err == nil {
+		err = ValidateHeaders(wh.Headers)
+	}
+	if err == nil {
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, wh.URL, bytes.NewReader(payload))
+	}
 	if err != nil {
 		delivery.Success = false
 		delivery.ErrorMessage = fmt.Sprintf("build request: %v", err)
 		delivery.DurationMs = time.Since(start).Milliseconds()
 	} else {
+		for key, value := range wh.Headers {
+			req.Header.Set(key, value)
+		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("User-Agent", "Arka-Webhook/1.0")
 		req.Header.Set(HeaderEvent, eventAction)
@@ -366,7 +425,10 @@ func (d *Dispatcher) deliver(ctx context.Context, wh domain.Webhook, eventAction
 		delivery.DurationMs = time.Since(start).Milliseconds()
 		if doErr != nil {
 			delivery.Success = false
-			delivery.ErrorMessage = doErr.Error()
+			delivery.ErrorMessage = "webhook request failed"
+			if requestErr, ok := doErr.(*url.Error); ok {
+				delivery.ErrorMessage = requestErr.Err.Error()
+			}
 		} else {
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 			_ = resp.Body.Close()

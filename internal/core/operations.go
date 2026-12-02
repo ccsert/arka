@@ -102,7 +102,7 @@ func (k *Kernel) reindexRepository(ctx context.Context, actor domain.Principal, 
 	if err != nil {
 		outcome = "failed"
 	}
-	k.emit(ctx, actor, "repository.reindex", "repository", repo.ID.String(), outcome, result)
+	k.emit(ctx, actor, "repository.reindex", "repository", repo.ID.String(), outcome, result, repo)
 	return result, err
 }
 

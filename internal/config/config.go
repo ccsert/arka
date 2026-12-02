@@ -65,6 +65,8 @@ type Config struct {
 	JobLeaseTTL               time.Duration
 	RetentionScheduleInterval time.Duration
 	GCScheduleInterval        time.Duration
+
+	WebhookAllowPrivateNetworks bool
 }
 
 func Load() (Config, error) {
@@ -121,6 +123,10 @@ func Load() (Config, error) {
 		default:
 			return Config{}, fmt.Errorf("ARKA_NEXUS3_COMPAT_ENABLED must be true or false")
 		}
+	}
+	webhookNetworks := envOr("ARKA_WEBHOOK_ALLOW_PRIVATE_NETWORKS", "false")
+	if webhookNetworks != "true" && webhookNetworks != "false" {
+		return Config{}, fmt.Errorf("ARKA_WEBHOOK_ALLOW_PRIVATE_NETWORKS must be true or false")
 	}
 	metricsRequireAuth, err := strconv.ParseBool(envOr("ARKA_METRICS_REQUIRE_AUTH", "false"))
 	if err != nil {
@@ -184,6 +190,8 @@ func Load() (Config, error) {
 		JobLeaseTTL:               jobLeaseTTL,
 		RetentionScheduleInterval: retentionSchedInterval,
 		GCScheduleInterval:        gcSchedInterval,
+
+		WebhookAllowPrivateNetworks: webhookNetworks == "true",
 	}
 	if cfg.StorageDriver != "fs" && cfg.StorageDriver != "s3" && cfg.StorageDriver != "azure_blob" && cfg.StorageDriver != "gcs" {
 		return Config{}, fmt.Errorf("unsupported ARKA_STORAGE_DRIVER %q (must be fs, s3, azure_blob or gcs)", cfg.StorageDriver)

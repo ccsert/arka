@@ -22,6 +22,7 @@ var (
 	poolConfig        = protectedColumn{"storage_pools", "config", "id", true}
 	ldapPassword      = protectedColumn{"ldap_providers", "bind_password", "name", false}
 	oidcSecret        = protectedColumn{"oidc_providers", "client_secret", "name", false}
+	webhookHeaders    = protectedColumn{"webhooks", "headers", "id", false}
 	webhookSecret     = protectedColumn{"webhooks", "secret", "id", false}
 	signingPrivate    = protectedColumn{"signing_keys", "private_key_pem", "id", false}
 	migrationUsername = protectedColumn{"migration_sources", "username", "id", false}
@@ -80,7 +81,7 @@ func (s *Store) ReencryptCredentials(ctx context.Context) error {
 	return s.upgradeCredentials(ctx, true)
 }
 func (s *Store) upgradeCredentials(ctx context.Context, rotate bool) error {
-	for _, c := range []protectedColumn{repositoryConfig, poolConfig, ldapPassword, oidcSecret, webhookSecret, signingPrivate, migrationUsername, migrationPassword, migrationToken, migrationConfig} {
+	for _, c := range []protectedColumn{repositoryConfig, poolConfig, ldapPassword, oidcSecret, webhookSecret, webhookHeaders, signingPrivate, migrationUsername, migrationPassword, migrationToken, migrationConfig} {
 		if err := s.upgradeColumn(ctx, c, rotate); err != nil {
 			return fmt.Errorf("upgrade %s.%s: %w", c.table, c.column, err)
 		}

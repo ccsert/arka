@@ -30,3 +30,19 @@ func TestMetricsRequireAuthRejectsBlankToken(t *testing.T) {
 		})
 	}
 }
+
+func TestWebhookPrivateNetworksRequireExplicitOptIn(t *testing.T) {
+	t.Setenv("ARKA_STORAGE_DRIVER", "fs")
+	const key = "ARKA_WEBHOOK_ALLOW_PRIVATE_NETWORKS"
+	for _, setting := range []string{"", "false", "true"} {
+		t.Setenv(key, setting)
+		cfg, err := Load()
+		if err != nil || cfg.WebhookAllowPrivateNetworks != (setting == "true") {
+			t.Fatalf("Load() with %q: allow private networks = %v, error = %v", setting, cfg.WebhookAllowPrivateNetworks, err)
+		}
+	}
+	t.Setenv(key, "yes")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), key) {
+		t.Fatalf("expected invalid setting error, got %v", err)
+	}
+}

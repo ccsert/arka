@@ -103,16 +103,19 @@ func (r *MigrationSourceRegistry) Drivers() []string {
 
 // Event is a decoupled domain event emitted on the EventBus.
 type Event struct {
-	WebhookPersisted bool
-	ID               WebhookEventID
-	Action           string
-	Actor            string
-	ResourceType     string
-	ResourceID       string
-	Outcome          string
-	RequestID        string
-	Detail           json.RawMessage
-	OccurredAt       time.Time
+	WebhookPersisted                     bool
+	AuditPersisted                       bool
+	RepositoryID, RepositoryName, Format string
+	RepositoryIDs, Formats               []string
+	ID                                   WebhookEventID
+	Action                               string
+	Actor                                string
+	ResourceType                         string
+	ResourceID                           string
+	Outcome                              string
+	RequestID                            string
+	Detail                               json.RawMessage
+	OccurredAt                           time.Time
 }
 
 // EventHandler consumes domain events (audit writer, webhooks, scanners, metrics).

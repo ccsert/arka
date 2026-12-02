@@ -13,7 +13,7 @@ func (k *Kernel) IssueRepositoryPublishToken(ctx context.Context, repo domain.Re
 	}
 	token, err := k.auth.IssueRepositoryPublishToken(ctx, repo, userID, nonce)
 	if err == nil {
-		k.emit(ctx, domain.Principal{Authenticated: true, UserID: userID}, "repository.publish.login", "repository", repo.ID.String(), "success", nil)
+		k.emit(ctx, domain.Principal{Authenticated: true, UserID: userID}, "repository.publish.login", "repository", repo.ID.String(), "success", nil, repo)
 	}
 	return token, err
 }

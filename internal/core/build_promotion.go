@@ -402,7 +402,12 @@ func (k *Kernel) commitPromotion(ctx context.Context, store spi.BuildStore, acto
 		SkippedCount       int                     `json:"skippedCount"`
 		EnforcePolicyGate  bool                    `json:"enforcePolicyGate"`
 	}{p.ID, req.Source, req.Target, p.PromotedCount, p.SkippedCount, !req.SkipPolicyGate}
-	if err := k.recordBuildAudit(ctx, actor, "build.promoted", "build", id.String(), detail); err != nil {
+	ev := (spi.Event{
+		Action: "build.promoted", Actor: actor.Username, ResourceType: "build", ResourceID: id.String(), Outcome: "success",
+		RepositoryIDs: []string{req.Source.String(), req.Target.String()},
+		Formats:       slices.Compact([]string{plan.source.Format, plan.target.Format}),
+	}).WithRepository(plan.target)
+	if err := k.persistAuditedEvent(ctx, ev, ev.Action, detail); err != nil {
 		return err
 	}
 	result.Promotion, result.Status = &p, p.Status

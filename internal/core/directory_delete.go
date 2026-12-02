@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 
 	"github.com/ccsert/arka/internal/auth"
@@ -124,55 +123,52 @@ func (k *Kernel) deleteSelectedAssets(ctx context.Context, actor domain.Principa
 		return DirectoryDeleteResult{}, domain.InvalidState("asset mutation service unavailable")
 	}
 	var result DirectoryDeleteResult
-	err := mutations.WithAssetMutation(ctx, repoID, func(ctx context.Context) error {
-		// Re-read the account and effective grants under the same locks as the deletion.
-		current, err := k.auth.RefreshPrincipal(ctx, actor)
-		if err != nil {
-			return err
-		}
-		repo, check, err := k.hostedDeleteAccess(ctx, current, repoID)
-		if err != nil {
-			return err
-		}
-		if err := repo.CheckWrite(); err != nil {
-			return err
-		}
-		preview, err := k.previewAssetDeletion(ctx, mutations, repo, selection, check)
-		if err != nil {
-			return err
-		}
-		if !preview.Allowed {
-			return domain.Forbidden("deletion includes assets outside the caller's write scope")
-		}
-		if preview.MatchedCount == 0 && selection.Directory == "" {
-			return domain.NotFound("content not found")
-		}
-		n, err := mutations.DeleteSelectedAssets(ctx, repoID, selection)
-		if err != nil {
-			return err
-		}
-		if n != preview.MatchedCount {
-			return domain.Conflict("asset selection changed during deletion")
-		}
-		detail, err := json.Marshal(catalogDeleteDetail{repoID, selection.Directory, n, preview.TotalBytes})
-		if err != nil {
-			return err
-		}
-		resourceType := "repository"
-		if !selection.AssetID.IsZero() {
-			resourceType = "asset"
-		}
-		if !selection.ArtifactID.IsZero() {
-			resourceType = "artifact"
-		}
-		if err := k.store.InsertAuditEvent(ctx, domain.AuditEvent{
-			Actor: current.Username, Action: action, ResourceType: resourceType, ResourceID: resourceID,
-			Outcome: "success", Detail: detail, RequestID: auth.RequestIDFrom(ctx),
-		}); err != nil {
-			return err
-		}
-		result = DirectoryDeleteResult{Prefix: selection.Directory, DeletedCount: n, DeletedBytes: preview.TotalBytes}
-		return nil
+	err := withPublicationEvents(ctx, repoID, func(ctx context.Context) error {
+		return mutations.WithAssetMutation(ctx, repoID, func(ctx context.Context) error {
+			// Re-read the account and effective grants under the same locks as the deletion.
+			current, err := k.auth.RefreshPrincipal(ctx, actor)
+			if err != nil {
+				return err
+			}
+			repo, check, err := k.hostedDeleteAccess(ctx, current, repoID)
+			if err != nil {
+				return err
+			}
+			if err := repo.CheckWrite(); err != nil {
+				return err
+			}
+			preview, err := k.previewAssetDeletion(ctx, mutations, repo, selection, check)
+			if err != nil {
+				return err
+			}
+			if !preview.Allowed {
+				return domain.Forbidden("deletion includes assets outside the caller's write scope")
+			}
+			if preview.MatchedCount == 0 && selection.Directory == "" {
+				return domain.NotFound("content not found")
+			}
+			n, err := mutations.DeleteSelectedAssets(ctx, repoID, selection)
+			if err != nil {
+				return err
+			}
+			if n != preview.MatchedCount {
+				return domain.Conflict("asset selection changed during deletion")
+			}
+			detail := catalogDeleteDetail{repoID, selection.Directory, n, preview.TotalBytes}
+			resourceType := "repository"
+			if !selection.AssetID.IsZero() {
+				resourceType = "asset"
+			}
+			if !selection.ArtifactID.IsZero() {
+				resourceType = "artifact"
+			}
+			ev := (spi.Event{Actor: current.Username, Action: action, ResourceType: resourceType, ResourceID: resourceID, Outcome: "success"}).WithRepository(repo)
+			if err := k.persistAuditedEvent(ctx, ev, action, detail); err != nil {
+				return err
+			}
+			result = DirectoryDeleteResult{Prefix: selection.Directory, DeletedCount: n, DeletedBytes: preview.TotalBytes}
+			return nil
+		})
 	})
 	if err != nil {
 		return DirectoryDeleteResult{}, err

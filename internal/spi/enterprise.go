@@ -11,6 +11,7 @@ type WebhookStore interface {
 	CreateWebhook(ctx context.Context, wh domain.Webhook) (domain.Webhook, error)
 	GetWebhook(ctx context.Context, id domain.WebhookID) (domain.Webhook, error)
 	ListWebhooks(ctx context.Context) ([]domain.Webhook, error)
+	UpdateWebhook(ctx context.Context, id domain.WebhookID, patch domain.WebhookUpdate) (domain.Webhook, error)
 	DeleteWebhook(ctx context.Context, id domain.WebhookID) error
 	InsertWebhookDelivery(ctx context.Context, d domain.WebhookDelivery) error
 	GetWebhookDelivery(ctx context.Context, id domain.WebhookDeliveryID) (domain.WebhookDelivery, error)

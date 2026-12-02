@@ -45,9 +45,9 @@ func (s *Service) CheckDownloadDelivery(ctx context.Context, repo domain.Reposit
 		// gate already completed under the same policy snapshot.
 		err = result.quarantineErr
 	}
-	s.recordLicenseDownload(ctx, result, asset)
+	s.recordLicenseDownload(ctx, result, repo, asset)
 	if problem, ok := domain.AsError(err); ok && problem.Code == domain.ErrCodeQuarantined {
-		s.auditBlockedDownload(ctx, asset, problem.Message)
+		s.auditBlockedDownload(ctx, repo, asset, problem.Message)
 	}
 	return result.delivery, err
 }
@@ -255,8 +255,8 @@ func matchesAsset(rule domain.QuarantineAllowlist, asset domain.Asset) bool {
 	return asset.Path == rule.AssetPath
 }
 
-func (s *Service) auditBlockedDownload(ctx context.Context, asset domain.Asset, reason string) {
-	s.emit(ctx, "asset.download.quarantined", "asset", asset.ID.String(), "rejected", struct {
+func (s *Service) auditBlockedDownload(ctx context.Context, repo domain.Repository, asset domain.Asset, reason string) {
+	s.emit(ctx, repo, "asset.download.quarantined", "asset", asset.ID.String(), "rejected", struct {
 		RepoID domain.RepoID `json:"repoId"`
 		Path   string        `json:"path"`
 		SHA256 string        `json:"sha256"`

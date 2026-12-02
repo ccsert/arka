@@ -65,13 +65,13 @@ func TestLiveCredentialUpgradeAndRotation(t *testing.T) {
 	must(err)
 	oidc, err := s.UpsertOIDCProvider(ctx, domain.OIDCProvider{Name: "oidc", ClientSecret: secret})
 	must(err)
-	hook, err := s.CreateWebhook(ctx, domain.Webhook{Name: "hook", Secret: secret})
+	hook, err := s.CreateWebhook(ctx, domain.Webhook{Name: "hook", Secret: secret, Headers: map[string]string{"Authorization": secret}})
 	must(err)
 	src, err := s.CreateMigrationSource(ctx, domain.MigrationSource{Name: "from", Driver: "nexus3", Username: secret, Password: secret, BearerToken: secret, Config: pc})
 	must(err)
 	key, err := s.CreateSigningKey(ctx, domain.SigningKey{ID: domain.NewSigningKeyID(), RepoID: &repo.ID, Name: "sign", Algorithm: "rsa-2048", PrivateKeyPEM: secret, Enabled: true})
 	must(err)
-	if repo.Upstream.Password != secret || ldap.BindPassword != secret || oidc.ClientSecret != secret || hook.Secret != secret || src.Password != secret || key.PrivateKeyPEM != secret {
+	if repo.Upstream.Password != secret || ldap.BindPassword != secret || oidc.ClientSecret != secret || hook.Secret != secret || hook.Headers["Authorization"] != secret || src.Password != secret || key.PrivateKeyPEM != secret {
 		t.Fatal("write read-back lost a credential")
 	}
 	fields := []struct {
@@ -80,7 +80,8 @@ func TestLiveCredentialUpgradeAndRotation(t *testing.T) {
 		legacy string
 	}{
 		{poolConfig, pool.ID.String(), string(pc)}, {repositoryConfig, repo.ID.String(), `{"url":"https://example.invalid","password":"test-sensitive-marker","bearerToken":"test-sensitive-marker","proxyPassword":"test-sensitive-marker"}`},
-		{ldapPassword, ldap.ID.String(), secret}, {oidcSecret, oidc.ID.String(), secret}, {webhookSecret, hook.ID.String(), secret}, {migrationUsername, src.ID.String(), secret},
+		{ldapPassword, ldap.ID.String(), secret}, {oidcSecret, oidc.ID.String(), secret}, {webhookSecret, hook.ID.String(), secret},
+		{webhookHeaders, hook.ID.String(), `{"Authorization":"test-sensitive-marker"}`}, {migrationUsername, src.ID.String(), secret},
 		{migrationPassword, src.ID.String(), secret}, {migrationToken, src.ID.String(), secret}, {migrationConfig, src.ID.String(), string(pc)}, {signingPrivate, key.ID.String(), secret},
 	}
 	check := func(id string) {
@@ -120,7 +121,7 @@ func TestLiveCredentialUpgradeAndRotation(t *testing.T) {
 		must(err)
 		k, err := s.GetActiveSigningKeyForRepo(ctx, repo.ID)
 		must(err)
-		if l.BindPassword != secret || o.ClientSecret != secret || h.Secret != secret || m.Password != secret || m.BearerToken != secret || m.Username != secret || !strings.Contains(string(m.Config), secret) || k.PrivateKeyPEM != secret {
+		if l.BindPassword != secret || o.ClientSecret != secret || h.Secret != secret || h.Headers["Authorization"] != secret || m.Password != secret || m.BearerToken != secret || m.Username != secret || !strings.Contains(string(m.Config), secret) || k.PrivateKeyPEM != secret {
 			t.Fatal("credential did not survive read-back")
 		}
 	}

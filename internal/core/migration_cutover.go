@@ -120,7 +120,7 @@ func (k *Kernel) enqueueCutover(ctx context.Context, actor domain.Principal, sou
 	k.emit(ctx, actor, "migration_cutover."+opts.Mode, "migration_job", job.ID.String(), "queued", struct {
 		SourceRepo string `json:"sourceRepo"`
 		TargetRepo string `json:"targetRepo"`
-	}{job.SourceRepoName, target.Name})
+	}{job.SourceRepoName, target.Name}, target)
 	k.launchLocalMigration(actor, source, target, job)
 	return job, nil
 }

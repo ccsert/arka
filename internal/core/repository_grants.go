@@ -23,6 +23,10 @@ func (k *Kernel) UpsertRepositoryGrant(ctx context.Context, actor domain.Princip
 	if grant.Permission == domain.PermAdmin && (grant.SelectorID != nil || grant.PathPrefix != "") {
 		return domain.Grant{}, domain.InvalidInput("repository administration requires an unscoped grant")
 	}
+	repo, err := k.store.GetRepository(ctx, grant.RepoID)
+	if err != nil {
+		return domain.Grant{}, err
+	}
 	out, err := k.store.UpsertGrant(ctx, grant)
 	if err != nil {
 		return out, err
@@ -34,7 +38,7 @@ func (k *Kernel) UpsertRepositoryGrant(ctx context.Context, actor domain.Princip
 	if out.TeamID != nil {
 		detail.TeamID = out.TeamID.String()
 	}
-	k.emit(ctx, actor, "repository.grant.upsert", "repository_grant", out.ID.String(), "success", detail)
+	k.emit(ctx, actor, "repository.grant.upsert", "repository_grant", out.ID.String(), "success", detail, repo)
 	return out, nil
 }
 
@@ -42,10 +46,14 @@ func (k *Kernel) DeleteRepositoryGrant(ctx context.Context, actor domain.Princip
 	if err := k.RequireRepositoryAdmin(ctx, actor, repoID); err != nil {
 		return err
 	}
+	repo, err := k.store.GetRepository(ctx, repoID)
+	if err != nil {
+		return err
+	}
 	if err := k.store.DeleteGrant(ctx, repoID, grantID); err != nil {
 		return err
 	}
-	k.emit(ctx, actor, "repository.grant.delete", "repository_grant", grantID.String(), "success", grantAuditDetail{RepoID: repoID.String()})
+	k.emit(ctx, actor, "repository.grant.delete", "repository_grant", grantID.String(), "success", grantAuditDetail{RepoID: repoID.String()}, repo)
 	return nil
 }
 

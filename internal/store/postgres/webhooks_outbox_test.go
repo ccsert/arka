@@ -124,7 +124,7 @@ func TestLiveWebhookOutboxSurvivesRestartAndDeduplicates(t *testing.T) {
 	}
 
 	store := &loseFirstAttemptRecord{Store: consumer}
-	dispatcher := webhooks.NewDispatcher(store, server.Client())
+	dispatcher := webhooks.NewDispatcher(store, webhooks.NewSafeHTTPClient(true))
 	defer func() {
 		if err := dispatcher.Shutdown(context.Background()); err != nil {
 			t.Error(err)

@@ -423,7 +423,7 @@ func (k *Kernel) ResumeMigrationJob(ctx context.Context, actor domain.Principal,
 		PreviousStatus:    string(previousStatus),
 		ContinuationToken: job.ContinuationToken,
 		DryRun:            job.DryRun,
-	})
+	}, target)
 
 	k.launchLocalMigration(actor, src, target, job)
 
@@ -467,7 +467,7 @@ func (k *Kernel) PromoteProxyToHosted(ctx context.Context, actor domain.Principa
 		NewType:            string(promoted.Type),
 		PreviousUpstream:   prevUpstream,
 		PullThroughPersist: pullThroughPersist,
-	})
+	}, promoted)
 
 	return promoted, nil
 }

@@ -281,7 +281,7 @@ func runServer() error {
 	authSvc.SetLDAPAuthenticator(ldapSvc)
 	bus := events.NewBus()
 
-	webhookDispatcher := webhooks.NewDispatcher(pgStore, nil)
+	webhookDispatcher := webhooks.NewDispatcher(pgStore, webhooks.NewSafeHTTPClient(cfg.WebhookAllowPrivateNetworks))
 	lifecycle.webhooks = webhookDispatcher.Shutdown
 	webhookDispatcher.SetEnqueuer(pgStore)
 	webhookDispatcher.Attach(bus)

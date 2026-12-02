@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/ccsert/arka/internal/domain"
 	"github.com/google/uuid"
 )
 
@@ -23,15 +24,29 @@ type PublicationOutbox interface {
 	EnqueuePublicationEvent(context.Context, Event) error
 }
 
+// WithRepository adds the repository scope to an event.
+func (ev Event) WithRepository(repo domain.Repository) Event {
+	if !repo.ID.IsZero() {
+		ev.RepositoryID = repo.ID.String()
+	}
+	ev.RepositoryName, ev.Format = repo.Name, repo.Format
+	return ev
+}
+
 type WebhookEventPayload struct {
-	Action       string          `json:"action"`
-	Actor        string          `json:"actor"`
-	ResourceType string          `json:"resourceType"`
-	ResourceID   string          `json:"resourceId"`
-	Outcome      string          `json:"outcome"`
-	RequestID    string          `json:"requestId,omitempty"`
-	Detail       json.RawMessage `json:"detail,omitempty"`
-	OccurredAt   time.Time       `json:"occurredAt"`
+	RepositoryID   string          `json:"repositoryId,omitempty"`
+	RepositoryName string          `json:"repositoryName,omitempty"`
+	Format         string          `json:"format,omitempty"`
+	RepositoryIDs  []string        `json:"repositoryIds,omitempty"`
+	Formats        []string        `json:"formats,omitempty"`
+	Action         string          `json:"action"`
+	Actor          string          `json:"actor"`
+	ResourceType   string          `json:"resourceType"`
+	ResourceID     string          `json:"resourceId"`
+	Outcome        string          `json:"outcome"`
+	RequestID      string          `json:"requestId,omitempty"`
+	Detail         json.RawMessage `json:"detail,omitempty"`
+	OccurredAt     time.Time       `json:"occurredAt"`
 }
 
 func MarshalWebhookEvent(ev Event) ([]byte, error) {
@@ -43,5 +58,7 @@ func MarshalWebhookEvent(ev Event) ([]byte, error) {
 		Action: ev.Action, Actor: ev.Actor, ResourceType: ev.ResourceType,
 		ResourceID: ev.ResourceID, Outcome: ev.Outcome, RequestID: ev.RequestID,
 		Detail: ev.Detail, OccurredAt: occurred,
+		RepositoryID: ev.RepositoryID, RepositoryName: ev.RepositoryName, Format: ev.Format,
+		RepositoryIDs: ev.RepositoryIDs, Formats: ev.Formats,
 	})
 }

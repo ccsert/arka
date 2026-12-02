@@ -93,7 +93,7 @@ func TestLivePostgresEnterpriseAndPluginsE2E(t *testing.T) {
 	oidcSvc := auth.NewOIDCService(authSvc, pgStore, pgStore, nil)
 	bus := events.NewBus()
 
-	whDispatcher := webhooks.NewDispatcher(pgStore, nil)
+	whDispatcher := webhooks.NewDispatcher(pgStore, webhooks.NewSafeHTTPClient(true))
 	whDispatcher.Attach(bus)
 
 	var srv *httptest.Server

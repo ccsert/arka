@@ -251,7 +251,13 @@ func (s *Service) completeWithEvidence(ctx context.Context, scan domain.Vulnerab
 		saved, err = s.store.SaveVulnerabilityScan(ctx, scan)
 	}
 	if err == nil {
-		s.emit(ctx, "security.scan.completed", "vulnerability_scan", saved.ID.String(), "success", struct {
+		repo := domain.Repository{ID: saved.RepoID}
+		if s.events != nil && s.source != nil {
+			if loaded, err := s.source.GetRepository(ctx, saved.RepoID); err == nil {
+				repo = loaded
+			}
+		}
+		s.emit(ctx, repo, "security.scan.completed", "vulnerability_scan", saved.ID.String(), "success", struct {
 			RepoID  domain.RepoID `json:"repoId"`
 			Path    string        `json:"path"`
 			SHA256  string        `json:"sha256"`
@@ -261,12 +267,12 @@ func (s *Service) completeWithEvidence(ctx context.Context, scan domain.Vulnerab
 	return saved, err
 }
 
-func (s *Service) emit(ctx context.Context, action, resource, id, outcome string, detail any) {
+func (s *Service) emit(ctx context.Context, repo domain.Repository, action, resource, id, outcome string, detail any) {
 	if s.events == nil {
 		return
 	}
 	raw, _ := json.Marshal(detail)
-	s.events.Publish(ctx, spi.Event{Action: action, ResourceType: resource, ResourceID: id, Outcome: outcome, Actor: auth.PrincipalFrom(ctx).Username, RequestID: auth.RequestIDFrom(ctx), Detail: raw})
+	s.events.Publish(ctx, (spi.Event{Action: action, ResourceType: resource, ResourceID: id, Outcome: outcome, Actor: auth.PrincipalFrom(ctx).Username, RequestID: auth.RequestIDFrom(ctx), Detail: raw}).WithRepository(repo))
 }
 
 // openBlob resolves persisted job digests using the current address in the pool.
