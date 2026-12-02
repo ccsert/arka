@@ -62,7 +62,7 @@ func TestPreflightAndTopology(t *testing.T) {
 				case "repositories/maven-central":
 					fmt.Fprint(w, `{"url":"https://repo.maven.apache.org/maven2/"}`)
 				case "repositories/maven-virtual":
-					fmt.Fprint(w, `{"repositories":["maven-local","maven-central"]}`)
+					fmt.Fprint(w, `{"repoLayoutRef":"maven-2-default","repositories":["maven-local","maven-central"]}`)
 				default:
 					http.NotFound(w, r)
 				}
@@ -209,5 +209,66 @@ func TestArtifactoryRedirectDoesNotForwardAPIKey(t *testing.T) {
 	got, err := io.ReadAll(body)
 	if err != nil || string(got) != "blob" {
 		t.Fatalf("redirected body %q, %v", got, err)
+	}
+}
+
+func TestIvyRequiresMavenLayout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/artifactory/api/system/ping":
+			fmt.Fprint(w, "OK")
+		case "/artifactory/api/system/version":
+			fmt.Fprint(w, `{"version":"7.119.0"}`)
+		case "/artifactory/api/repositories":
+			fmt.Fprint(w, `[{"key":"ivy-native","type":"LOCAL","packageType":"Ivy"},
+				{"key":"ivy-maven","type":"LOCAL","packageType":"Ivy","repoLayoutRef":"maven-2-default"}]`)
+		case "/artifactory/api/repositories/ivy-native":
+			fmt.Fprint(w, `{"repoLayoutRef":"ivy-default"}`)
+		case "/artifactory/api/storage/ivy-maven":
+			fmt.Fprint(w, `{"files":[{"uri":"/org/example/pkg/1.0/pkg-1.0.jar"}]}`)
+		case "/artifactory/api/storage/ivy-native":
+			t.Error("attempted to enumerate unsupported Ivy layout")
+			http.NotFound(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	d := New()
+	src := domain.MigrationSource{BaseURL: srv.URL}
+	report, err := d.Preflight(t.Context(), src)
+	if err != nil || report.SupportedCount != 1 || report.UnsupportedCount != 1 ||
+		report.Repositories[0].Supported || !strings.Contains(report.Repositories[0].Unsupported, "maven-2-default") ||
+		report.Repositories[1].Format != "maven" {
+		t.Fatalf("Ivy layout compatibility %+v, %v", report, err)
+	}
+	if _, err := d.ListAssets(t.Context(), src, "ivy-native", ""); !domain.IsCode(err, domain.ErrCodeInvalidInput) {
+		t.Fatalf("unsupported Ivy inventory: %v", err)
+	}
+	page, err := d.ListAssets(t.Context(), src, "ivy-maven", "")
+	if err != nil || len(page.Items) != 1 || page.Items[0].SourceFormat != "maven" {
+		t.Fatalf("supported Ivy inventory: %+v %v", page, err)
+	}
+}
+
+type forbiddenRequest func(*http.Request) (*http.Response, error)
+
+func (f forbiddenRequest) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestRejectPlaintextSourceCredentials(t *testing.T) {
+	for _, src := range []domain.MigrationSource{
+		{Username: "user", Password: "password"},
+		{BearerToken: "token"},
+		{Password: "api-key"},
+	} {
+		src.BaseURL = "http://fixture.example"
+		d := New()
+		d.api.Transport = forbiddenRequest(func(*http.Request) (*http.Response, error) {
+			t.Error("made a plaintext request with configured credentials")
+			return nil, fmt.Errorf("unexpected request")
+		})
+		if _, err := d.Preflight(t.Context(), src); !domain.IsCode(err, domain.ErrCodeInvalidInput) {
+			t.Fatalf("expected HTTPS requirement, got %v", err)
+		}
 	}
 }

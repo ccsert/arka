@@ -135,7 +135,6 @@ func (k *Kernel) runCutover(ctx context.Context, actor domain.Principal, src dom
 	if err := k.store.UpdateMigrationJob(ctx, state.Job); err != nil {
 		return err
 	}
-	var scanned bool
 	var evidence *string
 	defer func() {
 		// A canceled worker may still have committed an item. Leave a durable
@@ -151,7 +150,7 @@ func (k *Kernel) runCutover(ctx context.Context, actor domain.Principal, src dom
 		} else {
 			state.Job.Status = domain.MigrationStatusCompleted
 		}
-		if err := store.FinishMigrationCutover(saveCtx, state, scanned, evidence); err != nil {
+		if err := store.FinishMigrationCutover(saveCtx, state, state.Mode == "sync" && evidence != nil, evidence); err != nil {
 			runErr = err
 		}
 	}()
@@ -205,13 +204,12 @@ func (k *Kernel) runCutover(ctx context.Context, actor domain.Principal, src dom
 			return err
 		}
 	}
-	scanned = state.Mode == "sync"
 	report, err := store.MigrationCutoverReport(ctx, job.ID, spi.MigrationItemFilter{Limit: 1})
 	if err != nil {
 		return err
 	}
-	if cutoverHasAssetFailure(report.Counts) {
-		return store.RecordMigrationItems(ctx, state, []spi.MigrationItem{cutoverInventoryItem(spi.MigrationBlocked, "source assets still require reconciliation")}, false)
+	if cutoverHasUnresolvedFailure(report.Counts) {
+		return store.RecordMigrationItems(ctx, state, []spi.MigrationItem{cutoverInventoryItem(spi.MigrationBlocked, "source items still require reconciliation")}, false)
 	}
 	if target.Type == domain.RepoTypeHosted {
 		if _, ok := format.(spi.RepositoryReindexer); ok {
@@ -267,9 +265,10 @@ func cutoverInventoryItem(status spi.MigrationItemStatus, reason string) spi.Mig
 	return spi.MigrationItem{Kind: spi.MigrationRepository, Key: "inventory", Status: status, Reason: reason}
 }
 
-func cutoverHasAssetFailure(counts []spi.MigrationItemCount) bool {
+func cutoverHasUnresolvedFailure(counts []spi.MigrationItemCount) bool {
 	for _, count := range counts {
-		if count.Kind == spi.MigrationAsset && (count.Status == spi.MigrationFailed || count.Status == spi.MigrationBlocked || count.Status == spi.MigrationManual) && count.Count > 0 {
+		if count.Count > 0 && (count.Status == spi.MigrationFailed ||
+			(count.Kind == spi.MigrationAsset && (count.Status == spi.MigrationBlocked || count.Status == spi.MigrationManual))) {
 			return true
 		}
 	}

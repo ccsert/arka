@@ -231,6 +231,9 @@ func (k *Kernel) provisionMigrationRepository(ctx context.Context, actor domain.
 	}
 	existing, err := k.store.GetRepositoryByName(ctx, targetName)
 	if err == nil {
+		if err := validateMigrationVisibility(remote, existing); err != nil {
+			return ProvisionedRepository{}, err
+		}
 		k.recordProvisionExisting(ctx, &item, existing, preserve, members, results)
 		return item, nil
 	}
@@ -287,6 +290,9 @@ func (k *Kernel) provisionMigrationRepository(ctx context.Context, actor domain.
 	})
 	if domain.IsCode(err, domain.ErrCodeConflict) {
 		if raced, lookupErr := k.store.GetRepositoryByName(ctx, targetName); lookupErr == nil {
+			if err := validateMigrationVisibility(remote, raced); err != nil {
+				return ProvisionedRepository{}, err
+			}
 			k.recordProvisionExisting(ctx, &item, raced, preserve, members, results)
 			return item, nil
 		}
@@ -320,8 +326,9 @@ func (k *Kernel) ResumeMigrationJob(ctx context.Context, actor domain.Principal,
 	if err != nil {
 		return domain.MigrationJob{}, err
 	}
-	if job.Status != domain.MigrationStatusFailed && job.Status != domain.MigrationStatusCanceled {
-		return domain.MigrationJob{}, domain.InvalidState(fmt.Sprintf("migration job %s has status %q; only failed or canceled jobs can be resumed", job.ID, job.Status))
+	legacyPartial := job.Status == domain.MigrationStatusCompleted && job.FailedCount > 0
+	if job.Status != domain.MigrationStatusFailed && job.Status != domain.MigrationStatusCanceled && !legacyPartial {
+		return domain.MigrationJob{}, domain.InvalidState(fmt.Sprintf("migration job %s has status %q and has no resumable failures", job.ID, job.Status))
 	}
 
 	src, err := k.store.GetMigrationSource(ctx, job.SourceID)
@@ -343,8 +350,11 @@ func (k *Kernel) ResumeMigrationJob(ctx context.Context, actor domain.Principal,
 		return domain.MigrationJob{}, domain.UnsupportedFormat(target.Format)
 	}
 
+	if err := checkMigrationTargetVisibility(ctx, driver, src, job.SourceRepoName, target); err != nil {
+		return domain.MigrationJob{}, err
+	}
 	previousStatus := job.Status
-	if _, since := splitMigrationCheckpoint(driver, job.ContinuationToken); since != nil && job.Status == domain.MigrationStatusFailed {
+	if _, since := splitMigrationCheckpoint(driver, job.ContinuationToken); job.FailedCount > 0 || (since != nil && job.Status == domain.MigrationStatusFailed) {
 		job.ContinuationToken = migrationCheckpoint("", since)
 		job.FailedCount = 0
 	}

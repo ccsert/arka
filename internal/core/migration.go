@@ -73,7 +73,9 @@ func (k *Kernel) DiscoverMigrationSource(ctx context.Context, actor domain.Princ
 	for i := range repos {
 		if repos[i].Format == "" {
 			repos[i].Supported = false
-			repos[i].Unsupported = fmt.Sprintf("format %q is not yet mapped", repos[i].RawFormat)
+			if repos[i].Unsupported == "" {
+				repos[i].Unsupported = fmt.Sprintf("format %q is not yet mapped", repos[i].RawFormat)
+			}
 			continue
 		}
 		if _, registered := k.formats.Get(repos[i].Format); registered {
@@ -143,9 +145,19 @@ func (k *Kernel) StartMigrationJob(ctx context.Context, actor domain.Principal, 
 	if err != nil {
 		return domain.MigrationJob{}, err
 	}
+	if k.migrationDrivers == nil {
+		return domain.MigrationJob{}, domain.InvalidState("migration source drivers unavailable")
+	}
+	driver, ok := k.migrationDrivers.Get(src.Driver)
+	if !ok {
+		return domain.MigrationJob{}, domain.InvalidState("migration source driver unavailable")
+	}
+	sourceRepo := strings.TrimSpace(in.SourceRepoName)
+	if err := checkMigrationTargetVisibility(ctx, driver, src, sourceRepo, target); err != nil {
+		return domain.MigrationJob{}, err
+	}
 	var checkpoint string
 	if in.Since != nil {
-		driver, _ := k.migrationDrivers.Get(src.Driver)
 		if _, ok := driver.(spi.MigrationIncrementalDriver); !ok || in.Cutover || in.Since.IsZero() {
 			return domain.MigrationJob{}, domain.InvalidInput("since requires an incremental migration source and a valid timestamp")
 		}
@@ -157,7 +169,7 @@ func (k *Kernel) StartMigrationJob(ctx context.Context, actor domain.Principal, 
 		}
 		job := domain.MigrationJob{
 			ID: domain.NewMigrationJobID(), SourceID: src.ID, TargetRepoID: target.ID,
-			SourceRepoName: strings.TrimSpace(in.SourceRepoName), DryRun: in.DryRun, Status: domain.MigrationStatusPending,
+			SourceRepoName: sourceRepo, DryRun: in.DryRun, Status: domain.MigrationStatusPending,
 		}
 		return k.enqueueCutover(ctx, actor, src, target, job, spi.MigrationCutoverOptions{Mode: "initial"})
 	}
@@ -171,7 +183,7 @@ func (k *Kernel) StartMigrationJob(ctx context.Context, actor domain.Principal, 
 	job, err := k.queueMigrationJob(ctx, actor, domain.MigrationJob{
 		ID:                domain.NewMigrationJobID(),
 		SourceID:          src.ID,
-		SourceRepoName:    strings.TrimSpace(in.SourceRepoName),
+		SourceRepoName:    sourceRepo,
 		TargetRepoID:      target.ID,
 		Status:            domain.MigrationStatusPending,
 		DryRun:            in.DryRun,
@@ -196,6 +208,36 @@ func (k *Kernel) StartMigrationJob(ctx context.Context, actor domain.Principal, 
 	return job, nil
 }
 
+func validateMigrationVisibility(remote spi.RemoteRepository, target domain.Repository) error {
+	if target.AnonymousRead && remote.Public != nil && !*remote.Public {
+		return domain.Conflict(fmt.Sprintf("private source repository %q cannot use target %q with anonymous read enabled", remote.Name, target.Name))
+	}
+	return nil
+}
+
+func checkMigrationTargetVisibility(ctx context.Context, driver spi.MigrationSourceDriver, src domain.MigrationSource, name string, target domain.Repository) error {
+	if !target.AnonymousRead {
+		return nil
+	}
+	repositories, err := driver.ListRepositories(ctx, src)
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, remote := range repositories {
+		if remote.Name == name {
+			found = true
+			if err := validateMigrationVisibility(remote, target); err != nil {
+				return err
+			}
+		}
+	}
+	if found {
+		return nil
+	}
+	return domain.NotFound("migration source repository is unavailable for visibility verification")
+}
+
 func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, src domain.MigrationSource, target domain.Repository, job domain.MigrationJob) {
 	now := time.Now().UTC()
 	if job.StartedAt == nil {
@@ -210,6 +252,15 @@ func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, sr
 	drv, ok := k.migrationDrivers.Get(src.Driver)
 	if !ok {
 		k.failMigrationJob(ctx, &job, fmt.Sprintf("migration driver %q unavailable", src.Driver))
+		return
+	}
+	// A queued job must recheck the current target before opening source assets.
+	currentTarget, err := k.store.GetRepository(ctx, target.ID)
+	if err == nil {
+		err = checkMigrationTargetVisibility(ctx, drv, src, job.SourceRepoName, currentTarget)
+	}
+	if err != nil {
+		k.failMigrationJob(ctx, &job, err.Error())
 		return
 	}
 	fmtDrv, ok := k.formats.Get(target.Format)
@@ -388,7 +439,7 @@ func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, sr
 
 	doneAt := time.Now().UTC()
 	job.CompletedAt = &doneAt
-	if job.FailedCount > 0 && (job.ImportedCount == 0 || since != nil) {
+	if job.FailedCount > 0 {
 		job.Status = domain.MigrationStatusFailed
 	} else {
 		job.Status = domain.MigrationStatusCompleted

@@ -212,10 +212,12 @@ func (s *Store) QueueMigrationJob(ctx context.Context, migration domain.Migratio
 	defer func() { _ = tx.Rollback(ctx) }()
 	if resume {
 		var status string
-		if err := tx.QueryRow(ctx, `SELECT status FROM migration_jobs WHERE id = $1 FOR UPDATE`, migration.ID).Scan(&status); err != nil {
+		var failures int64
+		if err := tx.QueryRow(ctx, `SELECT status, failed_count FROM migration_jobs WHERE id = $1 FOR UPDATE`, migration.ID).Scan(&status, &failures); err != nil {
 			return domain.MigrationJob{}, domain.Internal("lock migration job for resume", err)
 		}
-		if status != string(domain.MigrationStatusFailed) && status != string(domain.MigrationStatusCanceled) {
+		legacyPartial := status == string(domain.MigrationStatusCompleted) && failures > 0
+		if status != string(domain.MigrationStatusFailed) && status != string(domain.MigrationStatusCanceled) && !legacyPartial {
 			return domain.MigrationJob{}, domain.InvalidState("migration job cannot be resumed")
 		}
 		var active bool

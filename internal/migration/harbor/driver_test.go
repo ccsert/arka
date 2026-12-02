@@ -213,3 +213,30 @@ func TestRejectExternalTokenRealmAndPartialBlob(t *testing.T) {
 		}
 	}
 }
+
+type harborRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f harborRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestRejectPlaintextCredentialsAndTokenRealm(t *testing.T) {
+	d := New()
+	transport := harborRoundTripper(func(*http.Request) (*http.Response, error) {
+		t.Error("made a plaintext network request")
+		return nil, fmt.Errorf("unexpected request")
+	})
+	d.api.Transport, d.download.Transport = transport, transport
+	src := domain.MigrationSource{BaseURL: "http://registry.example", Username: "robot", Password: "fixture-secret"}
+	if _, err := d.Preflight(t.Context(), src); !domain.IsCode(err, domain.ErrCodeInvalidInput) {
+		t.Fatalf("management credentials: %v", err)
+	}
+	asset := spi.RemoteAsset{DownloadURL: src.BaseURL + "/v2/project/image/blobs/digest"}
+	if _, _, err := d.DownloadAsset(t.Context(), src, asset); !domain.IsCode(err, domain.ErrCodeInvalidInput) {
+		t.Fatalf("registry credentials: %v", err)
+	}
+	if _, err := d.exchange(t.Context(), src, []string{`Bearer realm="http://registry.example/service/token"`}); !domain.IsCode(err, domain.ErrCodeInvalidInput) {
+		t.Fatalf("plaintext same-origin bearer realm: %v", err)
+	}
+	if _, _, err := d.pull(t.Context(), domain.MigrationSource{BaseURL: src.BaseURL}, d.download, asset.DownloadURL, "", "scoped-token"); !domain.IsCode(err, domain.ErrCodeInvalidInput) {
+		t.Fatalf("registry bearer credentials: %v", err)
+	}
+}

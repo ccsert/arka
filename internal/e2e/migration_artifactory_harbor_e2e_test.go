@@ -13,6 +13,7 @@ import (
 	"github.com/ccsert/arka/internal/formats/oci"
 	"github.com/ccsert/arka/internal/formats/raw"
 	"github.com/ccsert/arka/pkg/api"
+	"github.com/ccsert/arka/pkg/client"
 )
 
 const (
@@ -64,6 +65,36 @@ func TestLivePostgresArtifactoryHarborMigration(t *testing.T) {
 			if discovered.Total != 1 || (driver == "harbor" && (discovered.Items[0].Public == nil || *discovered.Items[0].Public)) {
 				t.Fatalf("discovery %+v", discovered)
 			}
+			if driver == "harbor" {
+				exposed, err := cli.CreateRepository(f.ctx, api.CreateRepositoryRequest{
+					Name: "public-project", Format: "oci", Type: "hosted", AnonymousRead: true,
+				})
+				mustV10(t, err)
+				_, err = cli.ProvisionFromMigrationSource(f.ctx, source.ID, api.ProvisionFromSourceRequest{NamePrefix: "public-"})
+				expectArkaStatus(t, err, http.StatusConflict)
+				_, err = cli.StartMigrationJob(f.ctx, api.StartMigrationJobRequest{
+					SourceID: source.ID, SourceRepoName: "project", TargetRepoID: exposed.ID,
+				})
+				expectArkaStatus(t, err, http.StatusConflict)
+
+				sourceID, err := domain.ParseMigrationSourceID(source.ID)
+				mustV10(t, err)
+				targetID, err := domain.ParseRepoID(exposed.ID)
+				mustV10(t, err)
+				queued, err := f.store.CreateMigrationJob(f.ctx, domain.MigrationJob{
+					SourceID: sourceID, TargetRepoID: targetID, SourceRepoName: "project",
+				})
+				mustV10(t, err)
+				if err := f.kernel.ExecuteMigrationJobByID(f.ctx, queued.ID, "admin"); err == nil {
+					t.Fatal("worker accepted a private project and an anonymous target")
+				}
+				queued, err = f.store.GetMigrationJob(f.ctx, queued.ID)
+				mustV10(t, err)
+				if queued.Status != domain.MigrationStatusFailed || queued.ImportedCount != 0 ||
+					!strings.Contains(queued.LastError, "anonymous read enabled") {
+					t.Fatalf("worker did not block the anonymous target: %+v", queued)
+				}
+			}
 			provisioned, err := cli.ProvisionFromMigrationSource(f.ctx, source.ID, api.ProvisionFromSourceRequest{AnonymousRead: true})
 			mustV10(t, err)
 			if provisioned.Created != 1 || provisioned.Failed != 0 {
@@ -76,6 +107,11 @@ func TestLivePostgresArtifactoryHarborMigration(t *testing.T) {
 			}
 
 			start := api.StartMigrationJobRequest{SourceID: source.ID, SourceRepoName: "project", TargetRepoID: repo.ID.String()}
+			if driver == "artifactory" {
+				assertPartialFullImportRecovers(t, f, cli, source, start, &updated, &corrupt)
+				// The recovery check uses its own target. Begin the baseline
+				// and incremental passes against the original empty target.
+			}
 			job, err := cli.StartMigrationJob(f.ctx, start)
 			mustV10(t, err)
 			job = waitForMigrationJob(t, f.ctx, cli, job.ID)
@@ -107,6 +143,13 @@ func TestLivePostgresArtifactoryHarborMigration(t *testing.T) {
 			if job.Status != "failed" || job.FailedCount != 1 || !strings.Contains(strings.ToLower(job.LastError), "checksum") {
 				t.Fatalf("corrupt download must fail verification %+v", job)
 			}
+			parity, err := cli.VerifyMigrationParity(f.ctx, source.ID, api.VerifyMigrationRequest{
+				SourceRepoName: start.SourceRepoName, TargetRepoID: start.TargetRepoID,
+			})
+			mustV10(t, err)
+			if parity.ReadyForCutover {
+				t.Fatalf("partial incremental import reported clean parity: %+v", parity)
+			}
 			corrupt.Store(false)
 			resumed, err := cli.ResumeMigrationJob(f.ctx, job.ID)
 			mustV10(t, err)
@@ -124,6 +167,40 @@ func TestLivePostgresArtifactoryHarborMigration(t *testing.T) {
 			verify(totalCount)
 		})
 	}
+}
+
+func assertPartialFullImportRecovers(t *testing.T, f v10Fixture, cli *client.Client, source api.MigrationSource,
+	start api.StartMigrationJobRequest, updated, corrupt *atomic.Bool) {
+	t.Helper()
+	target, err := cli.CreateRepository(f.ctx, api.CreateRepositoryRequest{Name: "partial-full-import", Format: "raw", Type: "hosted"})
+	mustV10(t, err)
+	start.TargetRepoID = target.ID
+	updated.Store(true)
+	corrupt.Store(true)
+	job, err := cli.StartMigrationJob(f.ctx, start)
+	mustV10(t, err)
+	job = waitForMigrationJob(t, f.ctx, cli, job.ID)
+	if job.Status != "failed" || job.ImportedCount != 1 || job.FailedCount != 1 || !strings.Contains(strings.ToLower(job.LastError), "checksum") {
+		t.Fatalf("expected one publication and one checksum failure: %+v", job)
+	}
+	parity, err := cli.VerifyMigrationParity(f.ctx, source.ID, api.VerifyMigrationRequest{
+		SourceRepoName: start.SourceRepoName, TargetRepoID: target.ID,
+	})
+	mustV10(t, err)
+	if parity.ReadyForCutover || parity.MissingCount != 1 {
+		t.Fatalf("failed full import reported clean parity: %+v", parity)
+	}
+	corrupt.Store(false)
+	// Simulate a job completed by the previous release with failed items.
+	_, err = f.store.Pool().Exec(f.ctx, "UPDATE migration_jobs SET status='completed' WHERE id=$1", job.ID)
+	mustV10(t, err)
+	_, err = cli.ResumeMigrationJob(f.ctx, job.ID)
+	mustV10(t, err)
+	job = waitForMigrationJob(t, f.ctx, cli, job.ID)
+	if job.Status != "completed" || job.FailedCount != 0 || job.ImportedCount != 2 || job.SkippedCount != 1 {
+		t.Fatalf("failed full import could not resume: %+v", job)
+	}
+	updated.Store(false)
 }
 
 func artifactoryMigrationServer(updated, corrupt *atomic.Bool) http.HandlerFunc {

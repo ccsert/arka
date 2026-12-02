@@ -44,17 +44,28 @@ func (d *Driver) ListAssetsSince(ctx context.Context, src domain.MigrationSource
 	if i < 0 {
 		return spi.RemoteAssetPage{}, domain.NotFound("Artifactory repository not found")
 	}
-	format := normalizeFormat(rows[i].PackageType)
+	row := rows[i]
+	escapedRepo := url.PathEscape(repo)
+	if isIvy(row.PackageType) && row.Layout == "" {
+		var detail repository
+		if _, err := d.read(ctx, src, base+"/api/repositories/"+escapedRepo, "repository settings", &detail); err != nil {
+			return spi.RemoteAssetPage{}, err
+		}
+		row.Layout = detail.Layout
+	}
+	format := normalizeFormat(row.PackageType, row.Layout)
 	if format == "" {
 		return spi.RemoteAssetPage{}, domain.InvalidInput("unsupported Artifactory package type")
 	}
-	escapedRepo := url.PathEscape(repo)
 	var inventory struct {
 		Files []fileInfo `json:"files"`
 	}
 	// Artifactory's deep File List returns a flat inventory in one response.
-	_, err = d.read(ctx, src, base+"/api/storage/"+escapedRepo+"?list&deep=1&listFolders=0", "file list", &inventory)
+	resp, err := d.get(ctx, src, d.api, base+"/api/storage/"+escapedRepo+"?list&deep=1&listFolders=0", "application/json")
 	if err != nil {
+		return spi.RemoteAssetPage{}, err
+	}
+	if err := sourcehttp.DecodeLimited(resp, "Artifactory file list", &inventory, sourcehttp.DeepInventoryLimit); err != nil {
 		return spi.RemoteAssetPage{}, err
 	}
 	if inventory.Files == nil {

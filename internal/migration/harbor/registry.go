@@ -41,9 +41,12 @@ func (d *Driver) pull(ctx context.Context, src domain.MigrationSource, c *http.C
 			return nil, err
 		}
 		if token != "" {
+			if err := sourcehttp.RequireSecureCredentials(req.URL); err != nil {
+				return nil, err
+			}
 			req.Header.Set("Authorization", "Bearer "+token)
-		} else {
-			sourcehttp.ApplyAuth(req, src)
+		} else if err := sourcehttp.ApplyAuth(req, src); err != nil {
+			return nil, err
 		}
 		return sourcehttp.Do(c, req, "Harbor registry")
 	}
@@ -79,6 +82,11 @@ func (d *Driver) exchange(ctx context.Context, src domain.MigrationSource, chall
 	realm, err := base.Parse(params["realm"])
 	if params["realm"] == "" || err != nil || realm.User != nil || realm.Fragment != "" || !sourcehttp.SameOrigin(base, realm) {
 		return "", domain.UpstreamError("Harbor returned an invalid or cross-origin bearer token realm", nil)
+	}
+	// Even an anonymous exchange mints a bearer credential that the caller
+	// would subsequently present to this registry.
+	if err := sourcehttp.RequireSecureCredentials(realm); err != nil {
+		return "", err
 	}
 	q := realm.Query()
 	for _, key := range []string{"service", "scope"} {

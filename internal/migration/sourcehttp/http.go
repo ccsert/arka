@@ -4,8 +4,10 @@ package sourcehttp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -30,15 +32,31 @@ func SameOrigin(a, b *url.URL) bool {
 	return a.Scheme == b.Scheme && strings.EqualFold(a.Host, b.Host)
 }
 
+var errUnsafeRedirect = errors.New("migration asset redirect requires HTTPS and a public address outside loopback")
+
 func Client(download bool) *http.Client {
+	direct := http.DefaultTransport.(*http.Transport).Clone()
+	direct.ResponseHeaderTimeout = 30 * time.Second
+	direct.Proxy = sourceProxy
+	normalDial := direct.DialContext
+	if normalDial == nil {
+		normalDial = (&net.Dialer{Timeout: 15 * time.Second}).DialContext
+	}
+	direct.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		return dialSource(ctx, network, address, normalDial)
+	}
 	c := &http.Client{
+		Transport: direct,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 || !validURL(req.URL) {
 				return http.ErrUseLastResponse
 			}
 			if !SameOrigin(req.URL, via[0].URL) || !SameOrigin(req.URL, via[len(via)-1].URL) {
-				if !download || (via[0].URL.Scheme == "https" && req.URL.Scheme != "https") {
+				if !download {
 					return http.ErrUseLastResponse
+				}
+				if req.URL.Scheme != "https" && (!loopbackHost(req.URL.Hostname()) || !loopbackHost(via[0].URL.Hostname())) {
+					return errUnsafeRedirect
 				}
 				req.Header.Del("Authorization")
 				req.Header.Del("X-JFrog-Art-Api")
@@ -47,7 +65,12 @@ func Client(download bool) *http.Client {
 			return nil
 		},
 	}
-	if !download {
+	if download {
+		public := direct.Clone()
+		public.Proxy = nil
+		public.DialContext = dialPublic
+		c.Transport = &assetTransport{direct: direct, public: public, timeout: time.Minute}
+	} else {
 		c.Timeout = time.Minute
 	}
 	return c
@@ -72,19 +95,39 @@ func Request(ctx context.Context, endpoint, accept string) (*http.Request, error
 	return req, nil
 }
 
-func ApplyAuth(req *http.Request, src domain.MigrationSource) {
+func RequireSecureCredentials(u *url.URL) error {
+	if u.Scheme != "https" && (u.Scheme != "http" || !loopbackHost(u.Hostname())) {
+		return domain.InvalidInput("migration source credentials require HTTPS outside loopback")
+	}
+	return nil
+}
+
+func ApplyAuth(req *http.Request, src domain.MigrationSource) error {
+	if src.BearerToken == "" && src.Username == "" {
+		return nil
+	}
+	if err := RequireSecureCredentials(req.URL); err != nil {
+		return err
+	}
 	if src.BearerToken != "" {
 		req.Header.Set("Authorization", "Bearer "+src.BearerToken)
-	} else if src.Username != "" {
+	} else {
 		req.SetBasicAuth(src.Username, src.Password)
 	}
+	return nil
 }
 
 func Do(c *http.Client, req *http.Request, operation string) (*http.Response, error) {
+	if _, ok := c.Transport.(*assetTransport); ok {
+		req = req.WithContext(context.WithValue(req.Context(), sourceOriginKey{}, req.URL))
+	}
 	resp, err := c.Do(req)
 	if err != nil {
 		if req.Context().Err() != nil {
 			return nil, req.Context().Err()
+		}
+		if errors.Is(err, errUnsafeRedirect) {
+			return nil, domain.UpstreamError(errUnsafeRedirect.Error(), nil)
 		}
 		// A transport error can include a redirect URL with a signed query.
 		return nil, domain.UpstreamError(operation+" request failed", nil)
@@ -99,19 +142,38 @@ func Complete(resp *http.Response, operation string) error {
 	return nil
 }
 
+const (
+	maxJSONResponseBytes = 16 << 20
+	DeepInventoryLimit   = 32 << 20
+)
+
 func Decode(resp *http.Response, operation string, out any) error {
+	return DecodeLimited(resp, operation, out, maxJSONResponseBytes)
+}
+
+func DecodeLimited(resp *http.Response, operation string, out any, limit int64) error {
 	defer resp.Body.Close()
 	if err := Complete(resp, operation); err != nil || out == nil {
 		return err
 	}
-	decoder := json.NewDecoder(resp.Body)
-	if err := decoder.Decode(out); err != nil {
+	if resp.ContentLength > limit {
+		return oversizedJSON(operation, limit)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return domain.UpstreamError("read "+operation+" JSON response", err)
+	}
+	if int64(len(body)) > limit {
+		return oversizedJSON(operation, limit)
+	}
+	if err := json.Unmarshal(body, out); err != nil {
 		return domain.UpstreamError("decode "+operation, err)
 	}
-	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
-		return domain.UpstreamError(operation+" returned trailing JSON content", nil)
-	}
 	return nil
+}
+
+func oversizedJSON(operation string, limit int64) error {
+	return domain.UpstreamError(fmt.Sprintf("%s JSON response exceeds the %d-byte limit", operation, limit), nil)
 }
 
 // ValidPath rejects ambiguous, empty and traversal segments before escaping a registry path.

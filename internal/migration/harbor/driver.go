@@ -36,7 +36,9 @@ func (d *Driver) get(ctx context.Context, src domain.MigrationSource, endpoint, 
 	if err != nil {
 		return nil, err
 	}
-	sourcehttp.ApplyAuth(req, src)
+	if err := sourcehttp.ApplyAuth(req, src); err != nil {
+		return nil, err
+	}
 	return sourcehttp.Do(d.api, req, "Harbor")
 }
 

@@ -36,10 +36,15 @@ func (d *Driver) get(ctx context.Context, src domain.MigrationSource, c *http.Cl
 	if err != nil {
 		return nil, err
 	}
-	sourcehttp.ApplyAuth(req, src)
+	if err := sourcehttp.ApplyAuth(req, src); err != nil {
+		return nil, err
+	}
 	// A password without a username uses the existing encrypted password slot
 	// for an Artifactory API key. An explicit bearer token takes precedence.
 	if src.BearerToken == "" && src.Username == "" && src.Password != "" {
+		if err := sourcehttp.RequireSecureCredentials(req.URL); err != nil {
+			return nil, err
+		}
 		req.Header.Set("X-JFrog-Art-Api", src.Password)
 	}
 	return sourcehttp.Do(c, req, "Artifactory")
@@ -103,6 +108,7 @@ type repository struct {
 	Key          string   `json:"key"`
 	Type         string   `json:"type"`
 	PackageType  string   `json:"packageType"`
+	Layout       string   `json:"repoLayoutRef"`
 	URL          string   `json:"url"`
 	Repositories []string `json:"repositories"`
 	BlackedOut   bool     `json:"blackedOut"`
@@ -130,7 +136,7 @@ func (d *Driver) discover(ctx context.Context, src domain.MigrationSource, base 
 			return nil, false, nil, domain.UpstreamError("invalid Artifactory repository key", nil)
 		}
 		r := spi.RemoteRepository{
-			Name: row.Key, RawFormat: row.PackageType, Format: normalizeFormat(row.PackageType),
+			Name: row.Key, RawFormat: row.PackageType, Format: normalizeFormat(row.PackageType, row.Layout),
 			URL: base + "/" + url.PathEscape(row.Key), Online: true,
 		}
 		switch strings.ToLower(row.Type) {
@@ -144,11 +150,9 @@ func (d *Driver) discover(ctx context.Context, src domain.MigrationSource, base 
 			r.Type = strings.ToLower(row.Type)
 			r.Format = ""
 		}
-		r.Supported = r.Format != ""
-		if !r.Supported {
-			r.Unsupported = fmt.Sprintf("unsupported Artifactory repository type %q or package type %q", row.Type, row.PackageType)
-			warnings = append(warnings, r.Name+": "+r.Unsupported)
-		} else if r.Type == "proxy" || r.Type == "group" {
+		needsIvyLayout := isIvy(row.PackageType) && row.Layout == "" &&
+			(r.Type == "hosted" || r.Type == "proxy" || r.Type == "group")
+		if needsIvyLayout || (r.Format != "" && (r.Type == "proxy" || r.Type == "group")) {
 			var detail repository
 			status, err := d.read(ctx, src, base+"/api/repositories/"+url.PathEscape(row.Key), "repository settings", &detail)
 			switch {
@@ -162,15 +166,26 @@ func (d *Driver) discover(ctx context.Context, src domain.MigrationSource, base 
 				return nil, false, nil, err
 			default:
 				r.Online = !detail.BlackedOut
+				if needsIvyLayout {
+					r.Format = normalizeFormat(row.PackageType, detail.Layout)
+				}
 				if r.Type == "proxy" {
 					r.UpstreamURL = safeUpstream(detail.URL)
-				} else {
+				} else if r.Type == "group" {
 					r.MemberNames = detail.Repositories
 				}
 			}
 			if (r.Type == "proxy" && r.UpstreamURL == "") || (r.Type == "group" && r.MemberNames == nil) {
 				settingsReadable = false
 			}
+		}
+		r.Supported = r.Format != ""
+		if !r.Supported {
+			r.Unsupported = fmt.Sprintf("unsupported Artifactory repository type %q or package type %q", row.Type, row.PackageType)
+			if isIvy(row.PackageType) && (r.Type == "hosted" || r.Type == "proxy" || r.Type == "group") {
+				r.Unsupported = "Artifactory Ivy requires the maven-2-default repository layout"
+			}
+			warnings = append(warnings, r.Name+": "+r.Unsupported)
 		}
 		repos = append(repos, r)
 	}
@@ -235,9 +250,18 @@ func (d *Driver) Preflight(ctx context.Context, src domain.MigrationSource) (spi
 	return report, nil
 }
 
-func normalizeFormat(raw string) string {
+func isIvy(raw string) bool {
+	return strings.EqualFold(strings.TrimSpace(raw), "ivy")
+}
+
+func normalizeFormat(raw, layout string) string {
 	switch format := strings.ToLower(strings.TrimSpace(raw)); format {
-	case "maven", "gradle", "ivy", "sbt":
+	case "ivy":
+		if layout == "maven-2-default" {
+			return "maven"
+		}
+		return ""
+	case "maven", "gradle", "sbt":
 		return "maven"
 	case "docker", "oci":
 		return "oci"
