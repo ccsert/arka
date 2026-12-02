@@ -545,24 +545,24 @@ export type CreateStoragePoolRequest = {
      */
     accountName?: string;
     /**
-     * Defaults to static for S3 and shared_key for Azure Blob
+     * Defaults to static for S3, shared_key for Azure Blob, and adc for GCS
      */
-    authMode?: 'static' | 'aws_default' | 'shared_key' | 'sas' | 'default_credential';
+    authMode?: 'static' | 'aws_default' | 'shared_key' | 'sas' | 'default_credential' | 'service_account_json' | 'adc' | 'anonymous';
     /**
      * Automatically create bucket if missing (default true)
      */
     autoCreateBucket?: boolean;
     /**
-     * S3/RustFS bucket name (when driver=s3)
+     * Bucket name for S3/RustFS or GCS
      */
     bucket?: string;
     /**
      * Existing Azure Blob container
      */
     container?: string;
-    driver: 'fs' | 's3' | 'azure_blob';
+    driver: 'fs' | 's3' | 'azure_blob' | 'gcs';
     /**
-     * S3 service endpoint or optional Azure account endpoint (including the account path for Azurite)
+     * S3 service endpoint, optional Azure account endpoint (including the account path for Azurite), or optional GCS endpoint
      */
     endpoint?: string;
     /**
@@ -584,7 +584,7 @@ export type CreateStoragePoolRequest = {
      */
     pathStyle?: boolean;
     /**
-     * Optional Azure Blob object prefix
+     * Optional Azure Blob or GCS object prefix
      */
     prefix?: string;
     /**
@@ -1964,7 +1964,7 @@ export type StoragePoolConfigView = {
     /**
      * Credential source for object storage pools
      */
-    authMode?: 'static' | 'aws_default' | 'shared_key' | 'sas' | 'default_credential';
+    authMode?: 'static' | 'aws_default' | 'shared_key' | 'sas' | 'default_credential' | 'service_account_json' | 'adc' | 'anonymous';
     autoCreateBucket?: boolean;
     bucket?: string;
     container?: string;
@@ -1976,6 +1976,7 @@ export type StoragePoolConfigView = {
     hasAccountKey?: boolean;
     hasSasToken?: boolean;
     hasSecretKey: boolean;
+    readonly hasServiceAccountJson?: boolean;
     pathStyle?: boolean;
     prefix?: string;
     publicEndpoint?: string;
@@ -2135,7 +2136,7 @@ export type UpdateStoragePoolRequest = {
     /**
      * Changing credential source removes incompatible stored credentials
      */
-    authMode?: 'static' | 'aws_default' | 'shared_key' | 'sas' | 'default_credential';
+    authMode?: 'static' | 'aws_default' | 'shared_key' | 'sas' | 'default_credential' | 'service_account_json' | 'adc' | 'anonymous';
     autoCreateBucket?: boolean;
     bucket?: string;
     container?: string;
@@ -2818,24 +2819,24 @@ export type CreateStoragePoolRequestWritable = {
      */
     accountName?: string;
     /**
-     * Defaults to static for S3 and shared_key for Azure Blob
+     * Defaults to static for S3, shared_key for Azure Blob, and adc for GCS
      */
-    authMode?: 'static' | 'aws_default' | 'shared_key' | 'sas' | 'default_credential';
+    authMode?: 'static' | 'aws_default' | 'shared_key' | 'sas' | 'default_credential' | 'service_account_json' | 'adc' | 'anonymous';
     /**
      * Automatically create bucket if missing (default true)
      */
     autoCreateBucket?: boolean;
     /**
-     * S3/RustFS bucket name (when driver=s3)
+     * Bucket name for S3/RustFS or GCS
      */
     bucket?: string;
     /**
      * Existing Azure Blob container
      */
     container?: string;
-    driver: 'fs' | 's3' | 'azure_blob';
+    driver: 'fs' | 's3' | 'azure_blob' | 'gcs';
     /**
-     * S3 service endpoint or optional Azure account endpoint (including the account path for Azurite)
+     * S3 service endpoint, optional Azure account endpoint (including the account path for Azurite), or optional GCS endpoint
      */
     endpoint?: string;
     /**
@@ -2857,7 +2858,7 @@ export type CreateStoragePoolRequestWritable = {
      */
     pathStyle?: boolean;
     /**
-     * Optional Azure Blob object prefix
+     * Optional Azure Blob or GCS object prefix
      */
     prefix?: string;
     /**
@@ -2880,6 +2881,10 @@ export type CreateStoragePoolRequestWritable = {
      * S3/RustFS secret access key
      */
     secretKey?: string;
+    /**
+     * GCS service account JSON key
+     */
+    serviceAccountJson?: string;
 };
 
 export type CreateTeamRequestWritable = {
@@ -3622,7 +3627,7 @@ export type StoragePoolWritable = {
      * Features supported by the configured backend and authentication mode. Credentials must have the permissions required by each operation.
      */
     capabilities: StoragePoolCapabilities;
-    config: StoragePoolConfigView;
+    config: StoragePoolConfigViewWritable;
     createdAt: string;
     driver: string;
     id: string;
@@ -3631,6 +3636,30 @@ export type StoragePoolWritable = {
     repositoryCount: number;
     totalBytes: number;
     updatedAt: string;
+};
+
+export type StoragePoolConfigViewWritable = {
+    accountName?: string;
+    /**
+     * Credential source for object storage pools
+     */
+    authMode?: 'static' | 'aws_default' | 'shared_key' | 'sas' | 'default_credential' | 'service_account_json' | 'adc' | 'anonymous';
+    autoCreateBucket?: boolean;
+    bucket?: string;
+    container?: string;
+    endpoint?: string;
+    fsAccelEnabled?: boolean;
+    fsAccelHeader?: 'X-Accel-Redirect' | 'X-Sendfile';
+    fsAccelPrefix?: string;
+    hasAccessKey: boolean;
+    hasAccountKey?: boolean;
+    hasSasToken?: boolean;
+    hasSecretKey: boolean;
+    pathStyle?: boolean;
+    prefix?: string;
+    publicEndpoint?: string;
+    region?: string;
+    rootDir?: string;
 };
 
 export type StoragePoolListWritable = {
@@ -3739,7 +3768,7 @@ export type UpdateStoragePoolRequestWritable = {
     /**
      * Changing credential source removes incompatible stored credentials
      */
-    authMode?: 'static' | 'aws_default' | 'shared_key' | 'sas' | 'default_credential';
+    authMode?: 'static' | 'aws_default' | 'shared_key' | 'sas' | 'default_credential' | 'service_account_json' | 'adc' | 'anonymous';
     autoCreateBucket?: boolean;
     bucket?: string;
     container?: string;
@@ -3756,6 +3785,10 @@ export type UpdateStoragePoolRequestWritable = {
     rootDir?: string;
     sasToken?: string;
     secretKey?: string;
+    /**
+     * Replace the GCS service account JSON key
+     */
+    serviceAccountJson?: string;
 };
 
 export type UpdateTeamRequestWritable = {

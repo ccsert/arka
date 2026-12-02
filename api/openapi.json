@@ -1832,13 +1832,16 @@
             "type": "string"
           },
           "authMode": {
-            "description": "Defaults to static for S3 and shared_key for Azure Blob",
+            "description": "Defaults to static for S3, shared_key for Azure Blob, and adc for GCS",
             "enum": [
               "static",
               "aws_default",
               "shared_key",
               "sas",
-              "default_credential"
+              "default_credential",
+              "service_account_json",
+              "adc",
+              "anonymous"
             ],
             "type": "string"
           },
@@ -1847,7 +1850,7 @@
             "type": "boolean"
           },
           "bucket": {
-            "description": "S3/RustFS bucket name (when driver=s3)",
+            "description": "Bucket name for S3/RustFS or GCS",
             "type": "string"
           },
           "container": {
@@ -1858,12 +1861,13 @@
             "enum": [
               "fs",
               "s3",
-              "azure_blob"
+              "azure_blob",
+              "gcs"
             ],
             "type": "string"
           },
           "endpoint": {
-            "description": "S3 service endpoint or optional Azure account endpoint (including the account path for Azurite)",
+            "description": "S3 service endpoint, optional Azure account endpoint (including the account path for Azurite), or optional GCS endpoint",
             "type": "string"
           },
           "fsAccelEnabled": {
@@ -1896,7 +1900,7 @@
             "type": "boolean"
           },
           "prefix": {
-            "description": "Optional Azure Blob object prefix",
+            "description": "Optional Azure Blob or GCS object prefix",
             "type": "string"
           },
           "publicEndpoint": {
@@ -1919,6 +1923,12 @@
           "secretKey": {
             "description": "S3/RustFS secret access key",
             "type": "string"
+          },
+          "serviceAccountJson": {
+            "description": "GCS service account JSON key",
+            "maxLength": 65536,
+            "type": "string",
+            "writeOnly": true
           }
         },
         "required": [
@@ -6451,7 +6461,10 @@
               "aws_default",
               "shared_key",
               "sas",
-              "default_credential"
+              "default_credential",
+              "service_account_json",
+              "adc",
+              "anonymous"
             ],
             "type": "string"
           },
@@ -6490,6 +6503,10 @@
             "type": "boolean"
           },
           "hasSecretKey": {
+            "type": "boolean"
+          },
+          "hasServiceAccountJson": {
+            "readOnly": true,
             "type": "boolean"
           },
           "pathStyle": {
@@ -7055,7 +7072,10 @@
               "aws_default",
               "shared_key",
               "sas",
-              "default_credential"
+              "default_credential",
+              "service_account_json",
+              "adc",
+              "anonymous"
             ],
             "type": "string"
           },
@@ -7114,6 +7134,12 @@
           },
           "secretKey": {
             "type": "string"
+          },
+          "serviceAccountJson": {
+            "description": "Replace the GCS service account JSON key",
+            "maxLength": 65536,
+            "type": "string",
+            "writeOnly": true
           }
         },
         "type": "object"

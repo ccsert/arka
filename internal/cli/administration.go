@@ -70,13 +70,34 @@ func (o *options) jobs() *cobra.Command {
 
 func (o *options) pools() *cobra.Command {
 	var in api.CreateStoragePoolRequest
-	var pathStyle, autoCreate, accelEnabled bool
+	var pathStyle, autoCreate, accelEnabled, replaceGCSKey bool
+	var gcsAuthMode string
 	create := o.operationWithBody("create", "createStoragePool", "name", func(cmd *cobra.Command, args []string) (any, error) {
 		if len(args) != 1 {
 			return nil, fmt.Errorf("provide the pool name or a JSON body")
 		}
 		result := in
 		result.Name = args[0]
+		mode, err := poolAuthMode(cmd, &in.AuthMode, &gcsAuthMode)
+		if err != nil {
+			return nil, err
+		}
+		if (cmd.Flags().Changed("gcs-auth-mode") || replaceGCSKey) && result.Driver != "gcs" {
+			return nil, fmt.Errorf("GCS credential flags require --driver gcs")
+		}
+		if mode != nil {
+			result.AuthMode = *mode
+		}
+		if result.Driver == "gcs" && (result.AuthMode == "service_account_json" || replaceGCSKey) {
+			if mode == nil && replaceGCSKey {
+				result.AuthMode = "service_account_json"
+			}
+			key, err := gcsServiceAccountKey()
+			if err != nil {
+				return nil, err
+			}
+			result.ServiceAccountJSON = key
+		}
 		if result.Driver == "s3" && result.AuthMode != "aws_default" {
 			result.AccessKey = os.Getenv("ARKA_S3_ACCESS_KEY")
 			result.SecretKey = os.Getenv("ARKA_S3_SECRET_KEY")
@@ -95,8 +116,9 @@ func (o *options) pools() *cobra.Command {
 		return result, nil
 	})
 	create.Flags().StringVar(&in.AuthMode, "auth-mode", "", "Object storage credential source")
-	create.Flags().StringVar(&in.Driver, "driver", "fs", "Storage driver (fs, s3, azure_blob)")
+	create.Flags().StringVar(&in.Driver, "driver", "fs", "Storage driver (fs, s3, azure_blob, gcs)")
 	bindPoolFlags(create, &in.RootDir, &in.Endpoint, &in.PublicEndpoint, &in.Region, &in.Bucket, &in.IsDefault, &pathStyle, &autoCreate)
+	bindGCSPoolFlags(create, &gcsAuthMode, &replaceGCSKey)
 	bindAzurePoolFlags(create, &in.AccountName, &in.Container, &in.Prefix)
 	bindFSAccelFlags(create, &accelEnabled, &in.FSAccelPrefix, &in.FSAccelHeader)
 	return group("pools", "Manage blob storage pools", o.operation("list", "listStoragePools"), o.operation("get", "getStoragePool"), o.operation("usage", "getStoragePoolUsage"),
@@ -105,13 +127,17 @@ func (o *options) pools() *cobra.Command {
 
 func (o *options) poolUpdate() *cobra.Command {
 	var name, root, endpoint, publicEndpoint, region, bucket, authMode string
-	var accountName, container, prefix string
+	var accountName, container, prefix, gcsAuthMode string
 	var isDefault, pathStyle, autoCreate, replaceCredentials bool
-	var replaceAzureKey, replaceAzureSAS, accelEnabled bool
+	var replaceAzureKey, replaceAzureSAS, replaceGCSKey, accelEnabled bool
 	var accelPrefix, accelHeader string
 	cmd := o.operationWithBody("update", "updateStoragePool", "", func(cmd *cobra.Command, _ []string) (any, error) {
+		mode, err := poolAuthMode(cmd, &authMode, &gcsAuthMode)
+		if err != nil {
+			return nil, err
+		}
 		in := api.UpdateStoragePoolRequest{
-			AuthMode: changedFlag(cmd, "auth-mode", &authMode),
+			AuthMode: mode,
 			Name:     changedFlag(cmd, "name", &name), IsDefault: changedFlag(cmd, "default", &isDefault),
 			RootDir: changedFlag(cmd, "root-dir", &root), Endpoint: changedFlag(cmd, "endpoint", &endpoint),
 			PublicEndpoint: changedFlag(cmd, "public-endpoint", &publicEndpoint), Region: changedFlag(cmd, "region", &region),
@@ -129,6 +155,13 @@ func (o *options) poolUpdate() *cobra.Command {
 				return nil, fmt.Errorf("set ARKA_S3_ACCESS_KEY and ARKA_S3_SECRET_KEY to replace credentials")
 			}
 			in.AccessKey, in.SecretKey = &key, &secret
+		}
+		if replaceGCSKey {
+			key, err := gcsServiceAccountKey()
+			if err != nil {
+				return nil, err
+			}
+			in.ServiceAccountJSON = &key
 		}
 		if replaceAzureKey && replaceAzureSAS {
 			return nil, fmt.Errorf("select one Azure credential to replace")
@@ -155,6 +188,7 @@ func (o *options) poolUpdate() *cobra.Command {
 	cmd.Flags().BoolVar(&replaceAzureKey, "replace-azure-key", false, "Replace the Azure key from ARKA_AZURE_ACCOUNT_KEY")
 	cmd.Flags().BoolVar(&replaceAzureSAS, "replace-azure-sas", false, "Replace the Azure SAS credential from ARKA_AZURE_SAS_TOKEN")
 	bindPoolFlags(cmd, &root, &endpoint, &publicEndpoint, &region, &bucket, &isDefault, &pathStyle, &autoCreate)
+	bindGCSPoolFlags(cmd, &gcsAuthMode, &replaceGCSKey)
 	bindAzurePoolFlags(cmd, &accountName, &container, &prefix)
 	bindFSAccelFlags(cmd, &accelEnabled, &accelPrefix, &accelHeader)
 	return cmd
@@ -162,10 +196,10 @@ func (o *options) poolUpdate() *cobra.Command {
 
 func bindPoolFlags(cmd *cobra.Command, root, endpoint, publicEndpoint, region, bucket *string, isDefault, pathStyle, autoCreate *bool) {
 	cmd.Flags().StringVar(root, "root-dir", "", "Filesystem root directory")
-	cmd.Flags().StringVar(endpoint, "endpoint", "", "S3 or Azure service endpoint")
+	cmd.Flags().StringVar(endpoint, "endpoint", "", "S3, Azure or GCS service endpoint")
 	cmd.Flags().StringVar(publicEndpoint, "public-endpoint", "", "S3 presigning endpoint")
 	cmd.Flags().StringVar(region, "region", "", "S3 region")
-	cmd.Flags().StringVar(bucket, "bucket", "", "S3 bucket")
+	cmd.Flags().StringVar(bucket, "bucket", "", "S3 or GCS bucket")
 	cmd.Flags().BoolVar(isDefault, "default", false, "Use as the default pool")
 	cmd.Flags().BoolVar(pathStyle, "path-style", true, "Use S3 path-style addressing")
 	cmd.Flags().BoolVar(autoCreate, "auto-create-bucket", true, "Create the S3 bucket if missing")
@@ -174,11 +208,35 @@ func bindPoolFlags(cmd *cobra.Command, root, endpoint, publicEndpoint, region, b
 func bindAzurePoolFlags(cmd *cobra.Command, account, container, prefix *string) {
 	cmd.Flags().StringVar(account, "account-name", "", "Azure storage account name")
 	cmd.Flags().StringVar(container, "container", "", "Existing Azure Blob container")
-	cmd.Flags().StringVar(prefix, "prefix", "", "Azure Blob object prefix")
+	cmd.Flags().StringVar(prefix, "prefix", "", "Azure Blob or GCS object prefix")
 }
 
 func bindFSAccelFlags(cmd *cobra.Command, enabled *bool, prefix, header *string) {
 	cmd.Flags().BoolVar(enabled, "fs-accel-enabled", false, "Enable trusted-proxy filesystem downloads")
 	cmd.Flags().StringVar(prefix, "fs-accel-prefix", "", "Internal URI prefix for X-Accel-Redirect")
 	cmd.Flags().StringVar(header, "fs-accel-header", "", "X-Accel-Redirect or X-Sendfile")
+}
+
+func bindGCSPoolFlags(cmd *cobra.Command, authMode *string, replaceKey *bool) {
+	cmd.Flags().StringVar(authMode, "gcs-auth-mode", "", "GCS authentication (service_account_json, adc, anonymous)")
+	cmd.Flags().BoolVar(replaceKey, "replace-gcs-key", false, "Read the GCS service account key from ARKA_GCS_SERVICE_ACCOUNT_JSON")
+}
+
+func poolAuthMode(cmd *cobra.Command, authMode, gcsAuthMode *string) (*string, error) {
+	mode := changedFlag(cmd, "auth-mode", authMode)
+	if gcs := changedFlag(cmd, "gcs-auth-mode", gcsAuthMode); gcs != nil {
+		if mode != nil {
+			return nil, fmt.Errorf("select one of --auth-mode and --gcs-auth-mode")
+		}
+		return gcs, nil
+	}
+	return mode, nil
+}
+
+func gcsServiceAccountKey() (string, error) {
+	key := os.Getenv("ARKA_GCS_SERVICE_ACCOUNT_JSON")
+	if key == "" {
+		return "", fmt.Errorf("set ARKA_GCS_SERVICE_ACCOUNT_JSON to supply a GCS service account key")
+	}
+	return key, nil
 }

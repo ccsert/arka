@@ -16,18 +16,18 @@ type StoragePoolConfigSummary struct {
 	RootDir, Endpoint, PublicEndpoint, Region, Bucket       string
 	PathStyle, AutoCreateBucket, HasAccessKey, HasSecretKey bool
 	AccountName, Container, Prefix                          string
-	HasAccountKey, HasSASToken                              bool
+	HasAccountKey, HasSASToken, HasServiceAccountJSON       bool
 	FSAccelEnabled                                          bool
 	FSAccelPrefix, FSAccelHeader                            string
 }
 
 type StoragePoolConfigPatch struct {
-	AuthMode                                                                *string
-	RootDir, Endpoint, PublicEndpoint, Region, Bucket, AccessKey, SecretKey *string
-	PathStyle, AutoCreateBucket                                             *bool
-	AccountName, Container, Prefix, AccountKey, SASToken                    *string
-	FSAccelEnabled                                                          *bool
-	FSAccelPrefix, FSAccelHeader                                            *string
+	AuthMode                                                                 *string
+	RootDir, Endpoint, PublicEndpoint, Region, Bucket, AccessKey, SecretKey  *string
+	PathStyle, AutoCreateBucket                                              *bool
+	AccountName, Container, Prefix, AccountKey, SASToken, ServiceAccountJSON *string
+	FSAccelEnabled                                                           *bool
+	FSAccelPrefix, FSAccelHeader                                             *string
 }
 
 type StoragePoolInput struct {
@@ -66,6 +66,8 @@ func storagePoolCapabilities(driver, authMode string) StoragePoolCapabilities {
 		return StoragePoolCapabilities{UploadStaging: true, GenerationCleanup: true, PresignedDownload: true}
 	case "azure_blob":
 		return StoragePoolCapabilities{UploadStaging: true, GenerationCleanup: true, PresignedDownload: authMode == "shared_key"}
+	case "gcs":
+		return StoragePoolCapabilities{UploadStaging: true, GenerationCleanup: true, PresignedDownload: authMode == "service_account_json"}
 	default:
 		return StoragePoolCapabilities{}
 	}
@@ -89,6 +91,7 @@ type poolConfig struct {
 	Container            string `json:"container,omitempty"`
 	Prefix               string `json:"prefix,omitempty"`
 	AccountKey           string `json:"accountKey,omitempty"`
+	ServiceAccountJSON   string `json:"serviceAccountJson,omitempty"`
 	SASToken             string `json:"sasToken,omitempty"`
 	FSAccelEnabled       bool   `json:"fsAccelEnabled,omitempty"`
 	FSAccelPrefix        string `json:"fsAccelPrefix,omitempty"`
@@ -103,6 +106,9 @@ func patchedValue[T any](old T, patch *T) T {
 }
 
 func mergePoolConfig(driver string, existing json.RawMessage, patch StoragePoolConfigPatch) (json.RawMessage, error) {
+	if driver != "gcs" && patchedValue("", patch.ServiceAccountJSON) != "" {
+		return nil, domain.InvalidInput("serviceAccountJson applies only to GCS storage pools")
+	}
 	var c poolConfig
 	if len(existing) != 0 {
 		if err := json.Unmarshal(existing, &c); err != nil {
@@ -149,8 +155,21 @@ func mergePoolConfig(driver string, existing json.RawMessage, patch StoragePoolC
 		if err := c.patchAzureAuth(patch); err != nil {
 			return nil, err
 		}
+	case "gcs":
+		c.Bucket = patchedValue(c.Bucket, patch.Bucket)
+		c.Endpoint = patchedValue(c.Endpoint, patch.Endpoint)
+		c.Prefix = patchedValue(c.Prefix, patch.Prefix)
+		mode := patchedValue(c.AuthMode, patch.AuthMode)
+		if mode == "" {
+			mode = "adc"
+		}
+		if mode != c.AuthMode {
+			c.ServiceAccountJSON = ""
+		}
+		c.AuthMode = mode
+		c.ServiceAccountJSON = patchedValue(c.ServiceAccountJSON, patch.ServiceAccountJSON)
 	default:
-		return nil, domain.InvalidInput("storage pool driver must be fs, s3 or azure_blob")
+		return nil, domain.InvalidInput("storage pool driver must be fs, s3, azure_blob or gcs")
 	}
 	return json.Marshal(c)
 }
@@ -236,6 +255,10 @@ func poolViewWithUsage(pool domain.StoragePool, usage domain.StoragePoolUsage) (
 		config.AuthMode = c.AuthMode
 		config.AccountName, config.Container, config.Prefix = c.AccountName, c.Container, c.Prefix
 		config.HasAccountKey, config.HasSASToken = c.AccountKey != "", c.SASToken != ""
+	}
+	if pool.Driver == "gcs" {
+		config.AuthMode, config.Prefix = c.AuthMode, c.Prefix
+		config.HasServiceAccountJSON = c.ServiceAccountJSON != ""
 	}
 	if pool.Driver == "fs" {
 		config.FSAccelEnabled, config.FSAccelPrefix, config.FSAccelHeader = c.FSAccelEnabled, c.FSAccelPrefix, c.FSAccelHeader

@@ -75,7 +75,7 @@ func (s *Server) registerStoragePoolRoutes() {
 					AuthMode: authMode,
 					RootDir:  &b.RootDir, Endpoint: &b.Endpoint, PublicEndpoint: &b.PublicEndpoint, Region: &b.Region,
 					Bucket: &b.Bucket, AccessKey: &b.AccessKey, SecretKey: &b.SecretKey, PathStyle: b.PathStyle, AutoCreateBucket: b.AutoCreateBucket,
-					AccountName: &b.AccountName, Container: &b.Container, Prefix: &b.Prefix, AccountKey: &b.AccountKey, SASToken: &b.SASToken,
+					AccountName: &b.AccountName, Container: &b.Container, Prefix: &b.Prefix, AccountKey: &b.AccountKey, SASToken: &b.SASToken, ServiceAccountJSON: &b.ServiceAccountJSON,
 					FSAccelEnabled: b.FSAccelEnabled, FSAccelPrefix: &b.FSAccelPrefix, FSAccelHeader: &b.FSAccelHeader,
 				},
 			})
@@ -105,7 +105,7 @@ func (s *Server) registerStoragePoolRoutes() {
 					AuthMode: b.AuthMode,
 					RootDir:  b.RootDir, Endpoint: b.Endpoint, PublicEndpoint: b.PublicEndpoint, Region: b.Region,
 					Bucket: b.Bucket, AccessKey: b.AccessKey, SecretKey: b.SecretKey, PathStyle: b.PathStyle, AutoCreateBucket: b.AutoCreateBucket,
-					AccountName: b.AccountName, Container: b.Container, Prefix: b.Prefix, AccountKey: b.AccountKey, SASToken: b.SASToken,
+					AccountName: b.AccountName, Container: b.Container, Prefix: b.Prefix, AccountKey: b.AccountKey, SASToken: b.SASToken, ServiceAccountJSON: b.ServiceAccountJSON,
 					FSAccelEnabled: b.FSAccelEnabled, FSAccelPrefix: b.FSAccelPrefix, FSAccelHeader: b.FSAccelHeader,
 				},
 			})

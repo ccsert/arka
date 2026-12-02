@@ -58,6 +58,7 @@ import (
 	"github.com/ccsert/arka/internal/spi"
 	azurestore "github.com/ccsert/arka/internal/storage/azure"
 	fsstore "github.com/ccsert/arka/internal/storage/fs"
+	gcsstore "github.com/ccsert/arka/internal/storage/gcs"
 	s3store "github.com/ccsert/arka/internal/storage/s3"
 	"github.com/ccsert/arka/internal/store/postgres"
 	"github.com/ccsert/arka/internal/webhooks"
@@ -101,6 +102,7 @@ func blobStoreRegistry() *spi.BlobStoreRegistry {
 	registry.MustRegisterWithIdentity("fs", fsstore.Factory, fsstore.BackendIdentity)
 	registry.MustRegisterWithBackendAliases("s3", s3store.Factory, s3store.BackendIdentity, s3store.BackendAliases)
 	registry.MustRegisterWithIdentity("azure_blob", azurestore.Factory, azurestore.BackendIdentity)
+	registry.MustRegisterWithIdentity("gcs", gcsstore.Factory, gcsstore.BackendIdentity)
 	return registry
 }
 
@@ -174,6 +176,14 @@ func runServer() error {
 	// 2. Pluggable BlobStore registry + default storage pool.
 	var poolCfg []byte
 	switch cfg.StorageDriver {
+	case "gcs":
+		poolCfg, _ = json.Marshal(gcsstore.Config{
+			Bucket: cfg.GCSBucket, Prefix: cfg.GCSPrefix, Endpoint: cfg.GCSEndpoint,
+			AuthMode: cfg.GCSAuthMode, ServiceAccountJSON: cfg.GCSServiceAccountJSON,
+		})
+		if _, err := blobRegistry.Build(ctx, cfg.StorageDriver, poolCfg); err != nil {
+			return fmt.Errorf("configure default GCS pool: %w", err)
+		}
 	case "azure_blob":
 		poolCfg, _ = json.Marshal(azurestore.Config{
 			AuthMode: cfg.AzureAuthMode, AccountName: cfg.AzureAccountName, Container: cfg.AzureContainer,

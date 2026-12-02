@@ -367,7 +367,10 @@ export const zCreateStoragePoolRequest = z.object({
         'aws_default',
         'shared_key',
         'sas',
-        'default_credential'
+        'default_credential',
+        'service_account_json',
+        'adc',
+        'anonymous'
     ]).optional(),
     autoCreateBucket: z.boolean().optional(),
     bucket: z.string().optional(),
@@ -375,7 +378,8 @@ export const zCreateStoragePoolRequest = z.object({
     driver: z.enum([
         'fs',
         's3',
-        'azure_blob'
+        'azure_blob',
+        'gcs'
     ]),
     endpoint: z.string().optional(),
     fsAccelEnabled: z.boolean().optional(),
@@ -1466,7 +1470,10 @@ export const zStoragePoolConfigView = z.object({
         'aws_default',
         'shared_key',
         'sas',
-        'default_credential'
+        'default_credential',
+        'service_account_json',
+        'adc',
+        'anonymous'
     ]).optional(),
     autoCreateBucket: z.boolean().optional(),
     bucket: z.string().optional(),
@@ -1479,6 +1486,7 @@ export const zStoragePoolConfigView = z.object({
     hasAccountKey: z.boolean().optional(),
     hasSasToken: z.boolean().optional(),
     hasSecretKey: z.boolean(),
+    hasServiceAccountJson: z.boolean().readonly().optional(),
     pathStyle: z.boolean().optional(),
     prefix: z.string().optional(),
     publicEndpoint: z.string().optional(),
@@ -1591,7 +1599,10 @@ export const zUpdateStoragePoolRequest = z.object({
         'aws_default',
         'shared_key',
         'sas',
-        'default_credential'
+        'default_credential',
+        'service_account_json',
+        'adc',
+        'anonymous'
     ]).optional(),
     autoCreateBucket: z.boolean().optional(),
     bucket: z.string().optional(),
@@ -2257,7 +2268,10 @@ export const zCreateStoragePoolRequestWritable = z.object({
         'aws_default',
         'shared_key',
         'sas',
-        'default_credential'
+        'default_credential',
+        'service_account_json',
+        'adc',
+        'anonymous'
     ]).optional(),
     autoCreateBucket: z.boolean().optional(),
     bucket: z.string().optional(),
@@ -2265,7 +2279,8 @@ export const zCreateStoragePoolRequestWritable = z.object({
     driver: z.enum([
         'fs',
         's3',
-        'azure_blob'
+        'azure_blob',
+        'gcs'
     ]),
     endpoint: z.string().optional(),
     fsAccelEnabled: z.boolean().optional(),
@@ -2279,7 +2294,8 @@ export const zCreateStoragePoolRequestWritable = z.object({
     region: z.string().optional(),
     rootDir: z.string().optional(),
     sasToken: z.string().optional(),
-    secretKey: z.string().optional()
+    secretKey: z.string().optional(),
+    serviceAccountJson: z.string().max(65536).optional()
 });
 
 export const zCreateTeamRequestWritable = z.object({
@@ -2966,10 +2982,40 @@ export const zStartMigrationJobRequestWritable = z.object({
     targetRepoId: z.string()
 });
 
+export const zStoragePoolConfigViewWritable = z.object({
+    accountName: z.string().optional(),
+    authMode: z.enum([
+        'static',
+        'aws_default',
+        'shared_key',
+        'sas',
+        'default_credential',
+        'service_account_json',
+        'adc',
+        'anonymous'
+    ]).optional(),
+    autoCreateBucket: z.boolean().optional(),
+    bucket: z.string().optional(),
+    container: z.string().optional(),
+    endpoint: z.string().optional(),
+    fsAccelEnabled: z.boolean().optional(),
+    fsAccelHeader: z.enum(['X-Accel-Redirect', 'X-Sendfile']).optional(),
+    fsAccelPrefix: z.string().optional(),
+    hasAccessKey: z.boolean(),
+    hasAccountKey: z.boolean().optional(),
+    hasSasToken: z.boolean().optional(),
+    hasSecretKey: z.boolean(),
+    pathStyle: z.boolean().optional(),
+    prefix: z.string().optional(),
+    publicEndpoint: z.string().optional(),
+    region: z.string().optional(),
+    rootDir: z.string().optional()
+});
+
 export const zStoragePoolWritable = z.object({
     blobCount: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     capabilities: zStoragePoolCapabilities,
-    config: zStoragePoolConfigView,
+    config: zStoragePoolConfigViewWritable,
     createdAt: z.string().datetime(),
     driver: z.string(),
     id: z.string(),
@@ -3056,7 +3102,10 @@ export const zUpdateStoragePoolRequestWritable = z.object({
         'aws_default',
         'shared_key',
         'sas',
-        'default_credential'
+        'default_credential',
+        'service_account_json',
+        'adc',
+        'anonymous'
     ]).optional(),
     autoCreateBucket: z.boolean().optional(),
     bucket: z.string().optional(),
@@ -3073,7 +3122,8 @@ export const zUpdateStoragePoolRequestWritable = z.object({
     region: z.string().optional(),
     rootDir: z.string().optional(),
     sasToken: z.string().optional(),
-    secretKey: z.string().optional()
+    secretKey: z.string().optional(),
+    serviceAccountJson: z.string().max(65536).optional()
 });
 
 export const zUpdateTeamRequestWritable = z.object({
