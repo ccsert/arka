@@ -220,6 +220,8 @@ func NewServer(opts ServerOptions) *Server {
 	s.registerRBACRoutes()
 	s.registerRepositoryRoutes()
 	s.registerSearchRoutes()
+	s.registerAssetPropertyRoutes()
+	s.registerBuildRoutes()
 	s.registerStoragePoolRoutes()
 	s.registerGovernanceRoutes()
 	s.registerOperationsRoutes()

@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -47,145 +46,34 @@ func (k *Kernel) PutAsset(ctx context.Context, req spi.PutAssetRequest) (domain.
 	}
 	return prepared(ctx)
 }
-func (k *Kernel) putAssetBlob(ctx context.Context, bs spi.BlobStore, req spi.PutAssetRequest) (domain.Blob, error) {
-	blobForDigest := func(d spi.BlobDigest) (domain.Blob, error) {
-		if req.ExpectedSHA256 != "" && !strings.EqualFold(req.ExpectedSHA256, d.SHA256) {
-			return domain.Blob{}, domain.ChecksumMismatch(fmt.Sprintf("sha256 mismatch: expected %s, got %s", req.ExpectedSHA256, d.SHA256))
-		}
-		if req.ExpectedSHA1 != "" && !strings.EqualFold(req.ExpectedSHA1, d.SHA1) {
-			return domain.Blob{}, domain.ChecksumMismatch(fmt.Sprintf("sha1 mismatch: expected %s, got %s", req.ExpectedSHA1, d.SHA1))
-		}
-		if req.ExpectedMD5 != "" && !strings.EqualFold(req.ExpectedMD5, d.MD5) {
-			return domain.Blob{}, domain.ChecksumMismatch(fmt.Sprintf("md5 mismatch: expected %s, got %s", req.ExpectedMD5, d.MD5))
-		}
-		return domain.Blob{ID: domain.NewBlobID(), PoolID: req.Repository.PoolID, SHA256: d.SHA256, SHA512: d.SHA512, SHA1: d.SHA1, MD5: d.MD5, SizeBytes: d.SizeBytes}, nil
+
+type reindexRepositoryKey struct{}
+
+func (k *Kernel) PutReindexMetadata(ctx context.Context, req spi.PutAssetRequest) (domain.Asset, error) {
+	repo, ok := ctx.Value(reindexRepositoryKey{}).(domain.Repository)
+	if !ok || repo.ID != req.Repository.ID || repo.Type != domain.RepoTypeHosted || req.IsProxyCache || req.Coordinate != nil {
+		return domain.Asset{}, domain.InvalidState("generated metadata requires an active hosted repository reindex")
 	}
-	writer, managed := k.store.(spi.BlobWriteStore)
-	if !managed {
-		digest, err := bs.Put(ctx, req.Body)
-		if err != nil {
-			return domain.Blob{}, putBlobError(err)
-		}
-		blob, err := blobForDigest(digest)
-		if err != nil {
-			return domain.Blob{}, err
-		}
-		return k.store.UpsertBlob(ctx, blob)
-	}
-	keyed, ok := bs.(spi.KeyedBlobStore)
+	driver, ok := k.formats.Get(repo.Format)
 	if !ok {
-		return domain.Blob{}, domain.InvalidState("blob storage does not support immutable object keys")
+		return domain.Asset{}, domain.UnsupportedFormat(repo.Format)
 	}
-	limited, stopLimit := context.WithTimeout(ctx, spi.BlobWriteMaxDuration)
-	defer stopLimit()
-	writeCtx, stopWrite := context.WithCancelCause(limited)
-	defer stopWrite(nil)
-	stopShutdown := context.AfterFunc(k.bgCtx, func() { stopWrite(context.Canceled) })
-	defer stopShutdown()
-	leaseCtx, stopLease := context.WithCancel(writeCtx)
-	var heartbeatDone <-chan struct{}
-	finishLease := func() {
-		stopLease()
-		if heartbeatDone != nil {
-			<-heartbeatDone
-		}
+	classifier, ok := driver.(interface{ AllowsOverwrite(string) bool })
+	if !ok || !classifier.AllowsOverwrite(req.RelPath) {
+		return domain.Asset{}, domain.InvalidInput("path is not mutable repository metadata")
 	}
-	defer finishLease()
-
-	var blob domain.Blob
-	var missing *domain.Blob
-	var fresh bool
-	_, err := keyed.PutWithKey(writeCtx, req.Body, func(digest spi.BlobDigest) (string, error) {
-		candidate, err := blobForDigest(digest)
-		if err != nil {
-			return "", err
-		}
-		candidate.StorageKey = candidate.SHA256 + strings.ReplaceAll(candidate.ID.String(), "-", "")
-		blob, err = writer.PrepareBlobWrite(writeCtx, candidate, nil)
-		if err != nil {
-			return "", err
-		}
-		if blob.ID != candidate.ID {
-			exists, err := bs.Exists(writeCtx, blob.ObjectKey())
-			if err != nil {
-				return "", domain.StorageError("verify existing blob bytes", err)
-			}
-			if exists {
-				return "", nil
-			}
-			observed := blob
-			missing = &observed
-			blob, err = writer.PrepareBlobWrite(writeCtx, candidate, missing)
-			if err != nil || blob.ID != candidate.ID {
-				return "", err
-			}
-		}
-		k.bgMu.Lock()
-		defer k.bgMu.Unlock()
-		if err := k.bgCtx.Err(); err != nil {
-			return "", err
-		}
-		fresh = true
-		done := make(chan struct{})
-		heartbeatDone = done
-		k.bgWG.Go(func() {
-			defer close(done)
-			ticker := time.NewTicker(k.blobWriteRenewInterval)
-			defer ticker.Stop()
-			if err := renewBlobWriteLease(leaseCtx, writer, candidate.ID, ticker.C); err != nil && leaseCtx.Err() == nil {
-				stopWrite(err)
-			}
-		})
-		return candidate.StorageKey, nil
-	})
-	// Once storage returns, the registration transaction owns the lease check.
-	// Stop the heartbeat before it can mistake a committed intent for a lost lease.
-	finishLease()
+	if _, ok := k.store.(spi.ReindexMetadataStore); !ok {
+		return domain.Asset{}, domain.InvalidState("generated metadata storage is unavailable")
+	}
+	req.Repository = repo
+	prepared, err := k.prepareAsset(ctx, req, true)
 	if err != nil {
-		// A storage error after handing off the key may still have committed bytes.
-		// The inactive lease and quiet interval let GC resolve that outcome.
-		if cause := context.Cause(writeCtx); cause != nil {
-			return domain.Blob{}, putBlobError(cause)
-		}
-		return domain.Blob{}, putBlobError(err)
+		return domain.Asset{}, err
 	}
-	if !fresh {
-		return blob, nil
-	}
-	saved, err := writer.CommitBlobWrite(writeCtx, blob, missing)
-	if err != nil {
-		// Storage confirmed the PUT. Release its lease even if registration failed.
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-		defer cancel()
-		_ = writer.ConfirmUnpublishedBlobWrite(cleanup, blob.ID)
-	}
-	return saved, err
+	return prepared(ctx)
 }
 
-func renewBlobWriteLease(ctx context.Context, writer spi.BlobWriteStore, id domain.BlobID, ticks <-chan time.Time) error {
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticks:
-			renewCtx, cancel := context.WithTimeout(ctx, spi.BlobWriteLease/3)
-			err := writer.RenewBlobWriteLease(renewCtx, id)
-			cancel()
-			if err != nil {
-				return err
-			}
-		}
-	}
-}
-
-func putBlobError(err error) error {
-	if de, ok := domain.AsError(err); ok {
-		return de
-	}
-	return domain.StorageError("store blob bytes", err)
-}
-
-func (k *Kernel) recordAsset(ctx context.Context, req spi.PutAssetRequest, blob domain.Blob) (domain.Asset, error) {
+func (k *Kernel) recordAsset(ctx context.Context, req spi.PutAssetRequest, blob domain.Blob, reindexMetadata bool) (domain.Asset, error) {
 	var err error
 	var artifactID *domain.ArtifactID
 	if req.Coordinate != nil && req.Coordinate.Name != "" {
@@ -256,7 +144,13 @@ func (k *Kernel) recordAsset(ctx context.Context, req spi.PutAssetRequest, blob 
 	if store, ok := k.store.(spi.QuotaAwareArtifactStore); ok {
 		var saved domain.Asset
 		var projected int64
-		if writer, ok := store.(interface {
+		if reindexMetadata {
+			writer, ok := store.(spi.ReindexMetadataStore)
+			if !ok {
+				return domain.Asset{}, domain.InvalidState("generated metadata storage is unavailable")
+			}
+			saved, projected, err = writer.WriteReindexMetadata(ctx, asset)
+		} else if writer, ok := store.(interface {
 			WriteAsset(context.Context, domain.Asset, bool) (domain.Asset, int64, error)
 		}); ok {
 			var mutable bool

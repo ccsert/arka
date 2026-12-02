@@ -382,6 +382,106 @@ export type BlobGcResult = {
     reclaimedBytes: number;
 };
 
+export type BlockedPromotionItem = {
+    code: string;
+    message: string;
+    path: string;
+};
+
+export type BuildArtifact = {
+    assetId?: string;
+    moduleName?: string;
+    path: string;
+    repositoryId: string;
+    sha256: string;
+    sizeBytes: number;
+};
+
+export type BuildArtifactReference = {
+    assetId?: string;
+    moduleName?: string;
+    /**
+     * Used to locate the asset when assetId is absent
+     */
+    path?: string;
+    repositoryId: string;
+    sha256?: string;
+};
+
+export type BuildDependency = {
+    moduleName?: string;
+    path: string;
+    /**
+     * Repository UUID; omitted or empty for external dependencies
+     */
+    repositoryId?: string;
+    scope?: string;
+    /**
+     * Derived from the stored asset when omitted for a repository dependency
+     */
+    sha256?: string;
+};
+
+export type BuildDetail = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    artifactCount: number;
+    artifacts: Array<BuildArtifact> | null;
+    ciUrl?: string;
+    createdAt: string;
+    createdBy?: string;
+    dependencies: Array<BuildDependency> | null;
+    id: string;
+    name: string;
+    number: string;
+    promotions: Array<BuildPromotion> | null;
+    properties: Array<PropertyEntry> | null;
+    startedAt?: string;
+    status: string;
+    vcsBranch?: string;
+    vcsRevision?: string;
+    vcsUrl?: string;
+};
+
+export type BuildList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<BuildSummary> | null;
+    total: number;
+};
+
+export type BuildPromotion = {
+    buildId: string;
+    comment?: string;
+    createdAt: string;
+    id: string;
+    promotedBy?: string;
+    promotedCount: number;
+    skippedCount: number;
+    sourceRepositoryId: string;
+    status: string;
+    targetRepositoryId: string;
+};
+
+export type BuildSummary = {
+    artifactCount: number;
+    ciUrl?: string;
+    createdAt: string;
+    createdBy?: string;
+    id: string;
+    name: string;
+    number: string;
+    startedAt?: string;
+    status: string;
+    vcsBranch?: string;
+    vcsRevision?: string;
+    vcsUrl?: string;
+};
+
 export type ChangePasswordRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -471,6 +571,24 @@ export type CreateApiTokenResponse = {
      */
     plaintext: string;
     token: ApiToken;
+};
+
+export type CreateBuildRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    artifacts: Array<BuildArtifactReference> | null;
+    ciUrl?: string;
+    dependencies?: Array<BuildDependency> | null;
+    name: string;
+    number: string;
+    properties?: Array<PropertyEntry> | null;
+    startedAt?: string;
+    status: string;
+    vcsBranch?: string;
+    vcsRevision?: string;
+    vcsUrl?: string;
 };
 
 export type CreateMigrationSourceRequest = {
@@ -1400,6 +1518,61 @@ export type ProblemDetail = {
     type: string;
 };
 
+export type PromoteBuildRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    comment?: string;
+    copyProperties?: boolean;
+    dryRun?: boolean;
+    /**
+     * Only administrators can disable the source download policy gate
+     */
+    enforcePolicyGate?: boolean;
+    /**
+     * Properties written on new target assets, overriding copied keys
+     */
+    properties?: Array<PropertyEntry> | null;
+    sourceRepositoryId: string;
+    targetRepositoryId: string;
+};
+
+export type PromoteBuildResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Any blocked item prevents the entire batch from committing
+     */
+    blockedItems: Array<BlockedPromotionItem> | null;
+    /**
+     * Eligible paths in a dry run, or committed paths in a real promotion
+     */
+    promotedPaths: Array<string> | null;
+    promotion?: BuildPromotion;
+    /**
+     * Paths already holding the recorded content
+     */
+    skippedPaths: Array<string> | null;
+    status: 'planned' | 'blocked' | 'completed';
+};
+
+export type PropertyEntry = {
+    key: string;
+    value: string;
+};
+
+export type PropertyList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<PropertyEntry> | null;
+    total: number;
+};
+
 export type ProvisionFromSourceRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -1935,6 +2108,15 @@ export type SelectorPreviewRequest = {
     expression?: string;
     repositoryId: string;
     selectorId?: string;
+};
+
+export type SetAssetPropertiesRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    mode?: 'merge' | 'replace';
+    properties: Array<PropertyEntry> | null;
 };
 
 export type ShadowReadFailure = {
@@ -2853,6 +3035,30 @@ export type BlobGcResultWritable = {
     reclaimedBytes: number;
 };
 
+export type BuildDetailWritable = {
+    artifactCount: number;
+    artifacts: Array<BuildArtifact> | null;
+    ciUrl?: string;
+    createdAt: string;
+    createdBy?: string;
+    dependencies: Array<BuildDependency> | null;
+    id: string;
+    name: string;
+    number: string;
+    promotions: Array<BuildPromotion> | null;
+    properties: Array<PropertyEntry> | null;
+    startedAt?: string;
+    status: string;
+    vcsBranch?: string;
+    vcsRevision?: string;
+    vcsUrl?: string;
+};
+
+export type BuildListWritable = {
+    items: Array<BuildSummary> | null;
+    total: number;
+};
+
 export type ClientSnippetListWritable = {
     items: Array<ClientSnippet> | null;
     total: number;
@@ -2893,6 +3099,20 @@ export type CreateApiTokenResponseWritable = {
      */
     plaintext: string;
     token: ApiToken;
+};
+
+export type CreateBuildRequestWritable = {
+    artifacts: Array<BuildArtifactReference> | null;
+    ciUrl?: string;
+    dependencies?: Array<BuildDependency> | null;
+    name: string;
+    number: string;
+    properties?: Array<PropertyEntry> | null;
+    startedAt?: string;
+    status: string;
+    vcsBranch?: string;
+    vcsRevision?: string;
+    vcsUrl?: string;
 };
 
 export type CreateMigrationSourceRequestWritable = {
@@ -3479,6 +3699,44 @@ export type ProblemDetailWritable = {
     type: string;
 };
 
+export type PromoteBuildRequestWritable = {
+    comment?: string;
+    copyProperties?: boolean;
+    dryRun?: boolean;
+    /**
+     * Only administrators can disable the source download policy gate
+     */
+    enforcePolicyGate?: boolean;
+    /**
+     * Properties written on new target assets, overriding copied keys
+     */
+    properties?: Array<PropertyEntry> | null;
+    sourceRepositoryId: string;
+    targetRepositoryId: string;
+};
+
+export type PromoteBuildResponseWritable = {
+    /**
+     * Any blocked item prevents the entire batch from committing
+     */
+    blockedItems: Array<BlockedPromotionItem> | null;
+    /**
+     * Eligible paths in a dry run, or committed paths in a real promotion
+     */
+    promotedPaths: Array<string> | null;
+    promotion?: BuildPromotion;
+    /**
+     * Paths already holding the recorded content
+     */
+    skippedPaths: Array<string> | null;
+    status: 'planned' | 'blocked' | 'completed';
+};
+
+export type PropertyListWritable = {
+    items: Array<PropertyEntry> | null;
+    total: number;
+};
+
 export type ProvisionFromSourceRequestWritable = {
     anonymousRead?: boolean;
     cacheTtlSeconds?: number;
@@ -3775,6 +4033,11 @@ export type SelectorPreviewRequestWritable = {
     expression?: string;
     repositoryId: string;
     selectorId?: string;
+};
+
+export type SetAssetPropertiesRequestWritable = {
+    mode?: 'merge' | 'replace';
+    properties: Array<PropertyEntry> | null;
 };
 
 export type SigningKeyWritable = {
@@ -4943,6 +5206,148 @@ export type UpdateWorkloadOidcProviderResponses = {
 };
 
 export type UpdateWorkloadOidcProviderResponse = UpdateWorkloadOidcProviderResponses[keyof UpdateWorkloadOidcProviderResponses];
+
+export type ListBuildsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Exact build name
+         */
+        name?: string;
+        /**
+         * Repeatable exact key=value filters combined with AND
+         */
+        property?: Array<string>;
+        limit?: number;
+        offset?: number;
+    };
+    url: '/api/v1/builds';
+};
+
+export type ListBuildsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListBuildsError = ListBuildsErrors[keyof ListBuildsErrors];
+
+export type ListBuildsResponses = {
+    /**
+     * OK
+     */
+    200: BuildList;
+};
+
+export type ListBuildsResponse = ListBuildsResponses[keyof ListBuildsResponses];
+
+export type CreateBuildData = {
+    body: CreateBuildRequestWritable;
+    path?: never;
+    query?: never;
+    url: '/api/v1/builds';
+};
+
+export type CreateBuildErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type CreateBuildError = CreateBuildErrors[keyof CreateBuildErrors];
+
+export type CreateBuildResponses = {
+    /**
+     * Created
+     */
+    201: BuildDetail;
+};
+
+export type CreateBuildResponse = CreateBuildResponses[keyof CreateBuildResponses];
+
+export type DeleteBuildData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/builds/{id}';
+};
+
+export type DeleteBuildErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type DeleteBuildError = DeleteBuildErrors[keyof DeleteBuildErrors];
+
+export type DeleteBuildResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteBuildResponse = DeleteBuildResponses[keyof DeleteBuildResponses];
+
+export type GetBuildData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/builds/{id}';
+};
+
+export type GetBuildErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetBuildError = GetBuildErrors[keyof GetBuildErrors];
+
+export type GetBuildResponses = {
+    /**
+     * OK
+     */
+    200: BuildDetail;
+};
+
+export type GetBuildResponse = GetBuildResponses[keyof GetBuildResponses];
+
+export type PromoteBuildData = {
+    body: PromoteBuildRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/builds/{id}/promote';
+};
+
+export type PromoteBuildErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type PromoteBuildError = PromoteBuildErrors[keyof PromoteBuildErrors];
+
+export type PromoteBuildResponses = {
+    /**
+     * OK
+     */
+    200: PromoteBuildResponse;
+};
+
+export type PromoteBuildResponse2 = PromoteBuildResponses[keyof PromoteBuildResponses];
 
 export type ListFormatsData = {
     body?: never;
@@ -6120,6 +6525,91 @@ export type BrowseRepositoryTreeResponses = {
 
 export type BrowseRepositoryTreeResponse = BrowseRepositoryTreeResponses[keyof BrowseRepositoryTreeResponses];
 
+export type GetAssetPropertiesData = {
+    body?: never;
+    path: {
+        id: string;
+        assetId: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/assets/{assetId}/properties';
+};
+
+export type GetAssetPropertiesErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetAssetPropertiesError = GetAssetPropertiesErrors[keyof GetAssetPropertiesErrors];
+
+export type GetAssetPropertiesResponses = {
+    /**
+     * OK
+     */
+    200: PropertyList;
+};
+
+export type GetAssetPropertiesResponse = GetAssetPropertiesResponses[keyof GetAssetPropertiesResponses];
+
+export type SetAssetPropertiesData = {
+    body: SetAssetPropertiesRequestWritable;
+    path: {
+        id: string;
+        assetId: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/assets/{assetId}/properties';
+};
+
+export type SetAssetPropertiesErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type SetAssetPropertiesError = SetAssetPropertiesErrors[keyof SetAssetPropertiesErrors];
+
+export type SetAssetPropertiesResponses = {
+    /**
+     * OK
+     */
+    200: PropertyList;
+};
+
+export type SetAssetPropertiesResponse = SetAssetPropertiesResponses[keyof SetAssetPropertiesResponses];
+
+export type DeleteAssetPropertyData = {
+    body?: never;
+    path: {
+        id: string;
+        assetId: string;
+        key: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/assets/{assetId}/properties/{key}';
+};
+
+export type DeleteAssetPropertyErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type DeleteAssetPropertyError = DeleteAssetPropertyErrors[keyof DeleteAssetPropertyErrors];
+
+export type DeleteAssetPropertyResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteAssetPropertyResponse = DeleteAssetPropertyResponses[keyof DeleteAssetPropertyResponses];
+
 export type DeleteRepositoryDirectoryData = {
     body: DeleteDirectoryRequestWritable;
     path: {
@@ -6978,6 +7468,10 @@ export type SearchAssetsData = {
     body?: never;
     path?: never;
     query?: {
+        /**
+         * Repeatable exact key=value filters combined with AND
+         */
+        property?: Array<string>;
         /**
          * Case-insensitive substring in the asset path, repository, or component coordinates
          */

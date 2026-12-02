@@ -89,7 +89,8 @@ func (k *Kernel) ReindexRepository(ctx context.Context, actor domain.Principal, 
 // reindexRepository runs after authorization or from a previously authorized job.
 func (k *Kernel) reindexRepository(ctx context.Context, actor domain.Principal, repo domain.Repository, driver spi.FormatDriver) (result spi.ReindexResult, err error) {
 	if reindexer, ok := driver.(spi.ReindexableFormat); ok && repo.Type == domain.RepoTypeHosted {
-		result, err = reindexer.ReindexRepository(spi.WithInternalAssetRead(ctx), k, repo)
+		reindexCtx := context.WithValue(spi.WithInternalAssetRead(ctx), reindexRepositoryKey{}, repo)
+		result, err = reindexer.ReindexRepository(reindexCtx, k, repo)
 	} else {
 		_, result.ArtifactsIndexed, err = k.store.ListArtifacts(ctx, repo.ID, "", 1, 0)
 		if err == nil && result.ArtifactsIndexed == 0 {

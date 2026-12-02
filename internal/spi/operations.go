@@ -58,6 +58,17 @@ type ReindexableFormat interface {
 	ReindexRepository(ctx context.Context, rt Runtime, repo domain.Repository) (ReindexResult, error)
 }
 
+// ReindexMetadataWriter publishes generated metadata from an active repository
+// reindex. The bytes are accounted for independently of the upload quota check.
+type ReindexMetadataWriter interface {
+	PutReindexMetadata(context.Context, PutAssetRequest) (domain.Asset, error)
+}
+
+type ReindexMetadataStore interface {
+	QuotaAwareArtifactStore
+	WriteReindexMetadata(context.Context, domain.Asset) (domain.Asset, int64, error)
+}
+
 // RepositoryReindexer is the optional repository index rebuild capability.
 type RepositoryReindexer = ReindexableFormat
 

@@ -144,6 +144,28 @@ func (id MigrationSourceID) Value() (driver.Value, error) { return id.UUID.Strin
 func (id *MigrationJobID) Scan(src any) error             { return scanUUID(&id.UUID, src) }
 func (id MigrationJobID) Value() (driver.Value, error)    { return id.UUID.String(), nil }
 
+type BuildID struct{ uuid.UUID }
+
+func NewBuildID() BuildID { return BuildID{uuid.New()} }
+func ParseBuildID(s string) (BuildID, error) {
+	id, err := uuid.Parse(s)
+	return BuildID{id}, err
+}
+func (id BuildID) IsZero() bool                 { return id.UUID == uuid.Nil }
+func (id *BuildID) Scan(src any) error          { return scanUUID(&id.UUID, src) }
+func (id BuildID) Value() (driver.Value, error) { return id.String(), nil }
+
+type BuildPromotionID struct{ uuid.UUID }
+
+func NewBuildPromotionID() BuildPromotionID { return BuildPromotionID{uuid.New()} }
+func ParseBuildPromotionID(s string) (BuildPromotionID, error) {
+	id, err := uuid.Parse(s)
+	return BuildPromotionID{id}, err
+}
+func (id BuildPromotionID) IsZero() bool                 { return id.UUID == uuid.Nil }
+func (id *BuildPromotionID) Scan(src any) error          { return scanUUID(&id.UUID, src) }
+func (id BuildPromotionID) Value() (driver.Value, error) { return id.String(), nil }
+
 type RoutingRuleID struct{ uuid.UUID }
 
 func NewRoutingRuleID() RoutingRuleID { return RoutingRuleID{uuid.New()} }

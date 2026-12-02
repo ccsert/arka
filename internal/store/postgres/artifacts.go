@@ -121,11 +121,21 @@ func (s *Store) WriteAsset(ctx context.Context, asset domain.Asset, mutable bool
 		s.migrationWrites.run(asset.RepoID, write, s.flushMigrationWrites)
 		return write.saved, write.bytes, write.err
 	}
-	return s.upsertAccountedAsset(ctx, asset, mutable)
+	return s.upsertAccountedAsset(ctx, asset, mutable, false)
 }
 
-func (s *Store) upsertAccountedAsset(ctx context.Context, asset domain.Asset, mutable bool) (saved domain.Asset, projected int64, err error) {
+func (s *Store) WriteReindexMetadata(ctx context.Context, asset domain.Asset) (domain.Asset, int64, error) {
+	if asset.ArtifactID != nil {
+		return domain.Asset{}, 0, domain.InvalidInput("generated metadata cannot be a component asset")
+	}
+	return s.upsertAccountedAsset(ctx, asset, true, true)
+}
+
+func (s *Store) upsertAccountedAsset(ctx context.Context, asset domain.Asset, mutable, reindexMetadata bool) (saved domain.Asset, projected int64, err error) {
 	err = s.withRepositoryWrite(ctx, asset.RepoID, func(tx pgx.Tx, usage lockedRepositoryUsage) error {
+		if reindexMetadata && usage.repoType != domain.RepoTypeHosted {
+			return domain.InvalidState("generated metadata requires a hosted repository")
+		}
 		if usage.repoType == domain.RepoTypeHosted {
 			switch usage.policy {
 			case domain.WriteDeny:
@@ -150,7 +160,7 @@ func (s *Store) upsertAccountedAsset(ctx context.Context, asset domain.Asset, mu
 		}
 		// Reject doomed writes before inserting index entries or checking blob FKs.
 		// An overwrite can release space, so consult its old size under the repository lock.
-		if usage.quota > 0 && asset.SizeBytes > usage.quota-usage.bytes {
+		if !reindexMetadata && usage.quota > 0 && asset.SizeBytes > usage.quota-usage.bytes {
 			var previous int64
 			if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT size_bytes FROM assets
 				WHERE repo_id=$1 AND path=$2),0)`, asset.RepoID, asset.Path).Scan(&previous); err != nil {
@@ -165,6 +175,12 @@ func (s *Store) upsertAccountedAsset(ctx context.Context, asset domain.Asset, mu
 				return domain.QuotaExceeded("repository storage quota exceeded")
 			}
 		}
+		exempt := reindexMetadata && usage.quota > 0
+		if exempt {
+			if _, err := tx.Exec(ctx, "SELECT set_config('arka.reindex_metadata_repository',$1,true)", asset.RepoID.String()); err != nil {
+				return domain.Internal("authorize generated metadata accounting", err)
+			}
+		}
 		// ON CONFLICT locks the old asset before the accounting trigger applies its delta.
 		var err error
 		saved, err = upsertAsset(ctx, tx, asset)
@@ -175,6 +191,12 @@ func (s *Store) upsertAccountedAsset(ctx context.Context, asset domain.Asset, mu
 				return domain.QuotaExceeded("repository storage quota exceeded")
 			}
 			return err
+		}
+		if exempt {
+			// The publication may continue with ordinary assets in this transaction.
+			if _, err := tx.Exec(ctx, "SELECT set_config('arka.reindex_metadata_repository','',true)"); err != nil {
+				return domain.Internal("clear generated metadata accounting authorization", err)
+			}
 		}
 		return tx.QueryRow(ctx, "SELECT used_bytes FROM repositories WHERE id=$1", asset.RepoID).Scan(&projected)
 	})
@@ -320,7 +342,7 @@ func (s *Store) ListArtifacts(ctx context.Context, repoID domain.RepoID, query s
 
 func (s *Store) RepositoryStats(ctx context.Context, repoID domain.RepoID) (int64, int64, error) {
 	var count, bytes int64
-	err := s.pool.QueryRow(ctx, `
+	err := s.readQueries(ctx).QueryRow(ctx, `
 		SELECT coalesce(max(asset_count),0),coalesce(max(used_bytes),0) FROM repositories WHERE id=$1
 	`, repoID).Scan(&count, &bytes)
 	if err != nil {
@@ -345,7 +367,7 @@ func (s *Store) OverviewStats(ctx context.Context) (spi.OverviewStats, error) {
 
 func (s *Store) GetArtifactByID(ctx context.Context, repoID domain.RepoID, id domain.ArtifactID) (domain.Artifact, error) {
 	var a domain.Artifact
-	err := s.pool.QueryRow(ctx, `
+	err := s.readQueries(ctx).QueryRow(ctx, `
   SELECT id, repo_id, namespace, name, version, attributes, created_at, updated_at
   FROM artifacts WHERE repo_id = $1 AND id = $2
  `, repoID, id).Scan(&a.ID, &a.RepoID, &a.Namespace, &a.Name, &a.Version, &a.Attributes, &a.CreatedAt, &a.UpdatedAt)

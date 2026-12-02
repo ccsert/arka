@@ -26,11 +26,13 @@ func enforceAPITokenScope(ctx huma.Context, next func(huma.Context)) {
 		return
 	case "getCurrentPrincipal", "listMyTokens", "getHealth", "getReadiness", "getOverview",
 		"listFormats", "listRepositories", "getRepository", "getRepositorySnippets", "searchAssets",
+		"getAssetProperties", "listBuilds", "getBuild",
 		"listRepositoryArtifacts", "listRepositoryAssets", "browseRepositoryTree", "getRepositoryAssetDetail",
 		"getRepositoryLicenseCompliance", "getRepositorySecurityPolicy", "listRepositoryScans", "getVulnerabilityScan",
 		"listRepositorySBOMs", "getAssetSBOM", "listAssetSignatures", "listAuditEvents", "exportAuditEvents":
 		required = domain.PermRead
-	case "deleteRepositoryAsset", "previewDirectoryDelete", "deleteRepositoryDirectory", "upsertAssetSBOM", "attachAssetSignature":
+	case "setAssetProperties", "deleteAssetProperty", "createBuild", "deleteBuild", "promoteBuild",
+		"deleteRepositoryAsset", "previewDirectoryDelete", "deleteRepositoryDirectory", "upsertAssetSBOM", "attachAssetSignature":
 		required = domain.PermWrite
 	}
 	if !auth.APITokenAllows(p, required) {

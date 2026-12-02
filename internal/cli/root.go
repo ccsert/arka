@@ -57,7 +57,7 @@ func NewRootCmd() *cobra.Command {
 		opts.operation("overview", "getOverview"), opts.operation("nexus3-compat", "getNexus3CompatStatus"), opts.operation("observability", "getObservabilityStatus"),
 		opts.users(), opts.tokens(), group("audits", "Browse audit events", opts.operation("list", "listAuditEvents"), opts.operation("export", "exportAuditEvents")),
 		group("formats", "Inspect package formats", opts.operation("list", "listFormats")),
-		opts.repositories(), opts.assets(), opts.operation("search", "searchAssets"), opts.retention(), opts.pools(), opts.jobs(), opts.migration(),
+		opts.repositories(), opts.assets(), opts.properties(), opts.builds(), opts.operation("search", "searchAssets"), opts.retention(), opts.pools(), opts.jobs(), opts.migration(),
 		opts.webhooks(), group("gc", "Manage blob garbage collection", opts.gcRun()),
 		opts.teams(), opts.ldap(), opts.oidc(), opts.grants(), opts.security(),
 		&cobra.Command{Use: "version", Short: "Print the arkactl version", Args: cobra.NoArgs,

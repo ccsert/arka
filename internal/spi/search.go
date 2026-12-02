@@ -9,6 +9,7 @@ import (
 type AssetSearchFilters struct {
 	Query, Namespace, Name, Version string
 	SHA256, SHA1, MD5               string
+	Properties                      []domain.PropertyEntry `json:"Properties,omitempty"`
 }
 
 type AssetSearchMatch struct {
