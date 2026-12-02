@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -16,6 +17,12 @@ type manifestReferences struct {
 	manifests []string
 	blobs     []string
 	layers    []string
+	subject   string
+}
+
+type imageManifest struct {
+	image  string
+	digest string
 }
 
 type manifestVersion struct {
@@ -30,12 +37,14 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 	plan := spi.RetentionPlan{Summary: domain.RetentionSemanticSummary{Grouping: d.RetentionGrouping()}}
 	images := make(map[string]map[string]*manifestVersion)
 	byDigest := make(map[string]domain.Asset)
+	imageDigests := make(map[string]map[string]bool)
+	var referrerEntries []domain.Asset
+	liveReferrers := make(map[imageManifest]int)
+	var legacyTagCandidates []domain.Asset
 	var aliases []domain.Asset
 	roots := make(map[string][]string)
-	var protectedRoots []string
 	protect := func(image, digest string) {
 		roots[image] = append(roots[image], digest)
-		protectedRoots = append(protectedRoots, digest)
 	}
 	blobs := make(map[string]domain.Asset)
 	complete := true
@@ -49,9 +58,19 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 				continue
 			}
 			byDigest[asset.SHA256] = asset
+			if imageDigests[key.image] == nil {
+				imageDigests[key.image] = make(map[string]bool)
+			}
+			imageDigests[key.image][asset.SHA256] = true
 			if key.kind == tagManifestPrefix {
 				addManifestVersion(images, key.image, asset)
+				if digest, ok := strings.CutPrefix(key.ref, "sha256-"); ok && sha256HexRe.MatchString(digest) {
+					legacyTagCandidates = append(legacyTagCandidates, asset)
+				}
 				continue
+			}
+			if key.image != "" {
+				liveReferrers[imageManifest{key.image, key.digest}]++
 			}
 			// Only assets with positive derivation evidence can be swept.
 			if key.kind == tagAliasSegment && input.Eligible(asset) {
@@ -61,6 +80,21 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 			}
 		} else if digest, ok := strings.CutPrefix(asset.Path, "blobs/"); ok && digest == asset.SHA256 {
 			blobs[digest] = asset
+		} else if _, _, _, ok := parseReferrerKey(asset.Path); ok {
+			referrerEntries = append(referrerEntries, asset)
+		}
+	}
+
+	// The referrers index is derived from named digest assets. Its cleanup
+	// follows their lifetime even if the retention scope excludes index paths.
+	entriesByReferrer := make(map[imageManifest][]domain.Asset)
+	for _, entry := range referrerEntries {
+		image, _, digest, _ := parseReferrerKey(entry.Path)
+		referrer := imageManifest{image, digest}
+		if liveReferrers[referrer] == 0 {
+			plan.Delete = append(plan.Delete, entry)
+		} else {
+			entriesByReferrer[referrer] = append(entriesByReferrer[referrer], entry)
 		}
 	}
 
@@ -90,10 +124,62 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 				complete = false
 			}
 		}
+		// A subject may be uploaded after its referrer, or may have
+		// been deleted. Neither makes the known reference graph opaque.
+		if _, present := byDigest[refs.subject]; present {
+			refs.manifests = append(refs.manifests, refs.subject)
+		}
 		graph[digest] = refs
 	}
 
-	protected := manifestReachable(graph, protectedRoots)
+	// Reverse subject links are scoped to the image that published the
+	// referrer. The shared legacy digest key remains visible to all images.
+	legacyTagSubjects := make(map[string]string)
+	legacyTagEdges := make(map[string]map[string][]string)
+	for _, asset := range legacyTagCandidates {
+		key, _ := parseManifestKey(asset.Path)
+		subject := strings.TrimPrefix(key.ref, "sha256-")
+		for _, child := range graph[asset.SHA256].manifests {
+			if graph[child].subject == subject {
+				if legacyTagEdges[key.image] == nil {
+					legacyTagEdges[key.image] = make(map[string][]string)
+				}
+				legacyTagEdges[key.image][subject] = append(legacyTagEdges[key.image][subject], asset.SHA256)
+				legacyTagSubjects[asset.Path] = subject
+				break
+			}
+		}
+	}
+	legacy := manifestReachable(graph, roots[""], nil)
+	protected := manifestReachable(graph, nil, nil)
+	protectedImages := make(map[string]map[string]bool)
+	for image, digests := range imageDigests {
+		attachments := legacyTagEdges[image]
+		if attachments == nil {
+			attachments = make(map[string][]string)
+		}
+		for digest := range digests {
+			if subject := graph[digest].subject; subject != "" {
+				attachments[subject] = append(attachments[subject], digest)
+			}
+		}
+		imageRoots := append([]string(nil), roots[image]...)
+		if image != "" {
+			for subject := range attachments {
+				if legacy.manifests[subject] {
+					imageRoots = append(imageRoots, subject)
+				}
+			}
+		}
+		reach := manifestReachable(graph, imageRoots, attachments)
+		protectedImages[image] = reach.manifests
+		for digest := range reach.manifests {
+			protected.manifests[digest] = true
+		}
+		for digest := range reach.blobs {
+			protected.blobs[digest] = true
+		}
+	}
 	candidates := make([]string, 0, len(removedRoots)+len(aliases))
 	for digest := range removedRoots {
 		candidates = append(candidates, digest)
@@ -104,31 +190,33 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 		}
 	}
 	plan.Summary.RetainedGroups = int64(len(retainedRoots))
+	plan.Delete = slices.DeleteFunc(plan.Delete, func(asset domain.Asset) bool {
+		subject, legacyTag := legacyTagSubjects[asset.Path]
+		if !legacyTag {
+			return false
+		}
+		key, _ := parseManifestKey(asset.Path)
+		return protectedImages[key.image][subject]
+	})
 	if !complete {
 		// An opaque or missing manifest may refer to any stored dependency.
 		return plan, nil
 	}
 	// A digest can be pullable under several image names. Its shared blobs
 	// remain protected, while each named alias has its own reachable roots.
-	unscoped := manifestReachable(graph, roots[""])
-	protectedImages := make(map[string]map[string]bool)
 	for _, asset := range aliases {
 		key, _ := parseManifestKey(asset.Path)
-		keep := protected.manifests[asset.SHA256]
-		if keep && key.image != "" && !unscoped.manifests[asset.SHA256] {
-			imageReach, computed := protectedImages[key.image]
-			if !computed {
-				imageReach = manifestReachable(graph, roots[key.image]).manifests
-				protectedImages[key.image] = imageReach
-			}
-			keep = imageReach[asset.SHA256]
-		}
-		if !keep {
+		if !protectedImages[key.image][asset.SHA256] && !legacy.manifests[asset.SHA256] {
 			plan.Delete = append(plan.Delete, asset)
 			candidates = append(candidates, asset.SHA256)
+			referrer := imageManifest{key.image, asset.SHA256}
+			liveReferrers[referrer]--
+			if liveReferrers[referrer] == 0 {
+				plan.Delete = append(plan.Delete, entriesByReferrer[referrer]...)
+			}
 		}
 	}
-	removed := manifestReachable(graph, candidates)
+	removed := manifestReachable(graph, candidates, nil)
 	removedLayers := make(map[string]bool)
 	for digest, refs := range graph {
 		if removed.manifests[digest] {
@@ -242,7 +330,9 @@ func readManifestReferences(ctx context.Context, input spi.RetentionInput, asset
 		add(&refs.blobs, []referenceDescriptor{*data.Config})
 	}
 	if data.Subject != nil {
-		add(&refs.manifests, []referenceDescriptor{*data.Subject})
+		var ok bool
+		refs.subject, ok = parseSHA256Digest(data.Subject.Digest)
+		valid = valid && ok
 	}
 	return refs, valid, nil
 }
@@ -252,7 +342,7 @@ type reachableManifestObjects struct {
 	blobs     map[string]bool
 }
 
-func manifestReachable(graph map[string]manifestReferences, stack []string) reachableManifestObjects {
+func manifestReachable(graph map[string]manifestReferences, stack []string, attachments map[string][]string) reachableManifestObjects {
 	stack = append([]string(nil), stack...)
 	marked := reachableManifestObjects{manifests: make(map[string]bool), blobs: make(map[string]bool)}
 	for len(stack) > 0 {
@@ -264,6 +354,7 @@ func manifestReachable(graph map[string]manifestReferences, stack []string) reac
 		marked.manifests[digest] = true
 		refs := graph[digest]
 		stack = append(stack, refs.manifests...)
+		stack = append(stack, attachments[digest]...)
 		for _, blob := range refs.blobs {
 			marked.blobs[blob] = true
 		}

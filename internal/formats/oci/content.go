@@ -113,6 +113,11 @@ func (d *Driver) handleManifestPut(w http.ResponseWriter, r *http.Request, repo 
 	}
 
 	ct := manifestContentType(r.Header.Get("Content-Type"))
+	subject, descriptor, err := describeReferrer(rawManifest, ct, computedHex)
+	if err != nil {
+		writeOCIError(w, http.StatusBadRequest, "MANIFEST_INVALID", err.Error())
+		return
+	}
 
 	err = domain.Publish(ctx, rt, repo.ID, func(ctx context.Context) error {
 		// A digest publication has its own key even when the same bytes were tagged.
@@ -132,12 +137,14 @@ func (d *Driver) handleManifestPut(w http.ResponseWriter, r *http.Request, repo 
 			return err
 		}
 
+		sourcePath := digestPath
 		// If reference is a tag, also store at manifests/tags/{name}/{tag} with Coordinate{Namespace: imageName, Name: imageName, Version: reference}.
 		if !isDigest {
 			tagCoord := buildCoord(imageName, ref)
+			sourcePath = fmt.Sprintf("manifests/tags/%s/%s", imageName, ref)
 			if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{
 				Repository:     repo,
-				RelPath:        fmt.Sprintf("manifests/tags/%s/%s", imageName, ref),
+				RelPath:        sourcePath,
 				ContentType:    ct,
 				Body:           bytes.NewReader(rawManifest),
 				Coordinate:     tagCoord,
@@ -147,6 +154,15 @@ func (d *Driver) handleManifestPut(w http.ResponseWriter, r *http.Request, repo 
 			}
 		}
 
+		if subject != "" {
+			derivedCtx := ctx
+			if _, bound := spi.AssetMutationSource(ctx, repo.ID); !bound {
+				derivedCtx = spi.WithAssetMutationSource(ctx, repo.ID, sourcePath)
+			}
+			if err := putReferrer(derivedCtx, rt, repo, imageName, subject, descriptor); err != nil {
+				return err
+			}
+		}
 		return clearDigestDeletion(ctx, rt, repo, imageName, computedHex)
 	})
 	if err != nil {
@@ -155,6 +171,9 @@ func (d *Driver) handleManifestPut(w http.ResponseWriter, r *http.Request, repo 
 	}
 	w.Header().Set("Location", fmt.Sprintf("%s/%s/manifests/sha256:%s", v2Prefix, imageName, computedHex))
 	w.Header().Set("Docker-Content-Digest", "sha256:"+computedHex)
+	if subject != "" {
+		w.Header().Set("OCI-Subject", "sha256:"+subject)
+	}
 	w.Header().Set("Content-Length", "0")
 	w.WriteHeader(http.StatusCreated)
 }

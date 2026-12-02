@@ -247,6 +247,23 @@ func TestKernelProxyCacheTTLRevalidationAndStale(t *testing.T) {
 	}
 }
 
+func TestProxyCacheReturnsPayloadLimitInsteadOfStaleAsset(t *testing.T) {
+	k, store, _, repo := newV02Runtime()
+	now := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
+	k.proxyCache.now = func() time.Time { return now }
+	repo.Upstream = &domain.UpstreamConfig{URL: "https://example.invalid", MetadataCacheTTLSec: 60}
+	old := now.Add(-2 * time.Minute)
+	store.assets["index"] = domain.Asset{Path: "index", CachedAt: &old}
+	limit := &domain.Error{Code: domain.ErrCodeInvalidInput, Status: http.StatusRequestEntityTooLarge, Message: "metadata payload limit exceeded"}
+	_, found, err := k.ResolveProxyAsset(t.Context(), repo, "index", spi.ProxyCacheOptions{
+		Mutable: true,
+		Fetch:   func(context.Context, domain.Repository, string) (*spi.UpstreamResponse, error) { return nil, limit },
+	})
+	if found || err != limit {
+		t.Fatalf("wanted payload rejection, got found=%t, err=%v", found, err)
+	}
+}
+
 type flightWaitContext struct {
 	context.Context
 	waiting chan struct{}

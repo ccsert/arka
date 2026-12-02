@@ -1,9 +1,11 @@
 package oci
 
 import (
+	"encoding/json"
 	"io"
 	"mime"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/ccsert/arka/internal/domain"
@@ -113,4 +115,59 @@ func readManifest(body io.Reader) ([]byte, error) {
 		return nil, manifestTooLarge()
 	}
 	return raw, err
+}
+
+// RFC 6838 §4.2 applies the same restricted name to both MIME components.
+var restrictedMediaTypeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}$`)
+
+// describeReferrer reads subject metadata from the published bytes. A nil size
+// distinguishes an omitted size from an explicitly supplied zero.
+func describeReferrer(raw []byte, contentType, digest string) (string, referrerDescriptor, error) {
+	var doc struct {
+		MediaType    string            `json:"mediaType"`
+		ArtifactType string            `json:"artifactType"`
+		Annotations  map[string]string `json:"annotations"`
+		Config       struct {
+			MediaType string `json:"mediaType"`
+		} `json:"config"`
+		Subject json.RawMessage `json:"subject"`
+	}
+	mediaType, _, _ := mime.ParseMediaType(contentType)
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return "", referrerDescriptor{}, domain.InvalidInput("invalid manifest JSON")
+	}
+	if len(doc.Subject) == 0 {
+		return "", referrerDescriptor{}, nil
+	}
+	if mediaType != indexContentType && mediaType != defaultManifestContentType && mediaType != dockerManifestContentType {
+		if doc.MediaType != "" {
+			mediaType = doc.MediaType
+		}
+	}
+	var subject struct {
+		MediaType string `json:"mediaType"`
+		Digest    string `json:"digest"`
+		Size      *int64 `json:"size"`
+	}
+	if err := json.Unmarshal(doc.Subject, &subject); err != nil {
+		return "", referrerDescriptor{}, domain.InvalidInput("invalid subject descriptor")
+	}
+	subjectDigest, ok := parseSHA256Digest(subject.Digest)
+	rawBase, _, _ := strings.Cut(subject.MediaType, ";")
+	rawType, rawSubtype, rawSlash := strings.Cut(strings.TrimSpace(rawBase), "/")
+	subjectMediaType, _, mediaTypeErr := mime.ParseMediaType(subject.MediaType)
+	mediaTypePart, subtype, slash := strings.Cut(subjectMediaType, "/")
+	if !ok || !rawSlash || !restrictedMediaTypeName.MatchString(rawType) || !restrictedMediaTypeName.MatchString(rawSubtype) ||
+		mediaTypeErr != nil || !slash || !restrictedMediaTypeName.MatchString(mediaTypePart) ||
+		!restrictedMediaTypeName.MatchString(subtype) || subject.Size == nil || *subject.Size < 0 {
+		return "", referrerDescriptor{}, domain.InvalidInput("subject requires a valid mediaType, sha256 digest and non-negative size")
+	}
+	artifactType := doc.ArtifactType
+	if artifactType == "" && mediaType != indexContentType && doc.MediaType != indexContentType {
+		artifactType = doc.Config.MediaType
+	}
+	return subjectDigest, referrerDescriptor{
+		MediaType: mediaType, Digest: "sha256:" + digest, Size: int64(len(raw)),
+		ArtifactType: artifactType, Annotations: doc.Annotations,
+	}, nil
 }

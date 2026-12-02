@@ -66,8 +66,22 @@ func (d *Driver) ParsePath(relPath string) (string, *spi.Coordinate, error) {
 		return cleanPath, buildCoord(key.image, key.ref), nil
 	}
 	if rest, ok := strings.CutPrefix(cleanPath, "v2/"); ok {
-		if route, err := parseV2Route(rest); err == nil && route.kind == routeTagsList {
-			return cleanPath, buildCoord(route.imageName, ""), nil
+		routePath, _, _ := strings.Cut(rest, "?")
+		if route, err := parseV2Route(routePath); err == nil {
+			switch route.kind {
+			case routeManifests:
+				return cleanPath, buildCoord(route.imageName, route.ref), nil
+			case routeTagsList:
+				return cleanPath, buildCoord(route.imageName, ""), nil
+			case routeReferrers:
+				if _, ok := parseSHA256Digest(route.ref); !ok {
+					return "", nil, domain.InvalidInput("invalid sha256 digest")
+				}
+				return cleanPath, buildCoord(route.imageName, route.ref), nil
+			}
+		}
+		if image, _, _, ok := parseReferrerKey(cleanPath); ok {
+			return cleanPath, buildCoord(image, ""), nil
 		}
 	}
 
@@ -116,6 +130,7 @@ const (
 	routeBlobUploadsSession
 	routeBlobs
 	routeManifests
+	routeReferrers
 	routeTagsList
 	routeCatalog
 )
@@ -161,6 +176,8 @@ func parseV2Route(restPath string) (ociRoute, error) {
 		kind = routeBlobs
 	case segments[n-2] == "manifests":
 		kind = routeManifests
+	case segments[n-2] == "referrers":
+		kind = routeReferrers
 	case segments[n-2] == "tags" && ref == "list":
 		kind = routeTagsList
 	default:
@@ -255,6 +272,13 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 			}
 			d.handleManifestRead(w, r, repo, principal, route.imageName, route.ref, rt)
 		case http.MethodPut:
+			if principal.Authenticated && repo.Type == domain.RepoTypeHosted {
+				path := "v2/" + route.imageName + "/manifests/" + route.ref
+				scopeCtx := spi.ProtocolAssetContext(r.Context(), rt, repo, path)
+				if err := rt.Authorize(scopeCtx, principal, repo, domain.PermWrite); err == nil {
+					r = r.WithContext(spi.WithAssetMutationSource(scopeCtx, repo.ID, path))
+				}
+			}
 			if !authorizeHostedWrite(w, r, rt, principal, repo, baseURL, pushScope, "manifest push requires a hosted repository") {
 				return
 			}
@@ -283,6 +307,9 @@ func (d *Driver) serveV2Internal(w http.ResponseWriter, r *http.Request, repo do
 			w.Header().Set("Allow", "GET, HEAD, PUT, DELETE")
 			writeOCIError(w, http.StatusMethodNotAllowed, "UNSUPPORTED", "method not allowed")
 		}
+
+	case routeReferrers:
+		d.handleReferrers(w, r, repo, principal, route, baseURL, pullScope, rt)
 
 	case routeTagsList, routeCatalog:
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {

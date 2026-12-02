@@ -19,6 +19,9 @@ func (d *Driver) PlanMigrationAsset(remote spi.RemoteAsset) (spi.MigrationAssetP
 		return spi.MigrationAssetPlan{}, err
 	}
 	if rest, ok := strings.CutPrefix(clean, "v2/"); ok {
+		if image, _, derived := strings.Cut(rest, "/_referrers/"); derived && isValidImageName(image) {
+			return spi.MigrationAssetPlan{SkipGenerated: true}, nil
+		}
 		route, err := parseV2Route(rest)
 		if err != nil {
 			return spi.MigrationAssetPlan{}, err
@@ -94,7 +97,8 @@ func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Re
 		return domain.Asset{}, err
 	}
 	var doc struct {
-		MediaType string `json:"mediaType"`
+		MediaType string          `json:"mediaType"`
+		Subject   json.RawMessage `json:"subject"`
 	}
 	if json.Unmarshal(raw, &doc) != nil {
 		return domain.Asset{}, domain.InvalidInput("invalid OCI manifest")
@@ -120,6 +124,32 @@ func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Re
 	if key.digest != "" && key.digest != digest {
 		return domain.Asset{}, domain.ChecksumMismatch("OCI manifest digest path mismatch")
 	}
+	// Legacy global digest paths carry no image namespace. The named
+	// copies, when imported, publish their respective referrers entries.
+	if len(doc.Subject) == 0 || key.image == "" {
+		return storeMigratedManifest(ctx, rt, req, key, raw)
+	}
+	subject, descriptor, err := describeReferrer(raw, req.ContentType, digest)
+	if err != nil {
+		return domain.Asset{}, err
+	}
+	var asset domain.Asset
+	err = domain.Publish(ctx, rt, repo.ID, func(ctx context.Context) error {
+		var err error
+		asset, err = storeMigratedManifest(ctx, rt, req, key, raw)
+		if err != nil {
+			return err
+		}
+		return putReferrer(ctx, rt, repo, key.image, subject, descriptor)
+	})
+	if err != nil {
+		return domain.Asset{}, err
+	}
+	return asset, nil
+}
+
+func storeMigratedManifest(ctx context.Context, rt spi.Runtime, req spi.PutAssetRequest, key manifestKey, raw []byte) (domain.Asset, error) {
+	repo, digest := req.Repository, req.ExpectedSHA256
 	switch key.kind {
 	case tagManifestPrefix:
 		alias := req

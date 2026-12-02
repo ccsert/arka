@@ -340,6 +340,14 @@ func nexusMigrationFormatCases(t *testing.T) []migrationFormatCase {
 	manifestPath := "v2/acme/demo/manifests/sha256:" + sha256Hex(manifest)
 	tagOnly := []byte(fmt.Sprintf(`{"schemaVersion":2,"config":{"mediaType":"application/vnd.oci.image.config.v1+json","size":%d,"digest":"sha256:%s"},"layers":[]}`, len(blob), sha256Hex(blob)))
 	tagOnlyDigest := "v2/acme/demo/manifests/sha256:" + sha256Hex(tagOnly)
+	const ociIndexType = "application/vnd.oci.image.index.v1+json"
+	const attestationType = "application/vnd.example.attestation+json"
+	manifestDigest := sha256Hex(manifest)
+	attestation := func(kind string) []byte {
+		return fmt.Appendf(nil, `{"schemaVersion":2,"mediaType":%q,"artifactType":%q,"subject":{"mediaType":%q,"digest":"sha256:%s","size":%d},"annotations":{"migration":%q}}`,
+			ociManifestType, attestationType, dockerManifestType, manifestDigest, len(manifest), kind)
+	}
+	tagAttachment, digestAttachment := attestation("tag"), attestation("digest")
 
 	goInfo := []byte(`{"Version":"v1.0.0","Time":"2026-11-24T00:00:00Z"}`)
 	goMod := []byte("module example.com/demo\n\ngo 1.23\n")
@@ -389,6 +397,10 @@ func nexusMigrationFormatCases(t *testing.T) []migrationFormatCase {
 				file("v2/acme/demo/manifests/latest", "application/json", manifest),
 				file(manifestPath, dockerManifestType, manifest),
 				fallback(file("v2/acme/demo/manifests/tag-only", ociManifestType, tagOnly), "sha1"),
+				file("v2/acme/demo/manifests/attachment", ociManifestType, tagAttachment),
+				file("v2/acme/demo/manifests/sha256:"+sha256Hex(digestAttachment), ociManifestType, digestAttachment),
+				generated("v2/acme/demo/_referrers/sha256:"+manifestDigest+"/sha256:"+sha256Hex(tagAttachment)+".json",
+					"application/json", `{"obsolete":"source metadata is regenerated"}`),
 				generated("v2/acme/demo/tags/list", "application/json", `{"name":"acme/demo","tags":["latest","tag-only"]}`),
 			},
 			[]migrationProtocolCheck{
@@ -396,6 +408,8 @@ func nexusMigrationFormatCases(t *testing.T) []migrationFormatCase {
 				{path: "/v2/acme/demo/manifests/latest", mediaType: dockerManifestType, exact: manifest},
 				{path: "/" + manifestPath, mediaType: dockerManifestType, exact: manifest},
 				{path: "/" + tagOnlyDigest, mediaType: ociManifestType, exact: tagOnly},
+				has("/v2/acme/demo/referrers/sha256:"+manifestDigest, ociIndexType,
+					"sha256:"+sha256Hex(tagAttachment), "sha256:"+sha256Hex(digestAttachment), attestationType),
 				has("/v2/acme/demo/tags/list", "application/json", `"name":"acme/demo"`, `"latest"`, `"tag-only"`),
 			}},
 		{"go", "go",

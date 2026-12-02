@@ -8,7 +8,7 @@ import (
 	"github.com/ccsert/arka/internal/spi"
 )
 
-func (*Driver) AssetUsageSnippets(base string, repo domain.Repository, _ domain.Asset, artifact *domain.Artifact) []spi.ClientSnippet {
+func (*Driver) AssetUsageSnippets(base string, repo domain.Repository, asset domain.Asset, artifact *domain.Artifact) []spi.ClientSnippet {
 	if artifact == nil || artifact.Name == "" || artifact.Version == "" {
 		return nil
 	}
@@ -20,11 +20,19 @@ func (*Driver) AssetUsageSnippets(base string, repo domain.Repository, _ domain.
 	if strings.HasPrefix(artifact.Version, "sha256:") {
 		separator = "@"
 	}
-	ref := spi.ShellQuote(host + "/" + repo.Name + "/" + artifact.Name + separator + artifact.Version)
-	return []spi.ClientSnippet{
+	image := host + "/" + repo.Name + "/" + artifact.Name
+	ref := spi.ShellQuote(image + separator + artifact.Version)
+	snippets := []spi.ClientSnippet{
 		{Title: "docker pull", Language: "bash", Content: "docker pull " + ref},
 		{Title: "podman pull", Language: "bash", Content: "podman pull " + ref},
 	}
+	if _, manifest := parseManifestKey(asset.Path); manifest && sha256HexRe.MatchString(asset.SHA256) {
+		snippets = append(snippets, spi.ClientSnippet{
+			Title: "oras discover", Language: "bash",
+			Content: "oras discover --distribution-spec v1.1-referrers-api " + spi.ShellQuote(image+"@sha256:"+asset.SHA256),
+		})
+	}
+	return snippets
 }
 
 // AssetDownloadPath uses the v2 protocol rather than the internal storage key.
