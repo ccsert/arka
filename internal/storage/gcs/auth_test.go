@@ -1,6 +1,7 @@
 package gcs
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/rsa"
@@ -13,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -334,4 +336,52 @@ func TestOAuthStatusNeverClassifiedAsAnObjectResponse(t *testing.T) {
 		t.Fatal("open returned a body after failed authentication")
 	}
 	assertAuthFailure(http.StatusNotFound, err)
+}
+
+func TestPresignUsesXMLHostForJSONEndpointAlias(t *testing.T) {
+	raw, _ := gcstest.ServiceAccount(t, "")
+	for _, tc := range []struct{ explicit, want string }{
+		{"", "https://storage.googleapis.com"},
+		{"https://www.googleapis.com", "https://www.googleapis.com"},
+		{"https://downloads.example", "https://downloads.example"},
+	} {
+		store, err := New(Config{Bucket: testBucket, Endpoint: "https://www.googleapis.com/", PublicEndpoint: tc.explicit,
+			AuthMode: "service_account_json", ServiceAccountJSON: raw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if store.(*signedStore).Store.endpoint.Host != "www.googleapis.com" {
+			t.Fatal("the JSON API endpoint was changed by signing defaults")
+		}
+		signed, err := store.(spi.PresignableBlobStore).PresignGet(t.Context(), strings.Repeat("a", 64), time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse(signed)
+		if err != nil || u.Scheme+"://"+u.Host != tc.want || !strings.HasPrefix(u.Path, "/"+testBucket+"/blobs/") {
+			t.Fatalf("unexpected signing address for public endpoint %q: %v", tc.explicit, err)
+		}
+	}
+}
+
+func TestServiceAccountDecodesEscapedPEM(t *testing.T) {
+	raw, public := gcstest.ServiceAccount(t, "")
+	raw = strings.Replace(raw, "-----BEGIN PRIVATE KEY", `\u002d----BEGIN PRIVATE KEY`, 1)
+	credential := []byte(raw)
+	account, err := parseServiceAccount(credential, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(credential, make([]byte, len(credential))) {
+		t.Fatal("temporary credential JSON was not cleared")
+	}
+	const message = "verify key after parsing and clearing PEM and DER"
+	signature, err := account.sign(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.Sum256([]byte(message))
+	if err := rsa.VerifyPKCS1v15(public, crypto.SHA256, hash[:], signature); err != nil {
+		t.Fatal(err)
+	}
 }

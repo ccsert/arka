@@ -166,6 +166,67 @@ func TestLiveBlobGCGCSLoopbackAliases(t *testing.T) {
 	testSharedLegacyBackend(t, store, "gcs", gcs.Factory, first, second)
 }
 
+func TestLiveBlobGCGCSS3InteropProtectsBothPools(t *testing.T) {
+	store := openIdentityTestStore(t)
+	const bucket, prefix = "shared-gcs-bucket", "archive/legacy"
+	native := gcs.Config{Endpoint: "https://www.googleapis.com", Bucket: bucket, Prefix: prefix, AuthMode: "adc"}
+	xml := s3.Config{Endpoint: "https://storage.googleapis.com/" + bucket + "/archive", Bucket: "legacy", PathStyle: true}
+	nativePool, nativeRepo := sharedBackendRepository(t, store, "gcs", native)
+	xmlPool, xmlRepo := sharedBackendRepository(t, store, "s3", xml)
+	if gcsID, s3ID := assertEncryptedBackendIdentity(t, store, nativePool.ID), assertEncryptedBackendIdentity(t, store, xmlPool.ID); gcsID != s3ID {
+		t.Fatal("native and S3-interoperable pools did not persist the same physical identity")
+	}
+
+	// Both configured routes map to this emulated physical bucket.
+	emulator := httptest.NewServer(gcstest.New())
+	defer emulator.Close()
+	backend, err := gcs.New(gcs.Config{Endpoint: emulator.URL, Bucket: bucket, Prefix: prefix, AuthMode: "anonymous"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name         string
+		source, peer domain.Repository
+	}{{"collect_native", nativeRepo, xmlRepo}, {"collect_s3", xmlRepo, nativeRepo}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			payload := "protected by the other GCS protocol: " + tc.name
+			digest := putLegacyPayload(t, backend, payload)
+			orphan := orphanLegacyAsset(t, store, tc.source, digest)
+			peer := attachLegacyAsset(t, store, tc.peer, digest)
+			if collected, err := store.CollectBlob(ctx, orphan, func(_ context.Context, key string) error {
+				t.Error("GC tried to delete the object owned by the other protocol")
+				return backend.Delete(ctx, key)
+			}); !collected || err != nil {
+				t.Fatalf("metadata-only collection: collected=%t, err=%v", collected, err)
+			}
+			rc, err := backend.Open(ctx, digest.SHA256)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rc.Close()
+			body, err := io.ReadAll(rc)
+			if err != nil || string(body) != payload {
+				t.Fatalf("peer blob bytes were not preserved: %v", err)
+			}
+			if err := store.DeleteAssetByPath(ctx, tc.peer.ID, digest.SHA256); err != nil {
+				t.Fatal(err)
+			}
+			if collected, err := store.CollectBlob(ctx, peer, func(claim context.Context, key string) error {
+				if err := spi.CheckBlobDeletionIdentity(claim, gcs.BackendIdentity(nativePool.Config)); err != nil {
+					return err
+				}
+				return backend.Delete(ctx, key)
+			}); !collected || err != nil {
+				t.Fatalf("last pool could not reclaim bytes: collected=%t, err=%v", collected, err)
+			}
+			if exists, err := backend.Exists(ctx, digest.SHA256); exists || err != nil {
+				t.Fatalf("physical object after last reference: exists=%t, err=%v", exists, err)
+			}
+		})
+	}
+}
+
 func TestLiveBlobGCGCSUnknownGatewayPreservesLegacyObject(t *testing.T) {
 	store := openIdentityTestStore(t)
 	ctx := t.Context()

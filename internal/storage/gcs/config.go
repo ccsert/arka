@@ -15,9 +15,10 @@ import (
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
+	"github.com/ccsert/arka/internal/storage/gcslocation"
 )
 
-const defaultEndpoint = "https://storage.googleapis.com"
+const defaultEndpoint = gcslocation.XMLOrigin
 
 type Config struct {
 	Bucket             string `json:"bucket"`
@@ -136,7 +137,7 @@ func storageEndpoint(endpoint string) (*url.URL, error) {
 
 func isOfficialEndpoint(u *url.URL) bool {
 	return u.Scheme == "https" && u.Port() == "" && u.Path == "" &&
-		(u.Hostname() == "storage.googleapis.com" || u.Hostname() == "www.googleapis.com")
+		(u.Hostname() == gcslocation.XMLHost || u.Hostname() == gcslocation.JSONAliasHost)
 }
 
 func BackendIdentity(raw json.RawMessage) string {
@@ -154,7 +155,7 @@ func BackendIdentity(raw json.RawMessage) string {
 func backendIdentity(endpoint *url.URL, bucket, prefix string) string {
 	switch {
 	case isOfficialEndpoint(endpoint):
-		return spi.BlobBackendIdentity("gcs", defaultEndpoint, bucket, prefix)
+		return gcslocation.Identity(bucket, prefix)
 	case loopback(endpoint.Hostname()):
 		canonical := *endpoint
 		host := "127.0.0.1"
@@ -200,6 +201,10 @@ func New(cfg Config) (spi.BlobStore, error) {
 		if err != nil {
 			return nil, errors.New("invalid GCS publicEndpoint")
 		}
+	} else if isOfficialEndpoint(endpoint) && endpoint.Hostname() == gcslocation.JSONAliasHost {
+		xmlEndpoint := *endpoint
+		xmlEndpoint.Host = gcslocation.XMLHost
+		publicEndpoint = &xmlEndpoint
 	}
 	s := &Store{endpoint: endpoint, bucket: cfg.Bucket, prefix: prefix, client: storageHTTPClient}
 	if loopback(endpoint.Hostname()) {

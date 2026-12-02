@@ -43,12 +43,13 @@ var (
 func parseServiceAccount(raw []byte, allowLoopback bool) (*serviceAccount, error) {
 	defer clear(raw)
 	var key struct {
-		Type       string `json:"type"`
-		Email      string `json:"client_email"`
-		PrivateKey string `json:"private_key"`
-		KeyID      string `json:"private_key_id"`
-		TokenURI   string `json:"token_uri"`
+		Type       string      `json:"type"`
+		Email      string      `json:"client_email"`
+		PrivateKey secretBytes `json:"private_key"`
+		KeyID      string      `json:"private_key_id"`
+		TokenURI   string      `json:"token_uri"`
 	}
+	defer func() { clear(key.PrivateKey) }()
 	if len(raw) > maxCredentialSize || json.Unmarshal(raw, &key) != nil ||
 		key.Type != "service_account" || !accountEmail.MatchString(key.Email) {
 		return nil, errors.New("invalid GCS service account JSON")
@@ -57,16 +58,18 @@ func parseServiceAccount(raw []byte, allowLoopback bool) (*serviceAccount, error
 	if err != nil {
 		return nil, errors.New("invalid GCS service account token_uri")
 	}
-	pemBytes := []byte(key.PrivateKey)
-	block, rest := pem.Decode(pemBytes)
-	defer clear(pemBytes)
-	if block != nil {
-		defer clear(block.Bytes)
+	block, rest := pem.Decode(key.PrivateKey)
+	clear(key.PrivateKey)
+	key.PrivateKey = nil
+	if block == nil {
+		return nil, errors.New("GCS service account requires a PKCS#8 RSA private key")
 	}
-	if block == nil || block.Type != "PRIVATE KEY" || len(rest) != 0 {
+	if block.Type != "PRIVATE KEY" || len(rest) != 0 {
+		clear(block.Bytes)
 		return nil, errors.New("GCS service account requires a PKCS#8 RSA private key")
 	}
 	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	clear(block.Bytes)
 	if err != nil {
 		return nil, errors.New("invalid GCS service account private key")
 	}
@@ -111,12 +114,15 @@ func adcTokenSource() (tokenSource, error) {
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxCredentialSize {
 		return nil, errors.New("invalid GCS application credentials file")
 	}
-	data, err := io.ReadAll(io.LimitReader(file, maxCredentialSize+1))
-	if err != nil {
+	// Read into a fixed buffer so growing the read cannot leave an earlier
+	// allocation containing the private key behind.
+	data := make([]byte, maxCredentialSize+1)
+	n, err := io.ReadFull(file, data)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 		clear(data)
 		return nil, errors.New("read GCS application credentials")
 	}
-	account, err := parseServiceAccount(data, false)
+	account, err := parseServiceAccount(data[:n], false)
 	if err != nil {
 		return nil, err
 	}

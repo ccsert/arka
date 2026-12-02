@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+
+	"github.com/ccsert/arka/internal/storage/gcs"
 )
 
 func TestBackendIdentityCanonicalAWS(t *testing.T) {
@@ -40,6 +42,50 @@ func TestBackendIdentityCanonicalAWS(t *testing.T) {
 				t.Fatal("AWS routes must not use aliases derived from configured bucket and prefix")
 			}
 		})
+	}
+}
+
+func TestBackendIdentityMatchesNativeGCS(t *testing.T) {
+	for _, tc := range []struct {
+		name, bucket, prefix string
+		s3                   Config
+	}{
+		{"path style", "assets", "", Config{Endpoint: "https://storage.googleapis.com", Bucket: "assets", PathStyle: true}},
+		{"JSON alias", "assets", "", Config{Endpoint: "https://www.googleapis.com", Bucket: "assets", PathStyle: true}},
+		{"virtual host", "assets.old", "", Config{Endpoint: "https://storage.googleapis.com:443", Bucket: "assets.old"}},
+		{"path prefix", "assets", "old/archive", Config{Endpoint: "https://storage.googleapis.com/assets/old", Bucket: "archive", PathStyle: true}},
+		{"virtual prefix", "assets", "old/archive", Config{Endpoint: "https://storage.googleapis.com/old/archive", Bucket: "assets"}},
+		{"explicit virtual host", "assets", "old/archive", Config{Endpoint: "https://assets.storage.googleapis.com/old", Bucket: "archive", PathStyle: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := identityConfig(t, tc.s3)
+			native := gcs.Config{Endpoint: "https://www.googleapis.com", Bucket: tc.bucket, Prefix: tc.prefix, AuthMode: "adc"}
+			nativeRaw, err := json.Marshal(native)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := gcs.BackendIdentity(nativeRaw)
+			if got := BackendIdentity(raw); want == "" || got != want || len(BackendAliases(raw)) != 0 {
+				t.Fatalf("unexpected shared GCS identity: got %q, want %q", got, want)
+			}
+			native.Prefix += "another-prefix"
+			distinct, err := json.Marshal(native)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if gcs.BackendIdentity(distinct) == want {
+				t.Fatal("distinct prefixes shared an identity")
+			}
+		})
+	}
+	for _, cfg := range []Config{
+		{Endpoint: "https://storage.googleapis.com:8443", Bucket: "assets", PathStyle: true},
+		{Endpoint: "https://www.googleapis.com", Bucket: "assets"},
+	} {
+		raw := identityConfig(t, cfg)
+		if BackendIdentity(raw) != "" || len(BackendAliases(raw)) != 0 {
+			t.Fatalf("unproven GCS route must stay unidentified: %+v", cfg)
+		}
 	}
 }
 
