@@ -51,7 +51,7 @@ func (s *Store) ClearParts(ctx context.Context, id domain.UploadID) error {
 	prefix := s.stagingPrefix(id)
 	// PostgreSQL runs repeated sweeps through the quiet period. Each pass
 	// lists server-side, including parts uploaded before a DB write rolled back.
-	return s.walkObjects(ctx, prefix, func(object objectMetadata) error {
+	err := s.walkObjects(ctx, prefix, func(object objectMetadata) error {
 		suffix, ok := strings.CutPrefix(object.Name, prefix)
 		part, err := domain.ParseUploadID(suffix)
 		if !ok || err != nil || part.String() != suffix {
@@ -59,6 +59,11 @@ func (s *Store) ClearParts(ctx context.Context, id domain.UploadID) error {
 		}
 		return s.delete(ctx, object.Name)
 	})
+	if confirmedNotFound(err) {
+		// A deleted bucket has no remaining parts to sweep.
+		return nil
+	}
+	return err
 }
 
 var _ spi.StagingStore = (*Store)(nil)

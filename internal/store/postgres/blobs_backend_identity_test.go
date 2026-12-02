@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -19,7 +20,9 @@ import (
 	"github.com/ccsert/arka/internal/spi"
 	"github.com/ccsert/arka/internal/storage/azure"
 	"github.com/ccsert/arka/internal/storage/fs"
+	"github.com/ccsert/arka/internal/storage/gcs"
 	"github.com/ccsert/arka/internal/storage/s3"
+	"github.com/ccsert/arka/internal/testutil/gcstest"
 )
 
 func identityTestRegistry() *spi.BlobStoreRegistry {
@@ -27,6 +30,7 @@ func identityTestRegistry() *spi.BlobStoreRegistry {
 	registry.MustRegisterWithIdentity("fs", fs.Factory, fs.BackendIdentity)
 	registry.MustRegisterWithBackendAliases("s3", s3.Factory, s3.BackendIdentity, s3.BackendAliases)
 	registry.MustRegisterWithIdentity("azure_blob", azure.Factory, azure.BackendIdentity)
+	registry.MustRegisterWithIdentity("gcs", gcs.Factory, gcs.BackendIdentity)
 	return registry
 }
 
@@ -146,6 +150,59 @@ func TestLiveBlobGCS3AddressingAliases(t *testing.T) {
 			kernel := newBlobTestKernel(t, core.KernelOptions{Store: s, BlobStores: registry})
 			assertLegacyDownload(t, kernel, repoB, digest, payload)
 		})
+	}
+}
+
+func TestLiveBlobGCGCSLoopbackAliases(t *testing.T) {
+	store := openIdentityTestStore(t)
+	server := httptest.NewServer(gcstest.New())
+	defer server.Close()
+	first := gcs.Config{Bucket: "shared-gcs-bucket", Prefix: "archive", Endpoint: server.URL, AuthMode: "anonymous"}
+	second := first
+	second.Endpoint = strings.Replace(server.URL, "127.0.0.1", "localhost", 1)
+	if first.Endpoint == second.Endpoint {
+		t.Fatal("expected an IPv4 loopback emulator")
+	}
+	testSharedLegacyBackend(t, store, "gcs", gcs.Factory, first, second)
+}
+
+func TestLiveBlobGCGCSUnknownGatewayPreservesLegacyObject(t *testing.T) {
+	store := openIdentityTestStore(t)
+	ctx := t.Context()
+	first := gcs.Config{Bucket: "shared-gcs-bucket", Prefix: "archive", AuthMode: "adc"}
+	second := first
+	second.Endpoint, second.AuthMode = "https://storage-gateway.example", "service_account_json"
+	second.ServiceAccountJSON, _ = gcstest.ServiceAccount(t, "")
+	_, repoA := sharedBackendRepository(t, store, "gcs", first)
+	poolB, repoB := sharedBackendRepository(t, store, "gcs", second)
+	// Simulate the old route-specific identity and verify it is cleared by
+	// the same startup refresh used in production.
+	if _, err := store.pool.Exec(ctx, "UPDATE storage_pools SET backend_identity=$2 WHERE id=$1", poolB.ID, strings.Repeat("1", 64)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RefreshPoolBackendIdentities(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var identity string
+	if err := store.pool.QueryRow(ctx, "SELECT backend_identity FROM storage_pools WHERE id=$1", poolB.ID).Scan(&identity); err != nil || identity != "" {
+		t.Fatalf("gateway identity must be unknown: %q %v", identity, err)
+	}
+	backend, err := fs.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := putLegacyPayload(t, backend, "same object may be reached through unknown gateway")
+	orphan := orphanLegacyAsset(t, store, repoA, digest)
+	attachLegacyAsset(t, store, repoB, digest)
+	if collected, err := store.CollectBlob(ctx, orphan, func(context.Context, string) error {
+		t.Error("GC attempted a physical delete while a peer gateway had unknown identity")
+		return nil
+	}); collected || err != nil {
+		t.Fatalf("expected conservative postponement: collected=%t, err=%v", collected, err)
+	}
+	var deferred bool
+	if err := store.pool.QueryRow(ctx, "SELECT retry_after > now() FROM pending_blob_deletes WHERE id=$1", orphan.ID).Scan(&deferred); err != nil || !deferred {
+		t.Fatalf("legacy cleanup was not deferred: %t, %v", deferred, err)
 	}
 }
 

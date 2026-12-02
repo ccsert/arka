@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -17,9 +18,12 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/ccsert/arka/internal/spi"
 )
 
 const (
+	defaultTokenURL   = "https://oauth2.googleapis.com/token"
 	metadataTokenURL  = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 	maxCredentialSize = 64 << 10
 )
@@ -35,7 +39,9 @@ var (
 	bearerToken  = regexp.MustCompile(`^[A-Za-z0-9._~+/-]+=*$`)
 )
 
-func parseServiceAccount(raw string) (*serviceAccount, error) {
+// parseServiceAccount consumes the caller's temporary credential bytes.
+func parseServiceAccount(raw []byte, allowLoopback bool) (*serviceAccount, error) {
+	defer clear(raw)
 	var key struct {
 		Type       string `json:"type"`
 		Email      string `json:"client_email"`
@@ -43,15 +49,20 @@ func parseServiceAccount(raw string) (*serviceAccount, error) {
 		KeyID      string `json:"private_key_id"`
 		TokenURI   string `json:"token_uri"`
 	}
-	if len(raw) > maxCredentialSize || json.Unmarshal([]byte(raw), &key) != nil ||
+	if len(raw) > maxCredentialSize || json.Unmarshal(raw, &key) != nil ||
 		key.Type != "service_account" || !accountEmail.MatchString(key.Email) {
 		return nil, errors.New("invalid GCS service account JSON")
 	}
-	tokenURL, err := secureURL(key.TokenURI)
+	tokenURL, err := serviceAccountTokenURL(key.TokenURI, allowLoopback)
 	if err != nil {
 		return nil, errors.New("invalid GCS service account token_uri")
 	}
-	block, rest := pem.Decode([]byte(key.PrivateKey))
+	pemBytes := []byte(key.PrivateKey)
+	block, rest := pem.Decode(pemBytes)
+	defer clear(pemBytes)
+	if block != nil {
+		defer clear(block.Bytes)
+	}
 	if block == nil || block.Type != "PRIVATE KEY" || len(rest) != 0 {
 		return nil, errors.New("GCS service account requires a PKCS#8 RSA private key")
 	}
@@ -64,6 +75,26 @@ func parseServiceAccount(raw string) (*serviceAccount, error) {
 		return nil, errors.New("invalid GCS service account RSA private key")
 	}
 	return &serviceAccount{email: key.Email, keyID: key.KeyID, key: private, tokenURL: tokenURL}, nil
+}
+
+func serviceAccountTokenURL(value string, allowLoopback bool) (*url.URL, error) {
+	if value == "" {
+		value = defaultTokenURL
+	}
+	u, err := secureURL(value)
+	if err != nil {
+		return nil, err
+	}
+	if allowLoopback && loopback(u.Hostname()) {
+		return u, nil
+	}
+	switch spi.BlobEndpointIdentity(u) {
+	case defaultTokenURL, "https://www.googleapis.com/oauth2/v4/token", "https://accounts.google.com/o/oauth2/token":
+		// Use the canonical URL for both the actual request and JWT audience.
+		return url.Parse(spi.BlobEndpointIdentity(u))
+	default:
+		return nil, errors.New("unsupported GCS OAuth token endpoint")
+	}
 }
 
 func adcTokenSource() (tokenSource, error) {
@@ -82,9 +113,10 @@ func adcTokenSource() (tokenSource, error) {
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxCredentialSize+1))
 	if err != nil {
+		clear(data)
 		return nil, errors.New("read GCS application credentials")
 	}
-	account, err := parseServiceAccount(string(data))
+	account, err := parseServiceAccount(data, false)
 	if err != nil {
 		return nil, err
 	}
@@ -150,6 +182,12 @@ type accessToken struct {
 	refresh time.Time
 }
 
+type tokenStatusError int
+
+func (e tokenStatusError) Error() string {
+	return fmt.Sprintf("GCS authentication failed to fetch an access token (HTTP %d)", int(e))
+}
+
 func requestToken(req *http.Request, client *http.Client, metadata bool) (accessToken, error) {
 	started := time.Now()
 	resp, err := client.Do(req)
@@ -158,7 +196,7 @@ func requestToken(req *http.Request, client *http.Client, metadata bool) (access
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return accessToken{}, statusError{"fetch access token", resp.StatusCode}
+		return accessToken{}, tokenStatusError(resp.StatusCode)
 	}
 	if metadata && resp.Header.Get("Metadata-Flavor") != "Google" {
 		return accessToken{}, errors.New("invalid GCS metadata response")
@@ -169,6 +207,7 @@ func requestToken(req *http.Request, client *http.Client, metadata bool) (access
 		ExpiresIn int64  `json:"expires_in"`
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCredentialSize+1))
+	defer clear(body)
 	if err != nil {
 		return accessToken{}, transportError(req.Context(), "read access token")
 	}

@@ -158,6 +158,7 @@ func mergePoolConfig(driver string, existing json.RawMessage, patch StoragePoolC
 	case "gcs":
 		c.Bucket = patchedValue(c.Bucket, patch.Bucket)
 		c.Endpoint = patchedValue(c.Endpoint, patch.Endpoint)
+		c.PublicEndpoint = patchedValue(c.PublicEndpoint, patch.PublicEndpoint)
 		c.Prefix = patchedValue(c.Prefix, patch.Prefix)
 		mode := patchedValue(c.AuthMode, patch.AuthMode)
 		if mode == "" {

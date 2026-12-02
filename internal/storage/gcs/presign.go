@@ -15,7 +15,8 @@ import (
 
 type signedStore struct {
 	*Store
-	account *serviceAccount
+	account        *serviceAccount
+	publicEndpoint *url.URL
 }
 
 func (s *signedStore) PresignGet(ctx context.Context, digest string, ttl time.Duration) (string, error) {
@@ -31,7 +32,7 @@ func (s *signedStore) PresignGet(ctx context.Context, digest string, ttl time.Du
 	}
 	// The XML API serves objects at /bucket/key. All segments here use
 	// unreserved URI characters, with a literal slash between segments.
-	u := *s.endpoint
+	u := *s.publicEndpoint
 	u.Path += "/" + s.bucket + "/" + key
 	now := time.Now().UTC()
 	date := now.Format("20060102T150405Z")

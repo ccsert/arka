@@ -71,18 +71,53 @@ func (s *Store) objectURL(name string) *url.URL {
 	return u
 }
 
-type statusError struct {
-	action string
-	code   int
+type objectStatusError struct {
+	action   string
+	code     int
+	notFound bool
 }
 
-func (e statusError) Error() string {
+func (e objectStatusError) Error() string {
 	return fmt.Sprintf("GCS %s failed (HTTP %d)", e.action, e.code)
 }
 
 func hasStatus(err error, code int) bool {
-	var response statusError
+	var response objectStatusError
 	return errors.As(err, &response) && response.code == code
+}
+
+func confirmedNotFound(err error) bool {
+	var response objectStatusError
+	return errors.As(err, &response) && response.notFound
+}
+
+func readObjectError(action string, resp *http.Response) error {
+	defer resp.Body.Close()
+	result := objectStatusError{action: action, code: resp.StatusCode}
+	if resp.StatusCode != http.StatusNotFound {
+		return result
+	}
+	const maxErrorBody = 16 << 10
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody+1))
+	var envelope struct {
+		Error struct {
+			Code   int `json:"code"`
+			Errors []struct {
+				Reason string `json:"reason"`
+			} `json:"errors"`
+		} `json:"error"`
+	}
+	if err != nil || len(body) > maxErrorBody || json.Unmarshal(body, &envelope) != nil ||
+		envelope.Error.Code != http.StatusNotFound || len(envelope.Error.Errors) == 0 {
+		return result
+	}
+	for _, entry := range envelope.Error.Errors {
+		if entry.Reason != "notFound" {
+			return result
+		}
+	}
+	result.notFound = true
+	return result
 }
 
 func transportError(ctx context.Context, action string) error {
@@ -115,8 +150,7 @@ func (s *Store) request(ctx context.Context, action, method string, u *url.URL, 
 		return nil, transportError(ctx, action)
 	}
 	if resp.StatusCode != wantStatus {
-		_ = resp.Body.Close()
-		return nil, statusError{action, resp.StatusCode}
+		return nil, readObjectError(action, resp)
 	}
 	return resp, nil
 }
@@ -262,7 +296,7 @@ func (s *Store) Exists(ctx context.Context, key string) (bool, error) {
 	u := s.objectURL(name)
 	u.RawQuery = "fields=name"
 	resp, err := s.request(ctx, "stat object", http.MethodGet, u, nil, nil, 0, http.StatusOK)
-	if hasStatus(err, http.StatusNotFound) {
+	if confirmedNotFound(err) {
 		return false, nil
 	}
 	if err != nil {
@@ -285,7 +319,7 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 
 func (s *Store) delete(ctx context.Context, name string) error {
 	resp, err := s.request(ctx, "delete object", http.MethodDelete, s.objectURL(name), nil, nil, 0, http.StatusNoContent)
-	if hasStatus(err, http.StatusNotFound) {
+	if confirmedNotFound(err) {
 		return nil
 	}
 	if err != nil {

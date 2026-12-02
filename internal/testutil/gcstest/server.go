@@ -167,7 +167,9 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request, key string) {
 	}
 	s.mu.Unlock()
 	if !exists {
-		http.NotFound(w, r)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"error":{"code":404,"errors":[{"reason":"notFound"}]}}`)
 		return
 	}
 	switch r.Method {

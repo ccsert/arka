@@ -31,13 +31,19 @@ func TestLiveGCSPool(t *testing.T) {
 	const bucket, prefix = "arka-gcs-e2e", "arka/private"
 	backend := gcstest.New()
 	backend.RequireToken, backend.Token = true, "e2e-access-token"
-	var stall atomic.Bool
+	var stall, bucketMissing atomic.Bool
 	started, release, completed := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	unblock := func() { once.Do(func() { close(release) }) }
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/token" {
 			_, _ = io.WriteString(w, `{"access_token":"e2e-access-token","token_type":"Bearer","expires_in":3600}`)
+			return
+		}
+		if bucketMissing.Load() {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"error":{"code":404,"errors":[{"reason":"notFound"}]}}`)
 			return
 		}
 		if r.Method == http.MethodPost && stall.CompareAndSwap(true, false) {
@@ -60,8 +66,9 @@ func TestLiveGCSPool(t *testing.T) {
 
 	key, _ := gcstest.ServiceAccount(t, server.URL+"/token")
 	nextKey, _ := gcstest.ServiceAccount(t, server.URL+"/token")
+	publicEndpoint := "https://downloads.example/gcs"
 	pool, err := f.auth.CreateStoragePool(ctx, api.CreateStoragePoolRequest{
-		Name: "gcs-e2e", Driver: "gcs", Bucket: bucket, Prefix: prefix + "/", Endpoint: server.URL,
+		Name: "gcs-e2e", Driver: "gcs", Bucket: bucket, Prefix: prefix + "/", Endpoint: server.URL, PublicEndpoint: publicEndpoint,
 		AuthMode: "service_account_json", ServiceAccountJSON: key,
 	})
 	mustOperations(t, err)
@@ -73,7 +80,7 @@ func TestLiveGCSPool(t *testing.T) {
 		mustOperations(t, err)
 		want := api.StoragePoolCapabilities{UploadStaging: true, GenerationCleanup: true, PresignedDownload: mode == "service_account_json"}
 		if p.Config.Bucket != bucket || p.Config.AuthMode != mode || p.Config.HasServiceAccountJSON != (expectedKey != "") ||
-			p.Config.Prefix != prefix+"/" || p.Capabilities != want {
+			p.Config.Prefix != prefix+"/" || p.Config.PublicEndpoint != publicEndpoint || p.Capabilities != want {
 			t.Fatalf("unexpected GCS pool view: %+v", p)
 		}
 		all, err := f.auth.ListStoragePools(ctx)
@@ -104,7 +111,8 @@ func TestLiveGCSPool(t *testing.T) {
 	if checkPool("service_account_json", key) != identity {
 		t.Fatal("renaming a pool changed its backend identity")
 	}
-	_, err = f.auth.UpdateStoragePool(ctx, pool.ID, api.UpdateStoragePoolRequest{ServiceAccountJSON: &nextKey})
+	publicEndpoint = "https://new-downloads.example/gcs"
+	_, err = f.auth.UpdateStoragePool(ctx, pool.ID, api.UpdateStoragePoolRequest{ServiceAccountJSON: &nextKey, PublicEndpoint: &publicEndpoint})
 	mustOperations(t, err)
 	if checkPool("service_account_json", nextKey) != identity {
 		t.Fatal("rotating a key changed its backend identity")
@@ -148,6 +156,11 @@ func TestLiveGCSPool(t *testing.T) {
 	}
 	bs, err := f.kernel.ResolveBlobStore(ctx, id)
 	mustOperations(t, err)
+	signed, err := bs.(spi.PresignableBlobStore).PresignGet(ctx, asset.ObjectKey(), time.Minute)
+	mustOperations(t, err)
+	if !strings.HasPrefix(signed, publicEndpoint+"/"+bucket+"/"+prefix+"/blobs/") {
+		t.Fatal("presigning did not use the updated public endpoint")
+	}
 	if names := backend.Names(bucket); len(names) != 1 || !spi.IsGenerationKey(asset.ObjectKey()) {
 		t.Fatalf("commit did not publish a generation and clear parts: %v", names)
 	}
@@ -222,6 +235,17 @@ func TestLiveGCSPool(t *testing.T) {
 	mustOperations(t, f.peer.CleanUpload(ctx, late.ID, clear))
 	if _, err := f.db.ReadUpload(ctx, late.ID); !domain.IsCode(err, domain.ErrCodeNotFound) || len(backend.Names(bucket)) != 1 {
 		t.Fatalf("final sweep left the expired session or its late staging object: %v", err)
+	}
+
+	abandoned, err := f.kernel.StartUpload(ctx, repo, target)
+	mustOperations(t, err)
+	_, err = f.db.Pool().Exec(ctx, "UPDATE upload_sessions SET updated_at=clock_timestamp()-interval '5 minutes', expires_at=clock_timestamp()-interval '10 minutes' WHERE id=$1", abandoned.ID)
+	mustOperations(t, err)
+	bucketMissing.Store(true)
+	mustOperations(t, f.peer.CleanUpload(ctx, abandoned.ID, clear))
+	bucketMissing.Store(false)
+	if _, err := f.db.ReadUpload(ctx, abandoned.ID); !domain.IsCode(err, domain.ErrCodeNotFound) {
+		t.Fatalf("expired session survived cleanup of a deleted GCS bucket: %v", err)
 	}
 
 	// Completed upload records continue to fence retries until they expire.

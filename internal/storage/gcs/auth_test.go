@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -34,7 +35,7 @@ func TestServiceAccountOAuthAndV4Download(t *testing.T) {
 	const prefix = "gcs/prefix"
 	const data = "private blob"
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(data)))
-	signedPath := "/" + testBucket + "/" + prefix + "/blobs/" + digest[:2] + "/" + digest[2:4] + "/" + digest
+	signedPath := "/public/" + testBucket + "/" + prefix + "/blobs/" + digest[:2] + "/" + digest[2:4] + "/" + digest
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/token":
@@ -79,7 +80,9 @@ func TestServiceAccountOAuthAndV4Download(t *testing.T) {
 	public = key
 	server.Start()
 	defer server.Close()
-	store, err := New(Config{Bucket: testBucket, Prefix: prefix, Endpoint: server.URL, AuthMode: "service_account_json", ServiceAccountJSON: raw})
+	publicURL := strings.Replace(server.URL, "127.0.0.1", "localhost", 1) + "/public"
+	store, err := New(Config{Bucket: testBucket, Prefix: prefix, Endpoint: server.URL, PublicEndpoint: publicURL,
+		AuthMode: "service_account_json", ServiceAccountJSON: raw})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +106,10 @@ func TestServiceAccountOAuthAndV4Download(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := server.Client().Get(signed)
+	if !strings.HasPrefix(signed, publicURL+"/") {
+		t.Fatalf("signature targets a different endpoint: %s", signed)
+	}
+	resp, err := localHTTPClient.Get(signed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,21 +163,29 @@ func checkJWT(t *testing.T, r *http.Request, public *rsa.PublicKey) bool {
 func TestADCServiceAccountFile(t *testing.T) {
 	backend := gcstest.New()
 	backend.Token, backend.RequireToken = "gcs-test-token", true
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/token" {
+	previous := storageHTTPClient
+	t.Cleanup(func() { storageHTTPClient = previous })
+	storageHTTPClient = &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		switch {
+		case r.URL.String() == defaultTokenURL:
 			_, _ = io.WriteString(w, tokenResponse)
-			return
+		case r.URL.Scheme == "https" && r.URL.Host == "www.googleapis.com":
+			backend.ServeHTTP(w, r)
+		default:
+			t.Errorf("ADC sent a request to an unexpected authority: %s", r.URL.Host)
+			w.WriteHeader(http.StatusBadRequest)
 		}
-		backend.ServeHTTP(w, r)
-	}))
-	defer server.Close()
-	raw, _ := gcstest.ServiceAccount(t, server.URL+"/token")
+		return w.Result(), nil
+	})}
+	// An omitted token_uri must use the official default, including for ADC files.
+	raw, _ := gcstest.ServiceAccount(t, "")
 	file := filepath.Join(t.TempDir(), "test-account.json")
 	if err := os.WriteFile(file, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", file)
-	cfg := Config{Bucket: testBucket, Endpoint: server.URL, AuthMode: "adc"}
+	cfg := Config{Bucket: testBucket, Endpoint: "https://www.googleapis.com", AuthMode: "adc"}
 	store, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -246,4 +260,78 @@ func TestTokenCacheCanceledWaitAndRefresh(t *testing.T) {
 	if token := <-done; token != "fresh" {
 		t.Fatalf("expired token was not refreshed: %q", token)
 	}
+}
+
+func TestServiceAccountTokenURIAllowlist(t *testing.T) {
+	for _, uri := range []string{"https://attacker.example/token", "https://10.0.0.1/token",
+		"http://169.254.169.254/token", "https://oauth2.googleapis.com:444/token",
+		"https://oauth2.googleapis.com/token/other", "https://oauth2.googleapis.com/token?extra=yes",
+		"http://127.0.0.1:4443/token"} {
+		raw, _ := gcstest.ServiceAccount(t, uri)
+		_, err := New(Config{Bucket: testBucket, AuthMode: "service_account_json", ServiceAccountJSON: raw})
+		if err == nil || !strings.Contains(err.Error(), "token_uri") {
+			t.Errorf("unexpected validation result for %s: %v", uri, err)
+		}
+	}
+	for _, uri := range []string{"", defaultTokenURL, "https://www.googleapis.com/oauth2/v4/token",
+		"https://accounts.google.com/o/oauth2/token"} {
+		raw, _ := gcstest.ServiceAccount(t, uri)
+		temp := []byte(raw)
+		account, err := parseServiceAccount(temp, false)
+		if err != nil {
+			t.Errorf("rejected official token URI %q: %v", uri, err)
+			continue
+		}
+		want := uri
+		if want == "" {
+			want = defaultTokenURL
+		}
+		if account.tokenURL.String() != want || strings.Trim(string(temp), "\x00") != "" {
+			t.Error("token URI or credential buffer is incorrect after parsing")
+		}
+	}
+}
+
+func TestOAuthStatusNeverClassifiedAsAnObjectResponse(t *testing.T) {
+	var status atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/token" {
+			t.Errorf("object request issued after failed authentication: %s", r.Method)
+		}
+		w.WriteHeader(int(status.Load()))
+		_, _ = io.WriteString(w, `{"error":{"code":404,"errors":[{"reason":"notFound"}]}}`)
+	}))
+	defer server.Close()
+	raw, _ := gcstest.ServiceAccount(t, server.URL+"/token")
+	store, err := New(Config{Bucket: testBucket, Endpoint: server.URL, AuthMode: "service_account_json", ServiceAccountJSON: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertAuthFailure := func(code int, err error) {
+		t.Helper()
+		var authError tokenStatusError
+		if !errors.As(err, &authError) || int(authError) != code || hasStatus(err, code) || confirmedNotFound(err) {
+			t.Fatalf("OAuth HTTP %d was not returned as an authentication error: %v", code, err)
+		}
+	}
+	ctx := t.Context()
+	key := strings.Repeat("a", 64)
+	status.Store(http.StatusPreconditionFailed)
+	_, err = store.(spi.KeyedBlobStore).PutWithKey(ctx, strings.NewReader("blob"), func(spi.BlobDigest) (string, error) {
+		return key, nil
+	})
+	assertAuthFailure(http.StatusPreconditionFailed, err)
+	status.Store(http.StatusNotFound)
+	if exists, err := store.Exists(ctx, key); exists {
+		t.Fatal("stat returned true after failed authentication")
+	} else {
+		assertAuthFailure(http.StatusNotFound, err)
+	}
+	assertAuthFailure(http.StatusNotFound, store.Delete(ctx, key))
+	body, err := store.Open(ctx, key)
+	if body != nil {
+		body.Close()
+		t.Fatal("open returned a body after failed authentication")
+	}
+	assertAuthFailure(http.StatusNotFound, err)
 }

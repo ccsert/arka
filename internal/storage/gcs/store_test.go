@@ -229,3 +229,43 @@ func TestAnonymousNeverFollowsRedirect(t *testing.T) {
 		t.Fatalf("unexpected redirect result: %v", err)
 	}
 }
+
+func TestCleanupRequiresConfirmedGCSNotFound(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		body  string
+		found bool
+	}{
+		{"proxy HTML", "<html>not found</html>", false},
+		{"other JSON error", `{"error":{"code":404,"errors":[{"reason":"forbidden"}]}}`, false},
+		{"oversized JSON", strings.Repeat(" ", 17<<10) + `{"error":{"code":404,"errors":[{"reason":"notFound"}]}}`, false},
+		{"deleted bucket", `{"error":{"code":404,"errors":[{"reason":"notFound"}]}}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
+			store, err := New(Config{Bucket: testBucket, Endpoint: server.URL, AuthMode: "anonymous"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := strings.Repeat("a", 64)
+			ctx := t.Context()
+			if err := store.Delete(ctx, key); (err == nil) != tc.found {
+				t.Errorf("object delete: %v", err)
+			}
+			if err := store.(spi.StagingStore).ClearParts(ctx, domain.NewUploadID()); (err == nil) != tc.found {
+				t.Errorf("session cleanup: %v", err)
+			}
+			if exists, err := store.Exists(ctx, key); exists || (err == nil) != tc.found {
+				t.Errorf("object stat: exists=%v, err=%v", exists, err)
+			}
+			if err := store.(spi.GenerationObjectInventory).WalkGenerationObjects(ctx, time.Now(),
+				func(spi.GenerationObject) error { return nil }); !hasStatus(err, http.StatusNotFound) {
+				t.Errorf("generation inventory must report a missing bucket: %v", err)
+			}
+		})
+	}
+}
