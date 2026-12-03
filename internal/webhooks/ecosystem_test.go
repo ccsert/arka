@@ -112,7 +112,7 @@ func TestWebhookPingRecordsAttemptAndDoesNotFollowRedirect(t *testing.T) {
 		t.Error("redirect target was contacted")
 	}))
 	defer receiver.Close()
-	hook := domain.Webhook{Name: "integration", Secret: "signing", Headers: map[string]string{"Authorization": "Bearer custom"}}
+	hook := domain.Webhook{Name: "integration", Enabled: true, Secret: "signing", Headers: map[string]string{"Authorization": "Bearer custom"}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		var ev spi.WebhookEventPayload
@@ -132,10 +132,11 @@ func TestWebhookPingRecordsAttemptAndDoesNotFollowRedirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := NewDispatcher(db, NewSafeHTTPClient(true))
+	d := NewDispatcher(db, true)
 	t.Cleanup(func() { _ = d.Shutdown(context.Background()) })
 	attempt, err := d.TestWebhook(t.Context(), hook.ID, "operator")
-	if err != nil || attempt.Success || attempt.StatusCode != http.StatusTemporaryRedirect {
+	if err != nil || attempt.Success || attempt.StatusCode != http.StatusTemporaryRedirect ||
+		attempt.ErrorMessage != "webhook endpoint returned redirect HTTP 307" {
 		t.Fatalf("unexpected ping result: %#v, %v", attempt, err)
 	}
 	persisted, err := db.GetWebhookDelivery(t.Context(), attempt.ID)
@@ -158,20 +159,20 @@ func TestWebhookScopeMatching(t *testing.T) {
 		event   spi.Event
 		matched bool
 	}{
-		{spi.Event{Action: "build.published", RepositoryID: id.String(), Format: "SAMPLE"}, true},
-		{spi.Event{Action: "build.promoted", RepositoryIDs: []string{other.String(), id.String()}, Formats: []string{"SAMPLE"}}, true},
-		{spi.Event{Action: "build.published", RepositoryID: other.String(), Format: "sample"}, false},
-		{spi.Event{Action: "build.published", RepositoryID: id.String(), Format: "other"}, false},
-		{spi.Event{Action: "build.published", RepositoryID: id.String()}, false},
+		{spi.Event{Action: "build.published", RepositoryID: id, Format: "SAMPLE"}, true},
+		{spi.Event{Action: "build.promoted", RepositoryIDs: []domain.RepoID{other, id}, Formats: []string{"SAMPLE"}}, true},
+		{spi.Event{Action: "build.published", RepositoryID: other, Format: "sample"}, false},
+		{spi.Event{Action: "build.published", RepositoryID: id, Format: "other"}, false},
+		{spi.Event{Action: "build.published", RepositoryID: id}, false},
 		{spi.Event{Action: "build.published", Format: "sample"}, false},
-		{spi.Event{Action: "asset.published", RepositoryID: id.String(), Format: "sample"}, false},
+		{spi.Event{Action: "asset.published", RepositoryID: id, Format: "sample"}, false},
 	} {
 		if matched := matchesWebhook(hook, tc.event); matched != tc.matched {
 			t.Errorf("event %#v matched=%v, want %v", tc.event, matched, tc.matched)
 		}
 	}
 	hook.Enabled = false
-	if matchesWebhook(hook, spi.Event{Action: "build.published", RepositoryID: id.String(), Format: "sample"}) {
+	if matchesWebhook(hook, spi.Event{Action: "build.published", RepositoryID: id, Format: "sample"}) {
 		t.Fatal("disabled hook matched")
 	}
 }
@@ -207,23 +208,24 @@ func (fn webhookRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 	return fn(req)
 }
 
-func TestQueuedWebhookRechecksScopeAndUsesExplicitClient(t *testing.T) {
+func TestQueuedWebhookRechecksScopeBeforeSending(t *testing.T) {
 	db := newMemWebhookStore()
 	repo := domain.NewRepoID()
 	wh, err := db.CreateWebhook(t.Context(), domain.Webhook{
-		URL: "https://receiver.example/hook", Enabled: true, RepositoryIDs: []domain.RepoID{repo}, Formats: []string{"raw"},
+		URL: "https://receiver.example/hook", Enabled: true, Events: []string{"asset.*"}, RepositoryIDs: []domain.RepoID{repo}, Formats: []string{"raw"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	sent := 0
-	dispatcher := NewDispatcher(db, &http.Client{Transport: webhookRoundTripper(func(r *http.Request) (*http.Response, error) {
+	dispatcher := NewDispatcher(db, false)
+	dispatcher.httpClient.Transport = webhookRoundTripper(func(r *http.Request) (*http.Response, error) {
 		sent++
 		if r.URL.String() != wh.URL || r.Method != http.MethodPost {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL)
 		}
 		return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
-	})})
+	})
 	t.Cleanup(func() { _ = dispatcher.Shutdown(context.Background()) })
 	job := spi.WebhookJobPayload{
 		WebhookID: wh.ID, EventAction: "asset.published", EventID: spi.NewWebhookEventID(),
@@ -236,5 +238,58 @@ func TestQueuedWebhookRechecksScopeAndUsesExplicitClient(t *testing.T) {
 	attempt, err := dispatcher.DeliverQueued(t.Context(), job)
 	if err != nil || sent != 1 || !attempt.Success {
 		t.Fatalf("in-scope event did not use the explicit client: %+v, %v", attempt, err)
+	}
+}
+
+func TestPrivateWebhookPolicyRejectsMetadataAndZonedAddresses(t *testing.T) {
+	for _, raw := range []string{
+		"fd00:ec2::23", "fd00:ec2::254", "169.254.169.254", "169.254.170.23", "169.254.170.2",
+		"100.100.100.200", "fe80::1", "::", "224.0.0.1", "::ffff:1.1.1.1%lo0",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			for _, allowPrivate := range []bool{false, true} {
+				host := strings.ReplaceAll(raw, "%", "%25")
+				url := "http://" + net.JoinHostPort(host, "80")
+				if err := ValidateURL(url, allowPrivate); !domain.IsCode(err, domain.ErrCodeInvalidInput) {
+					t.Fatalf("unexpected validation result: %v", err)
+				}
+				dial := guardedDial(allowPrivate, func(context.Context, string, string) ([]netip.Addr, error) {
+					return []netip.Addr{netip.MustParseAddr(raw)}, nil
+				}, func(context.Context, string, string) (net.Conn, error) {
+					t.Error("a blocked address reached the dialer")
+					return nil, errors.New("unexpected dial")
+				})
+				if _, err := dial(t.Context(), "tcp", "receiver.example:80"); !errors.Is(err, errWebhookNetworkPolicy) {
+					t.Fatalf("unexpected resolver policy result: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestWebhookTransportErrorDetailsAreNotPersisted(t *testing.T) {
+	const privateDiagnostic = "simulated-private-diagnostic"
+	db := newMemWebhookStore()
+	wh, err := db.CreateWebhook(t.Context(), domain.Webhook{
+		URL: "https://receiver.example", Headers: map[string]string{"X-Test-Credential": privateDiagnostic},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := NewDispatcher(db, false)
+	d.httpClient.Transport = webhookRoundTripper(func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get("X-Test-Credential") != privateDiagnostic {
+			t.Error("expected header on outgoing request")
+		}
+		return nil, errors.New(privateDiagnostic)
+	})
+	t.Cleanup(func() { _ = d.Shutdown(context.Background()) })
+	attempt, err := d.TestWebhook(t.Context(), wh.ID, "operator")
+	if err != nil || attempt.ErrorMessage != domain.WebhookErrorNetwork || attempt.Success {
+		t.Fatalf("unexpected attempt status: %q, %v", attempt.ErrorMessage, err)
+	}
+	history, err := db.GetWebhookDelivery(t.Context(), attempt.ID)
+	if err != nil || history.ErrorMessage != domain.WebhookErrorNetwork {
+		t.Fatal("persisted attempt did not use a fixed message")
 	}
 }

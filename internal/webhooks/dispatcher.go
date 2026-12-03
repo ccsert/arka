@@ -7,11 +7,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -35,8 +35,9 @@ const attemptPersistenceTimeout = 5 * time.Second
 // Dispatcher subscribes to domain EventBus notifications, signs and delivers
 // webhook HTTP POST requests with tracked concurrency, and records every attempt.
 type Dispatcher struct {
-	store      spi.WebhookStore
-	httpClient *http.Client
+	store        spi.WebhookStore
+	httpClient   *http.Client
+	allowPrivate bool
 
 	mu                sync.RWMutex
 	closed            bool
@@ -52,21 +53,13 @@ type Dispatcher struct {
 	persistence       sync.WaitGroup
 }
 
-func NewDispatcher(store spi.WebhookStore, httpClient *http.Client) *Dispatcher {
-	if httpClient == nil {
-		httpClient = NewSafeHTTPClient(false)
-	} else {
-		// Keep the caller's transport, timeout and cookie jar while enforcing the
-		// same redirect policy for every dispatcher.
-		client := *httpClient
-		client.CheckRedirect = stopWebhookRedirect
-		httpClient = &client
-	}
+func NewDispatcher(store spi.WebhookStore, allowPrivate bool) *Dispatcher {
 	bgCtx, cancel := context.WithCancel(context.Background())
 	persistenceCtx, cancelPersistence := context.WithCancel(context.Background())
 	return &Dispatcher{
 		store:             store,
-		httpClient:        httpClient,
+		httpClient:        newSafeHTTPClient(allowPrivate),
+		allowPrivate:      allowPrivate,
 		bgCtx:             bgCtx,
 		drained:           make(chan struct{}),
 		cancel:            cancel,
@@ -213,6 +206,14 @@ func (d *Dispatcher) ReplayDelivery(ctx context.Context, deliveryID domain.Webho
 	if err != nil {
 		return domain.WebhookDelivery{}, err
 	}
+	if !wh.Enabled {
+		return domain.WebhookDelivery{}, domain.InvalidState("webhook is disabled")
+	}
+	if orig.EventAction != "webhook.ping" {
+		if err := validateSubscription(wh, orig.EventAction, orig.Payload); err != nil {
+			return domain.WebhookDelivery{}, err
+		}
+	}
 	eventID := spi.WebhookEventID{UUID: orig.ID.UUID}
 	if store, ok := d.store.(attemptStore); ok {
 		eventID, err = store.WebhookAttemptEventID(ctx, orig.ID)
@@ -224,8 +225,7 @@ func (d *Dispatcher) ReplayDelivery(ctx context.Context, deliveryID domain.Webho
 }
 
 func (d *Dispatcher) ValidateURL(raw string) error {
-	transport, _ := d.httpClient.Transport.(*safeTransport)
-	return ValidateURL(raw, transport != nil && transport.allowPrivate)
+	return ValidateURL(raw, d.allowPrivate)
 }
 
 func (d *Dispatcher) TestWebhook(ctx context.Context, id domain.WebhookID, actor string) (domain.WebhookDelivery, error) {
@@ -361,20 +361,8 @@ func (d *Dispatcher) DeliverQueued(ctx context.Context, input spi.WebhookJobPayl
 	if err != nil {
 		return domain.WebhookDelivery{}, err
 	}
-	if !wh.Enabled {
-		return domain.WebhookDelivery{}, domain.InvalidState("webhook is disabled")
-	}
-	// A queued event can predate a scope change. Recheck scoped webhooks using
-	// the original event metadata before sending the payload to the current URL.
-	if len(wh.RepositoryIDs) != 0 || len(wh.Formats) != 0 {
-		var payload spi.WebhookEventPayload
-		if err := json.Unmarshal(input.Payload, &payload); err != nil {
-			return domain.WebhookDelivery{}, domain.InvalidInput("invalid queued webhook event payload")
-		}
-		ev := spi.Event{RepositoryID: payload.RepositoryID, RepositoryIDs: payload.RepositoryIDs, Format: payload.Format, Formats: payload.Formats}
-		if !matchesRepositoryScope(wh.RepositoryIDs, ev) || !matchesFormatScope(wh.Formats, ev) {
-			return domain.WebhookDelivery{}, domain.InvalidState("queued event no longer matches the webhook scope")
-		}
+	if err := validateSubscription(wh, input.EventAction, input.Payload); err != nil {
+		return domain.WebhookDelivery{}, err
 	}
 	delivery, err := d.deliver(ctx, wh, input.EventAction, input.EventID, input.Payload)
 	if err == nil && !delivery.Success {
@@ -395,50 +383,8 @@ func (d *Dispatcher) deliver(ctx context.Context, wh domain.Webhook, eventAction
 		CreatedAt:   time.Now().UTC(),
 	}
 
-	var req *http.Request
-	err := d.ValidateURL(wh.URL)
-	if err == nil {
-		err = ValidateHeaders(wh.Headers)
-	}
-	if err == nil {
-		req, err = http.NewRequestWithContext(ctx, http.MethodPost, wh.URL, bytes.NewReader(payload))
-	}
-	if err != nil {
-		delivery.Success = false
-		delivery.ErrorMessage = fmt.Sprintf("build request: %v", err)
-		delivery.DurationMs = time.Since(start).Milliseconds()
-	} else {
-		for key, value := range wh.Headers {
-			req.Header.Set(key, value)
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("User-Agent", "Arka-Webhook/1.0")
-		req.Header.Set(HeaderEvent, eventAction)
-		req.Header.Set(HeaderDelivery, deliveryID.String())
-		req.Header.Set(HeaderEventID, eventID.String())
-		req.Header.Set(HeaderAttemptID, deliveryID.String())
-		if wh.Secret != "" {
-			req.Header.Set(HeaderSignature, SignPayload(wh.Secret, payload))
-		}
-
-		resp, doErr := d.httpClient.Do(req)
-		delivery.DurationMs = time.Since(start).Milliseconds()
-		if doErr != nil {
-			delivery.Success = false
-			delivery.ErrorMessage = "webhook request failed"
-			if requestErr, ok := doErr.(*url.Error); ok {
-				delivery.ErrorMessage = requestErr.Err.Error()
-			}
-		} else {
-			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-			_ = resp.Body.Close()
-			delivery.StatusCode = resp.StatusCode
-			delivery.Success = resp.StatusCode >= 200 && resp.StatusCode < 300
-			if !delivery.Success {
-				delivery.ErrorMessage = fmt.Sprintf("webhook endpoint returned HTTP %d", resp.StatusCode)
-			}
-		}
-	}
+	d.send(ctx, wh, eventID, &delivery)
+	delivery.DurationMs = time.Since(start).Milliseconds()
 
 	saveCtx, finish, err := d.persistenceContext(ctx)
 	if err != nil {
@@ -449,6 +395,48 @@ func (d *Dispatcher) deliver(ctx context.Context, wh domain.Webhook, eventAction
 		return delivery, store.RecordWebhookAttempt(saveCtx, delivery, eventID)
 	}
 	return delivery, d.store.InsertWebhookDelivery(saveCtx, delivery)
+}
+
+func (d *Dispatcher) send(ctx context.Context, wh domain.Webhook, eventID spi.WebhookEventID, delivery *domain.WebhookDelivery) {
+	if err := validateDestination(wh.URL, d.allowPrivate); err != nil {
+		delivery.ErrorMessage = domain.WebhookErrorInvalidURL
+		if errors.Is(err, errWebhookNetworkPolicy) {
+			delivery.ErrorMessage = domain.WebhookErrorNetworkPolicy
+		}
+		return
+	}
+	if err := ValidateHeaders(wh.Headers); err != nil {
+		delivery.ErrorMessage = domain.WebhookErrorInvalidHeaders
+		return
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, wh.URL, bytes.NewReader(delivery.Payload))
+	if err != nil {
+		delivery.ErrorMessage = domain.WebhookErrorInvalidURL
+		return
+	}
+	for key, value := range wh.Headers {
+		req.Header.Set(key, value)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "Arka-Webhook/1.0")
+	req.Header.Set(HeaderEvent, delivery.EventAction)
+	req.Header.Set(HeaderDelivery, delivery.ID.String())
+	req.Header.Set(HeaderEventID, eventID.String())
+	req.Header.Set(HeaderAttemptID, delivery.ID.String())
+	if wh.Secret != "" {
+		req.Header.Set(HeaderSignature, SignPayload(wh.Secret, delivery.Payload))
+	}
+
+	resp, err := d.httpClient.Do(req)
+	if err != nil {
+		delivery.ErrorMessage = classifyRequestError(err)
+		return
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	delivery.StatusCode = resp.StatusCode
+	delivery.Success = resp.StatusCode >= 200 && resp.StatusCode < 300
+	delivery.ErrorMessage = delivery.SafeErrorMessage()
 }
 
 func matchesEvent(patterns []string, action string) bool {

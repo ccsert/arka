@@ -130,18 +130,18 @@ func (k *Kernel) publishBuild(ctx context.Context, actor domain.Principal, b dom
 		if err != nil {
 			return err
 		}
-		ev.RepositoryIDs = append(ev.RepositoryIDs, id.String())
+		ev.RepositoryIDs = append(ev.RepositoryIDs, id)
 		if !slices.Contains(ev.Formats, repo.Format) {
 			ev.Formats = append(ev.Formats, repo.Format)
 		}
 	}
 	detail := struct {
-		BuildID       domain.BuildID `json:"buildId"`
-		Name          string         `json:"name"`
-		Number        string         `json:"number"`
-		Status        string         `json:"status"`
-		ArtifactCount int            `json:"artifactCount"`
-		RepositoryIDs []string       `json:"repositoryIds"`
+		BuildID       domain.BuildID  `json:"buildId"`
+		Name          string          `json:"name"`
+		Number        string          `json:"number"`
+		Status        string          `json:"status"`
+		ArtifactCount int             `json:"artifactCount"`
+		RepositoryIDs []domain.RepoID `json:"repositoryIds"`
 	}{b.ID, b.Name, b.Number, b.Status, b.ArtifactCount, ev.RepositoryIDs}
 	return k.persistAuditedEvent(ctx, ev, ev.Action, detail)
 }

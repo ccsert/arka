@@ -404,7 +404,7 @@ func (k *Kernel) commitPromotion(ctx context.Context, store spi.BuildStore, acto
 	}{p.ID, req.Source, req.Target, p.PromotedCount, p.SkippedCount, !req.SkipPolicyGate}
 	ev := (spi.Event{
 		Action: "build.promoted", Actor: actor.Username, ResourceType: "build", ResourceID: id.String(), Outcome: "success",
-		RepositoryIDs: []string{req.Source.String(), req.Target.String()},
+		RepositoryIDs: []domain.RepoID{req.Source, req.Target},
 		Formats:       slices.Compact([]string{plan.source.Format, plan.target.Format}),
 	}).WithRepository(plan.target)
 	if err := k.persistAuditedEvent(ctx, ev, ev.Action, detail); err != nil {

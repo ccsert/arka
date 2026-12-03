@@ -162,7 +162,7 @@ func TestDispatcherHMACSigningWildcardAndFiltering(t *testing.T) {
 	})
 
 	bus := events.NewBus()
-	disp := NewDispatcher(store, NewSafeHTTPClient(true))
+	disp := NewDispatcher(store, true)
 	disp.Attach(bus)
 
 	bus.Publish(ctx, spi.Event{
@@ -265,7 +265,7 @@ func TestDispatcherReplayDelivery(t *testing.T) {
 	})
 
 	bus := events.NewBus()
-	disp := NewDispatcher(store, NewSafeHTTPClient(true))
+	disp := NewDispatcher(store, true)
 	disp.Attach(bus)
 
 	bus.Publish(ctx, spi.Event{
@@ -291,7 +291,7 @@ func TestDispatcherReplayDelivery(t *testing.T) {
 		t.Fatalf("expected failed HTTP 500 delivery, got %+v", orig)
 	}
 
-	replayDisp := NewDispatcher(store, NewSafeHTTPClient(true))
+	replayDisp := NewDispatcher(store, true)
 	replayed, err := replayDisp.ReplayDelivery(ctx, orig.ID)
 	if err != nil {
 		t.Fatalf("replay delivery: %v", err)
@@ -350,7 +350,7 @@ func TestShutdownCancelsAndDrainsInFlightDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dispatcher := NewDispatcher(store, NewSafeHTTPClient(true))
+	dispatcher := NewDispatcher(store, true)
 	dispatcher.dispatchEvent(ctx, spi.Event{Action: "asset.published"})
 	select {
 	case <-entered:

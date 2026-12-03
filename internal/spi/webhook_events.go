@@ -26,9 +26,7 @@ type PublicationOutbox interface {
 
 // WithRepository adds the repository scope to an event.
 func (ev Event) WithRepository(repo domain.Repository) Event {
-	if !repo.ID.IsZero() {
-		ev.RepositoryID = repo.ID.String()
-	}
+	ev.RepositoryID = repo.ID
 	ev.RepositoryName, ev.Format = repo.Name, repo.Format
 	return ev
 }
@@ -54,11 +52,21 @@ func MarshalWebhookEvent(ev Event) ([]byte, error) {
 	if occurred.IsZero() {
 		occurred = time.Now().UTC()
 	}
+	var repoID string
+	if !ev.RepositoryID.IsZero() {
+		repoID = ev.RepositoryID.String()
+	}
+	var repoIDs []string
+	for _, id := range ev.RepositoryIDs {
+		if !id.IsZero() {
+			repoIDs = append(repoIDs, id.String())
+		}
+	}
 	return json.Marshal(WebhookEventPayload{
 		Action: ev.Action, Actor: ev.Actor, ResourceType: ev.ResourceType,
 		ResourceID: ev.ResourceID, Outcome: ev.Outcome, RequestID: ev.RequestID,
 		Detail: ev.Detail, OccurredAt: occurred,
-		RepositoryID: ev.RepositoryID, RepositoryName: ev.RepositoryName, Format: ev.Format,
-		RepositoryIDs: ev.RepositoryIDs, Formats: ev.Formats,
+		RepositoryID: repoID, RepositoryName: ev.RepositoryName, Format: ev.Format,
+		RepositoryIDs: repoIDs, Formats: ev.Formats,
 	})
 }

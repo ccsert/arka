@@ -312,16 +312,25 @@ func (k *Kernel) DeleteAsset(ctx context.Context, repo domain.Repository, relPat
 	if err := k.authorizeAssetMutation(ctx, repo, relPath, nil); err != nil {
 		return err
 	}
-	err := k.store.DeleteAssetByPath(ctx, repo.ID, relPath)
-	if err == nil {
-		updateMigrationInventory(ctx, repo.ID, relPath, nil)
+	return k.runPublication(ctx, repo.ID, true, func(ctx context.Context) error {
+		if err := k.store.DeleteAssetByPath(ctx, repo.ID, relPath); err != nil {
+			return err
+		}
+		ev := (spi.Event{
+			Action: "asset.deleted", Actor: auth.PrincipalFrom(ctx).Username,
+			ResourceType: "asset", ResourceID: relPath, Outcome: "success",
+		}).WithRepository(repo)
+		detail := struct {
+			Path string `json:"path"`
+		}{relPath}
+		if err := k.persistAuditedEvent(ctx, ev, ev.Action, detail); err != nil {
+			return err
+		}
 		afterPublication(ctx, true, func(ctx context.Context) {
-			k.emit(ctx, auth.PrincipalFrom(ctx), "asset.deleted", "asset", relPath, "success", struct {
-				Path string `json:"path"`
-			}{relPath}, repo)
+			updateMigrationInventory(ctx, repo.ID, relPath, nil)
 		})
-	}
-	return err
+		return nil
+	})
 }
 
 func (k *Kernel) ListAssets(ctx context.Context, repoID domain.RepoID, prefix string, limit int) ([]domain.Asset, error) {

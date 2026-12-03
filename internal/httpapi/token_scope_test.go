@@ -70,6 +70,8 @@ func (s *apiTokenTestStore) RepositoryStats(context.Context, domain.RepoID) (int
 	return 0, 0, nil
 }
 
+func (s *apiTokenTestStore) InsertAuditEvent(context.Context, domain.AuditEvent) error { return nil }
+
 func (s *apiTokenTestStore) DeleteAssetByPath(context.Context, domain.RepoID, string) error {
 	s.deletes++
 	return nil

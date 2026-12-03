@@ -34,7 +34,7 @@ func (s *Store) InsertWebhookDelivery(ctx context.Context, d domain.WebhookDeliv
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO webhook_deliveries (id, webhook_id, event_action, payload, status_code, success, error_message, duration_ms, created_at)
 		VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, COALESCE(NULLIF($9::timestamptz, '0001-01-01 00:00:00+00'::timestamptz), NOW()))
-	`, d.ID, d.WebhookID, d.EventAction, ensureJSON(d.Payload), d.StatusCode, d.Success, d.ErrorMessage, d.DurationMs, d.CreatedAt)
+	`, d.ID, d.WebhookID, d.EventAction, ensureJSON(d.Payload), d.StatusCode, d.Success, d.SafeErrorMessage(), d.DurationMs, d.CreatedAt)
 	if isForeignKeyViolation(err) {
 		return domain.NotFound("webhook not found")
 	}

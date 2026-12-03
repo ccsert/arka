@@ -161,7 +161,7 @@ func TestLivePostgresWave3FormatsAndRustFS(t *testing.T) {
 	}
 	retSvc := retention.NewService(pgStore, pgStore, pgStore, kernel.ResolveBlobStore, bus)
 	retSvc.SetLocker(pgStore)
-	wh := webhooks.NewDispatcher(pgStore, nil)
+	wh := webhooks.NewDispatcher(pgStore, false)
 	wh.SetEnqueuer(pgStore)
 	defer func() { _ = wh.Shutdown(context.Background()) }()
 

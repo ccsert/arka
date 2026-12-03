@@ -255,7 +255,7 @@ func mapWebhookDelivery(d domain.WebhookDelivery) api.WebhookDelivery {
 		Payload:      d.Payload,
 		StatusCode:   d.StatusCode,
 		Success:      d.Success,
-		ErrorMessage: d.ErrorMessage,
+		ErrorMessage: d.SafeErrorMessage(),
 		DurationMs:   d.DurationMs,
 		CreatedAt:    d.CreatedAt,
 	}

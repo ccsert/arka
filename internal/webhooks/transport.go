@@ -2,6 +2,7 @@ package webhooks
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"net/http"
@@ -16,6 +17,16 @@ import (
 
 // ValidateURL checks the destination without making a DNS lookup.
 func ValidateURL(raw string, allowPrivate bool) error {
+	err := validateDestination(raw, allowPrivate)
+	if errors.Is(err, errWebhookNetworkPolicy) {
+		return domain.InvalidInput(domain.WebhookErrorNetworkPolicy)
+	}
+	return err
+}
+
+var errWebhookNetworkPolicy = errors.New("webhook destination blocked by network policy")
+
+func validateDestination(raw string, allowPrivate bool) error {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
 		u.User != nil || strings.Contains(raw, "#") {
@@ -24,10 +35,10 @@ func ValidateURL(raw string, allowPrivate bool) error {
 	host := u.Hostname()
 	if ip, err := netip.ParseAddr(host); err == nil {
 		if !allowedIP(ip, allowPrivate) {
-			return domain.InvalidInput("webhook URL points to a blocked network address")
+			return errWebhookNetworkPolicy
 		}
 	} else if !allowPrivate && isLocalhost(host) {
-		return domain.InvalidInput("webhook URL points to a blocked localhost address")
+		return errWebhookNetworkPolicy
 	}
 	return nil
 }
@@ -37,20 +48,24 @@ func isLocalhost(host string) bool {
 	return host == "localhost" || strings.HasSuffix(host, ".localhost")
 }
 
-var ipv6Metadata = netip.MustParseAddr("fd00:ec2::254")
+var (
+	awsMetadata     = netip.MustParsePrefix("fd00:ec2::/32")
+	alibabaMetadata = netip.MustParseAddr("100.100.100.200")
+)
 
 func allowedIP(ip netip.Addr, allowPrivate bool) bool {
+	if !ip.IsValid() || ip.Zone() != "" {
+		return false
+	}
 	ip = ip.Unmap()
-	return ip.Zone() == "" && ip != ipv6Metadata && (netpolicy.IsPublicIP(ip) || allowPrivate && (ip.IsPrivate() || ip.IsLoopback()))
+	if ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() || awsMetadata.Contains(ip) || ip == alibabaMetadata {
+		return false
+	}
+	return netpolicy.IsPublicIP(ip) || allowPrivate && (ip.IsPrivate() || ip.IsLoopback())
 }
 
-type safeTransport struct {
-	*http.Transport
-	allowPrivate bool
-}
-
-// NewSafeHTTPClient creates a direct HTTP client with IP filtering and redirects disabled.
-func NewSafeHTTPClient(allowPrivate bool) *http.Client {
+// newSafeHTTPClient uses direct, policy-checked connections and disables redirects.
+func newSafeHTTPClient(allowPrivate bool) *http.Client {
 	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
 	transport := &http.Transport{
 		DialContext:         guardedDial(allowPrivate, net.DefaultResolver.LookupNetIP, dialer.DialContext),
@@ -60,7 +75,7 @@ func NewSafeHTTPClient(allowPrivate bool) *http.Client {
 		TLSHandshakeTimeout: 5 * time.Second,
 	}
 	return &http.Client{
-		Transport:     &safeTransport{transport, allowPrivate},
+		Transport:     transport,
 		Timeout:       10 * time.Second,
 		CheckRedirect: stopWebhookRedirect,
 	}
@@ -79,7 +94,7 @@ func guardedDial(allowPrivate bool, lookup func(context.Context, string, string)
 			return nil, err
 		}
 		if !allowPrivate && isLocalhost(host) {
-			return nil, errors.New("webhook destination hostname is blocked")
+			return nil, errWebhookNetworkPolicy
 		}
 		ip, err := netip.ParseAddr(host)
 		ips := []netip.Addr{ip}
@@ -90,11 +105,11 @@ func guardedDial(allowPrivate bool, lookup func(context.Context, string, string)
 			}
 		}
 		if len(ips) == 0 {
-			return nil, errors.New("webhook destination has no addresses")
+			return nil, &net.DNSError{Err: "no addresses", Name: host}
 		}
 		for _, candidate := range ips {
 			if !allowedIP(candidate, allowPrivate) {
-				return nil, errors.New("webhook destination resolves to a blocked network address")
+				return nil, errWebhookNetworkPolicy
 			}
 		}
 		for _, candidate := range ips {
@@ -105,5 +120,29 @@ func guardedDial(allowPrivate bool, lookup func(context.Context, string, string)
 			err = dialErr
 		}
 		return nil, err
+	}
+}
+
+// classifyRequestError uses error types only. Error text can include the
+// request URL or values originating in a receiver response.
+func classifyRequestError(err error) string {
+	var netErr net.Error
+	var dnsErr *net.DNSError
+	var certErr *tls.CertificateVerificationError
+	var tlsErr tls.RecordHeaderError
+	var alertErr tls.AlertError
+	switch {
+	case errors.Is(err, errWebhookNetworkPolicy):
+		return domain.WebhookErrorNetworkPolicy
+	case errors.Is(err, context.Canceled):
+		return domain.WebhookErrorCanceled
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
+		return domain.WebhookErrorTimeout
+	case errors.As(err, &dnsErr):
+		return domain.WebhookErrorDNS
+	case errors.As(err, &certErr), errors.As(err, &tlsErr), errors.As(err, &alertErr):
+		return domain.WebhookErrorTLS
+	default:
+		return domain.WebhookErrorNetwork
 	}
 }

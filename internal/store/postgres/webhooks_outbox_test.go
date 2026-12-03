@@ -124,7 +124,7 @@ func TestLiveWebhookOutboxSurvivesRestartAndDeduplicates(t *testing.T) {
 	}
 
 	store := &loseFirstAttemptRecord{Store: consumer}
-	dispatcher := webhooks.NewDispatcher(store, webhooks.NewSafeHTTPClient(true))
+	dispatcher := webhooks.NewDispatcher(store, true)
 	defer func() {
 		if err := dispatcher.Shutdown(context.Background()); err != nil {
 			t.Error(err)
@@ -203,7 +203,7 @@ func TestLiveWebhookOutboxMarksIndividualEventsAndPreservesRequestMetadata(t *te
 		Store: store, DefaultPoolID: hosted.PoolID, DefaultBlobStore: blobs, Events: bus,
 	})
 	defer kernel.Shutdown(context.Background())
-	dispatcher := webhooks.NewDispatcher(store, nil)
+	dispatcher := webhooks.NewDispatcher(store, false)
 	dispatcher.SetEnqueuer(store)
 	dispatcher.Attach(bus)
 	defer dispatcher.Shutdown(context.Background())
@@ -262,5 +262,117 @@ func TestLiveWebhookOutboxMarksIndividualEventsAndPreservesRequestMetadata(t *te
 	}
 	if rows.Err() != nil || len(want) != 0 {
 		t.Fatalf("missing events %v: %v", want, rows.Err())
+	}
+}
+
+type failingDeleteOutbox struct {
+	*Store
+	fail    bool
+	failure error
+}
+
+func (s *failingDeleteOutbox) EnqueuePublicationEvent(ctx context.Context, ev spi.Event) error {
+	if s.fail && ev.Action == "asset.deleted" {
+		return s.failure
+	}
+	return s.Store.EnqueuePublicationEvent(ctx, ev)
+}
+
+func TestLiveWebhookDeleteCommitsAuditAndOutboxAtomically(t *testing.T) {
+	store, repo, _ := publicationFixture(t, "raw")
+	ctx := t.Context()
+	require := func(t *testing.T, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	hook, err := store.CreateWebhook(ctx, domain.Webhook{
+		Name: repo.Name, URL: "https://receiver.example", Enabled: true, Events: []string{"asset.deleted"},
+		RepositoryIDs: []domain.RepoID{repo.ID}, Formats: []string{repo.Format},
+	})
+	require(t, err)
+	t.Cleanup(func() {
+		cleanup := context.Background()
+		_, err := store.pool.Exec(cleanup, "DELETE FROM async_jobs WHERE payload->>'webhookId'=$1", hook.ID.String())
+		require(t, err)
+		_, err = store.pool.Exec(cleanup, "DELETE FROM audit_events WHERE request_id LIKE $1", repo.ID.String()+"/%")
+		require(t, err)
+		require(t, store.DeleteWebhook(cleanup, hook.ID))
+	})
+	blobs, err := storagefs.New(t.TempDir())
+	require(t, err)
+	bus := events.NewBus()
+	failedOutbox := errors.New("test outbox write failure")
+	wrapped := &failingDeleteOutbox{Store: store, failure: failedOutbox}
+	kernel := core.NewKernel(core.KernelOptions{Store: wrapped, DefaultPoolID: repo.PoolID, DefaultBlobStore: blobs, Events: bus})
+	t.Cleanup(func() { require(t, kernel.Shutdown(context.Background())) })
+	dispatcher := webhooks.NewDispatcher(store, false)
+	dispatcher.SetEnqueuer(store)
+	dispatcher.Attach(bus)
+	t.Cleanup(func() { require(t, dispatcher.Shutdown(context.Background())) })
+	var deletedEvents []spi.Event
+	bus.Subscribe(func(_ context.Context, ev spi.Event) {
+		if ev.Action == "asset.deleted" {
+			deletedEvents = append(deletedEvents, ev)
+		}
+	})
+	principal := domain.Principal{Authenticated: true, Role: domain.RoleAdmin, Username: "delete-test"}
+	abort := errors.New("test publication rolled back")
+	for _, tc := range []struct {
+		name                      string
+		standalone, outboxFailure bool
+		wantError                 error
+	}{
+		{"standalone", true, false, nil},
+		{"rolled-back-publication", false, false, abort},
+		{"committed-publication", false, false, nil},
+		{"standalone-outbox-failure", true, true, failedOutbox},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := "delete/" + tc.name
+			requestID := repo.ID.String() + "/" + tc.name
+			request := auth.WithRequestID(auth.WithPrincipal(ctx, principal), requestID)
+			_, err := kernel.PutAsset(request, spi.PutAssetRequest{Repository: repo, RelPath: path, Body: strings.NewReader(path)})
+			require(t, err)
+			before := len(deletedEvents)
+			wrapped.fail = tc.outboxFailure
+			if tc.standalone {
+				err = kernel.DeleteAsset(request, repo, path)
+			} else {
+				err = kernel.WithPublication(request, repo.ID, func(tx context.Context) error {
+					if err := kernel.DeleteAsset(tx, repo, path); err != nil {
+						return err
+					}
+					_, err := store.GetAssetByPath(tx, repo.ID, path)
+					if !domain.IsCode(err, domain.ErrCodeNotFound) || len(deletedEvents) != before {
+						t.Fatalf("delete was not isolated or was published before commit: %v", err)
+					}
+					return tc.wantError
+				})
+			}
+			if !errors.Is(err, tc.wantError) {
+				t.Fatalf("delete error = %v, want %v", err, tc.wantError)
+			}
+			var audits, jobs int
+			require(t, store.pool.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE action='asset.deleted' AND request_id=$1", requestID).Scan(&audits))
+			require(t, store.pool.QueryRow(ctx, `SELECT count(*) FROM async_jobs WHERE kind='webhook_delivery'
+     AND payload->>'webhookId'=$1 AND payload->'payload'->>'requestId'=$2`, hook.ID.String(), requestID).Scan(&jobs))
+			_, err = store.GetAssetByPath(ctx, repo.ID, path)
+			if tc.wantError != nil {
+				require(t, err)
+				if audits != 0 || jobs != 0 || len(deletedEvents) != before {
+					t.Fatalf("rollback left audit=%d, outbox=%d, events=%d", audits, jobs, len(deletedEvents)-before)
+				}
+				return
+			}
+			if !domain.IsCode(err, domain.ErrCodeNotFound) || audits != 1 || jobs != 1 || len(deletedEvents) != before+1 {
+				t.Fatalf("committed delete has asset error=%v, audit=%d, outbox=%d, events=%d", err, audits, jobs, len(deletedEvents)-before)
+			}
+			ev := deletedEvents[before]
+			if !ev.AuditPersisted || !ev.WebhookPersisted || ev.RepositoryID != repo.ID || ev.ID.IsZero() {
+				t.Fatalf("committed event did not carry durable metadata: %+v", ev)
+			}
+		})
 	}
 }

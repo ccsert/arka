@@ -109,7 +109,7 @@ func newOperationsFixtureWithWebhookPolicy(t *testing.T, allowPrivateNetworks bo
 		mustOperations(t, peerKernel.Shutdown(context.Background()))
 	})
 	mustOperations(t, kernel.BootstrapAdmin(ctx, "admin", "operations-test-password"))
-	dispatch := webhooks.NewDispatcher(db, webhooks.NewSafeHTTPClient(allowPrivateNetworks))
+	dispatch := webhooks.NewDispatcher(db, allowPrivateNetworks)
 	dispatch.SetEnqueuer(db)
 	dispatch.Attach(bus)
 	t.Cleanup(func() { mustOperations(t, dispatch.Shutdown(context.Background())) })

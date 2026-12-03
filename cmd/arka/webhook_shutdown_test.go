@@ -71,7 +71,7 @@ func TestShutdownDrainsWebhookAttemptBeforeClosingPostgres(t *testing.T) {
 					return writeCtx.Err()
 				},
 			}
-			dispatcher := webhooks.NewDispatcher(store, webhooks.NewSafeHTTPClient(true))
+			dispatcher := webhooks.NewDispatcher(store, true)
 			bus := events.NewBus()
 			dispatcher.Attach(bus)
 			bus.Publish(ctx, spi.Event{Action: "asset.published"})
