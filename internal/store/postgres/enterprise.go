@@ -31,10 +31,14 @@ func (s *Store) InsertWebhookDelivery(ctx context.Context, d domain.WebhookDeliv
 	if d.ID.IsZero() {
 		d.ID = domain.NewWebhookDeliveryID()
 	}
+	targetVersion := d.TargetVersion
+	if targetVersion <= 0 {
+		targetVersion = 1
+	}
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO webhook_deliveries (id, webhook_id, event_action, payload, status_code, success, error_message, duration_ms, created_at)
-		VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, COALESCE(NULLIF($9::timestamptz, '0001-01-01 00:00:00+00'::timestamptz), NOW()))
-	`, d.ID, d.WebhookID, d.EventAction, ensureJSON(d.Payload), d.StatusCode, d.Success, d.SafeErrorMessage(), d.DurationMs, d.CreatedAt)
+		INSERT INTO webhook_deliveries (id, webhook_id, event_action, payload, status_code, success, error_message, duration_ms, target_version, created_at)
+		VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, COALESCE(NULLIF($10::timestamptz, '0001-01-01 00:00:00+00'::timestamptz), NOW()))
+	`, d.ID, d.WebhookID, d.EventAction, ensureJSON(d.Payload), d.StatusCode, d.Success, d.SafeErrorMessage(), d.DurationMs, targetVersion, d.CreatedAt)
 	if isForeignKeyViolation(err) {
 		return domain.NotFound("webhook not found")
 	}
@@ -47,10 +51,10 @@ func (s *Store) InsertWebhookDelivery(ctx context.Context, d domain.WebhookDeliv
 func (s *Store) GetWebhookDelivery(ctx context.Context, id domain.WebhookDeliveryID) (domain.WebhookDelivery, error) {
 	var out domain.WebhookDelivery
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, webhook_id, event_action, payload, status_code, success, error_message, duration_ms, created_at
+		SELECT id, webhook_id, event_action, payload, status_code, success, error_message, duration_ms, target_version, created_at
 		FROM webhook_deliveries WHERE id = $1
 	`, id).Scan(
-		&out.ID, &out.WebhookID, &out.EventAction, &out.Payload, &out.StatusCode, &out.Success, &out.ErrorMessage, &out.DurationMs, &out.CreatedAt,
+		&out.ID, &out.WebhookID, &out.EventAction, &out.Payload, &out.StatusCode, &out.Success, &out.ErrorMessage, &out.DurationMs, &out.TargetVersion, &out.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.WebhookDelivery{}, domain.NotFound("webhook delivery not found")
@@ -58,6 +62,7 @@ func (s *Store) GetWebhookDelivery(ctx context.Context, id domain.WebhookDeliver
 	if err != nil {
 		return domain.WebhookDelivery{}, domain.Internal("get webhook delivery", err)
 	}
+	out.ErrorMessage = out.SafeErrorMessage()
 	return out, nil
 }
 
@@ -66,7 +71,7 @@ func (s *Store) ListWebhookDeliveries(ctx context.Context, webhookID domain.Webh
 		limit = 50
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, webhook_id, event_action, payload, status_code, success, error_message, duration_ms, created_at
+		SELECT id, webhook_id, event_action, payload, status_code, success, error_message, duration_ms, target_version, created_at
 		FROM webhook_deliveries
 		WHERE webhook_id = $1
 		ORDER BY created_at DESC
@@ -80,9 +85,10 @@ func (s *Store) ListWebhookDeliveries(ctx context.Context, webhookID domain.Webh
 	var items []domain.WebhookDelivery
 	for rows.Next() {
 		var d domain.WebhookDelivery
-		if err := rows.Scan(&d.ID, &d.WebhookID, &d.EventAction, &d.Payload, &d.StatusCode, &d.Success, &d.ErrorMessage, &d.DurationMs, &d.CreatedAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.WebhookID, &d.EventAction, &d.Payload, &d.StatusCode, &d.Success, &d.ErrorMessage, &d.DurationMs, &d.TargetVersion, &d.CreatedAt); err != nil {
 			return nil, domain.Internal("scan webhook delivery", err)
 		}
+		d.ErrorMessage = d.SafeErrorMessage()
 		items = append(items, d)
 	}
 	if err := rows.Err(); err != nil {

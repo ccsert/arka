@@ -25,7 +25,7 @@ Precedence order: `--url` / `--token` flags → `ARKA_URL` / `ARKA_TOKEN` enviro
 | **Builds & Promotion** | `builds list|get|create|delete|promote --dry-run` |
 | **Users, Teams & Workload OIDC** | `users`, `teams`, `grants`, `tokens create --scope read --expires-in-days 30`, `tokens revoke <id>`, `auth workload-providers`, `auth exchange-oidc`, `ldap`, `oidc` |
 | **Supply Chain & Licenses** | `security scanner status`, `security policy get|set <repo-id>`, `security licenses get|set|summary <repo-id>`, `security scans list|get|trigger`, `security allowlists`, `security sboms`, `security signatures`, `security signing-keys` |
-| **Governance & Audits** | `outbound-proxy get|set`, `routing-rules list|create|update|delete|test`, `content-selectors list|create|update|delete|preview`, `audits list|export`, `webhook` |
+| **Governance, Audits & Webhooks** | `outbound-proxy get|set`, `routing-rules list|create|update|delete|test`, `content-selectors list|create|update|delete|preview`, `audits list|export`, `webhook list|get|events|create|update|delete|test|deliveries|replay` ([Webhooks & Event Catalog](guides/webhooks.md)) |
 | **Storage Pools & Jobs** | `pools list`, `pools usage <id>`, `pools test <id>`, `pools create|update|delete`, `jobs list`, `jobs get <id>`, `jobs enqueue <kind>`, `jobs retry <id>`, `jobs cancel <id>` |
 | **Retention, GC & Migration** | `retention get|set|run <repo-id>`, `repo delete-directory <repo-id> <prefix>`, `gc run --dry-run`, `migration preflight|provision|start|reconciliation|retry-failed|sync|verify|cutover-check`, `nexus3-compat` |
 

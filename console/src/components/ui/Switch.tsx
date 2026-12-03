@@ -6,6 +6,7 @@ interface AppSwitchProps {
   label?: string;
   description?: string;
   disabled?: boolean;
+  ariaLabel?: string;
 }
 
 export function AppSwitch({
@@ -14,6 +15,7 @@ export function AppSwitch({
   label,
   description,
   disabled,
+  ariaLabel,
 }: AppSwitchProps) {
   return (
     <label className={`flex items-start gap-2.5 ${disabled ? 'opacity-55' : 'cursor-pointer'}`}>
@@ -21,6 +23,7 @@ export function AppSwitch({
         checked={checked}
         onCheckedChange={onCheckedChange}
         disabled={disabled}
+        aria-label={ariaLabel}
         className="relative mt-0.5 inline-flex h-[18px] w-8 shrink-0 items-center rounded-full border transition-colors outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
         style={{
           backgroundColor: checked ? 'var(--accent)' : 'var(--bg-subtle)',

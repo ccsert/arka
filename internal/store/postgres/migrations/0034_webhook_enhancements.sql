@@ -1,13 +1,17 @@
 ALTER TABLE webhooks
     ADD COLUMN IF NOT EXISTS repository_ids UUID[] NOT NULL DEFAULT '{}',
     ADD COLUMN IF NOT EXISTS formats TEXT[] NOT NULL DEFAULT '{}',
-    ADD COLUMN IF NOT EXISTS headers TEXT NOT NULL DEFAULT '';
+    ADD COLUMN IF NOT EXISTS headers TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS target_version BIGINT NOT NULL DEFAULT 1;
+
+ALTER TABLE webhook_deliveries
+    ADD COLUMN IF NOT EXISTS target_version BIGINT NOT NULL DEFAULT 1;
 
 CREATE OR REPLACE FUNCTION arka_enqueue_webhook_event(event_id uuid, action text, actor text, event_body jsonb)
 RETURNS void LANGUAGE sql SET search_path FROM CURRENT AS $$
     INSERT INTO async_jobs (id, kind, status, payload, created_by)
     SELECT gen_random_uuid(), 'webhook_delivery', 'queued',
-        jsonb_build_object('eventId', $1, 'webhookId', w.id, 'eventAction', $2, 'payload', $4),
+        jsonb_build_object('eventId', $1, 'webhookId', w.id, 'eventAction', $2, 'payload', $4, 'targetVersion', w.target_version),
         coalesce(nullif($3, ''), 'system')
     FROM webhooks w
     WHERE w.enabled AND EXISTS (

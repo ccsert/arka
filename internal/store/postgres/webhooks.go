@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const webhookColumns = "id, name, url, secret, events, enabled, repository_ids, formats, headers, created_at, updated_at"
+const webhookColumns = "id, name, url, secret, events, enabled, repository_ids, formats, headers, target_version, created_at, updated_at"
 
 func (s *Store) CreateWebhook(ctx context.Context, wh domain.Webhook) (domain.Webhook, error) {
 	if wh.ID.IsZero() {
@@ -61,7 +61,9 @@ func (s *Store) UpdateWebhook(ctx context.Context, id domain.WebhookID, patch do
 	return s.scanWebhook(s.pool.QueryRow(ctx, `
   UPDATE webhooks SET name=coalesce($2, name), url=coalesce($3, url), events=coalesce($4, events),
     enabled=coalesce($5, enabled), repository_ids=coalesce($6, repository_ids), formats=coalesce($7, formats),
-    secret=coalesce($8, secret), headers=coalesce($9, headers), updated_at=NOW()
+    secret=coalesce($8, secret), headers=coalesce($9, headers),
+    target_version=CASE WHEN $3 IS NOT NULL AND $3 <> url THEN target_version + 1 ELSE target_version END,
+    updated_at=NOW()
   WHERE id=$1 RETURNING `+webhookColumns, id, patch.Name, patch.URL, patch.Events, patch.Enabled,
 		patch.RepositoryIDs, patch.Formats, secret, headers))
 }
@@ -102,7 +104,7 @@ func (s *Store) scanWebhook(row pgx.Row) (domain.Webhook, error) {
 	var wh domain.Webhook
 	var headers string
 	err := row.Scan(&wh.ID, &wh.Name, &wh.URL, &wh.Secret, &wh.Events, &wh.Enabled,
-		&wh.RepositoryIDs, &wh.Formats, &headers, &wh.CreatedAt, &wh.UpdatedAt)
+		&wh.RepositoryIDs, &wh.Formats, &headers, &wh.TargetVersion, &wh.CreatedAt, &wh.UpdatedAt)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return domain.Webhook{}, domain.NotFound("webhook not found")

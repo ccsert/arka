@@ -1,9 +1,10 @@
 import { expect, it } from 'vitest';
+import { version as packageVersion } from '../../package.json';
 import { formatRegistryVersion } from './buildVersion';
 
 it('uses the release baseline while the runtime version is absent or a development build', () => {
   for (const version of [undefined, '', '  ', 'dev', ' vDEV ']) {
-    expect(formatRegistryVersion(version)).toBe('v1.0.0');
+    expect(formatRegistryVersion(version)).toBe(`v${packageVersion}`);
   }
 });
 

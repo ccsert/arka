@@ -6,32 +6,24 @@ import {
   Activity,
   CheckCircle2,
   ExternalLink,
-  Globe,
   HardDrive,
   Key,
   ListChecks,
   Plus,
   RefreshCw,
-  RotateCcw,
   Server,
   Trash2,
-  Webhook as WebhookIcon,
-  X,
 } from 'lucide-react';
 import {
   activateSigningKey,
-  createWebhook,
   deleteSigningKey,
-  deleteWebhook,
   generateSigningKey,
   getObservabilityStatus,
   getReadiness,
   listRepositories,
   listRoutingRules,
   listSigningKeys,
-  listWebhookDeliveries,
   listWebhooks,
-  replayWebhookDelivery,
   runBlobGc,
 } from '../client/sdk.gen';
 import { Nexus3CompatCard } from '../components/Nexus3CompatCard';
@@ -51,7 +43,7 @@ import { AppSelect } from '../components/ui/Select';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { AppSwitch } from '../components/ui/Switch';
 import { useToast } from '../components/ui/Toast';
-import { formatBytes, formatDate, unwrap, unwrapVoid } from '../lib/api';
+import { formatBytes, unwrap, unwrapVoid } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { hasCapability, isPlatformAdmin } from '../lib/m2Payloads';
@@ -60,15 +52,7 @@ import {
   canManageSigningKeys,
   validateGenerateSigningKey,
 } from '../lib/m4Payloads';
-
-const WEBHOOK_EVENT_PRESETS = [
-  'asset.upload',
-  'asset.delete',
-  'repository.create',
-  'repository.delete',
-  'migration.complete',
-  'security.scan.completed',
-] as const;
+import { WebhooksTab } from './platform/WebhooksTab';
 
 export function PlatformPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -98,10 +82,8 @@ function PlatformTabs({ searchParams, setSearchParams }: {
   const [confirmGcOpen, setConfirmGcOpen] = useState(false);
   const [pendingDeleteKey, setPendingDeleteKey] = useState<{ id: string; name: string } | null>(null);
   const [pendingActivateKey, setPendingActivateKey] = useState<{ id: string; name: string } | null>(null);
-  const [pendingDeleteWh, setPendingDeleteWh] = useState<{ id: string; name: string } | null>(null);
 
   const [keyDialogOpen, setKeyDialogOpen] = useState(false);
-  const [whDialogOpen, setWhDialogOpen] = useState(false);
 
   // Signing key form
   const [keyName, setKeyName] = useState('');
@@ -109,13 +91,6 @@ function PlatformTabs({ searchParams, setSearchParams }: {
   const [keyAlgo, setKeyAlgo] = useState<'rsa-2048' | 'rsa-4096' | 'ecdsa-p256'>('rsa-2048');
   const [keyStaged, setKeyStaged] = useState(false);
   const [keyFormError, setKeyFormError] = useState('');
-
-  // Webhook form
-  const [whName, setWhName] = useState('');
-  const [whUrl, setWhUrl] = useState('');
-  const [whSecret, setWhSecret] = useState('');
-  const [whEvents, setWhEvents] = useState<string[]>(['asset.upload', 'repository.create']);
-  const [selectedWhId, setSelectedWhId] = useState('');
 
   const activeTab =
     rawTab === 'routing' && canRouting
@@ -170,11 +145,6 @@ function PlatformTabs({ searchParams, setSearchParams }: {
     queryKey: ['webhooks'],
     enabled: isAdmin,
     queryFn: async () => unwrap(await listWebhooks()),
-  });
-  const deliveriesQuery = useQuery({
-    queryKey: ['webhooks', selectedWhId, 'deliveries'],
-    enabled: isAdmin && Boolean(selectedWhId),
-    queryFn: async () => unwrap(await listWebhookDeliveries({ path: { id: selectedWhId } })),
   });
 
   // Mutations
@@ -232,53 +202,6 @@ function PlatformTabs({ searchParams, setSearchParams }: {
     },
     onError: (err) => toast.apiError(err),
   });
-
-  const createWhMut = useMutation({
-    mutationFn: async () =>
-      unwrap(
-        await createWebhook({
-          body: {
-            name: whName.trim(),
-            url: whUrl.trim(),
-            secret: whSecret || undefined,
-            events: whEvents.length > 0 ? whEvents : ['*'],
-            enabled: true,
-          },
-        }),
-      ),
-    onSuccess: () => {
-      setWhName('');
-      setWhUrl('');
-      setWhSecret('');
-      setWhDialogOpen(false);
-      toast.success(t('toast.created'));
-      void qc.invalidateQueries({ queryKey: ['webhooks'] });
-    },
-    onError: (err) => toast.apiError(err),
-  });
-
-  const deleteWhMut = useMutation({
-    mutationFn: async (id: string) => unwrapVoid(await deleteWebhook({ path: { id } })),
-    onSuccess: () => {
-      setPendingDeleteWh(null);
-      toast.success(t('toast.deleted'));
-      void qc.invalidateQueries({ queryKey: ['webhooks'] });
-    },
-    onError: (err) => toast.apiError(err),
-  });
-
-  const replayMut = useMutation({
-    mutationFn: async (id: string) => unwrap(await replayWebhookDelivery({ path: { id } })),
-    onSuccess: () => {
-      toast.success(t('toast.replayed'));
-      void qc.invalidateQueries({ queryKey: ['webhooks', selectedWhId, 'deliveries'] });
-    },
-    onError: (err) => toast.apiError(err),
-  });
-
-  const toggleWhEvent = (ev: string) => {
-    setWhEvents((prev) => (prev.includes(ev) ? prev.filter((x) => x !== ev) : [...prev, ev]));
-  };
 
   const repoNameById = new Map((reposQuery.data?.items ?? []).map((r) => [r.id, r.name]));
   const signingKeys = signingKeysQuery.data?.items ?? [];
@@ -631,136 +554,7 @@ function PlatformTabs({ searchParams, setSearchParams }: {
 
         {/* Tab 4: Webhooks */}
         <Tabs.Content value="webhooks">
-          <div className="max-w-5xl space-y-4 px-6 py-5">
-            <section
-              className="overflow-hidden rounded-lg border"
-              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
-            >
-              <div
-                className="flex items-center justify-between border-b px-5 py-2.5"
-                style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
-              >
-                <span className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                  <WebhookIcon className="h-3.5 w-3.5" />
-                  {t('platform.whTitle')} ({webhooks.length})
-                </span>
-                <Button size="sm" variant="primary" onClick={() => setWhDialogOpen(true)}>
-                  <Plus className="h-3.5 w-3.5" />
-                  {t('platform.whAdd')}
-                </Button>
-              </div>
-
-              <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                {webhooks.length === 0 ? (
-                  <EmptyState compact icon={<WebhookIcon className="h-4 w-4" />} title={t('platform.noWebhooks')} />
-                ) : (
-                  webhooks.map((wh) => (
-                    <div
-                      key={wh.id}
-                      className="lin-row flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs"
-                      style={{ borderColor: 'var(--border-subtle)' }}
-                    >
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                            {wh.name}
-                          </span>
-                          <StatusBadge tone={wh.enabled ? 'success' : 'neutral'} dot={false}>
-                            {wh.enabled ? t('common.enabled') : t('common.disabled')}
-                          </StatusBadge>
-                          <CredentialStatusBadge
-                            configured={wh.hasSecret}
-                            label={t('cred.hmacSecretEncrypted')}
-                            unconfiguredLabel={t('cred.hmacUnconfigured')}
-                            size="xs"
-                          />
-                        </div>
-                        <div className="flex items-center gap-1 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                          <span className="truncate">{wh.url}</span>
-                          <CopyButton value={wh.url} />
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <Button size="sm" variant="secondary" onClick={() => setSelectedWhId(selectedWhId === wh.id ? '' : wh.id)}>
-                          {t('platform.whDeliveries')}
-                        </Button>
-                        <button
-                          type="button"
-                          onClick={() => setPendingDeleteWh({ id: wh.id, name: wh.name })}
-                          className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-text)]"
-                          style={{ color: 'var(--text-muted)' }}
-                          title={t('common.delete')}
-                          aria-label={t('common.delete')}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-
-              {selectedWhId && (
-                <div
-                  className="border-t px-5 py-4"
-                  style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
-                >
-                  <div className="mb-2 flex items-center justify-between text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                    <span>{t('platform.whDeliveries')}</span>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedWhId('')}
-                      aria-label={t('common.close')}
-                      title={t('common.close')}
-                      className="cursor-pointer rounded p-1 hover:bg-[var(--bg-hover)]"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  {(deliveriesQuery.data?.items ?? []).length === 0 ? (
-                    <div className="py-4 text-xs" style={{ color: 'var(--text-muted)' }}>
-                      {t('platform.whNoDeliveries')}
-                    </div>
-                  ) : (
-                    <div
-                      className="divide-y rounded-md border"
-                      style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-                    >
-                      {(deliveriesQuery.data?.items ?? []).map((d) => (
-                        <div
-                          key={d.id}
-                          className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
-                          style={{ borderColor: 'var(--border-subtle)' }}
-                        >
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono" style={{ color: 'var(--text-primary)' }}>
-                              {d.eventAction}
-                            </span>
-                            <span
-                              className="tabular-nums font-medium"
-                              style={{
-                                color: d.success ? 'var(--status-success-text)' : 'var(--status-danger-text)',
-                              }}
-                            >
-                              HTTP {d.statusCode} ({d.durationMs}ms)
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <span className="tabular-nums text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                              {formatDate(d.createdAt)}
-                            </span>
-                            <Button size="sm" variant="ghost" onClick={() => replayMut.mutate(d.id)}>
-                              <RotateCcw className="h-3 w-3" /> {t('platform.whReplay')}
-                            </Button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </section>
-          </div>
+          <WebhooksTab repositories={reposQuery.data?.items ?? []} />
         </Tabs.Content>
       </Tabs.Root>
 
@@ -871,54 +665,6 @@ function PlatformTabs({ searchParams, setSearchParams }: {
         </form>
       </Modal>
 
-      {/* Create Webhook Modal */}
-      <Modal open={whDialogOpen} onOpenChange={setWhDialogOpen} title={t('platform.whAdd')} size="lg">
-        <form
-          onSubmit={(e: FormEvent) => {
-            e.preventDefault();
-            createWhMut.mutate();
-          }}
-          className="space-y-3.5"
-        >
-          <TextInput label={t('platform.whName')} value={whName} onChange={setWhName} required placeholder="ci-release-hook" />
-          <TextInput label={t('platform.whTargetUrl')} type="url" value={whUrl} onChange={setWhUrl} required placeholder="https://ci.internal/hooks/arka" leftIcon={<Globe className="h-3.5 w-3.5" />} />
-          <TextInput label={t('platform.whSecret')} type="password" value={whSecret} onChange={setWhSecret} placeholder="••••••••" />
-          <div>
-            <div className="mb-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-              {t('platform.whEventsLabel')}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {WEBHOOK_EVENT_PRESETS.map((ev) => {
-                const selected = whEvents.includes(ev);
-                return (
-                  <button
-                    key={ev}
-                    type="button"
-                    onClick={() => toggleWhEvent(ev)}
-                    className="cursor-pointer rounded-md border px-2 py-1 font-mono text-[11px] transition-colors"
-                    style={{
-                      borderColor: selected ? 'var(--accent)' : 'var(--border-subtle)',
-                      backgroundColor: selected ? 'var(--accent-soft)' : 'var(--bg-subtle)',
-                      color: selected ? 'var(--accent-text)' : 'var(--text-secondary)',
-                    }}
-                  >
-                    {ev}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="secondary" onClick={() => setWhDialogOpen(false)}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" variant="primary" disabled={createWhMut.isPending}>
-              {t('platform.whAdd')}
-            </Button>
-          </div>
-        </form>
-      </Modal>
-
       <ConfirmDialog
         open={confirmGcOpen}
         onOpenChange={setConfirmGcOpen}
@@ -961,21 +707,6 @@ function PlatformTabs({ searchParams, setSearchParams }: {
         loading={activateKeyMut.isPending}
         onConfirm={() => {
           if (pendingActivateKey) activateKeyMut.mutate(pendingActivateKey.id);
-        }}
-      />
-
-      <ConfirmDialog
-        open={Boolean(pendingDeleteWh)}
-        onOpenChange={(open) => {
-          if (!open) setPendingDeleteWh(null);
-        }}
-        title={t('confirm.deleteWebhookTitle')}
-        description={t('confirm.deleteWebhookDesc')}
-        targetName={pendingDeleteWh?.name}
-        confirmLabel={t('common.delete')}
-        loading={deleteWhMut.isPending}
-        onConfirm={() => {
-          if (pendingDeleteWh) deleteWhMut.mutate(pendingDeleteWh.id);
         }}
       />
     </div>

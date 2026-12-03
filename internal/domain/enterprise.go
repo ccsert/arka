@@ -70,21 +70,23 @@ type Webhook struct {
 	Secret        string // HMAC-SHA256 signing secret; never returned in API DTOs.
 	Events        []string
 	Enabled       bool
+	TargetVersion int64
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 }
 
 // WebhookDelivery records a single delivery attempt for auditability and replay.
 type WebhookDelivery struct {
-	ID           WebhookDeliveryID
-	WebhookID    WebhookID
-	EventAction  string
-	Payload      json.RawMessage
-	StatusCode   int
-	Success      bool
-	ErrorMessage string
-	DurationMs   int64
-	CreatedAt    time.Time
+	ID            WebhookDeliveryID
+	WebhookID     WebhookID
+	EventAction   string
+	Payload       json.RawMessage
+	StatusCode    int
+	Success       bool
+	ErrorMessage  string
+	DurationMs    int64
+	TargetVersion int64
+	CreatedAt     time.Time
 }
 
 // RetentionPolicy governs automated asset cleanup on a repository.

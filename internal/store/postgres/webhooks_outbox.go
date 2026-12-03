@@ -41,10 +41,14 @@ func (s *Store) EnqueuePublicationEvent(ctx context.Context, ev spi.Event) error
 }
 
 func (s *Store) RecordWebhookAttempt(ctx context.Context, d domain.WebhookDelivery, eventID spi.WebhookEventID) error {
+	targetVersion := d.TargetVersion
+	if targetVersion <= 0 {
+		targetVersion = 1
+	}
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO webhook_deliveries (id, webhook_id, event_action, payload, status_code, success, error_message, duration_ms, created_at, event_id)
-		VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9,$10)`,
-		d.ID, d.WebhookID, d.EventAction, ensureJSON(d.Payload), d.StatusCode, d.Success, d.SafeErrorMessage(), d.DurationMs, d.CreatedAt, eventID)
+		INSERT INTO webhook_deliveries (id, webhook_id, event_action, payload, status_code, success, error_message, duration_ms, target_version, created_at, event_id)
+		VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9,$10,$11)`,
+		d.ID, d.WebhookID, d.EventAction, ensureJSON(d.Payload), d.StatusCode, d.Success, d.SafeErrorMessage(), d.DurationMs, targetVersion, d.CreatedAt, eventID)
 	if err != nil {
 		return domain.Internal("record webhook attempt", err)
 	}

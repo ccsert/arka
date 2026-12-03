@@ -25,7 +25,7 @@ arkactl --profile prod ready --json
 | **构建与不可变晋级** | `builds list|get|create|delete|promote --dry-run` |
 | **用户、团队与 Workload OIDC** | `users`、`teams`、`grants`、`tokens create --scope read --expires-in-days 30`、`tokens revoke <id>`、`auth workload-providers`、`auth exchange-oidc`、`ldap`、`oidc` |
 | **供应链与许可证门禁** | `security scanner status`、`security policy get|set <repo-id>`、`security licenses get|set|summary <repo-id>`、`security scans list|get|trigger`、`security allowlists`、`security sboms`、`security signatures`、`security signing-keys` |
-| **代理治理与审计** | `outbound-proxy get|set`、`routing-rules list|create|update|delete|test`、`content-selectors list|create|update|delete|preview`、`audits list|export`、`webhook` |
+| **代理治理、审计与 Webhook** | `outbound-proxy get|set`、`routing-rules list|create|update|delete|test`、`content-selectors list|create|update|delete|preview`、`audits list|export`、`webhook list|get|events|create|update|delete|test|deliveries|replay`（[Webhooks 集成与事件目录](guides/webhooks.md)） |
 | **存储池与异步任务** | `pools list`、`pools usage <id>`、`pools test <id>`、`pools create|update|delete`、`jobs list`、`jobs get <id>`、`jobs enqueue <kind>`、`jobs retry <id>`、`jobs cancel <id>` |
 | **保留清理与迁移** | `retention get|set|run <repo-id>`、`repo delete-directory <repo-id> <prefix>`、`gc run --dry-run`、`migration preflight|provision|start|reconciliation|retry-failed|sync|verify|cutover-check`、`nexus3-compat` |
 

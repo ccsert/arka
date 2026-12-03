@@ -210,6 +210,9 @@ func (d *Dispatcher) ReplayDelivery(ctx context.Context, deliveryID domain.Webho
 		return domain.WebhookDelivery{}, domain.InvalidState("webhook is disabled")
 	}
 	if orig.EventAction != "webhook.ping" {
+		if !matchesTargetVersion(wh.TargetVersion, orig.TargetVersion) {
+			return domain.WebhookDelivery{}, domain.InvalidState("webhook target URL changed since original delivery")
+		}
 		if err := validateSubscription(wh, orig.EventAction, orig.Payload); err != nil {
 			return domain.WebhookDelivery{}, err
 		}
@@ -298,7 +301,9 @@ func (d *Dispatcher) dispatchEvent(ctx context.Context, ev spi.Event) {
 			return
 		}
 		d.dispatchMatching(ctx, ev, func(wh domain.Webhook, payload []byte) {
-			raw, err := json.Marshal(spi.WebhookJobPayload{EventID: ev.ID, WebhookID: wh.ID, EventAction: ev.Action, Payload: payload})
+			raw, err := json.Marshal(spi.WebhookJobPayload{
+				EventID: ev.ID, WebhookID: wh.ID, EventAction: ev.Action, Payload: payload, TargetVersion: wh.TargetVersion,
+			})
 			if err == nil {
 				_, err = enqueuer.EnqueueAsyncJob(ctx, domain.AsyncJob{Kind: domain.JobKindWebhookDelivery, Payload: raw, CreatedBy: ev.Actor})
 			}
@@ -361,6 +366,9 @@ func (d *Dispatcher) DeliverQueued(ctx context.Context, input spi.WebhookJobPayl
 	if err != nil {
 		return domain.WebhookDelivery{}, err
 	}
+	if !matchesTargetVersion(wh.TargetVersion, input.TargetVersion) {
+		return domain.WebhookDelivery{}, domain.InvalidState("webhook target URL changed since event was queued")
+	}
 	if err := validateSubscription(wh, input.EventAction, input.Payload); err != nil {
 		return domain.WebhookDelivery{}, err
 	}
@@ -371,16 +379,24 @@ func (d *Dispatcher) DeliverQueued(ctx context.Context, input spi.WebhookJobPayl
 	return delivery, err
 }
 
+func matchesTargetVersion(current, expected int64) bool {
+	if expected <= 0 {
+		return current <= 1
+	}
+	return current == expected
+}
+
 func (d *Dispatcher) deliver(ctx context.Context, wh domain.Webhook, eventAction string, eventID spi.WebhookEventID, payload []byte) (domain.WebhookDelivery, error) {
 	deliveryID := domain.NewWebhookDeliveryID()
 	start := time.Now()
 
 	delivery := domain.WebhookDelivery{
-		ID:          deliveryID,
-		WebhookID:   wh.ID,
-		EventAction: eventAction,
-		Payload:     append(json.RawMessage(nil), payload...),
-		CreatedAt:   time.Now().UTC(),
+		ID:            deliveryID,
+		WebhookID:     wh.ID,
+		EventAction:   eventAction,
+		Payload:       append(json.RawMessage(nil), payload...),
+		TargetVersion: wh.TargetVersion,
+		CreatedAt:     time.Now().UTC(),
 	}
 
 	d.send(ctx, wh, eventID, &delivery)
