@@ -4,9 +4,9 @@ All notable changes to Arka are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
-## [1.1.0] - 2026-12-02
+## [1.1.0] - 2026-12-03
 
-Enterprise supply-chain, keyless CI federation, multi-cloud storage, and build promotion release (zero new Go dependencies).
+Enterprise supply-chain, keyless CI federation, multi-cloud storage, build promotion, and Webhook 2.0 release (zero new Go dependencies).
 
 ### Added
 
@@ -15,12 +15,17 @@ Enterprise supply-chain, keyless CI federation, multi-cloud storage, and build p
 - **Google Cloud Storage (GCS) storage pool driver.** Added pure-Go `gcs` storage pools supporting `adc` (official GCS endpoints only), AES-256-GCM encrypted `service_account_json` (zeroed mutable key decoding + V4 signed download redirects with `publicEndpoint`), and loopback emulator `anonymous` mode, complete with cross-replica chunked staging, paginated generation sweep, structured GCS JSON `notFound` handling, `ARKA_STORAGE_DRIVER=gcs` bootstrap, and unified GCS/S3-interop `backend_identity`.
 - **JFrog Artifactory & Harbor v2.0 migration source drivers.** Added `artifactory` (`LOCAL`/`REMOTE`/`VIRTUAL` topology, deep File List SHA-256 streaming import, Ivy layout detection) and `harbor` (projects, nested repositories, robot accounts, OCI `/v2/token` & accessory imports) with `arkactl migration start --since` incremental watermarks, full-batch private-source visibility protection (`409` vs `anonymousRead`), HTTPS-only credentials outside loopback, bounded 16/32 MiB JSON decoding, cross-origin redirect SSRF checks, and stream stall timeouts.
 - **Custom artifact properties, Build Info & immutable build promotion (`0033`).** Added format-agnostic `/api/v1/repositories/{id}/assets/{assetId}/properties` CRUD, repeatable `GET /api/v1/search?property=key=value` filtering, `/api/v1/builds` lineage recording & RBAC-checked deletion, immutable `POST /api/v1/builds/{id}/promote` (same-pool zero-copy + cross-pool leased atomic commit, Dry-Run preview, `507 quota_exceeded` enforcement, default-on quarantine/SPDX license policy gate, and `npm` `ReindexRepository` packument synthesis even under tight quota), plus `arkactl properties` and `arkactl builds`.
-- **v1.1 Linear Console UI & Vault Cobalt documentation.** Added `/builds` master-detail Builds & Immutable Promotion workbench (`BuildsPage` + `BuildPromoteModal`), **Access → Workload OIDC** trust policy panel with CI presets & copyable snippets, GCS driver & four-backend capabilities badges in **Storage Pools**, four-driver **Migration** dialog, inline **Custom Properties** editor in Asset Detail, `?property=key=value` filter chips in **Search**, and Vault Cobalt SVG architecture diagrams.
+- **Webhook 2.0 ecosystem platform & Event Catalog (`0034`).** Added repository- and format-scoped subscriptions (fail-closed SQL outbox + Go parity), AES-256-GCM encrypted custom HTTP headers (`headerNames`-only API projection), `GET /api/v1/webhooks/events` (34-event canonical catalog), `GET`/`PATCH /api/v1/webhooks/{id}` (partial updates, secret/header rotation & clearing), `POST /api/v1/webhooks/{id}/test` (`webhook.ping`), `arkactl webhook` (all 9 subcommands), atomic transactional audit + outbox delivery for `build.published`, `build.promoted`, `asset.deleted`, `asset.properties.updated`/`deleted`, and `repository.directory.delete`, target-version URL-change replay protection, sanitized fixed delivery diagnostics, default public-egress SSRF + redirect blocking (`ARKA_WEBHOOK_ALLOW_PRIVATE_NETWORKS` still blocking cloud metadata endpoints `169.254.0.0/16`, `fe80::/10`, `fd00:ec2::/32`, `100.100.100.200/32`), and bilingual **Webhooks & Event Catalog** documentation.
+- **v1.1 Linear Console UI & Vault Cobalt documentation.** Added `/builds` master-detail Builds & Immutable Promotion workbench (`BuildsPage` + `BuildPromoteModal`), **Access → Workload OIDC** trust policy panel with CI presets & copyable snippets, upgraded **Platform → Webhooks** management UI (live event catalog picker, repo/format scope filters, inline enable toggle, custom headers editor, Test Ping, expandable JSON delivery payload inspector), GCS driver & four-backend capabilities badges in **Storage Pools**, four-driver **Migration** dialog, inline **Custom Properties** editor in Asset Detail, `?property=key=value` filter chips in **Search**, and Vault Cobalt SVG architecture diagrams.
 
 ### Changed
 
 - Upgraded Console build tooling (`vite` 8.4.0 / Rolldown, `lucide-react` 1.83.0, `simple-icons` 16.39.0) and Go build images (`golang:1.27-alpine`).
 - Hardened browser OIDC discovery so non-loopback HTTPS issuers reject loopback HTTP discovery endpoints while preserving intranet HTTPS and `HTTPS_PROXY` support.
+
+### Fixed
+
+- Updated `console/src/lib/buildVersion.test.ts` to assert against `console/package.json` version dynamically instead of hardcoding `v1.0.0`.
 
 ## [1.0.0] - 2026-12-02
 
