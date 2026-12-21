@@ -141,7 +141,7 @@ SERVER_DIGEST="$(jq -er '.serverImageDigest' ./airgap-bundle/assets/release-mani
   --image "registry.internal.example.com/arka/arka@${SERVER_DIGEST}"
 ```
 
-Then install from the verified local Chart tarball (`arka-1.0.0.tgz`), overriding `image.repository` and pinning `image.digest` (and `scanner.image.*` if enabled):
+Then install from the verified local Chart tarball (`arka-1.3.0.tgz`), overriding `image.repository` and pinning `image.digest` (and `scanner.image.*` if enabled):
 
 ```yaml
 image:
@@ -154,7 +154,7 @@ scanner:
 ```
 
 ```bash
-helm upgrade --install arka ./airgap-bundle/assets/arka-1.0.0.tgz \
+helm upgrade --install arka ./airgap-bundle/assets/arka-1.3.0.tgz \
   -n arka -f values-prod.yaml --post-renderer ./arka-post-renderer --wait --timeout 10m
 ```
 

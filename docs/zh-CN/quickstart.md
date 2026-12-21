@@ -8,23 +8,23 @@ Arka 以**单个 Go 静态二进制（内嵌 React 19 管理台）**、**双架�
 
 | 交付形态 | 官方地址 / 直达链接 | 说明 |
 | :--- | :--- | :--- |
-| **GitHub Releases（安装包总览）** | [全部版本列表](https://github.com/ccsert/arka/releases) · [**`v1.0.0` 发布页**](https://github.com/ccsert/arka/releases/tag/v1.0.0) | 含多平台服务端归档、独立 `arkactl`、Helm `.tgz` 与校验/签名文件 |
+| **GitHub Releases（安装包总览）** | [全部版本列表](https://github.com/ccsert/arka/releases) · [**`v1.3.0` 发布页**](https://github.com/ccsert/arka/releases/tag/v1.3.0) | 含多平台服务端归档、独立 `arkactl`、Helm `.tgz` 与校验/签名文件 |
 | **服务端容器镜像（GHCR）** | [`ghcr.io/ccsert/arka`](https://github.com/ccsert/arka/pkgs/container/arka)（标签 `1.0.0`） | `linux/amd64` + `linux/arm64`，内置 `arka`、`arkactl` 与前端管理台 |
 | **扫描器边车镜像（GHCR）** | [`ghcr.io/ccsert/arka-scanner`](https://github.com/ccsert/arka/pkgs/container/arka-scanner)（标签 `1.0.0`） | 可选独立 Syft + Grype 离线扫描边车 |
-| **Kubernetes Helm Chart** | [`oci://ghcr.io/ccsert/charts/arka`](https://github.com/ccsert/arka/pkgs/container/charts%2Farka) · [下载 `arka-1.0.0.tgz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arka-1.0.0.tgz) | 生产多副本高可用部署（支持在线 OCI 或离线 `.tgz`） |
+| **Kubernetes Helm Chart** | [`oci://ghcr.io/ccsert/charts/arka`](https://github.com/ccsert/arka/pkgs/container/charts%2Farka) · [下载 `arka-1.3.0.tgz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arka-1.3.0.tgz) | 生产多副本高可用部署（支持在线 OCI 或离线 `.tgz`） |
 | **源码仓库与体验脚本** | [GitHub `ccsert/arka`](https://github.com/ccsert/arka) · [`docker-compose.quickstart.yml`](https://github.com/ccsert/arka/blob/v1.0.0/docker-compose.quickstart.yml) · [`scripts/quickstart.sh`](https://github.com/ccsert/arka/blob/v1.0.0/scripts/quickstart.sh) | Docker Compose 快速体验编排与源码构建入口 |
 
 ### 直接下载预编译包（`v1.0.0`）
 
 | 平台与架构 | 服务端完整包（`arka` + `arkactl` + 管理台） | 仅客户端（独立 `arkactl`） |
 | :--- | :--- | :--- |
-| **Linux x86_64 (`amd64`)** | [`arka-v1.0.0-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arka-v1.0.0-linux-amd64.tar.gz) | [`arkactl-v1.0.0-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arkactl-v1.0.0-linux-amd64.tar.gz) |
-| **Linux ARM64 (`arm64`)** | [`arka-v1.0.0-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arka-v1.0.0-linux-arm64.tar.gz) | [`arkactl-v1.0.0-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arkactl-v1.0.0-linux-arm64.tar.gz) |
-| **macOS Apple Silicon (`arm64`)** | [`arka-v1.0.0-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arka-v1.0.0-darwin-arm64.tar.gz) | [`arkactl-v1.0.0-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arkactl-v1.0.0-darwin-arm64.tar.gz) |
-| **macOS Intel (`amd64`)** | [`arka-v1.0.0-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arka-v1.0.0-darwin-amd64.tar.gz) | [`arkactl-v1.0.0-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arkactl-v1.0.0-darwin-amd64.tar.gz) |
-| **Windows x86_64 (`amd64`)** | *（服务端建议使用 Docker / Linux / WSL2）* | [`arkactl-v1.0.0-windows-amd64.zip`](https://github.com/ccsert/arka/releases/download/v1.0.0/arkactl-v1.0.0-windows-amd64.zip) |
+| **Linux x86_64 (`amd64`)** | [`arka-v1.3.0-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arka-v1.3.0-linux-amd64.tar.gz) | [`arkactl-v1.3.0-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arkactl-v1.3.0-linux-amd64.tar.gz) |
+| **Linux ARM64 (`arm64`)** | [`arka-v1.3.0-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arka-v1.3.0-linux-arm64.tar.gz) | [`arkactl-v1.3.0-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arkactl-v1.3.0-linux-arm64.tar.gz) |
+| **macOS Apple Silicon (`arm64`)** | [`arka-v1.3.0-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arka-v1.3.0-darwin-arm64.tar.gz) | [`arkactl-v1.3.0-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arkactl-v1.3.0-darwin-arm64.tar.gz) |
+| **macOS Intel (`amd64`)** | [`arka-v1.3.0-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arka-v1.3.0-darwin-amd64.tar.gz) | [`arkactl-v1.3.0-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arkactl-v1.3.0-darwin-amd64.tar.gz) |
+| **Windows x86_64 (`amd64`)** | *（服务端建议使用 Docker / Linux / WSL2）* | [`arkactl-v1.3.0-windows-amd64.zip`](https://github.com/ccsert/arka/releases/download/v1.3.0/arkactl-v1.3.0-windows-amd64.zip) |
 
-校验与离线验签文件：[`SHA256SUMS.txt`](https://github.com/ccsert/arka/releases/download/v1.0.0/SHA256SUMS.txt) · [`SHA256SUMS.txt.bundle`](https://github.com/ccsert/arka/releases/download/v1.0.0/SHA256SUMS.txt.bundle) · [`release-manifest.json`](https://github.com/ccsert/arka/releases/download/v1.0.0/release-manifest.json) · [验签与离线部署指南](release-verification.md)。
+校验与离线验签文件：[`SHA256SUMS.txt`](https://github.com/ccsert/arka/releases/download/v1.3.0/SHA256SUMS.txt) · [`SHA256SUMS.txt.bundle`](https://github.com/ccsert/arka/releases/download/v1.3.0/SHA256SUMS.txt.bundle) · [`release-manifest.json`](https://github.com/ccsert/arka/releases/download/v1.3.0/release-manifest.json) · [验签与离线部署指南](release-verification.md)。
 
 > **版本固定与 `:latest` 标签**：稳定版本（如 `v1.0.0`）会推进 `:latest` 标签，而 `-rc.*` 预发布版本**绝不会移动 `:latest`**。生产环境拉取容器镜像或 Helm Chart 时，请始终显式固定版本号（如 `1.0.0`）或不可变 `@sha256:...` 摘要。
 
@@ -64,7 +64,7 @@ mkdir -p arka-quickstart && cd arka-quickstart
 curl -fsSLO https://raw.githubusercontent.com/ccsert/arka/v1.0.0/docker-compose.quickstart.yml
 
 # 2. 启动 PostgreSQL 16 + RustFS + Arka（显式指定已发布镜像版本）
-ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0 \
+ARKA_IMAGE=ghcr.io/ccsert/arka:1.3.0 \
   docker compose -f docker-compose.quickstart.yml up -d
 
 # 3. 等待服务健康就绪
@@ -92,7 +92,7 @@ git clone --depth 1 --branch v1.0.0 https://github.com/ccsert/arka.git
 cd arka
 
 # 2a. 使用已发布的 GHCR 镜像启动并自动验收
-ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0 ./scripts/quickstart.sh --verify
+ARKA_IMAGE=ghcr.io/ccsert/arka:1.3.0 ./scripts/quickstart.sh --verify
 
 # 2b. 或直接从本地源码构建镜像并启动（无需拉取 GHCR）
 ./scripts/quickstart.sh --build --verify
@@ -102,7 +102,7 @@ ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0 ./scripts/quickstart.sh --verify
 
 ```bash
 ./scripts/quickstart.sh --stop                                 # 停止容器但保留数据与本地密钥卷
-ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0 ./scripts/quickstart.sh  # 恢复启动
+ARKA_IMAGE=ghcr.io/ccsert/arka:1.3.0 ./scripts/quickstart.sh  # 恢复启动
 ./scripts/quickstart.sh --clean                                # 彻底删除容器、网络与全部数据卷
 ```
 
@@ -155,17 +155,17 @@ cmp hello.txt fetched.txt && echo "推拉验证通过！"
 
 ### 1. 下载并校验服务端 Release 归档
 
-你可以直接点击页面顶部的[预编译包下载表](#downloads)或在 [GitHub Releases (`v1.0.0`)](https://github.com/ccsert/arka/releases/tag/v1.0.0) 网页下载，也可以在目标主机用终端拉取并校验：
+你可以直接点击页面顶部的[预编译包下载表](#downloads)或在 [GitHub Releases (`v1.3.0`)](https://github.com/ccsert/arka/releases/tag/v1.3.0) 网页下载，也可以在目标主机用终端拉取并校验：
 
-- **Linux x86_64**：[`arka-v1.0.0-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arka-v1.0.0-linux-amd64.tar.gz)
-- **Linux ARM64**：[`arka-v1.0.0-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arka-v1.0.0-linux-arm64.tar.gz)
-- **macOS Apple Silicon**：[`arka-v1.0.0-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arka-v1.0.0-darwin-arm64.tar.gz)
-- **macOS Intel**：[`arka-v1.0.0-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arka-v1.0.0-darwin-amd64.tar.gz)
+- **Linux x86_64**：[`arka-v1.3.0-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arka-v1.3.0-linux-amd64.tar.gz)
+- **Linux ARM64**：[`arka-v1.3.0-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arka-v1.3.0-linux-arm64.tar.gz)
+- **macOS Apple Silicon**：[`arka-v1.3.0-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arka-v1.3.0-darwin-arm64.tar.gz)
+- **macOS Intel**：[`arka-v1.3.0-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arka-v1.3.0-darwin-amd64.tar.gz)
 
 每个服务端归档解压后均包含 `bin/arka`、`bin/arkactl`、`console/dist/` 与 `BUILDINFO`。
 
 ```bash
-VERSION="v1.0.0"
+VERSION="v1.3.0"
 OS="linux"      # linux 或 darwin
 ARCH="amd64"    # amd64 或 arm64
 REPO="https://github.com/ccsert/arka/releases/download/${VERSION}"
@@ -259,14 +259,14 @@ curl -fsS http://127.0.0.1:8080/api/v1/ready
 生产多副本高可用请直接使用已发布的 OCI Helm Chart 或离线 `.tgz` 归档：
 
 - **OCI Registry**：[`oci://ghcr.io/ccsert/charts/arka`](https://github.com/ccsert/arka/pkgs/container/charts%2Farka)（版本 `1.0.0`）
-- **离线 Chart 包下载**：[`arka-1.0.0.tgz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arka-1.0.0.tgz)
+- **离线 Chart 包下载**：[`arka-1.3.0.tgz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arka-1.3.0.tgz)
 - **Chart 源码目录**：[`deploy/helm/arka`](https://github.com/ccsert/arka/tree/v1.0.0/deploy/helm/arka)
 
 快速预览安装命令（需先按部署手册准备好 `values-prod.yaml` 与包含 `ARKA_CREDENTIAL_KEY` 的 Secret）：
 
 ```bash
 helm upgrade --install arka oci://ghcr.io/ccsert/charts/arka \
-  --version 1.0.0 \
+  --version 1.3.0 \
   --namespace arka --create-namespace \
   -f values-prod.yaml
 ```
@@ -282,16 +282,16 @@ helm upgrade --install arka oci://ghcr.io/ccsert/charts/arka \
 研发本机或 CI/CD 节点只需下载独立的 `arkactl` 轻量归档（约 3 MB，不含服务端二进制和管理台静态资源）。
 
 直接下载链接（`v1.0.0`）：
-- **Linux x86_64**：[`arkactl-v1.0.0-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arkactl-v1.0.0-linux-amd64.tar.gz)
-- **Linux ARM64**：[`arkactl-v1.0.0-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arkactl-v1.0.0-linux-arm64.tar.gz)
-- **macOS Apple Silicon**：[`arkactl-v1.0.0-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arkactl-v1.0.0-darwin-arm64.tar.gz)
-- **macOS Intel**：[`arkactl-v1.0.0-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arkactl-v1.0.0-darwin-amd64.tar.gz)
-- **Windows x86_64**：[`arkactl-v1.0.0-windows-amd64.zip`](https://github.com/ccsert/arka/releases/download/v1.0.0/arkactl-v1.0.0-windows-amd64.zip)
+- **Linux x86_64**：[`arkactl-v1.3.0-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arkactl-v1.3.0-linux-amd64.tar.gz)
+- **Linux ARM64**：[`arkactl-v1.3.0-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arkactl-v1.3.0-linux-arm64.tar.gz)
+- **macOS Apple Silicon**：[`arkactl-v1.3.0-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arkactl-v1.3.0-darwin-arm64.tar.gz)
+- **macOS Intel**：[`arkactl-v1.3.0-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arkactl-v1.3.0-darwin-amd64.tar.gz)
+- **Windows x86_64**：[`arkactl-v1.3.0-windows-amd64.zip`](https://github.com/ccsert/arka/releases/download/v1.3.0/arkactl-v1.3.0-windows-amd64.zip)
 
 ### Linux / macOS 命令行安装
 
 ```bash
-VERSION="v1.0.0"
+VERSION="v1.3.0"
 OS="darwin"     # linux 或 darwin
 ARCH="arm64"    # amd64 或 arm64
 REPO="https://github.com/ccsert/arka/releases/download/${VERSION}"
@@ -308,7 +308,7 @@ arkactl version --json
 ### Windows（PowerShell，`amd64`）
 
 ```powershell
-$Version = "v1.0.0"
+$Version = "v1.3.0"
 $Repo = "https://github.com/ccsert/arka/releases/download/$Version"
 
 Invoke-WebRequest "$Repo/arkactl-$Version-windows-amd64.zip" -OutFile "arkactl-$Version-windows-amd64.zip"

@@ -4,6 +4,10 @@ All notable changes to Arka are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-22
+
+Improved the migration console and added bounded transfer scheduling and opt-in verified S3-side copying for OCI blobs.
+
 ### Changed
 
 - **Bounded rolling dispatch for ordinary migration imports.** Independent digest-addressed blobs refill available transfer slots without waiting for the slowest object of a fixed batch. Concurrency remains capped at eight per job; quota-limited runs use the existing serial path, while compound and mutable entries and page checkpoints retain their ordering. Cutover-mode scheduling and checksum enforcement are unchanged. See the [migration guide](docs/migration-nexus3.md#migration-throughput) for what to measure before raising concurrency.

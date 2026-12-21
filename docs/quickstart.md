@@ -8,23 +8,23 @@ Arka ships as a **single static Go binary (with embedded React 19 Console)**, **
 
 | Artifact | Official Location / Direct Link | Notes |
 | :--- | :--- | :--- |
-| **GitHub Releases (All Downloads)** | [All Releases](https://github.com/ccsert/arka/releases) · [**`v1.0.0` Release**](https://github.com/ccsert/arka/releases/tag/v1.0.0) | Server bundles, standalone `arkactl`, Helm `.tgz`, checksums & Cosign bundles |
+| **GitHub Releases (All Downloads)** | [All Releases](https://github.com/ccsert/arka/releases) · [**`v1.3.0` Release**](https://github.com/ccsert/arka/releases/tag/v1.3.0) | Server bundles, standalone `arkactl`, Helm `.tgz`, checksums & Cosign bundles |
 | **Server Container Image (GHCR)** | [`ghcr.io/ccsert/arka`](https://github.com/ccsert/arka/pkgs/container/arka) (tag `1.0.0`) | `linux/amd64` + `linux/arm64` with `arka`, `arkactl`, and embedded Console |
 | **Scanner Sidecar Image (GHCR)** | [`ghcr.io/ccsert/arka-scanner`](https://github.com/ccsert/arka/pkgs/container/arka-scanner) (tag `1.0.0`) | Optional isolated Syft + Grype offline vulnerability scanner |
-| **Kubernetes Helm Chart** | [`oci://ghcr.io/ccsert/charts/arka`](https://github.com/ccsert/arka/pkgs/container/charts%2Farka) · [Download `arka-1.0.0.tgz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arka-1.0.0.tgz) | Multi-replica HA deployment (OCI registry or air-gapped `.tgz`) |
+| **Kubernetes Helm Chart** | [`oci://ghcr.io/ccsert/charts/arka`](https://github.com/ccsert/arka/pkgs/container/charts%2Farka) · [Download `arka-1.3.0.tgz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arka-1.3.0.tgz) | Multi-replica HA deployment (OCI registry or air-gapped `.tgz`) |
 | **Source Repo & Quickstart Files** | [GitHub `ccsert/arka`](https://github.com/ccsert/arka) · [`docker-compose.quickstart.yml`](https://github.com/ccsert/arka/blob/v1.0.0/docker-compose.quickstart.yml) · [`scripts/quickstart.sh`](https://github.com/ccsert/arka/blob/v1.0.0/scripts/quickstart.sh) | Local Docker Compose tryout stack and source-build entrypoint |
 
 ### Direct Binary Downloads (`v1.0.0`)
 
 | Platform & Architecture | Server Bundle (`arka` + `arkactl` + Console) | Client Only (Standalone `arkactl`) |
 | :--- | :--- | :--- |
-| **Linux x86_64 (`amd64`)** | [`arka-v1.0.0-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arka-v1.0.0-linux-amd64.tar.gz) | [`arkactl-v1.0.0-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arkactl-v1.0.0-linux-amd64.tar.gz) |
-| **Linux ARM64 (`arm64`)** | [`arka-v1.0.0-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arka-v1.0.0-linux-arm64.tar.gz) | [`arkactl-v1.0.0-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arkactl-v1.0.0-linux-arm64.tar.gz) |
-| **macOS Apple Silicon (`arm64`)** | [`arka-v1.0.0-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arka-v1.0.0-darwin-arm64.tar.gz) | [`arkactl-v1.0.0-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arkactl-v1.0.0-darwin-arm64.tar.gz) |
-| **macOS Intel (`amd64`)** | [`arka-v1.0.0-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arka-v1.0.0-darwin-amd64.tar.gz) | [`arkactl-v1.0.0-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arkactl-v1.0.0-darwin-amd64.tar.gz) |
-| **Windows x86_64 (`amd64`)** | *(Use Docker, Linux, or WSL2 for the server)* | [`arkactl-v1.0.0-windows-amd64.zip`](https://github.com/ccsert/arka/releases/download/v1.0.0/arkactl-v1.0.0-windows-amd64.zip) |
+| **Linux x86_64 (`amd64`)** | [`arka-v1.3.0-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arka-v1.3.0-linux-amd64.tar.gz) | [`arkactl-v1.3.0-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arkactl-v1.3.0-linux-amd64.tar.gz) |
+| **Linux ARM64 (`arm64`)** | [`arka-v1.3.0-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arka-v1.3.0-linux-arm64.tar.gz) | [`arkactl-v1.3.0-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arkactl-v1.3.0-linux-arm64.tar.gz) |
+| **macOS Apple Silicon (`arm64`)** | [`arka-v1.3.0-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arka-v1.3.0-darwin-arm64.tar.gz) | [`arkactl-v1.3.0-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arkactl-v1.3.0-darwin-arm64.tar.gz) |
+| **macOS Intel (`amd64`)** | [`arka-v1.3.0-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arka-v1.3.0-darwin-amd64.tar.gz) | [`arkactl-v1.3.0-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arkactl-v1.3.0-darwin-amd64.tar.gz) |
+| **Windows x86_64 (`amd64`)** | *(Use Docker, Linux, or WSL2 for the server)* | [`arkactl-v1.3.0-windows-amd64.zip`](https://github.com/ccsert/arka/releases/download/v1.3.0/arkactl-v1.3.0-windows-amd64.zip) |
 
-Verification & air-gap metadata: [`SHA256SUMS.txt`](https://github.com/ccsert/arka/releases/download/v1.0.0/SHA256SUMS.txt) · [`SHA256SUMS.txt.bundle`](https://github.com/ccsert/arka/releases/download/v1.0.0/SHA256SUMS.txt.bundle) · [`release-manifest.json`](https://github.com/ccsert/arka/releases/download/v1.0.0/release-manifest.json) · [Release Verification Guide](release-verification.md).
+Verification & air-gap metadata: [`SHA256SUMS.txt`](https://github.com/ccsert/arka/releases/download/v1.3.0/SHA256SUMS.txt) · [`SHA256SUMS.txt.bundle`](https://github.com/ccsert/arka/releases/download/v1.3.0/SHA256SUMS.txt.bundle) · [`release-manifest.json`](https://github.com/ccsert/arka/releases/download/v1.3.0/release-manifest.json) · [Release Verification Guide](release-verification.md).
 
 > **Version pinning vs. `:latest` tags**: Stable releases such as `v1.0.0` advance `:latest`, while pre-release tags (`-rc.*`) **never** move `:latest`. In production, always pin an explicit version (such as `1.0.0`) or an immutable `@sha256:...` digest.
 
@@ -64,7 +64,7 @@ mkdir -p arka-quickstart && cd arka-quickstart
 curl -fsSLO https://raw.githubusercontent.com/ccsert/arka/v1.0.0/docker-compose.quickstart.yml
 
 # 2. Start PostgreSQL 16 + RustFS + Arka (pin an explicit release version)
-ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0 \
+ARKA_IMAGE=ghcr.io/ccsert/arka:1.3.0 \
   docker compose -f docker-compose.quickstart.yml up -d
 
 # 3. Wait until Arka reports healthy
@@ -92,7 +92,7 @@ git clone --depth 1 --branch v1.0.0 https://github.com/ccsert/arka.git
 cd arka
 
 # 2a. Start with the published GHCR image and run the smoke check
-ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0 ./scripts/quickstart.sh --verify
+ARKA_IMAGE=ghcr.io/ccsert/arka:1.3.0 ./scripts/quickstart.sh --verify
 
 # 2b. Or build locally from the checked-out source (no GHCR pull required)
 ./scripts/quickstart.sh --build --verify
@@ -102,7 +102,7 @@ ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0 ./scripts/quickstart.sh --verify
 
 ```bash
 ./scripts/quickstart.sh --stop                                 # Keep PostgreSQL, RustFS, and local keys
-ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0 ./scripts/quickstart.sh  # Resume with persisted data
+ARKA_IMAGE=ghcr.io/ccsert/arka:1.3.0 ./scripts/quickstart.sh  # Resume with persisted data
 ./scripts/quickstart.sh --clean                                # Permanently delete containers & volumes
 ```
 
@@ -155,17 +155,17 @@ Use this path to run Arka directly as a systemd service or standalone binary on 
 
 ### 1. Download and Verify the Release Archive
 
-Download directly from the [Downloads Table above](#downloads) or the [GitHub Releases (`v1.0.0`)](https://github.com/ccsert/arka/releases/tag/v1.0.0) page, or fetch and verify via CLI:
+Download directly from the [Downloads Table above](#downloads) or the [GitHub Releases (`v1.3.0`)](https://github.com/ccsert/arka/releases/tag/v1.3.0) page, or fetch and verify via CLI:
 
-- **Linux x86_64**: [`arka-v1.0.0-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arka-v1.0.0-linux-amd64.tar.gz)
-- **Linux ARM64**: [`arka-v1.0.0-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arka-v1.0.0-linux-arm64.tar.gz)
-- **macOS Apple Silicon**: [`arka-v1.0.0-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arka-v1.0.0-darwin-arm64.tar.gz)
-- **macOS Intel**: [`arka-v1.0.0-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arka-v1.0.0-darwin-amd64.tar.gz)
+- **Linux x86_64**: [`arka-v1.3.0-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arka-v1.3.0-linux-amd64.tar.gz)
+- **Linux ARM64**: [`arka-v1.3.0-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arka-v1.3.0-linux-arm64.tar.gz)
+- **macOS Apple Silicon**: [`arka-v1.3.0-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arka-v1.3.0-darwin-arm64.tar.gz)
+- **macOS Intel**: [`arka-v1.3.0-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arka-v1.3.0-darwin-amd64.tar.gz)
 
 Each server archive contains `bin/arka`, `bin/arkactl`, `console/dist/`, and `BUILDINFO`.
 
 ```bash
-VERSION="v1.0.0"
+VERSION="v1.3.0"
 OS="linux"      # linux or darwin
 ARCH="amd64"    # amd64 or arm64
 REPO="https://github.com/ccsert/arka/releases/download/${VERSION}"
@@ -259,14 +259,14 @@ curl -fsS http://127.0.0.1:8080/api/v1/ready
 For multi-replica HA clusters, install directly from the signed OCI Helm Chart or air-gapped `.tgz` package:
 
 - **OCI Registry**: [`oci://ghcr.io/ccsert/charts/arka`](https://github.com/ccsert/arka/pkgs/container/charts%2Farka) (version `1.0.0`)
-- **Offline Chart Tarball**: [`arka-1.0.0.tgz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arka-1.0.0.tgz)
+- **Offline Chart Tarball**: [`arka-1.3.0.tgz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arka-1.3.0.tgz)
 - **Chart Source**: [`deploy/helm/arka`](https://github.com/ccsert/arka/tree/v1.0.0/deploy/helm/arka)
 
 Minimal install preview (prepare `values-prod.yaml` and the Secret containing `ARKA_CREDENTIAL_KEY` first):
 
 ```bash
 helm upgrade --install arka oci://ghcr.io/ccsert/charts/arka \
-  --version 1.0.0 \
+  --version 1.3.0 \
   --namespace arka --create-namespace \
   -f values-prod.yaml
 ```
@@ -282,16 +282,16 @@ Follow the complete step-by-step [Production Kubernetes & Storage Deployment Gui
 Install the lightweight standalone `arkactl` binary (~3 MB) on developer laptops or CI runners—no server files or Console bundle needed.
 
 Direct downloads (`v1.0.0`):
-- **Linux x86_64**: [`arkactl-v1.0.0-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arkactl-v1.0.0-linux-amd64.tar.gz)
-- **Linux ARM64**: [`arkactl-v1.0.0-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arkactl-v1.0.0-linux-arm64.tar.gz)
-- **macOS Apple Silicon**: [`arkactl-v1.0.0-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arkactl-v1.0.0-darwin-arm64.tar.gz)
-- **macOS Intel**: [`arkactl-v1.0.0-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.0.0/arkactl-v1.0.0-darwin-amd64.tar.gz)
-- **Windows x86_64**: [`arkactl-v1.0.0-windows-amd64.zip`](https://github.com/ccsert/arka/releases/download/v1.0.0/arkactl-v1.0.0-windows-amd64.zip)
+- **Linux x86_64**: [`arkactl-v1.3.0-linux-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arkactl-v1.3.0-linux-amd64.tar.gz)
+- **Linux ARM64**: [`arkactl-v1.3.0-linux-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arkactl-v1.3.0-linux-arm64.tar.gz)
+- **macOS Apple Silicon**: [`arkactl-v1.3.0-darwin-arm64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arkactl-v1.3.0-darwin-arm64.tar.gz)
+- **macOS Intel**: [`arkactl-v1.3.0-darwin-amd64.tar.gz`](https://github.com/ccsert/arka/releases/download/v1.3.0/arkactl-v1.3.0-darwin-amd64.tar.gz)
+- **Windows x86_64**: [`arkactl-v1.3.0-windows-amd64.zip`](https://github.com/ccsert/arka/releases/download/v1.3.0/arkactl-v1.3.0-windows-amd64.zip)
 
 ### Linux / macOS
 
 ```bash
-VERSION="v1.0.0"
+VERSION="v1.3.0"
 OS="darwin"     # linux or darwin
 ARCH="arm64"    # amd64 or arm64
 REPO="https://github.com/ccsert/arka/releases/download/${VERSION}"
@@ -308,7 +308,7 @@ arkactl version --json
 ### Windows (PowerShell, `amd64`)
 
 ```powershell
-$Version = "v1.0.0"
+$Version = "v1.3.0"
 $Repo = "https://github.com/ccsert/arka/releases/download/$Version"
 
 Invoke-WebRequest "$Repo/arkactl-$Version-windows-amd64.zip" -OutFile "arkactl-$Version-windows-amd64.zip"
