@@ -10,6 +10,9 @@ import (
 type MigrationAssetPlan struct {
 	SkipGenerated bool
 	TargetPath    string
+	// CopyVerifiedBlob allows the ordinary migration to supply bytes through
+	// its storage layer. The format must not read the payload or generate aliases.
+	CopyVerifiedBlob bool
 	// DerivedPaths are companion files produced from this asset. Verification asks
 	// for these using the matched asset's canonical path and checksums.
 	DerivedPaths []string

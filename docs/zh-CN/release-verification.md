@@ -18,7 +18,7 @@
 | **独立 `arkactl`（Windows）** | `arkactl-<tag>-windows-amd64.zip` | Windows 64 位独立 CLI 归档（`arkactl.exe`、`BUILDINFO`） |
 | **校验和与离线信任资产** | `SHA256SUMS.txt`、`SHA256SUMS.txt.bundle`、`SHA256SUMS.txt.sig`、`SHA256SUMS.txt.pem`、`release-manifest.json`、`sigstore-trusted-root.json` | 全部 `.tar.gz`、`.zip`、`.tgz`、`release-manifest.json` 和 `sigstore-trusted-root.json` 均纳入 `SHA256SUMS.txt` |
 
-> **Pre-release（`-rc.*`）规则**：任何包含连字符的版本号（例如 `v1.0.0-rc.1`）均标记为 Pre-release，**绝对不会移动 `:latest` 镜像标签或 GitHub Latest Release**。只有稳定版 `vX.Y.Z` 会单调推进 `:latest`。生产环境务必显式固定版本号或 `@sha256:...` 不可变摘要。
+> **Pre-release（`-rc.*`）规则**：任何包含连字符的版本号（例如 `v1.3.0-rc.1`）均标记为 Pre-release，**绝对不会移动 `:latest` 镜像标签或 GitHub Latest Release**。只有稳定版 `vX.Y.Z` 会单调推进 `:latest`。生产环境务必显式固定版本号或 `@sha256:...` 不可变摘要。
 
 ---
 
@@ -141,7 +141,7 @@ SERVER_DIGEST="$(jq -er '.serverImageDigest' ./airgap-bundle/assets/release-mani
   --image "registry.internal.example.com/arka/arka@${SERVER_DIGEST}"
 ```
 
-随后在 `values-prod.yaml` 中指定内网镜像仓库与不可变 `digest`，并使用已验签的本地 `arka-1.0.0.tgz` 安装：
+随后在 `values-prod.yaml` 中指定内网镜像仓库与不可变 `digest`，并使用已验签的本地 `arka-1.3.0.tgz` 安装：
 
 ```yaml
 image:
@@ -154,7 +154,7 @@ scanner:
 ```
 
 ```bash
-helm upgrade --install arka ./airgap-bundle/assets/arka-1.0.0.tgz \
+helm upgrade --install arka ./airgap-bundle/assets/arka-1.3.0.tgz \
   -n arka -f values-prod.yaml --post-renderer ./arka-post-renderer --wait --timeout 10m
 ```
 

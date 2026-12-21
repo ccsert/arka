@@ -32,7 +32,7 @@ func (d *Driver) PlanMigrationAsset(remote spi.RemoteAsset) (spi.MigrationAssetP
 			if !valid {
 				return spi.MigrationAssetPlan{}, domain.InvalidInput("invalid OCI migration blob digest")
 			}
-			return spi.MigrationAssetPlan{TargetPath: "blobs/" + digest}, nil
+			return spi.MigrationAssetPlan{TargetPath: "blobs/" + digest, CopyVerifiedBlob: true}, nil
 		case routeManifests:
 			if digest, valid := parseSHA256Digest(route.ref); valid {
 				clean = namedManifestDigestPath(route.imageName, digest)
@@ -48,7 +48,8 @@ func (d *Driver) PlanMigrationAsset(remote spi.RemoteAsset) (spi.MigrationAssetP
 			return spi.MigrationAssetPlan{}, domain.InvalidInput("unsupported OCI migration route")
 		}
 	}
-	plan := spi.MigrationAssetPlan{TargetPath: clean}
+	blob, isBlob := strings.CutPrefix(clean, "blobs/")
+	plan := spi.MigrationAssetPlan{TargetPath: clean, CopyVerifiedBlob: isBlob && sha256HexRe.MatchString(blob)}
 	key, ok := parseManifestKey(clean)
 	if !ok {
 		return plan, nil

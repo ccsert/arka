@@ -5,6 +5,7 @@ import "github.com/ccsert/arka/internal/spi"
 type observedBlobStore interface {
 	spi.BlobStore
 	spi.KeyedBlobStore
+	spi.VerifiedMigrationBlobCopier
 	instrumented()
 }
 

@@ -32,6 +32,35 @@ Use the target repository UUID from provisioning and the job ID from the start r
 
 To serve through Nexus before switching writes, use `pull_through_proxy` and set `pullThroughPersist: true`. Freeze writes, complete reconciliation, then use `arkactl repo promote "$TARGET_REPO_ID"` to promote the Proxy to Hosted. Verify its final write policy.
 
+### Migration throughput
+
+Ordinary imports (without `--cutover`) keep up to eight streams open per job for adjacent independent, digest-addressed objects when the destination is not quota-limited. A free slot can receive the next eligible object as soon as one finishes. Before handling a generated, compound, or mutable record, or checkpointing a page, the importer drains the preceding run. These changes do not alter the cutover-mode scheduler or checksum enforcement.
+
+Even when both services run on one machine, the normal S3-backed path still reads from the source HTTP endpoint, stages and hashes the body, then writes to the target S3 endpoint. Measure source read throughput, destination writes, and unique reconciled bytes separately before changing concurrency. Source or gateway limits may dominate. By default this path does not copy between buckets. Verify actual client pulls against the reconciled inventory rather than relying on the task percentage.
+
+#### Opt-in verified copy on one S3-compatible service
+
+For ordinary imports of OCI blobs, set `ARKA_MIGRATION_COPY_INVENTORY` to an absolute path to an operator-managed regular JSON file that is not writable by group or others. The file binds one migration source ID, one source repository and one target repository ID to the exact target storage identity (`endpoint/bucket`). Have the operator obtain source object keys, full SHA-256, size and a version ID or strong quoted ETag from trusted storage/inventory data. Do not generate the file from unauthenticated source hints or commit it to a repository. Grant the target storage identity read access only to the selected source objects in the same backend, and write access to its own pool. Changes to the file require restarting Arka.
+
+```json
+{
+  "sourceId": "<migration-source-uuid>",
+  "sourceRepo": "legacy-docker",
+  "targetRepoId": "<arka-hosted-repository-uuid>",
+  "targetIdentity": "https://objects.example.test/arka-target",
+  "sourceBucket": "legacy-source",
+  "objects": [{
+    "path": "v2/demo/blobs/sha256:<64-lowercase-hex>",
+    "objectKey": "objects/path/from-trusted-inventory",
+    "etag": "\"example-source-etag\"",
+    "sha256": "<same-64-lowercase-hex>",
+    "size": 1048576
+  }]
+}
+```
+
+The path, length, digest, destination and format must match before copying. Unlisted objects, mutable manifests/tags, quota-limited targets and the cutover scheduler use the ordinary streaming path. A selected copy that fails does not fall back silently or publish subsequent tags. Correct the source or permissions and resume the original job. Arka verifies the destination bytes before registering them; ETag is only a source condition. The fast path covers single-copy objects up to 5 GB. Test your exact S3-compatible deployment and budget for complete readback; no throughput multiplier is guaranteed.
+
 ## 3. Reconcile governance and retry failed items
 
 ```bash

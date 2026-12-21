@@ -4,6 +4,18 @@ All notable changes to Arka are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-22
+
+Improved the migration console and added bounded transfer scheduling and opt-in verified S3-side copying for OCI blobs.
+
+### Changed
+
+- **Bounded rolling dispatch for ordinary migration imports.** Independent digest-addressed blobs refill available transfer slots without waiting for the slowest object of a fixed batch. Concurrency remains capped at eight per job; quota-limited runs use the existing serial path, while compound and mutable entries and page checkpoints retain their ordering. Cutover-mode scheduling and checksum enforcement are unchanged. See the [migration guide](docs/migration-nexus3.md#migration-throughput) for what to measure before raising concurrency.
+
+### Added
+
+- **Opt-in verified OCI blob copy on one S3-compatible service.** Operators can bind a trusted object inventory to one source, one target hosted repository and its storage backend. Arka copies eligible blobs into a leased unpublished generation and checks size and full SHA-256 before catalog registration. A failed selected copy stops before subsequent references and may be retried through the original migration job. Off by default; ordinary streaming remains unchanged unless explicitly selected. See the [setup and limitations](docs/migration-nexus3.md#opt-in-verified-copy-on-one-s3-compatible-service).
+
 ## [1.2.0] - 2026-12-21
 
 White-label system branding, two-layer comprehensive audit interception, semantic Audit Log Console, full-site UI consistency upgrade, and minimalist dual-theme login experience.

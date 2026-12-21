@@ -139,9 +139,9 @@ flowchart LR
 
 | 路径 | 适用场景 | 关键命令 / 入口 | 完整指南 |
 | :--- | :--- | :--- | :--- |
-| **路径 A · 本机 3 分钟体验（Docker Compose）** | 本机拉起 PostgreSQL 16 + RustFS + 管理台（`127.0.0.1:18080`，`admin` / `arka-admin-dev`） | `ARKA_IMAGE=ghcr.io/ccsert/arka:1.0.0 ./scripts/quickstart.sh --verify`（源码构建用 `--build --verify`） | [安装与快速开始 · 路径 A](docs/zh-CN/quickstart.md#path-a) |
+| **路径 A · 本机 3 分钟体验（Docker Compose）** | 本机拉起 PostgreSQL 16 + RustFS + 管理台（`127.0.0.1:18080`，`admin` / `arka-admin-dev`） | `ARKA_IMAGE=ghcr.io/ccsert/arka:1.3.0 ./scripts/quickstart.sh --verify`（源码构建用 `--build --verify`） | [安装与快速开始 · 路径 A](docs/zh-CN/quickstart.md#path-a) |
 | **路径 B · 单机 / VM 部署（二进制 + PG 16）** | 无 Kubernetes 的 Linux / macOS 主机（`arka-v1.0.0-*.tar.gz` + PG 16 + `ARKA_CREDENTIAL_KEY`） | 下载归档 → 核对 `SHA256SUMS.txt` → `arka migrate` → `arka serve` → `GET /api/v1/ready` | [安装与快速开始 · 路径 B](docs/zh-CN/quickstart.md#path-b) |
-| **路径 C · 生产 Kubernetes（OCI Helm Chart）** | 多副本高可用、外置 PostgreSQL 16 + S3/RustFS/Azure + Ingress TLS + 可选 `arka-scanner` 与漏洞库自动轮换 | `helm upgrade --install arka oci://ghcr.io/ccsert/charts/arka --version 1.0.0 -n arka -f values-prod.yaml --post-renderer ./arka-post-renderer` | [生产 Kubernetes 部署](docs/zh-CN/deployment.md) |
+| **路径 C · 生产 Kubernetes（OCI Helm Chart）** | 多副本高可用、外置 PostgreSQL 16 + S3/RustFS/Azure + Ingress TLS + 可选 `arka-scanner` 与漏洞库自动轮换 | `helm upgrade --install arka oci://ghcr.io/ccsert/charts/arka --version 1.3.0 -n arka -f values-prod.yaml --post-renderer ./arka-post-renderer` | [生产 Kubernetes 部署](docs/zh-CN/deployment.md) |
 | **路径 D · 仅安装客户端 `arkactl`** | Linux / macOS / **Windows（`amd64.zip`）** 运维与 CI 节点管理已有 Arka 服务 | 下载 `arkactl-v1.0.0-*` → 验签 → `arkactl --url https://... login` | [安装与快速开始 · 路径 D](docs/zh-CN/quickstart.md#path-d) |
 
 > **Pre-release 与断网离线验签**：双架构镜像（`linux/amd64` + `linux/arm64`）发布至 `ghcr.io/ccsert/arka:<version>` 与 `ghcr.io/ccsert/arka-scanner:<version>`。**`-rc.*` 预发布版绝不移动 `:latest`**，生产请务必固定版本或 `@sha256:...` 摘要。联网 Cosign 验签与纯断网离线验签（`scripts/verify-release-offline.sh`）见[发行版验签与离线部署指南](docs/zh-CN/release-verification.md)。
@@ -169,6 +169,7 @@ curl -fsS -u admin:arka-admin-dev "$BASE/repository/my-raw/hello.txt"
 2. **微内核与插件 SPI（`internal/spi`）**。内核管理 `Repository`（Hosted、Proxy、Group）、`Artifact`、`Asset`、`Blob`、`Grant`、`Event` 和 `MigrationJob`。格式行为由插件实现，内核无需逐格式 `switch`，PostgreSQL 无需格式专用 `CHECK` 约束。
 3. **平滑替换 Nexus 3**。数据面原生支持 `/repository/{repo}/...`，沿用 Basic/Bearer 认证并统一解析 Hosted、Proxy 与 Group。满足仓库名、路径和认证等兼容条件的 CI 只需切换主机名。通过 `ARKA_NEXUS3_COMPAT_ENABLED=true` 可选启用 `/service/rest/v1/*` 入站适配器（`internal/compat/nexus3`，12 条白名单路由）。
 4. **内置迁移引擎**。`MigrationSource` SPI 支持 Nexus 3 健康与拓扑预检、`preserve_topology` 建仓、可恢复的 SHA-256 同步、CSEL/RBAC 严格对账、`retry-failed` 逐项重试、按水位增量同步以及 `arkactl migration cutover-check` CI 门禁。
+   普通导入会持续补位搬运相互独立的摘要寻址对象；复合记录和可变引用仍按顺序处理。同一 S3 服务的 OCI blob 可通过运维清单开启校验复制。见[迁移吞吐与验收](docs/zh-CN/migration-nexus3.md#迁移吞吐与验收)。
 5. **单一持久化实现**。使用 PostgreSQL（`pgx/v5`）持久化，内嵌 SQL 迁移由 advisory lock 串行执行。
 
 ---

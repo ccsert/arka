@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/ccsert/arka/internal/auth"
@@ -309,21 +308,24 @@ func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, sr
 				break
 			}
 			if hasPlanner && existing != nil && !job.DryRun && target.QuotaBytes == 0 {
-				n := contentAddressedWindow(page.Items[i:], plans[i:], inventory)
+				n := contentAddressedRun(page.Items[i:], plans[i:], inventory)
 				if n > 1 {
-					group := page.Items[i : i+n]
-					results := make([]migrationImportResult, n)
-					var wg sync.WaitGroup
-					for j, r := range group {
-						wg.Go(func() {
-							results[j] = k.importMigrationAsset(importCtx, drv, fmtDrv, src, target, r, plans[i+j].plan.TargetPath)
-						})
+					results := parallelMigrationImports(importCtx, n, func(j int) migrationImportResult {
+						return k.importMigrationAsset(importCtx, drv, fmtDrv, src, job.SourceRepoName, target, page.Items[i+j], plans[i+j].plan.TargetPath)
+					})
+					if ctx.Err() != nil {
+						break
 					}
-					wg.Wait()
+					var failedCopy bool
 					for _, result := range results {
 						result.record(&job, checksumIndex)
+						failedCopy = failedCopy || result.copyFailed
 					}
 					job.TotalDiscovered += int64(n)
+					if failedCopy {
+						k.failMigrationJob(ctx, &job, job.LastError)
+						return
+					}
 					i += n - 1
 					continue
 				}
@@ -399,8 +401,12 @@ func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, sr
 				continue
 			}
 
-			result := k.importMigrationAsset(importCtx, drv, fmtDrv, src, target, remote, targetPath)
+			result := k.importMigrationAsset(importCtx, drv, fmtDrv, src, job.SourceRepoName, target, remote, targetPath)
 			result.record(&job, checksumIndex)
+			if result.copyFailed && ctx.Err() == nil {
+				k.failMigrationJob(ctx, &job, job.LastError)
+				return
+			}
 		}
 
 		if ctx.Err() != nil {

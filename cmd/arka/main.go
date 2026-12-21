@@ -293,7 +293,13 @@ func runServer() error {
 	securitySvc.SetSidecar(sidecar)
 	securitySvc.SetLicenseObserver(metrics.RecordLicenseEvaluation)
 	signingSvc := signing.NewService(pgStore)
+	copyInventory, err := readMigrationCopyInventory(os.Getenv("ARKA_MIGRATION_COPY_INVENTORY"))
+	if err != nil {
+		return err
+	}
 	kernel = core.NewKernel(core.KernelOptions{
+		MigrationCopyInventory: copyInventory,
+
 		DownloadGuard:    securitySvc,
 		MetadataSigner:   signingSvc,
 		Store:            pgStore,

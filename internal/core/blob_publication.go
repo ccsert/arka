@@ -76,9 +76,20 @@ func (k *Kernel) putAssetBlob(ctx context.Context, bs spi.BlobStore, req spi.Put
 		}
 		return k.store.UpsertBlob(ctx, blob)
 	}
+	if copy, ok := ctx.Value(migrationCopyKey{}).(migrationCopyRequest); ok {
+		copier, supported := bs.(spi.VerifiedMigrationBlobCopier)
+		if !supported || copier.MigrationCopyIdentity() != copy.identity || copy.path != req.RelPath || copy.repo != req.Repository.ID || copy.object.SHA256 != req.ExpectedSHA256 || req.ExpectedSHA1 != "" || req.ExpectedMD5 != "" {
+			return domain.Blob{}, domain.InvalidState("migration copy scope changed before publication")
+		}
+		bs = migrationKeyedCopyStore{BlobStore: bs, copier: copier, object: copy.object}
+	}
 	staged, err := k.stageBlobWrite(ctx, writer, bs, req)
 	if err != nil {
 		return domain.Blob{}, err
+	}
+	if copy, ok := ctx.Value(migrationCopyKey{}).(migrationCopyRequest); ok && staged.blob.SizeBytes != copy.object.Size {
+		staged.close(ctx, true)
+		return domain.Blob{}, domain.ChecksumMismatch("registered blob length does not match migration inventory")
 	}
 	blob, err := staged.commit(staged.ctx, writer.CommitBlobWrite)
 	staged.close(ctx, err != nil)
@@ -111,7 +122,7 @@ func (k *Kernel) stageBlobWrite(ctx context.Context, writer spi.BlobWriteStore, 
 	var blob domain.Blob
 	var missing *domain.Blob
 	var fresh bool
-	_, err := keyed.PutWithKey(writeCtx, req.Body, func(digest spi.BlobDigest) (string, error) {
+	digest, err := keyed.PutWithKey(writeCtx, req.Body, func(digest spi.BlobDigest) (string, error) {
 		candidate, err := checkedBlobDigest(req, digest)
 		if err != nil {
 			return "", err
@@ -168,6 +179,7 @@ func (k *Kernel) stageBlobWrite(ctx context.Context, writer spi.BlobWriteStore, 
 		release()
 		return stagedBlobWrite{blob: blob}, nil
 	}
+	blob.SHA1, blob.SHA512, blob.MD5 = digest.SHA1, digest.SHA512, digest.MD5
 	return stagedBlobWrite{blob: blob, missing: missing, writer: writer, ctx: writeCtx, finishLease: finishLease, release: release}, nil
 }
 

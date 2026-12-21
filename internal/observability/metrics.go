@@ -478,6 +478,22 @@ func (b *instrumentedBlobStore) PutWithKey(ctx context.Context, r io.Reader, pre
 	return b.observePut(ctx, func(ctx context.Context) (spi.BlobDigest, error) { return keyed.PutWithKey(ctx, r, prepare) })
 }
 
+func (b *instrumentedBlobStore) MigrationCopyIdentity() string {
+	if inner, ok := b.inner.(spi.VerifiedMigrationBlobCopier); ok {
+		return inner.MigrationCopyIdentity()
+	}
+	return ""
+}
+
+func (b *instrumentedBlobStore) CopyVerifiedMigrationBlob(ctx context.Context, source spi.MigrationObjectCopy, key string) (spi.BlobDigest, error) {
+	if inner, ok := b.inner.(spi.VerifiedMigrationBlobCopier); ok {
+		return b.observePut(ctx, func(ctx context.Context) (spi.BlobDigest, error) {
+			return inner.CopyVerifiedMigrationBlob(ctx, source, key)
+		})
+	}
+	return spi.BlobDigest{}, domain.InvalidState("storage does not support staged migration copy")
+}
+
 func (b *instrumentedBlobStore) observePut(ctx context.Context, put func(context.Context) (spi.BlobDigest, error)) (spi.BlobDigest, error) {
 	ctx, end := b.tracer.StartSpan(ctx, "blobstore.put", SpanAttr{Key: "storage.driver", Value: b.Driver()})
 	start := time.Now()
