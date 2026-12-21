@@ -8,7 +8,10 @@ if [[ $IS_PRERELEASE == true ]]; then
   flags+=(--prerelease)
 fi
 notes="$RUNNER_TEMP/release-notes.md"
+python3 .github/scripts/check-release-notes.py "$TAG"
 {
+  cat "docs/releases/$TAG.md"
+  printf '\n## Downloads and verification\n\n'
   for kind in server scanner; do
     jq -r --arg kind "$kind" --arg version "$VERSION" '
       .images[$kind] | "- `\(.repository):\($version)` (`\(.repository)@\(.digest)`)"

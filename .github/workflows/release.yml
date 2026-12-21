@@ -56,6 +56,11 @@ jobs:
           REQUESTED_VERSION: ${{ inputs.version }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: bash .github/scripts/release-metadata.sh
+      - name: Require version-specific release notes before publishing artifacts
+        if: steps.meta.outputs.tag != 'v0.0.0-dryrun' || steps.meta.outputs.publish == 'true'
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: python3 .github/scripts/check-release-notes.py "$TAG"
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -387,6 +392,7 @@ jobs:
       contents: write
     outputs:
       manifest_sha256: ${{ steps.readback.outputs.manifest_sha256 }}
+      notes_sha256: ${{ steps.readback.outputs.notes_sha256 }}
     env:
       TAG: ${{ needs.verify.outputs.tag }}
       VERSION: ${{ needs.verify.outputs.version }}
@@ -424,6 +430,12 @@ jobs:
           readback="$RUNNER_TEMP/release/readback"
           gh release view "$TAG" --json isDraft,isPrerelease |
             jq -e --argjson prerelease "$IS_PRERELEASE" '.isDraft and .isPrerelease == $prerelease' >/dev/null
+          jq -Rrsj 'gsub("\\r\\n"; "\n") | sub("\\n+$"; "")' "$RUNNER_TEMP/release-notes.md" > "$RUNNER_TEMP/expected-release-body"
+          gh release view "$TAG" --json body |
+            jq -erj '.body | gsub("\\r\\n"; "\n") | sub("\\n+$"; "")' > "$RUNNER_TEMP/actual-release-body"
+          cmp "$RUNNER_TEMP/expected-release-body" "$RUNNER_TEMP/actual-release-body"
+          notes_sha256=$(sha256sum "$RUNNER_TEMP/actual-release-body" | cut -d ' ' -f 1)
+          echo "notes_sha256=$notes_sha256" >> "$GITHUB_OUTPUT"
           gh release download "$TAG" --pattern '*' --dir "$readback"
           diff -qr "$original" "$readback"
           root="$original/sigstore-trusted-root.json"
@@ -463,6 +475,7 @@ jobs:
       COMMIT: ${{ needs.verify.outputs.commit }}
       IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
       MANIFEST_SHA256: ${{ needs.sign.outputs.manifest_sha256 }}
+      NOTES_SHA256: ${{ needs.sign.outputs.notes_sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
