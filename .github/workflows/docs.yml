@@ -32,6 +32,8 @@ jobs:
           node-version: '24'
           cache: pnpm
           cache-dependency-path: docs-site/pnpm-lock.yaml
+      - name: Check install examples against the published version
+        run: python3 scripts/check-install-versions.py
       - name: Install documentation dependencies
         run: pnpm --dir docs-site install --frozen-lockfile
       - name: Build documentation in strict mode

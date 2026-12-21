@@ -58,7 +58,7 @@ services:
         esac
 
   arka:
-    image: ${ARKA_IMAGE:-ghcr.io/ccsert/arka:latest}
+    image: ${ARKA_IMAGE:-ghcr.io/ccsert/arka:1.1.0}
     build:
       context: .
       dockerfile: Dockerfile

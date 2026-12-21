@@ -113,15 +113,13 @@ arkactl jobs enqueue blob_gc --dry-run --json
 PostgreSQL 是全库一致性锚点，Blob 在对象存储/文件系统中按 SHA-256 不可变存储。
 
 1. **密钥与备份分离保管**：将 `ARKA_CREDENTIAL_KEY`、`ARKA_CREDENTIAL_KEY_ID`、`ARKA_CREDENTIAL_PREVIOUS_KEYS` 与 `ARKA_AUTH_SIGNING_KEY` 单独存于密钥管理系统。
-2. **先保 Blob 再备数据库**：先启用对象存储版本保留/快照或在冷备窗口暂停 Blob GC，确保数据库恢复点引用的全部 Blob 均存在。
-3. **恢复到隔离的 PostgreSQL 16 实例**：
+2. **冷备时冻结所有写入**：停止发布、删除、迁移及 Blob GC 等后台写操作，等在途任务退出，再分别备份 PostgreSQL 和所有对象池。两边都完成后才恢复写入；持续写入时，只先拍对象快照再备数据库，不能保证对象齐全。
+3. **记录同一恢复点**：备份清单记录 Arka 版本与镜像摘要、数据库备份编号、每个对象池的快照编号、对象校验依据及原密钥位置，不保存密钥值。使用对象版本保留或复制做在线备份时，须核实数据库引用的每一代对象都已复制并仍可读取。
+4. **恢复到隔离环境**：还原配对的数据库与对象池，用原版本和原密钥启动；升级后要回退时，不要把旧二进制指向已经升级的数据库。
    ```bash
    pg_restore --clean --if-exists --no-owner --dbname="$ARKA_DATABASE_URL" arka-backup.dump
-   arka migrate
    ```
-4. **切流前验收**：检查 `/api/v1/ready`、抽查下载 SHA-256 与权限、运行 `arkactl gc run --dry-run --json` 确认无意外孤立对象。本地可运行 `./scripts/backup-drill.sh` 做自动化恢复演练。
-
----
+5. **切流前验收**：除了 `/api/v1/ready`，还要核对仓库及制品数量、用 Maven/OCI 客户端抽查内容校验和和私有仓匿名拒绝，再恢复写入。记录实际恢复耗时和可能丢失的数据窗口。本地 `./scripts/backup-drill.sh` 只演练 Compose 测试数据，不是生产备份工具。
 
 ## 6. 三套黑盒验真脚本
 

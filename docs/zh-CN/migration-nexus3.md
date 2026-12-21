@@ -109,6 +109,6 @@ arkactl migration cutover-check "$JOB_ID" --source-wide --json
 
 1. 让 Arka 与 Nexus 并行，逐仓跑协议读写及 SHA 校验。先影读或切一组只读流量到 Arka，保留旧源地址和恢复路径。监控 HTTP 5xx、Proxy 命中、对象存储 302 及成功率，对照关键 CI 流程。
 2. 冻结 Nexus 写入，完成最后的增量同步、资产与治理校验及 source-wide 门禁。保留 Nexus 的数据面可读，切换目标 Ingress、DNS 或负载均衡，并启用经验证的 Arka 写入身份。原路径兼容且客户端能信任目标 TLS、重新获得凭据时，旧 CI 可只改 Base URL。
-3. 开启 Arka 写入前，如需回滚，恢复原读入口即可。恢复耗时取决于入口和 DNS 缓存。开启写入后，如需回滚，先冻结 Arka 新写入并通知调用方。回切读流量，按切换记录和 `asset.published` 审计找出新发布，从资产列表导出并回灌到 Nexus，验证校验和和策略后再恢复 Nexus 写入。同步核对切换期间的覆盖与删除，避免双边同时写入。[原运维手册](../OPERATIONS.md)
+3. 开启 Arka 写入前，如需回滚，恢复原读入口即可。恢复耗时取决于入口和 DNS 缓存。开启写入后，如需回滚，先冻结 Arka 新写入并通知调用方。同时保持 Nexus 禁写；过早回切读流量可能读到旧数据。按切换记录、资产列表和审计记录对齐这段时间的新增、覆盖及删除，验证校验和和权限后再恢复 Nexus 流量和写入。[原运维手册](../OPERATIONS.md)
 
 可以在隔离 Compose 环境用 `./scripts/verify-nexus3-live-migration.sh` 演练。Nexus OSS 3.76.1 实机报告在共 3,376 项资产上完成 SHA-256 校验，增量同步为 4.64 s，逐项重试无重复拉取。脚本覆盖 502、默认拒绝的规则迁移、CLI 门禁和旧 CI 基址切换。[实机脚本与报告参数](../../scripts/verify-nexus3-live-migration.sh) · [验真脚本速查](operations-and-cli.md)

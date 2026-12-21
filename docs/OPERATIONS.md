@@ -1,6 +1,6 @@
-# Arka v1.0 Production Operations Handbook
+# Arka Production Operations Handbook
 
-> This handbook defines the standard operating procedures (SOPs) for operating **Arka v1.0 GA** in production: PostgreSQL + RustFS/S3 backup & restore drills, zero-downtime secret rotation, and the end-to-end Sonatype Nexus 3 cutover & instant rollback playbook.
+> This handbook defines the standard operating procedures (SOPs) for operating **Arka** in production: PostgreSQL + RustFS/S3 backup & restore drills, zero-downtime secret rotation, and the end-to-end Sonatype Nexus 3 cutover and rollback playbook.
 
 ---
 
@@ -8,29 +8,26 @@
 
 Arka stores **all metadata** (repositories, artifacts, assets, RBAC/Teams, security scans, SBOMs, signatures, signing keys, jobs, transactional webhook outbox events, audit events) in **PostgreSQL** and **all immutable content-addressed blobs** (`sha256` keys with generation suffixes for isolated GC) in **RustFS / S3**, **Azure Blob**, or **filesystem storage pools**.
 
-Because blobs are content-addressed and immutable, **PostgreSQL is the consistency anchor**:
-1. **Always snapshot or replicate object storage buckets/containers first (or enable bucket versioning / cross-region replication)**, then take a consistent logical/physical PostgreSQL backup (`pg_dump -Fc` or WAL-archived basebackup).
-2. **Pause Blob GC during cold backup windows** (or ensure S3/Azure object retention / soft-delete exceeds your backup window) so unreferenced blobs referenced by a slightly older DB snapshot are never deleted prematurely. During normal operation, Blob GC coordinates with writers via PostgreSQL write-intent leases, isolates blob generations, and validates cross-pool `backend_identity` before sweeping orphans.
+A database dump and object backup are recoverable only if the object backup contains every blob referenced by the database at the selected recovery point. Taking an object snapshot first and a database dump later while writes continue does not provide that guarantee.
+
+1. For a cold backup, freeze all writes, including publish, delete, migration, retention and Blob GC. Drain in-flight writers and background jobs before capturing both PostgreSQL and all storage pools. Do not resume writes until both captures finish.
+2. Record a recovery manifest with the source version and image digest, migration state, PostgreSQL backup identifier, every pool's snapshot identifier, expected asset counts and hashes, and the locations of the corresponding runtime secrets. Do not put secret values into the manifest.
+3. If using versioning or replication for an online backup, explicitly verify that all object generations referenced at the database recovery point have arrived and are retained. Treat an unverified pair as incomplete.
 
 ### Automated Verification Drill (`scripts/backup-drill.sh`)
 
-Run the built-in drill script to validate `pg_dump` -> `pg_restore` into an isolated scratch database and verify schema + row count + blob SHA-256 parity without touching production data:
+This is a fixture drill for the repository's development Compose stack, not a backup command for a live installation. It dumps and restores a scratch PostgreSQL database, restores a fixture object to a separate bucket and verifies that Arka serves the original bytes. The script discovers the development PostgreSQL port from Compose. `ARKA_TEST_S3_ENDPOINT` selects the RustFS endpoint for the fixture; do not point it at a production bucket.
 
 ```bash
 ./scripts/backup-drill.sh
 ```
 
-Environment overrides for production staging drills:
-- `ARKA_DRILL_DATABASE_URL` — source PostgreSQL connection string
-- `ARKA_DRILL_ADMIN_DATABASE_URL` — PostgreSQL admin database (`postgres`) used to create/drop the scratch drill database
-- `ARKA_DRILL_S3_ENDPOINT` / `ARKA_DRILL_S3_BUCKET` — optional RustFS/S3 verification target
-
 ### Manual Disaster Recovery Steps
-1. Provision a clean PostgreSQL 16 instance and restore the latest `.dump` archive:
+1. Provision a clean PostgreSQL 16 instance and restore the paired `.dump` archive into the isolated database, and restore every storage pool from the same recovery manifest:
    ```bash
    pg_restore --clean --if-exists --no-owner --dbname="$ARKA_DATABASE_URL" arka-backup.dump
    ```
-2. Verify schema migrations are current (idempotent & advisory-locked):
+2. Use the source version and original runtime keys for recovery. If restoring before an upgrade, do not point the old binary at the upgraded database. To rehearse the upgrade, migrate only an isolated copy of the recovered database:
    ```bash
    arka migrate
    ```
@@ -38,7 +35,7 @@ Environment overrides for production staging drills:
    ```bash
    curl -fsS http://127.0.0.1:8080/api/v1/ready | jq .
    ```
-4. Re-enable `ARKA_JOB_WORKER_ENABLED=true` replicas and run a dry-run Blob GC check (`arkactl jobs enqueue blob_gc --dry-run`) to confirm zero unexpected orphan blobs.
+4. Check repository and asset counts against the manifest, download representative Maven and OCI artifacts with native clients, and verify their digests, including private-read denial with an unprivileged identity. Readiness alone does not prove data recovery. Measure the outage and recovery point before enabling workers or restoring production traffic.
 
 ---
 
@@ -86,7 +83,7 @@ All secrets are loaded via environment variables or Kubernetes `existingSecret` 
 
 ## 3. Zero-Downtime Sonatype Nexus 3 Cutover & Rollback Playbook
 
-Arka's drop-in `/repository/<name>/` and `/v2/<name>/` URL compatibility allows migrating fleets with **zero client URL rewrites** and **instant rollback**.
+Arka's drop-in `/repository/<name>/` and `/v2/<name>/` URL compatibility allows migrating fleets with unchanged client URLs for verified routes; rollback differs before and after writes.
 
 ### Phase 1 — Parallel Provisioning & Pull-Through Shadow Mode
 1. Register your production Nexus 3 server as a Migration Source (`Console → Nexus Migration` or `/api/v1/migrations/sources`).
@@ -116,13 +113,12 @@ arkactl migration verify \
 2. Monitor `/metrics` and Console **Platform → Observability**: verify HTTP `5xx` rate is `0%`, RustFS 302 presign offloading is active, and proxy cache hit rates stabilize.
 3. Freeze writes to Nexus 3, run one final incremental migration sync + `arkactl migration verify`, then **Promote** any pull-through proxy repositories to `Hosted` (`POST /api/v1/repositories/{id}/promote`) and enable CI writes to Arka.
 
-### Phase 4 — Instant Rollback Procedure
+### Phase 4 — Rollback Procedure
 If an unexpected client issue occurs during Phase 3:
-1. **Before write cutover (read-only phase)**: Immediately revert Ingress/DNS back to Nexus 3 (zero data divergence; < 30s rollback).
+1. **Before write cutover (read-only phase)**: Immediately revert Ingress/DNS back to Nexus 3 while verifying the observed routing change.
 2. **After write cutover**:
-   - Switch Ingress back to Nexus 3 for reads.
-   - Export any newly published artifacts from Arka since the cutover timestamp using `listRepositoryAssets` + audit events (`asset.published`), push them to Nexus 3, and resume writes on Nexus 3.
-   - Keep Arka in `pull_through_proxy` mode until the issue is diagnosed and re-verified.
+   - Freeze Arka writes and keep Nexus writes disabled. Returning read traffic to Nexus early can expose stale data.
+   - Reconcile additions, overwrites and deletes since cutover using the cutover record, asset listings and audit events. Replay changes, verify checksums and policies, then restore Nexus traffic and writer access.
 
 ## 4. Runtime Probes, Metrics Security, Outbox & Ephemeral Disk
 
