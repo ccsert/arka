@@ -44,6 +44,8 @@ type Kernel struct {
 	downloadGuard       spi.DownloadGuard
 	metadataSigner      spi.MetadataSigner
 
+	migrationCopyInventory *MigrationCopyInventory
+
 	poolMu    sync.RWMutex
 	poolCache map[domain.PoolID]cachedBlobStore
 	poolOps   sync.Mutex
@@ -72,6 +74,8 @@ type KernelOptions struct {
 	JobEnqueuer        spi.AsyncJobEnqueuer
 	DownloadGuard      spi.DownloadGuard
 	MetadataSigner     spi.MetadataSigner
+
+	MigrationCopyInventory *MigrationCopyInventory
 	// BlobWriteRenewInterval can shorten the default renewal interval.
 	BlobWriteRenewInterval time.Duration
 }
@@ -93,6 +97,8 @@ func NewKernel(opts KernelOptions) *Kernel {
 	}
 
 	k := &Kernel{
+		migrationCopyInventory: opts.MigrationCopyInventory,
+
 		store:                  opts.Store,
 		formats:                opts.Formats,
 		blobStores:             opts.BlobStores,

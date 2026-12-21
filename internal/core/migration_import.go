@@ -70,6 +70,7 @@ type migrationImportResult struct {
 	asset            domain.Asset
 	err              error
 	sourceReadFailed bool
+	copyFailed       bool
 }
 
 type migrationSourceReader struct {
@@ -133,7 +134,15 @@ func (r *migrationSizedReader) lengthError(detail string) MigrationParityBlocker
 	return blocker
 }
 
-func (k *Kernel) importMigrationAsset(ctx context.Context, sourceDriver spi.MigrationSourceDriver, format spi.FormatDriver, source domain.MigrationSource, target domain.Repository, remote spi.RemoteAsset, targetPath string) migrationImportResult {
+func (k *Kernel) importMigrationAsset(ctx context.Context, sourceDriver spi.MigrationSourceDriver, format spi.FormatDriver, source domain.MigrationSource, sourceRepo string, target domain.Repository, remote spi.RemoteAsset, targetPath string) migrationImportResult {
+	copyCtx, copy, err := k.migrationCopyContext(ctx, source, sourceRepo, target, format, remote, targetPath)
+	if err != nil {
+		return migrationImportResult{err: err, copyFailed: true}
+	}
+	if copy {
+		asset, err := format.ImportAsset(copyCtx, k, target, targetPath, remote.ContentType, migrationNoBody{}, strings.ToLower(remote.SHA256))
+		return migrationImportResult{asset: asset, err: err, copyFailed: err != nil}
+	}
 	return k.importMigrationAssetWithChecksum(ctx, sourceDriver, format, source, target, remote, targetPath, remoteChecksumKey(remote), nil)
 }
 

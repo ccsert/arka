@@ -100,6 +100,11 @@ func v10S3Config(bucket string) s3store.Config {
 
 func newV10Kernel(t testing.TB, ctx context.Context, store *postgres.Store, config s3store.Config, drivers ...spi.FormatDriver) v10Fixture {
 	t.Helper()
+	return newV10KernelWithCopy(t, ctx, store, store, config, nil, drivers...)
+}
+
+func newV10KernelWithCopy(t testing.TB, ctx context.Context, store *postgres.Store, runtimeStore spi.Store, config s3store.Config, copyInventory *core.MigrationCopyInventory, drivers ...spi.FormatDriver) v10Fixture {
+	t.Helper()
 	cfg, err := json.Marshal(config)
 	mustV10(t, err)
 	pool, err := store.EnsureDefaultPool(ctx, domain.StoragePool{Name: "default", Driver: "s3", Config: cfg})
@@ -121,7 +126,7 @@ func newV10Kernel(t testing.TB, ctx context.Context, store *postgres.Store, conf
 	migrations.MustRegister(harbor.New())
 	authn := auth.NewService(store, "v10-e2e-auth-key", time.Hour)
 	kernel := core.NewKernel(core.KernelOptions{
-		Store: store, Formats: formats, BlobStores: blobs, MigrationDrivers: migrations,
+		Store: runtimeStore, Formats: formats, BlobStores: blobs, MigrationDrivers: migrations, MigrationCopyInventory: copyInventory,
 		Auth: authn, Events: events.NewBus(), DefaultPoolID: pool.ID, DefaultBlobStore: blob,
 	})
 	kernel.ConfigureStoredEgress(store)

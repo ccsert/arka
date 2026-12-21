@@ -1,6 +1,6 @@
 # ADR 0002: Verified same-backend migration copy
 
-Status: Proposed. Not a supported migration feature yet.
+Status: Implemented as a narrow opt-in candidate. Do not enable in production until the target backend and release gates are verified.
 
 ## Context
 
