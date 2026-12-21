@@ -7,18 +7,18 @@ import (
 	"io"
 	"path"
 	"strings"
+	"sync"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 )
 
 // Content-addressed primary objects with disjoint keys have no source-order
-// dependency. Keep compound, content-derived and mutable paths on the serial
-// importer. A small window also bounds open source streams and blob writes.
-func contentAddressedWindow(items []spi.RemoteAsset, plans []plannedImport, inventory *migrationPageInventory) int {
-	const window = 8
-	seen := make(map[string]bool, window)
-	for i, r := range items[:min(len(items), window)] {
+// dependency. Stop at a compound, mutable, duplicate or already present path;
+// that item is processed in source order after the run drains.
+func contentAddressedRun(items []spi.RemoteAsset, plans []plannedImport, inventory *migrationPageInventory) int {
+	seen := make(map[string]bool)
+	for i, r := range items {
 		p := plans[i].plan
 		if plans[i].err != nil || p.SkipGenerated || len(p.DerivedPaths) != 0 || len(r.SHA256) != 64 || !strings.EqualFold(path.Base(p.TargetPath), r.SHA256) || seen[p.TargetPath] {
 			return i
@@ -31,7 +31,39 @@ func contentAddressedWindow(items []spi.RemoteAsset, plans []plannedImport, inve
 		}
 		seen[p.TargetPath] = true
 	}
-	return min(len(items), window)
+	return len(items)
+}
+
+const migrationBlobConcurrency = 8
+
+// Refill a completed slot immediately, but drain all in-flight work before
+// allowing the caller to checkpoint the page or process the next barrier.
+// Only the caller accounts results, and it does so in source order.
+func parallelMigrationImports(ctx context.Context, n int, run func(int) migrationImportResult) []migrationImportResult {
+	results := make([]migrationImportResult, n)
+	indices := make(chan int)
+	var wg sync.WaitGroup
+	for range min(n, migrationBlobConcurrency) {
+		wg.Go(func() {
+			for i := range indices {
+				if ctx.Err() != nil {
+					return
+				}
+				results[i] = run(i)
+			}
+		})
+	}
+dispatch:
+	for i := range n {
+		select {
+		case <-ctx.Done():
+			break dispatch
+		case indices <- i:
+		}
+	}
+	close(indices)
+	wg.Wait()
+	return results
 }
 
 type migrationImportResult struct {

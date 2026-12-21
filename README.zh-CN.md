@@ -169,6 +169,7 @@ curl -fsS -u admin:arka-admin-dev "$BASE/repository/my-raw/hello.txt"
 2. **微内核与插件 SPI（`internal/spi`）**。内核管理 `Repository`（Hosted、Proxy、Group）、`Artifact`、`Asset`、`Blob`、`Grant`、`Event` 和 `MigrationJob`。格式行为由插件实现，内核无需逐格式 `switch`，PostgreSQL 无需格式专用 `CHECK` 约束。
 3. **平滑替换 Nexus 3**。数据面原生支持 `/repository/{repo}/...`，沿用 Basic/Bearer 认证并统一解析 Hosted、Proxy 与 Group。满足仓库名、路径和认证等兼容条件的 CI 只需切换主机名。通过 `ARKA_NEXUS3_COMPAT_ENABLED=true` 可选启用 `/service/rest/v1/*` 入站适配器（`internal/compat/nexus3`，12 条白名单路由）。
 4. **内置迁移引擎**。`MigrationSource` SPI 支持 Nexus 3 健康与拓扑预检、`preserve_topology` 建仓、可恢复的 SHA-256 同步、CSEL/RBAC 严格对账、`retry-failed` 逐项重试、按水位增量同步以及 `arkactl migration cutover-check` CI 门禁。
+   普通导入会持续补位搬运相互独立的摘要寻址对象；复合记录和可变引用仍按顺序处理。见[迁移吞吐与验收](docs/zh-CN/migration-nexus3.md#迁移吞吐与验收)。
 5. **单一持久化实现**。使用 PostgreSQL（`pgx/v5`）持久化，内嵌 SQL 迁移由 advisory lock 串行执行。
 
 ---

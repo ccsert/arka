@@ -4,6 +4,10 @@ All notable changes to Arka are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+### Changed
+
+- **Bounded rolling dispatch for ordinary migration imports.** Independent digest-addressed blobs refill available transfer slots without waiting for the slowest object of a fixed batch. Concurrency remains capped at eight per job; quota-limited runs use the existing serial path, while compound and mutable entries and page checkpoints retain their ordering. Cutover-mode scheduling and checksum enforcement are unchanged. See the [migration guide](docs/migration-nexus3.md#migration-throughput) for what to measure before raising concurrency.
+
 ## [1.2.0] - 2026-12-21
 
 White-label system branding, two-layer comprehensive audit interception, semantic Audit Log Console, full-site UI consistency upgrade, and minimalist dual-theme login experience.

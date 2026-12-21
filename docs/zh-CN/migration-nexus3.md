@@ -32,6 +32,12 @@ arkactl migration jobs get "$JOB_ID" --json
 
 如果需要让 Arka 在切换前向 Nexus 回源，使用独立的 `pull_through_proxy` 方案。建仓时设置 `mode: "pull_through_proxy"`，生成指向 Nexus 的 Proxy，并配置 `pullThroughPersist: true` 实现持久缓存。计划启用本地发布时，先冻结源写入、完成全量与增量核对，再通过 `arkactl repo promote "$TARGET_REPO_ID"`（`POST /api/v1/repositories/{id}/promote`）提升为 Hosted，并验证正式写策略。`preserve_topology` 建出的 Hosted 可直接按其写策略工作。
 
+### 迁移吞吐与验收
+
+普通导入（未启用 `--cutover`）会为相邻、互不依赖的摘要寻址对象持续补位：目标仓未启用配额时，单任务最多八路传输，一条完成就可以取下一条。在处理派生记录、复合记录、可变引用或保存分页检查点前，先等前面的传输完成。这不会改变切换对账模式的调度，也不会跳过内容校验。
+
+即使源站和 Arka 同机，S3 后端的普通导入仍会通过源 HTTP 端点读取、暂存并计算摘要，再向目标 S3 端点写入。调并发前，分别测源端读取、目标存储写入和已对账的唯一字节数；源站或网关限速可能比并发更关键。普通导入不会自动做桶间复制；应从客户端拉取并与清单对账，不以任务百分比作为切换依据。
+
 ## 3. 严格对账与定向重试
 
 ```bash

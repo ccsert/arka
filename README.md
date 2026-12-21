@@ -169,6 +169,7 @@ curl -fsS -u admin:arka-admin-dev "$BASE/repository/my-raw/hello.txt"
 2. **True Micro-Kernel + Plugin SPI (`internal/spi`)**: The core manages `Repository` (hosted/proxy/group), `Artifact`, `Asset`, `Blob`, `Grant`, `Event`, and `MigrationJob` with **zero format-specific `switch` statements** and **zero hardcoded format `CHECK` constraints** in PostgreSQL.
 3. **Drop-In Nexus 3 Compatibility**: Data-plane routes natively mount under `/repository/{repo}/...` with Basic/Bearer auth and unified Hosted/Proxy/Group resolution — CI/CD pipelines switch by changing the hostname alone. An optional inbound `/service/rest/v1/*` adapter (`internal/compat/nexus3`, 12 allowlisted routes) can be enabled via `ARKA_NEXUS3_COMPAT_ENABLED=true`.
 4. **Migration-First Engine**: Pluggable `MigrationSource` SPI with **Nexus 3** as the first-class driver (preflight health & topology probe, `preserve_topology` provisioning, resumable SHA-256 sync, fail-closed CSEL/RBAC reconciliation, item-level `retry-failed`, incremental watermark sync, and `arkactl migration cutover-check` CI gate).
+   Ordinary imports refill bounded worker slots for independent digest-addressed blobs. Compound records and mutable references retain ordered processing. See [migration throughput and verification](docs/migration-nexus3.md#migration-throughput).
 5. **Single Persistence Layer**: Pure PostgreSQL (`pgx/v5`) with advisory-locked embedded SQL migrations — no hand-rolled in-memory SQL clones.
 
 ---

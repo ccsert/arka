@@ -32,6 +32,12 @@ Use the target repository UUID from provisioning and the job ID from the start r
 
 To serve through Nexus before switching writes, use `pull_through_proxy` and set `pullThroughPersist: true`. Freeze writes, complete reconciliation, then use `arkactl repo promote "$TARGET_REPO_ID"` to promote the Proxy to Hosted. Verify its final write policy.
 
+### Migration throughput
+
+Ordinary imports (without `--cutover`) keep up to eight streams open per job for adjacent independent, digest-addressed objects when the destination is not quota-limited. A free slot can receive the next eligible object as soon as one finishes. Before handling a generated, compound, or mutable record, or checkpointing a page, the importer drains the preceding run. These changes do not alter the cutover-mode scheduler or checksum enforcement.
+
+Even when both services run on one machine, the normal S3-backed path still reads from the source HTTP endpoint, stages and hashes the body, then writes to the target S3 endpoint. Measure source read throughput, destination writes, and unique reconciled bytes separately before changing concurrency. Source or gateway limits may dominate. This path does not implicitly copy between buckets; verify actual client pulls against the reconciled inventory rather than relying on the task percentage.
+
 ## 3. Reconcile governance and retry failed items
 
 ```bash

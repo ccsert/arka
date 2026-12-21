@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/ccsert/arka/internal/auth"
@@ -309,17 +308,14 @@ func (k *Kernel) runMigrationJob(ctx context.Context, actor domain.Principal, sr
 				break
 			}
 			if hasPlanner && existing != nil && !job.DryRun && target.QuotaBytes == 0 {
-				n := contentAddressedWindow(page.Items[i:], plans[i:], inventory)
+				n := contentAddressedRun(page.Items[i:], plans[i:], inventory)
 				if n > 1 {
-					group := page.Items[i : i+n]
-					results := make([]migrationImportResult, n)
-					var wg sync.WaitGroup
-					for j, r := range group {
-						wg.Go(func() {
-							results[j] = k.importMigrationAsset(importCtx, drv, fmtDrv, src, target, r, plans[i+j].plan.TargetPath)
-						})
+					results := parallelMigrationImports(importCtx, n, func(j int) migrationImportResult {
+						return k.importMigrationAsset(importCtx, drv, fmtDrv, src, target, page.Items[i+j], plans[i+j].plan.TargetPath)
+					})
+					if ctx.Err() != nil {
+						break
 					}
-					wg.Wait()
 					for _, result := range results {
 						result.record(&job, checksumIndex)
 					}
