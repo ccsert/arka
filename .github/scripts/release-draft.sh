@@ -9,6 +9,38 @@ if [[ $IS_PRERELEASE == true ]]; then
 fi
 notes="$RUNNER_TEMP/release-notes.md"
 {
+  curated_notes="docs/releases/${TAG}.md"
+  changelog_body=""
+  if [[ -f $curated_notes ]]; then
+    cat "$curated_notes"
+    printf '\n'
+  elif [[ -f CHANGELOG.md ]]; then
+    changelog_body=$(awk -v version="$VERSION" '
+      BEGIN { prefix = "## [" version "]"; in_section = 0 }
+      !in_section && index($0, prefix) == 1 && (length($0) == length(prefix) || substr($0, length(prefix) + 1, 1) == " ") {
+        in_section = 1
+        next
+      }
+      in_section && /^## \[/ { exit }
+      in_section { lines[++n] = $0 }
+      END {
+        first = 1
+        while (first <= n && lines[first] == "") first++
+        last = n
+        while (last >= first && lines[last] == "") last--
+        for (i = first; i <= last; i++) print lines[i]
+      }
+    ' CHANGELOG.md)
+    printf '# Arka %s\n\n' "$TAG"
+    if [[ -n $changelog_body ]]; then
+      printf '%s\n\n' "$changelog_body"
+      printf 'For full changelog history, see [CHANGELOG.md](%s/%s/blob/%s/CHANGELOG.md).\n' \
+        "${GITHUB_SERVER_URL:-https://github.com}" "$GITHUB_REPOSITORY" "$TAG"
+    fi
+  else
+    printf '# Arka %s\n' "$TAG"
+  fi
+  printf '\n## Downloads and verification\n\n'
   for kind in server scanner; do
     jq -r --arg kind "$kind" --arg version "$VERSION" '
       .images[$kind] | "- `\(.repository):\($version)` (`\(.repository)@\(.digest)`)"
