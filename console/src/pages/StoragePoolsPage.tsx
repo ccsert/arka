@@ -232,7 +232,7 @@ export function StoragePoolsPage() {
                     <td className="px-6 py-3">
                       <div className="flex items-center gap-2">
                         <HardDrive className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                        <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                        <span className="whitespace-nowrap font-medium" style={{ color: 'var(--text-primary)' }}>
                           {pool.name}
                         </span>
                         {pool.isDefault && (
@@ -279,7 +279,7 @@ export function StoragePoolsPage() {
                             color: 'var(--text-secondary)',
                           }}
                         >
-                          {isS3 ? 'S3 / RustFS' : isAzure ? 'Azure Blob' : isGcs ? 'GCS' : 'FS'}
+                          {isS3 ? 'S3 / RustFS' : isAzure ? 'Azure Blob' : isGcs ? 'GCS' : pool.driver === 'fs' ? 'FS' : pool.driver.toUpperCase()}
                         </span>
                         {isS3 &&
                           (authMode === 'aws_default' ? (
@@ -467,8 +467,8 @@ export function StoragePoolsPage() {
                       <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
                         {formatBytes(pool.totalBytes)}
                       </div>
-                      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                        {t('pools.blobsUnit', { count: pool.blobCount })}
+                      <div className="whitespace-nowrap text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {t('pools.blobsUnit', { count: pool.blobCount.toLocaleString() })}
                       </div>
                     </td>
                     <td className="px-6 py-3 text-right">

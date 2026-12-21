@@ -29,6 +29,13 @@ import { ErrorState } from '../components/ui/ErrorState';
 import { AccessBadge, FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
 import { PageHeader } from '../components/ui/PageHeader';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import {
+  categoryTone,
+  extractAuditSummary,
+  getCategoryLabelKey,
+  normalizeAuditOutcome,
+  resolveActionMeta,
+} from '../lib/auditCatalog';
 import { formatBytes, formatDate, unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
@@ -209,23 +216,23 @@ export function OverviewPage() {
       >
         <KpiCell
           label={t('overview.statRepos')}
-          value={stats ? String(stats.repositories) : '—'}
-          sub={`${hostedCount} ${t('common.hosted')} · ${proxyCount} ${t('common.proxy')} · ${groupCount} ${t('common.group')}`}
+          value={stats ? stats.repositories.toLocaleString() : '—'}
+          sub={`${hostedCount.toLocaleString()} ${t('common.hosted')} · ${proxyCount.toLocaleString()} ${t('common.proxy')} · ${groupCount.toLocaleString()} ${t('common.group')}`}
         />
         <KpiCell
           label={t('overview.statArtifacts')}
-          value={stats ? String(stats.artifacts) : '—'}
+          value={stats ? stats.artifacts.toLocaleString() : '—'}
           sub={`${activeFormats.length} / ${formatList.length} ${t('public.statFormats')}`}
         />
         <KpiCell
           label={t('overview.statAssets')}
-          value={stats ? String(stats.assets) : '—'}
-          sub={`${publicCount} ${t('common.public')} · ${privateCount} ${t('common.private')}`}
+          value={stats ? stats.assets.toLocaleString() : '—'}
+          sub={`${publicCount.toLocaleString()} ${t('common.public')} · ${privateCount.toLocaleString()} ${t('common.private')}`}
         />
         <KpiCell
           label={t('overview.statStorage')}
           value={stats ? formatBytes(stats.totalBytes) : '—'}
-          sub={stats ? t('overview.uniqueBlobs', { count: stats.uniqueBlobs }) : ''}
+          sub={stats ? t('overview.uniqueBlobs', { count: stats.uniqueBlobs.toLocaleString() }) : ''}
         />
       </div>
 
@@ -354,32 +361,39 @@ export function OverviewPage() {
                   return (
                     <div
                       key={repo.id}
-                      className="lin-row flex flex-wrap items-center justify-between gap-3 px-6 py-2.5"
+                      className="lin-row flex flex-nowrap items-center justify-between gap-3 px-6 py-2.5"
                       style={{ borderColor: 'var(--border-subtle)' }}
                     >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <FormatIcon format={repo.format} size="sm" framed />
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <span className="shrink-0">
+                          <FormatIcon format={repo.format} size="sm" framed />
+                        </span>
                         <Link
                           to={`/repositories/${repo.id}`}
-                          className="truncate text-[13px] font-medium hover:underline"
+                          className="min-w-0 truncate text-[13px] font-medium hover:underline"
                           style={{ color: 'var(--text-primary)' }}
+                          title={repo.name}
                         >
                           {repo.name}
                         </Link>
-                        <RepoTypeBadge type={repo.type} />
-                        <AccessBadge anonymousRead={repo.anonymousRead} />
+                        <span className="shrink-0">
+                          <RepoTypeBadge type={repo.type} />
+                        </span>
+                        <span className="hidden shrink-0 sm:inline-flex">
+                          <AccessBadge anonymousRead={repo.anonymousRead} />
+                        </span>
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-4 text-xs">
+                      <div className="flex shrink-0 items-center gap-3 text-xs">
                         <span
-                          className="hidden items-center gap-1 font-mono text-[11px] xl:inline-flex"
+                          className="hidden max-w-[200px] items-center gap-1 font-mono text-[11px] xl:inline-flex"
                           style={{ color: 'var(--text-muted)' }}
                         >
-                          <span>/repository/{repo.name}/</span>
+                          <span className="truncate">/repository/{repo.name}/</span>
                           <CopyButton value={endpoint} />
                         </span>
-                        <span className="tabular-nums w-12 text-right" style={{ color: 'var(--text-secondary)' }}>
-                          {repo.assetCount}
+                        <span className="tabular-nums w-14 text-right" style={{ color: 'var(--text-secondary)' }}>
+                          {repo.assetCount.toLocaleString()}
                         </span>
                         <span className="tabular-nums w-16 text-right" style={{ color: 'var(--text-muted)' }}>
                           {formatBytes(repo.totalBytes)}
@@ -431,40 +445,53 @@ export function OverviewPage() {
                         : ev.resourceId?.startsWith('repository:')
                           ? repoById.get(ev.resourceId.slice('repository:'.length))
                           : undefined;
-                    const rawTarget = [ev.resourceType, ev.resourceId].filter(Boolean).join(':');
+                    const meta = resolveActionMeta(ev.action);
+                    const actionLabel = meta.labelKey
+                      ? t(meta.labelKey)
+                      : ev.action.replace(/[._]/g, ' ');
+                    const outcome = normalizeAuditOutcome(ev.outcome);
+                    const summary = extractAuditSummary(ev, { t, repoById });
                     return (
                       <div
                         key={ev.id}
-                        className="lin-row flex flex-wrap items-center justify-between gap-2 px-6 py-2.5 text-xs"
+                        className="lin-row flex flex-nowrap items-center justify-between gap-2 px-6 py-2.5 text-xs"
                         style={{ borderColor: 'var(--border-subtle)' }}
                       >
-                        <div className="flex min-w-0 flex-wrap items-center gap-2">
-                          <StatusBadge
-                            tone={ev.outcome === 'success' ? 'success' : 'danger'}
-                            dot={false}
-                          >
-                            {ev.outcome === 'success' ? t('audits.outcomeSuccess') : t('audits.outcomeFailed')}
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                          <StatusBadge tone={outcome.tone} dot={false} className="shrink-0">
+                            {t(outcome.labelKey)}
                           </StatusBadge>
-                          <span className="font-mono font-medium" style={{ color: 'var(--text-primary)' }}>
-                            {ev.action}
+                          <StatusBadge tone={categoryTone(meta.category)} dot={false} className="hidden shrink-0 sm:inline-flex">
+                            {t(getCategoryLabelKey(meta.category))}
+                          </StatusBadge>
+                          <span
+                            className="shrink-0 font-medium"
+                            style={{ color: 'var(--text-primary)' }}
+                            title={ev.action}
+                          >
+                            {actionLabel}
                           </span>
-                          <span style={{ color: 'var(--text-muted)' }}>·</span>
-                          <span style={{ color: 'var(--text-secondary)' }}>{ev.actor}</span>
+                          <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>·</span>
+                          <span className="shrink-0" style={{ color: 'var(--text-secondary)' }}>{ev.actor}</span>
                           {matchedRepo ? (
                             <Link
                               to={`/repositories/${matchedRepo.id}`}
-                              className="truncate font-mono text-[11px] hover:underline"
+                              className="min-w-0 truncate text-[11px] font-medium hover:underline"
                               style={{ color: 'var(--accent-text)' }}
                             >
                               {matchedRepo.name}
                             </Link>
-                          ) : rawTarget ? (
-                            <span className="max-w-[200px] truncate font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                              {rawTarget}
+                          ) : summary.resourceName && summary.resourceName !== '—' ? (
+                            <span
+                              className="min-w-0 truncate text-[11px]"
+                              style={{ color: 'var(--text-muted)' }}
+                              title={`${ev.resourceType}:${ev.resourceId}`}
+                            >
+                              {summary.resourceName}
                             </span>
                           ) : null}
                         </div>
-                        <span className="tabular-nums shrink-0 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        <span className="tabular-nums shrink-0 whitespace-nowrap text-[11px]" style={{ color: 'var(--text-muted)' }}>
                           {formatDate(ev.createdAt)}
                         </span>
                       </div>

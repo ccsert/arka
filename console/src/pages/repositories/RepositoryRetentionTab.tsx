@@ -42,13 +42,13 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
 
   useEffect(() => {
     if (retentionQuery.data) {
-      setMaxAgeDays(retentionQuery.data.maxAgeDays);
-      setKeepLastVersions(retentionQuery.data.keepLastVersions);
-      setPathPrefix(retentionQuery.data.pathPrefix);
+      setMaxAgeDays(retentionQuery.data.maxAgeDays ?? 30);
+      setKeepLastVersions(retentionQuery.data.keepLastVersions ?? 5);
+      setPathPrefix(retentionQuery.data.pathPrefix ?? '');
       setIncludeRegex(retentionQuery.data.includeRegex ?? '');
       setExcludeRegex(retentionQuery.data.excludeRegex ?? '');
       setMinSizeBytes(retentionQuery.data.minSizeBytes ?? 0);
-      setRetentionEnabled(retentionQuery.data.enabled);
+      setRetentionEnabled(Boolean(retentionQuery.data.enabled));
     }
   }, [retentionQuery.data]);
 

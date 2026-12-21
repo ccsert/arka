@@ -123,7 +123,7 @@ export function MigrationSourcesTab({ sources, model, onAddSource, children }: {
               }
             />
           ) : (
-            <div className="max-w-5xl divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
               {sources.map((src) => {
                 const selected = selectedSourceId === src.id;
                 const testRes = testResults[src.id];
@@ -200,8 +200,16 @@ export function MigrationSourcesTab({ sources, model, onAddSource, children }: {
                       </Button>
                       <Button
                         size="sm"
-                        variant={selected ? 'secondary' : 'primary'}
+                        variant="secondary"
                         onClick={() => setSelectedSourceId(src.id)}
+                        style={
+                          selected
+                            ? {
+                                borderColor: 'var(--accent)',
+                                color: 'var(--accent-text)',
+                              }
+                            : undefined
+                        }
                       >
                         {t('mig.discover')}
                       </Button>

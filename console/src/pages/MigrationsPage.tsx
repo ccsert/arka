@@ -15,6 +15,7 @@ import { type WorkbenchView } from '../components/MigrationCutoverWorkbench';
 import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
 import { Button } from '../components/ui/Button';
 import { ForbiddenState } from '../components/ui/ErrorState';
+import { PageHeader } from '../components/ui/PageHeader';
 import { useToast } from '../components/ui/Toast';
 import { unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -177,41 +178,30 @@ export function MigrationsPage() {
 
   return (
     <div>
-      {/* Header */}
-      <div
-        className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-4"
-        style={{ borderColor: 'var(--border-subtle)' }}
-      >
-        <div>
-          <h1
-            className="text-[19px] font-semibold tracking-[-0.02em]"
-            style={{ color: 'var(--text-primary)' }}
-          >
-            {t('mig.title')}
-          </h1>
-          <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-            {t('mig.subtitle')}
-          </p>
-        </div>
+      <PageHeader
+        title={t('mig.title')}
+        subtitle={t('mig.subtitle')}
+        actions={
+          <>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={sources.length === 0 || hostedRepos.length === 0}
+              onClick={() => openStartJobModal()}
+            >
+              <Play className="h-3.5 w-3.5" />
+              {t('mig.newJobBtn')}
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => setAddDialogOpen(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              {t('mig.addBtn')}
+            </Button>
+          </>
+        }
+      />
 
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={sources.length === 0 || hostedRepos.length === 0}
-            onClick={() => openStartJobModal()}
-          >
-            <Play className="h-3.5 w-3.5" />
-            {t('mig.newJobBtn')}
-          </Button>
-          <Button size="sm" variant="primary" onClick={() => setAddDialogOpen(true)}>
-            <Plus className="h-3.5 w-3.5" />
-            {t('mig.addBtn')}
-          </Button>
-        </div>
-      </div>
-
-      {/* 4-Step Migration Workflow Stepper */}
+      {/* 4-Step Migration Workflow Stepper (hidden on active jobs view for maximum table + workbench room) */}
+      {(activeTab === 'sources' || jobs.length === 0) && (
       <div
         className="grid grid-cols-2 gap-2 border-b px-6 py-3 lg:grid-cols-4"
         style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
@@ -258,6 +248,7 @@ export function MigrationsPage() {
           );
         })}
       </div>
+      )}
 
       <MigrationSourceDialog
         addDialogOpen={addDialogOpen}

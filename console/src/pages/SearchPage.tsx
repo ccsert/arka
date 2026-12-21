@@ -10,6 +10,7 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { ErrorState } from '../components/ui/ErrorState';
 import { FormatIcon } from '../components/ui/FormatIcon';
 import { TextInput } from '../components/ui/Input';
+import { PageHeader } from '../components/ui/PageHeader';
 import { AppSelect } from '../components/ui/Select';
 import { TableSkeleton } from '../components/ui/TableSkeleton';
 import { formatBytes, formatDate, unwrap } from '../lib/api';
@@ -191,43 +192,32 @@ export function SearchPage() {
 
   return (
     <div>
-      <div
-        className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-4"
-        style={{ borderColor: 'var(--border-subtle)' }}
-      >
-        <div>
-          <h1
-            className="text-[19px] font-semibold tracking-[-0.02em]"
-            style={{ color: 'var(--text-primary)' }}
-          >
-            {t('search.title')}
-          </h1>
-          <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-            {t('search.subtitle')}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {hasAnyFilter && (
-            <Button size="sm" variant="ghost" onClick={clearAll}>
-              <X className="h-3.5 w-3.5" />
-              {t('common.clearFilters')}
-            </Button>
-          )}
-          <Button size="sm" variant="secondary" onClick={() => setShowAdvanced((v) => !v)}>
-            <Filter className="h-3.5 w-3.5" />
-            {showAdvanced ? t('search.hideAdvanced') : t('search.showAdvanced')}
-            {advCount > 0 && (
-              <span
-                className="rounded px-1 font-mono text-[10px]"
-                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
-              >
-                {advCount}
-              </span>
+      <PageHeader
+        title={t('search.title')}
+        subtitle={t('search.subtitle')}
+        actions={
+          <>
+            {hasAnyFilter && (
+              <Button size="sm" variant="ghost" onClick={clearAll}>
+                <X className="h-3.5 w-3.5" />
+                {t('common.clearFilters')}
+              </Button>
             )}
-          </Button>
-        </div>
-      </div>
+            <Button size="sm" variant="secondary" onClick={() => setShowAdvanced((v) => !v)}>
+              <Filter className="h-3.5 w-3.5" />
+              {showAdvanced ? t('search.hideAdvanced') : t('search.showAdvanced')}
+              {advCount > 0 && (
+                <span
+                  className="rounded px-1 font-mono text-[10px]"
+                  style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
+                >
+                  {advCount}
+                </span>
+              )}
+            </Button>
+          </>
+        }
+      />
 
       {/* Primary filter bar */}
       <div
@@ -440,15 +430,15 @@ export function SearchPage() {
         <ErrorState error={searchQuery.error} onRetry={() => void searchQuery.refetch()} />
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[780px] table-fixed text-left text-xs">
+          <table className="w-full min-w-[780px] table-fixed text-left text-[13px]">
             <colgroup>
-              <col className="w-[24%]" />
-              <col className="w-[18%]" />
-              <col className="w-[16%]" />
+              <col className="w-[27%]" />
+              <col className="w-[14%]" />
+              <col className="w-[20%]" />
               <col className="w-[8%]" />
               <col className="w-[12%]" />
-              <col className="w-[15%]" />
-              <col className="w-[7%]" />
+              <col className="w-[14%]" />
+              <col className="w-[5%]" />
             </colgroup>
             <thead
               className="border-b text-[11px] font-medium uppercase tracking-wider"

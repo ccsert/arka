@@ -378,7 +378,7 @@ export function SsoLdapTab() {
             ldapList.length > 0 ? (
               <Button
                 size="sm"
-                variant="primary"
+                variant="secondary"
                 onClick={() => {
                   resetLdapForm();
                   setLdapDialogOpen(true);
@@ -400,7 +400,7 @@ export function SsoLdapTab() {
               action={
                 <Button
                   size="sm"
-                  variant="primary"
+                  variant="secondary"
                   onClick={() => {
                     resetLdapForm();
                     setLdapDialogOpen(true);

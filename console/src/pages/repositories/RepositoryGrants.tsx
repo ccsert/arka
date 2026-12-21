@@ -316,7 +316,7 @@ export function RepositoryGrants({ model, isAdmin, canManageSelectors }: {
       )}
 
       <div className="overflow-hidden rounded-lg border" style={{ borderColor: 'var(--border-subtle)' }}>
-        <table className="w-full text-left text-xs">
+        <table className="w-full text-left text-[13px]">
           <thead
             className="border-b text-[11px] font-medium uppercase tracking-wider"
             style={{

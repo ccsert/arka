@@ -63,6 +63,31 @@ export function BuildsPage() {
 
   const reposQuery = useRepositoryDirectory();
   const repositories = reposQuery.data?.items ?? [];
+  const statusLabel = (status: string): string => {
+    switch (status.toLowerCase()) {
+      case 'succeeded':
+      case 'success':
+        return t('builds.status.succeeded');
+      case 'failed':
+      case 'failure':
+      case 'error':
+        return t('builds.status.failed');
+      case 'running':
+      case 'in_progress':
+        return t('builds.status.running');
+      case 'pending':
+      case 'queued':
+        return t('builds.status.pending');
+      case 'promoted':
+        return t('builds.status.promoted');
+      case 'canceled':
+      case 'cancelled':
+        return t('builds.status.canceled');
+      default:
+        return status;
+    }
+  };
+
   const repoById = useMemo(
     () => new Map(repositories.map((r) => [r.id, r])),
     [repositories],
@@ -213,7 +238,7 @@ export function BuildsPage() {
                             #{b.number}
                           </span>
                         </div>
-                        <StatusBadge tone={statusTone(b.status)}>{b.status}</StatusBadge>
+                        <StatusBadge tone={statusTone(b.status)}>{statusLabel(b.status)}</StatusBadge>
                       </div>
                       <div
                         className="flex flex-wrap items-center gap-3 text-[11px]"
@@ -278,7 +303,7 @@ export function BuildsPage() {
                       >
                         #{detail.number}
                       </span>
-                      <StatusBadge tone={statusTone(detail.status)}>{detail.status}</StatusBadge>
+                      <StatusBadge tone={statusTone(detail.status)}>{statusLabel(detail.status)}</StatusBadge>
                     </div>
                     <div
                       className="flex flex-wrap items-center gap-3 text-xs"
@@ -355,16 +380,16 @@ export function BuildsPage() {
                       </div>
                     ) : (
                       <div className="overflow-x-auto">
-                        <table className="w-full text-left text-xs">
+                        <table className="w-full text-left text-[13px]">
                           <thead
                             className="border-b text-[11px] font-medium uppercase tracking-wider"
                             style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
                           >
                             <tr>
                               <th className="px-6 py-2.5">{t('builds.colPath')}</th>
-                              <th className="px-4 py-2.5">{t('builds.colModule')}</th>
-                              <th className="px-4 py-2.5">{t('builds.colSize')}</th>
-                              <th className="px-6 py-2.5">SHA-256</th>
+                              <th className="whitespace-nowrap px-4 py-2.5">{t('builds.colModule')}</th>
+                              <th className="whitespace-nowrap px-4 py-2.5 text-right">{t('builds.colSize')}</th>
+                              <th className="whitespace-nowrap px-6 py-2.5">SHA-256</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -372,7 +397,7 @@ export function BuildsPage() {
                               const r = repoById.get(art.repositoryId);
                               return (
                                 <tr key={`${art.repositoryId}-${art.path}-${i}`} className="lin-row">
-                                  <td className="px-6 py-2.5 font-mono">
+                                  <td className="px-6 py-2.5 font-mono text-xs break-words">
                                     <Link
                                       to={`/repositories/${art.repositoryId}?path=${encodeURIComponent(art.path)}`}
                                       className="hover:underline"
@@ -382,13 +407,13 @@ export function BuildsPage() {
                                       {art.path}
                                     </Link>
                                   </td>
-                                  <td className="px-4 py-2.5 font-mono" style={{ color: 'var(--text-secondary)' }}>
+                                  <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs" style={{ color: 'var(--text-secondary)' }}>
                                     {art.moduleName || '—'}
                                   </td>
-                                  <td className="tabular-nums px-4 py-2.5" style={{ color: 'var(--text-secondary)' }}>
+                                  <td className="tabular-nums whitespace-nowrap px-4 py-2.5 text-right text-xs" style={{ color: 'var(--text-secondary)' }}>
                                     {formatBytes(art.sizeBytes)}
                                   </td>
-                                  <td className="px-6 py-2.5 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                  <td className="whitespace-nowrap px-6 py-2.5 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
                                     {art.sha256.slice(0, 16)}…
                                   </td>
                                 </tr>
@@ -407,16 +432,16 @@ export function BuildsPage() {
                       </div>
                     ) : (
                       <div className="overflow-x-auto">
-                        <table className="w-full text-left text-xs">
+                        <table className="w-full text-left text-[13px]">
                           <thead
                             className="border-b text-[11px] font-medium uppercase tracking-wider"
                             style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
                           >
                             <tr>
                               <th className="px-6 py-2.5">{t('builds.colPath')}</th>
-                              <th className="px-4 py-2.5">{t('builds.colScope')}</th>
-                              <th className="px-4 py-2.5">{t('builds.colModule')}</th>
-                              <th className="px-6 py-2.5">SHA-256</th>
+                              <th className="whitespace-nowrap px-4 py-2.5">{t('builds.colScope')}</th>
+                              <th className="whitespace-nowrap px-4 py-2.5">{t('builds.colModule')}</th>
+                              <th className="whitespace-nowrap px-6 py-2.5">SHA-256</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -424,7 +449,7 @@ export function BuildsPage() {
                               const r = dep.repositoryId ? repoById.get(dep.repositoryId) : undefined;
                               return (
                                 <tr key={`${dep.path}-${i}`} className="lin-row">
-                                  <td className="px-6 py-2.5 font-mono" style={{ color: 'var(--text-primary)' }}>
+                                  <td className="px-6 py-2.5 font-mono text-xs break-words" style={{ color: 'var(--text-primary)' }}>
                                     {r ? `${r.name}/` : ''}
                                     {dep.path}
                                     {!dep.repositoryId && (
@@ -439,13 +464,13 @@ export function BuildsPage() {
                                       </span>
                                     )}
                                   </td>
-                                  <td className="px-4 py-2.5 font-mono" style={{ color: 'var(--text-secondary)' }}>
+                                  <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs" style={{ color: 'var(--text-secondary)' }}>
                                     {dep.scope || '—'}
                                   </td>
-                                  <td className="px-4 py-2.5 font-mono" style={{ color: 'var(--text-secondary)' }}>
+                                  <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs" style={{ color: 'var(--text-secondary)' }}>
                                     {dep.moduleName || '—'}
                                   </td>
-                                  <td className="px-6 py-2.5 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                  <td className="whitespace-nowrap px-6 py-2.5 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
                                     {dep.sha256 ? `${dep.sha256.slice(0, 16)}…` : '—'}
                                   </td>
                                 </tr>
@@ -504,7 +529,7 @@ export function BuildsPage() {
                                   <ArrowRight className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
                                   <span>{dst?.name ?? promo.targetRepositoryId}</span>
                                 </div>
-                                <StatusBadge tone={statusTone(promo.status)}>{promo.status}</StatusBadge>
+                                <StatusBadge tone={statusTone(promo.status)}>{statusLabel(promo.status)}</StatusBadge>
                               </div>
                               <div className="flex flex-wrap items-center gap-3 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                                 <span className="font-mono">

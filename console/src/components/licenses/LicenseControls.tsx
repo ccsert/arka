@@ -30,11 +30,11 @@ export function LicenseSegments<T extends string>({ label, value, options, onCha
   disabled?: boolean;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex flex-wrap gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-subtle)] p-1">
+    <div role="group" aria-label={label} className="inline-flex flex-wrap gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-subtle)] p-1">
       {options.map((option) => (
         <Button key={option.value} type="button" variant="ghost" size="sm" aria-pressed={option.value === value}
           disabled={disabled} onClick={() => onChange(option.value)}
-          className={`h-auto min-h-8 flex-1 touch-manipulation whitespace-normal px-1.5 py-1 leading-tight focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${option.value === value ? 'bg-[var(--accent-soft)]' : ''}`}
+          className={`h-auto min-h-7 flex-none touch-manipulation whitespace-nowrap px-2.5 py-1 leading-tight focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${option.value === value ? 'bg-[var(--accent-soft)]' : ''}`}
           style={{ color: option.value === value ? 'var(--accent-text)' : 'var(--text-secondary)' }}>
           {option.label}
         </Button>

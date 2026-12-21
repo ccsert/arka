@@ -138,7 +138,7 @@ export function RepositorySettingsTab({ repo, active, isAdmin, canManageRouting,
             <div className="flex items-center gap-3">
               <Button
                 type="button"
-                variant="primary"
+                variant={writePolicy !== repo.writePolicy ? 'primary' : 'secondary'}
                 disabled={writePolicy === repo.writePolicy || updateSettingsMut.isPending}
                 onClick={() => {
                   const nextPolicy = buildUpdateRepositoryWritePolicy(repo.type, repo.writePolicy, writePolicy);
@@ -213,7 +213,7 @@ export function RepositorySettingsTab({ repo, active, isAdmin, canManageRouting,
             <div className="flex items-center gap-3">
               <Button
                 type="button"
-                variant="primary"
+                variant="secondary"
                 disabled={updateSettingsMut.isPending}
                 onClick={() => {
                   setGroupSaved(false);

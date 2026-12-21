@@ -362,9 +362,9 @@ function PlatformTabs({ searchParams, setSearchParams }: {
                       : 0
                   }%`}
                   sub={t('platform.obsCacheSub', {
-                    hits: obsQuery.data.proxyCacheHits,
-                    reval: obsQuery.data.proxyRevalidated,
-                    neg: obsQuery.data.proxyNegativeHits,
+                    hits: obsQuery.data.proxyCacheHits.toLocaleString(),
+                    reval: obsQuery.data.proxyRevalidated.toLocaleString(),
+                    neg: obsQuery.data.proxyNegativeHits.toLocaleString(),
                   })}
                 />
                 <StatCard
@@ -377,8 +377,8 @@ function PlatformTabs({ searchParams, setSearchParams }: {
                 />
                 <StatCard
                   label={t('platform.obsRangeNotMod')}
-                  value={`${obsQuery.data.rangeRequests} / ${obsQuery.data.notModifiedCount}`}
-                  sub={`${t('platform.obsBlobErrors')}: ${obsQuery.data.blobStoreErrors}`}
+                  value={`${obsQuery.data.rangeRequests.toLocaleString()} / ${obsQuery.data.notModifiedCount.toLocaleString()}`}
+                  sub={`${t('platform.obsBlobErrors')}: ${obsQuery.data.blobStoreErrors.toLocaleString()}`}
                 />
               </div>
             )}
@@ -517,7 +517,7 @@ function PlatformTabs({ searchParams, setSearchParams }: {
                         {canManageKeys && !k.enabled && (
                           <Button
                             size="sm"
-                            variant="primary"
+                            variant="secondary"
                             disabled={activateKeyMut.isPending}
                             onClick={() => setPendingActivateKey({ id: k.id, name: k.name })}
                           >

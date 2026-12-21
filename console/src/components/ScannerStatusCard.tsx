@@ -226,12 +226,24 @@ export function ScannerStatusCard() {
                   <span>{t('scanner.dbVersionLabel')}</span>
                 </span>
                 <StatusBadge tone={data.dbReady ? 'success' : 'warning'} dot={false} className="text-[10px]">
-                  {data.dbSchema ? `${t('scanner.dbSchema')} v${data.dbSchema}` : data.dbReady ? t('common.healthy') : t('scanner.stateDbNotReady')}
+                  {data.dbSchema
+                    ? `${t('scanner.dbSchema')} v${data.dbSchema.replace(/^v/i, '')}`
+                    : data.dbReady
+                      ? t('common.healthy')
+                      : t('scanner.stateDbNotReady')}
                 </StatusBadge>
               </div>
               <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-2">
-                <span className="font-mono font-semibold" style={{ color: 'var(--text-primary)' }}>
-                  {data.dbVersion || '—'}
+                <span
+                  className="font-mono font-semibold tabular-nums"
+                  style={{ color: 'var(--text-primary)' }}
+                  title={data.dbVersion || undefined}
+                >
+                  {data.dbVersion
+                    ? /^\d{4}-\d{2}-\d{2}T/.test(data.dbVersion)
+                      ? formatDate(data.dbVersion)
+                      : data.dbVersion
+                    : '—'}
                 </span>
                 {data.dbBuiltAt && (
                   <span className="tabular-nums text-[11px]" style={{ color: 'var(--text-muted)' }}>

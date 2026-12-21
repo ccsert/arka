@@ -414,7 +414,7 @@ export function JobsPage() {
         <ErrorState error={jobsQuery.error} onRetry={() => void jobsQuery.refetch()} />
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left text-[13px]">
             <thead
               className="border-b text-[11px] font-medium uppercase tracking-wider"
               style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
@@ -569,38 +569,49 @@ export function JobsPage() {
                             </div>
                           )}
 
-                          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                            <div>
-                              <div className="mb-1 text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                                {t('jobs.detailPayload')}
+                          {(() => {
+                            const hasResult =
+                              job.result !== null &&
+                              job.result !== undefined &&
+                              (typeof job.result !== 'object' ||
+                                Object.keys(job.result as Record<string, unknown>).length > 0);
+                            return (
+                              <div className={`grid grid-cols-1 gap-3 ${hasResult ? 'md:grid-cols-2' : ''}`}>
+                                <div>
+                                  <div className="mb-1 text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                                    {t('jobs.detailPayload')}
+                                  </div>
+                                  <pre
+                                    className="max-h-48 overflow-auto rounded-md border p-2.5 font-mono text-[11px]"
+                                    style={{
+                                      backgroundColor: 'var(--bg-code)',
+                                      borderColor: 'var(--border-subtle)',
+                                      color: 'var(--text-code)',
+                                    }}
+                                  >
+                                    {JSON.stringify(job.payload ?? {}, null, 2)}
+                                  </pre>
+                                </div>
+                                {hasResult && (
+                                  <div>
+                                    <div className="mb-1 text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                                      {t('jobs.detailResult')}
+                                    </div>
+                                    <pre
+                                      className="max-h-48 overflow-auto rounded-md border p-2.5 font-mono text-[11px]"
+                                      style={{
+                                        backgroundColor: 'var(--bg-code)',
+                                        borderColor: 'var(--border-subtle)',
+                                        color: 'var(--text-code)',
+                                      }}
+                                    >
+                                      {JSON.stringify(job.result, null, 2)}
+                                    </pre>
+                                  </div>
+                                )}
                               </div>
-                              <pre
-                                className="max-h-48 overflow-auto rounded-md border p-2.5 font-mono text-[11px]"
-                                style={{
-                                  backgroundColor: 'var(--bg-code)',
-                                  borderColor: 'var(--border-subtle)',
-                                  color: 'var(--text-code)',
-                                }}
-                              >
-                                {JSON.stringify(job.payload ?? {}, null, 2)}
-                              </pre>
-                            </div>
-                            <div>
-                              <div className="mb-1 text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                                {t('jobs.detailResult')}
-                              </div>
-                              <pre
-                                className="max-h-48 overflow-auto rounded-md border p-2.5 font-mono text-[11px]"
-                                style={{
-                                  backgroundColor: 'var(--bg-code)',
-                                  borderColor: 'var(--border-subtle)',
-                                  color: 'var(--text-code)',
-                                }}
-                              >
-                                {JSON.stringify(job.result ?? {}, null, 2)}
-                              </pre>
-                            </div>
-                          </div>
+                            );
+                          })()}
                         </td>
                       </tr>
                     )}

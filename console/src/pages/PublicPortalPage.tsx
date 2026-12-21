@@ -67,13 +67,13 @@ export function PublicPortalPage() {
           <div className="flex items-center gap-5 text-xs" style={{ color: 'var(--text-secondary)' }}>
             <span>
               <b className="tabular-nums font-semibold" style={{ color: 'var(--text-primary)' }}>
-                {allRepos.length}
+                {allRepos.length.toLocaleString()}
               </b>{' '}
               {t('public.statRepos')}
             </span>
             <span>
               <b className="tabular-nums font-semibold" style={{ color: 'var(--text-primary)' }}>
-                {totalAssets}
+                {totalAssets.toLocaleString()}
               </b>{' '}
               {t('public.statAssets')}
             </span>
@@ -208,8 +208,8 @@ export function PublicPortalPage() {
                     <CopyButton value={fullUrl} />
                   </div>
 
-                  <div className="tabular-nums w-24 text-right text-xs" style={{ color: 'var(--text-muted)' }}>
-                    {repo.assetCount} · {formatBytes(repo.totalBytes)}
+                  <div className="tabular-nums w-28 text-right text-xs" style={{ color: 'var(--text-muted)' }}>
+                    {repo.assetCount.toLocaleString()} · {formatBytes(repo.totalBytes)}
                   </div>
 
                   <Link

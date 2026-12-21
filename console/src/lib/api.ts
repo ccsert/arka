@@ -118,9 +118,27 @@ export function formatBytes(bytes: number): string {
   return `${val < 10 && exp > 0 ? val.toFixed(1) : Math.round(val)} ${unit}`;
 }
 
+export function formatCount(value: number): string {
+  return value.toLocaleString();
+}
+
 export function formatDate(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString();
+  const savedLocale =
+    typeof localStorage !== 'undefined' ? localStorage.getItem('arka_locale') : null;
+  const locale = savedLocale === 'en-US' ? 'en-US' : 'zh-CN';
+  if (locale === 'zh-CN') {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+  return d.toLocaleString('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
 }

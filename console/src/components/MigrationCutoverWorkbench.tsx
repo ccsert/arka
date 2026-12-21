@@ -32,7 +32,7 @@ import { Button } from './ui/Button';
 import { CopyButton } from './ui/CopyButton';
 import { StatusBadge, type StatusTone } from './ui/StatusBadge';
 import { useToast } from './ui/Toast';
-import { ApiError, formatDate, unwrap } from '../lib/api';
+import { ApiError, formatBytes, formatDate, unwrap } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import {
   buildCutoverCheckCliCommand,
@@ -417,7 +417,7 @@ export function MigrationCutoverWorkbench({
               <span>{displayTargetRepo}</span>
             </span>
             <span className="inline-flex items-center gap-1 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              <span>{job.id.slice(0, 8)}</span>
+              <span>{job.id.length <= 16 ? job.id : job.id.slice(0, 8)}</span>
               <CopyButton value={job.id} />
             </span>
             {polling && (
@@ -448,7 +448,7 @@ export function MigrationCutoverWorkbench({
               disabled={isBusy || reconcileQuery.isLoading}
               title={
                 currentJobWatermark
-                  ? t('mig.syncHintWatermark', { watermark: currentJobWatermark })
+                  ? t('mig.syncHintWatermark', { watermark: formatDate(currentJobWatermark) })
                   : t('mig.syncHintFull')
               }
               onClick={() => syncMut.mutate(currentJobWatermark)}
@@ -492,11 +492,23 @@ export function MigrationCutoverWorkbench({
         </div>
       )}
 
-      {/* Gentle Non-Cutover 404 Card */}
+      {/* Gentle Non-Cutover 404 Card with useful Job Execution Summary */}
       {isNonCutover404 ? (
-        <div className="p-6">
+        <div className="space-y-4 p-6">
           <div
-            className="flex max-w-3xl items-start gap-3 rounded-lg border p-4"
+            className="grid max-w-4xl grid-cols-2 divide-y rounded-lg border sm:grid-cols-4 sm:divide-x sm:divide-y-0"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <KpiCell label={t('mig.status.completed')} value={job.importedCount.toLocaleString()} color="var(--status-success-text)" />
+            <KpiCell label={t('mig.colTransferred')} value={formatBytes(job.bytesTransferred)} />
+            <KpiCell label={t('mig.colStarted')} value={formatDate(job.startedAt)} compactValue />
+            <KpiCell label={t('mig.colStatus')} value={t(`mig.status.${job.status}`)} compactValue />
+          </div>
+          <div
+            className="flex max-w-4xl items-start gap-3 rounded-lg border p-4"
             style={{
               backgroundColor: 'var(--bg-surface)',
               borderColor: 'var(--border-subtle)',
@@ -872,7 +884,7 @@ export function MigrationCutoverWorkbench({
               >
                 <div className="min-w-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
                   {currentJobWatermark
-                    ? t('mig.syncHintWatermark', { watermark: currentJobWatermark })
+                    ? t('mig.syncHintWatermark', { watermark: formatDate(currentJobWatermark) })
                     : t('mig.syncHintFull')}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -988,7 +1000,7 @@ export function MigrationCutoverWorkbench({
                 ) : (
                   <>
                     <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs">
+                      <table className="w-full text-left text-[13px]">
                         <thead
                           className="border-b text-[11px] font-medium uppercase tracking-wider"
                           style={{
@@ -1062,7 +1074,7 @@ export function MigrationCutoverWorkbench({
                                       {kindLabel(item.kind)}
                                     </span>
                                   </td>
-                                  <td className="max-w-xs break-all px-3 py-2.5 font-mono text-[11px]" style={{ color: 'var(--text-primary)' }}>
+                                  <td className="min-w-[260px] max-w-md break-words px-3 py-2.5 font-mono text-xs" style={{ color: 'var(--text-primary)', overflowWrap: 'anywhere' }}>
                                     {item.itemId}
                                   </td>
                                   <td className="whitespace-nowrap px-3 py-2.5">
@@ -1168,7 +1180,7 @@ function KpiCell({
       </div>
       <div
         className={`tabular-nums mt-1 font-semibold ${
-          compactValue ? 'truncate font-mono text-xs leading-6' : 'text-lg'
+          compactValue ? 'font-mono text-[11px] leading-5 whitespace-normal' : 'text-lg'
         }`}
         style={{ color: color ?? 'var(--text-primary)' }}
         title={value}

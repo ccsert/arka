@@ -132,6 +132,7 @@ export function AccessTokensTab({ tokensQuery, username }: { tokensQuery: UseQue
               <tr>
                 <th className="whitespace-nowrap px-6 py-2.5">{t('access.tokenColName')}</th>
                 <th className="whitespace-nowrap px-4 py-2.5">{t('access.tokenColStatus')}</th>
+                <th className="whitespace-nowrap px-4 py-2.5">{t('access.tokenColScopes')}</th>
                 <th className="whitespace-nowrap px-4 py-2.5">{t('access.tokenColExpires')}</th>
                 <th className="hidden whitespace-nowrap px-4 py-2.5 md:table-cell">{t('access.tokenColLastUsed')}</th>
                 <th className="hidden whitespace-nowrap px-4 py-2.5 lg:table-cell">{t('access.colCreated')}</th>
@@ -140,10 +141,10 @@ export function AccessTokensTab({ tokensQuery, username }: { tokensQuery: UseQue
             </thead>
                 <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
                   {tokensQuery.isLoading ? (
-                    <TableSkeleton rows={4} columns={6} />
+                    <TableSkeleton rows={4} columns={7} />
                   ) : tokens.length === 0 ? (
                     <tr>
-                      <td colSpan={6}>
+                      <td colSpan={7}>
                         <EmptyState
                           icon={<KeyRound className="h-4 w-4" />}
                           title={t('access.tokenEmpty')}
@@ -183,6 +184,29 @@ export function AccessTokensTab({ tokensQuery, username }: { tokensQuery: UseQue
                           <td className="whitespace-nowrap px-4 py-2.5">
                             <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
                           </td>
+                          <td className="whitespace-nowrap px-4 py-2.5">
+                            {tok.scopes && tok.scopes.length > 0 ? (
+                              <div className="flex flex-wrap gap-1">
+                                {tok.scopes.map((s) => (
+                                  <span
+                                    key={s}
+                                    className="rounded border px-1.5 py-0.5 font-mono text-[10px]"
+                                    style={{
+                                      borderColor: 'var(--border-subtle)',
+                                      backgroundColor: 'var(--accent-soft)',
+                                      color: 'var(--accent-text)',
+                                    }}
+                                  >
+                                    {s}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                                {t('access.tokenScopeInherited')}
+                              </span>
+                            )}
+                          </td>
                           <td className="tabular-nums whitespace-nowrap px-4 py-2.5" style={{ color: 'var(--text-secondary)' }}>
                             {tok.expiresAt ? formatDate(tok.expiresAt) : t('access.tokenNeverExpires')}
                           </td>
@@ -193,17 +217,22 @@ export function AccessTokensTab({ tokensQuery, username }: { tokensQuery: UseQue
                             {formatDate(tok.createdAt)}
                           </td>
                           <td className="whitespace-nowrap px-6 py-3 text-right">
-                            <button
-                              type="button"
-                              disabled={Boolean(tok.revokedAt)}
-                              onClick={() => setPendingRevokeToken({ id: tok.id, name: tok.name })}
-                              className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-text)] disabled:cursor-not-allowed disabled:opacity-35"
-                              style={{ color: 'var(--text-muted)' }}
-                              title={t('common.delete')}
-                              aria-label={t('common.delete')}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                            {tok.revokedAt ? (
+                              <span className="text-xs" style={{ color: 'var(--text-muted)' }} title={t('access.tokenRevoked')}>
+                                —
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setPendingRevokeToken({ id: tok.id, name: tok.name })}
+                                className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-text)]"
+                                style={{ color: 'var(--text-muted)' }}
+                                title={t('common.delete')}
+                                aria-label={t('common.delete')}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
                           </td>
                         </tr>
                       );

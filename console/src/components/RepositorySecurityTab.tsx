@@ -730,7 +730,7 @@ export function RepositorySecurityTab({
             </span>
             {canAdmin && (
               <>
-                <Button size="sm" variant="primary" disabled={assetOptions.length === 0} onClick={() => setScanDialogOpen(true)}>
+                <Button size="sm" variant="secondary" disabled={assetOptions.length === 0} onClick={() => setScanDialogOpen(true)}>
                   <ScanSearch className="h-3.5 w-3.5" />
                   {t('sec.triggerBtn')}
                 </Button>
@@ -788,7 +788,7 @@ export function RepositorySecurityTab({
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-left text-[13px]">
               <thead className="border-b text-[11px] font-medium uppercase tracking-wider" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}>
                 <tr>
                   <th className="w-8 px-4 py-2" />

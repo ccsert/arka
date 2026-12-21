@@ -180,7 +180,7 @@ export function WorkloadOidcTab({ users }: { users: User[] }) {
                           </span>
                         </div>
                         <div className="mt-1 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                          aud: {p.audience} · TTL ≤ {p.maxTtlSeconds}s
+                          aud: {p.audience} · <span className="whitespace-nowrap">TTL ≤ {p.maxTtlSeconds}s</span>
                         </div>
                       </td>
                       <td className="px-4 py-3 text-xs">

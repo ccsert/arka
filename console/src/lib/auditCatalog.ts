@@ -402,6 +402,51 @@ export function extractAuditSummary(
   }
 
   const facts: AuditFact[] = [];
+  const DETAIL_FIELD_KEYS: Record<string, MessageKey> = {
+    role: 'auditField.role',
+    previousRole: 'auditField.previousRole',
+    writePolicy: 'auditField.writePolicy',
+    previousWritePolicy: 'auditField.previousWritePolicy',
+    passwordReset: 'auditField.passwordReset',
+    driver: 'auditField.driver',
+    siteName: 'auditField.siteName',
+    subtitle: 'auditField.subtitle',
+    updatedLightLogo: 'auditField.updatedLightLogo',
+    updatedDarkLogo: 'auditField.updatedDarkLogo',
+    clearedLightLogo: 'auditField.clearedLightLogo',
+    clearedDarkLogo: 'auditField.clearedDarkLogo',
+    lightLogoUpdated: 'auditField.lightLogoUpdated',
+    darkLogoUpdated: 'auditField.darkLogoUpdated',
+    lightLogoCleared: 'auditField.lightLogoCleared',
+    darkLogoCleared: 'auditField.darkLogoCleared',
+    method: 'auditField.method',
+    path: 'auditField.path',
+    statusCode: 'auditField.statusCode',
+    reason: 'auditField.reason',
+    provider: 'auditField.provider',
+    scopes: 'auditField.scopes',
+    expiresAt: 'auditField.expiresAt',
+    sourceRepository: 'auditField.sourceRepository',
+    targetRepository: 'auditField.targetRepository',
+    promotedCount: 'auditField.promotedCount',
+    skippedCount: 'auditField.skippedCount',
+    format: 'auditField.format',
+    type: 'auditField.type',
+    memberUsername: 'auditField.memberUsername',
+    issuerUrl: 'auditField.issuerUrl',
+    maxTtlSeconds: 'auditField.maxTtlSeconds',
+    algorithm: 'auditField.algorithm',
+    dryRun: 'auditField.dryRun',
+    durationMs: 'auditField.durationMs',
+    username: 'auditField.username',
+    disabled: 'auditField.disabled',
+    keepLastVersions: 'auditField.keepLastVersions',
+    maxAgeDays: 'auditField.maxAgeDays',
+    resourceName: 'auditField.resourceName',
+    url: 'auditField.url',
+    host: 'auditField.host',
+    prefix: 'auditField.prefix',
+  };
   const skipKeys = new Set(['resourceName', 'clientIp', 'clientIP', 'authMethod']);
   for (const [k, v] of Object.entries(detail)) {
     if (skipKeys.has(k) || v === null || v === undefined || v === '') continue;
@@ -411,7 +456,8 @@ export function extractAuditSummary(
     else if (Array.isArray(v)) display = v.join(', ');
     else continue;
     if (display.length > 140) display = `${display.slice(0, 140)}…`;
-    facts.push({ label: k, value: display, mono: k.toLowerCase().includes('id') || k === 'path' || k === 'url' || k === 'issuerUrl' });
+    const labelKey = DETAIL_FIELD_KEYS[k];
+    facts.push({ label: labelKey ? t(labelKey) : k, value: display, mono: k.toLowerCase().includes('id') || k === 'path' || k === 'url' || k === 'issuerUrl' });
   }
 
   return {

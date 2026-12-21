@@ -120,7 +120,7 @@ export function MigrationDiscovery({ selectedSourceId, hostedRepos, openStartJob
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 size="sm"
-                variant="primary"
+                variant="secondary"
                 disabled={provisionMut.isPending}
                 onClick={() => {
                   setProvisionAnonRead(false);
@@ -176,7 +176,7 @@ export function MigrationDiscovery({ selectedSourceId, hostedRepos, openStartJob
           )}
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-left text-[13px]">
               <thead
                 className="border-b text-[11px] font-medium uppercase tracking-wider"
                 style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
@@ -191,7 +191,9 @@ export function MigrationDiscovery({ selectedSourceId, hostedRepos, openStartJob
               <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
                 {(discoveryQuery.data?.items ?? []).map((remote) => {
                   const matchingTargets = hostedRepos.filter((r) => r.format === remote.format);
-                  const chosenTarget = targetByRemote[remote.name] ?? matchingTargets[0]?.id ?? '';
+                  const exactMatch = matchingTargets.find((r) => r.name === remote.name);
+                  const defaultTarget = exactMatch?.id ?? (matchingTargets.length === 1 ? matchingTargets[0]?.id ?? '' : '');
+                  const chosenTarget = targetByRemote[remote.name] ?? defaultTarget;
                   return (
                     <tr key={remote.name} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
                       <td className="px-6 py-2.5 font-medium" style={{ color: 'var(--text-primary)' }}>
@@ -211,11 +213,14 @@ export function MigrationDiscovery({ selectedSourceId, hostedRepos, openStartJob
                               onValueChange={(val) =>
                                 setTargetByRemote((prev) => ({ ...prev, [remote.name]: val }))
                               }
+                              placeholder={t('mig.selectTargetPlaceholder')}
                               options={matchingTargets.map((m) => ({ value: m.id, label: m.name }))}
-                              className="w-52"
+                              className="w-56"
                             />
                           ) : (
-                            <span style={{ color: 'var(--text-muted)' }}>—</span>
+                            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                              {t('mig.noMatchingTarget')}
+                            </span>
                           )
                         ) : (
                           <span style={{ color: 'var(--text-muted)' }}>{remote.unsupported}</span>
@@ -240,7 +245,7 @@ export function MigrationDiscovery({ selectedSourceId, hostedRepos, openStartJob
                             </Button>
                             <Button
                               size="sm"
-                              variant="primary"
+                              variant="secondary"
                               onClick={() =>
                                 openStartJobModal({
                                   sourceId: selectedSourceId,
