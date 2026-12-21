@@ -22,8 +22,32 @@ func (s *Server) registerIdentityRoutes() {
 	}, func(ctx context.Context, input *struct{ Body api.LoginRequest }) (*struct{ Body api.LoginResponse }, error) {
 		u, tok, exp, err := s.kernel.Auth().Login(ctx, input.Body.Username, input.Body.Password)
 		if err != nil {
+			attempted := input.Body.Username
+			if attempted == "" {
+				attempted = "unknown"
+			}
+			reason := "invalid credentials"
+			if de, ok := domain.AsError(err); ok {
+				reason = de.Message
+			}
+			clientIP := auth.ClientIPFrom(ctx)
+			if s.allowDeniedAudit(clientIP, "/api/v1/auth/login") {
+				s.recordAudit(ctx, attempted, "auth.login.failed", "auth", attempted, "denied", authLoginAuditDetail{
+					ResourceName: attempted,
+					Username:     attempted,
+					Reason:       reason,
+					ClientIP:     clientIP,
+				})
+			}
 			return nil, toAPIError(ctx, err)
 		}
+		s.recordAudit(ctx, u.Username, "auth.login", "user", u.ID.String(), "success", authLoginAuditDetail{
+			ResourceName: u.Username,
+			Username:     u.Username,
+			Role:         string(u.Role),
+			ClientIP:     auth.ClientIPFrom(ctx),
+			AuthMethod:   "password",
+		})
 		return &struct{ Body api.LoginResponse }{
 			Body: api.LoginResponse{
 				Token:     tok,
@@ -117,6 +141,13 @@ func (s *Server) registerIdentityRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
+		s.recordPrincipalAudit(ctx, "user.create", "user", u.ID.String(), "success", userAuditDetail{
+			ResourceName: u.Username,
+			Role:         string(u.Role),
+			Email:        u.Email,
+			ClientIP:     auth.ClientIPFrom(ctx),
+			AuthMethod:   p.AuthMethod,
+		})
 		return &struct{ Body api.User }{Body: mapUser(u)}, nil
 	})
 
@@ -145,6 +176,8 @@ func (s *Server) registerIdentityRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
+		prevRole := string(u.Role)
+		prevDisabled := u.Disabled
 		if input.Body.DisplayName != nil {
 			u.DisplayName = *input.Body.DisplayName
 		}
@@ -177,6 +210,18 @@ func (s *Server) registerIdentityRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
+		disabled := updated.Disabled
+		s.recordPrincipalAudit(ctx, "user.update", "user", updated.ID.String(), "success", userAuditDetail{
+			ResourceName:    updated.Username,
+			PreviousRole:    prevRole,
+			Role:            string(updated.Role),
+			Email:           updated.Email,
+			Disabled:        &disabled,
+			DisabledChanged: prevDisabled != updated.Disabled,
+			PasswordReset:   input.Body.Password != nil,
+			ClientIP:        auth.ClientIPFrom(ctx),
+			AuthMethod:      p.AuthMethod,
+		})
 		return &struct{ Body api.User }{Body: mapUser(updated)}, nil
 	})
 
@@ -200,6 +245,11 @@ func (s *Server) registerIdentityRoutes() {
 			return nil, toAPIError(ctx, domain.InvalidState("federated accounts cannot change local password"))
 		}
 		if !auth.VerifyPassword(u.PasswordHash, input.Body.CurrentPassword) {
+			s.recordPrincipalAudit(ctx, "auth.password.change", "user", u.ID.String(), "denied", userAuditDetail{
+				ResourceName: u.Username,
+				ClientIP:     auth.ClientIPFrom(ctx),
+				AuthMethod:   p.AuthMethod,
+			})
 			return nil, toAPIError(ctx, domain.Unauthorized("current password is incorrect"))
 		}
 		hash, err := auth.HashPassword(input.Body.NewPassword)
@@ -210,6 +260,11 @@ func (s *Server) registerIdentityRoutes() {
 		if _, err := s.kernel.Store().UpdateUser(ctx, u); err != nil {
 			return nil, toAPIError(ctx, err)
 		}
+		s.recordPrincipalAudit(ctx, "auth.password.change", "user", u.ID.String(), "success", userAuditDetail{
+			ResourceName: u.Username,
+			ClientIP:     auth.ClientIPFrom(ctx),
+			AuthMethod:   p.AuthMethod,
+		})
 		return &struct{}{}, nil
 	})
 
@@ -271,6 +326,17 @@ func (s *Server) registerIdentityRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
+		expStr := ""
+		if tok.ExpiresAt != nil {
+			expStr = tok.ExpiresAt.UTC().Format(time.RFC3339)
+		}
+		s.recordPrincipalAudit(ctx, "token.create", "api_token", tok.ID.String(), "success", tokenAuditDetail{
+			ResourceName: tok.Name,
+			Prefix:       tok.TokenPrefix,
+			ExpiresAt:    expStr,
+			ClientIP:     auth.ClientIPFrom(ctx),
+			AuthMethod:   p.AuthMethod,
+		})
 		return &struct{ Body api.CreateAPITokenResponse }{
 			Body: api.CreateAPITokenResponse{
 				Token:     mapToken(tok),
@@ -300,6 +366,10 @@ func (s *Server) registerIdentityRoutes() {
 		if err := s.kernel.Store().RevokeAPIToken(ctx, id); err != nil {
 			return nil, toAPIError(ctx, err)
 		}
+		s.recordPrincipalAudit(ctx, "token.revoke", "api_token", id.String(), "success", tokenAuditDetail{
+			ClientIP:   auth.ClientIPFrom(ctx),
+			AuthMethod: p.AuthMethod,
+		})
 		return &struct{}{}, nil
 	})
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -166,7 +167,7 @@ func NewKernel(opts KernelOptions) *Kernel {
 	if k.events != nil {
 		k.events.Subscribe(func(ctx context.Context, ev spi.Event) {
 			if k.store != nil && !ev.AuditPersisted {
-				_ = k.store.InsertAuditEvent(ctx, domain.AuditEvent{
+				if err := k.store.InsertAuditEvent(ctx, domain.AuditEvent{
 					ID:           domain.NewAuditEventID(),
 					Actor:        ev.Actor,
 					Action:       ev.Action,
@@ -176,7 +177,11 @@ func NewKernel(opts KernelOptions) *Kernel {
 					Detail:       ev.Detail,
 					RequestID:    ev.RequestID,
 					CreatedAt:    ev.OccurredAt,
-				})
+				}); err != nil {
+					slog.Warn("audit event persistence failed", "action", ev.Action, "resourceType", ev.ResourceType, "error", err)
+				} else {
+					auth.MarkRequestAudited(ctx)
+				}
 			}
 			if ev.Action == "blob_gc.run" && len(ev.Detail) > 0 {
 				var gcDetail struct {

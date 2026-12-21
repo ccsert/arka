@@ -26,6 +26,7 @@ import { ErrorState } from '../../components/ui/ErrorState';
 import { TextInput } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { NumberInput } from '../../components/ui/NumberInput';
+import { SectionToolbar } from '../../components/ui/SectionToolbar';
 import { AppSelect } from '../../components/ui/Select';
 import { AppSwitch } from '../../components/ui/Switch';
 import { TableSkeleton } from '../../components/ui/TableSkeleton';
@@ -91,26 +92,20 @@ export function WorkloadOidcTab({ users }: { users: User[] }) {
 
   return (
     <Tabs.Content value="workload-oidc">
-      <div
-        className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-3.5"
-        style={{
-          backgroundColor: 'var(--bg-subtle)',
-          borderColor: 'var(--border-subtle)',
-        }}
-      >
-        <div>
-          <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-            {t('woidc.title')}
-          </h2>
-          <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-            {t('woidc.subtitle')}
-          </p>
-        </div>
-        <Button size="sm" variant="primary" onClick={openCreate}>
-          <Plus className="h-3.5 w-3.5" />
-          {t('woidc.new')}
-        </Button>
-      </div>
+      <SectionToolbar
+        icon={<ShieldCheck className="h-3.5 w-3.5" />}
+        title={t('woidc.title')}
+        count={providers.length}
+        subtitle={t('woidc.subtitle')}
+        actions={
+          providers.length > 0 ? (
+            <Button size="sm" variant="primary" onClick={openCreate}>
+              <Plus className="h-3.5 w-3.5" />
+              {t('woidc.new')}
+            </Button>
+          ) : undefined
+        }
+      />
 
       {providersQuery.isError ? (
         <ErrorState error={providersQuery.error} onRetry={() => void providersQuery.refetch()} />

@@ -144,6 +144,7 @@ type Server struct {
 	mux              *http.ServeMux
 	humaAPI          huma.API
 	handler          http.Handler
+	deniedAudits     deniedAuditLimiter
 }
 
 type ServerOptions struct {
@@ -192,9 +193,17 @@ func NewServer(opts ServerOptions) *Server {
 	humaCfg.Transformers = append(humaCfg.Transformers, filterAPITokenRepositoryActions)
 
 	humaAPI := humago.New(mux, humaCfg)
+	var s *Server
+	humaAPI.UseMiddleware(func(ctx huma.Context, next func(huma.Context)) {
+		if s != nil {
+			s.auditSafetyNetMiddleware(ctx, next)
+			return
+		}
+		next(ctx)
+	})
 	humaAPI.UseMiddleware(enforceAPITokenScope)
 
-	s := &Server{
+	s = &Server{
 		version:    buildinfo.Current().Version,
 		kernel:     opts.Kernel,
 		enterprise: opts.Enterprise,
@@ -213,6 +222,7 @@ func NewServer(opts ServerOptions) *Server {
 	}
 
 	s.registerSystemRoutes()
+	s.registerBrandingRoutes()
 	s.registerNexus3CompatStatus(opts.Nexus3CompatStatus)
 	s.registerDirectoryDeleteRoutes()
 	s.registerIdentityRoutes()
@@ -325,7 +335,7 @@ func (w *statusCaptureWriter) Unwrap() http.ResponseWriter {
 func (s *Server) withMiddleware(next http.Handler, protocolAuth bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		ctx := core.WithRoutingQuery(r.Context(), r.URL.RawQuery)
+		ctx := auth.WithAuditTracker(core.WithRoutingQuery(r.Context(), r.URL.RawQuery))
 		reqID := auth.RequestIDFrom(ctx)
 
 		var endSpan func(error)
@@ -378,6 +388,17 @@ func (s *Server) withMiddleware(next http.Handler, protocolAuth bool) http.Handl
 				detail := "authentication failed"
 				if problem, ok := domain.AsError(err); ok {
 					detail = problem.Message
+				}
+				if strings.HasPrefix(r.URL.Path, "/api/v1/") {
+					clientIP := auth.ClientIPFrom(ctx)
+					if s.allowDeniedAudit(clientIP, r.URL.Path) {
+						s.recordAudit(ctx, "anonymous", "auth.authenticate.failed", "auth", "global", "denied", authFailureAuditDetail{
+							Method:   r.Method,
+							Path:     r.URL.Path,
+							Reason:   detail,
+							ClientIP: clientIP,
+						})
+					}
 				}
 				sw.Header().Set("Content-Type", "application/problem+json")
 				sw.WriteHeader(http.StatusUnauthorized)

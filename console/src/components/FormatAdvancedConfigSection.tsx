@@ -156,7 +156,7 @@ export function FormatAdvancedConfigSection({
 
   return (
     <section
-      className="max-w-3xl space-y-4 px-6 py-5"
+      className="max-w-4xl space-y-4 px-6 py-5"
       style={{ borderColor: 'var(--border-subtle)' }}
       data-testid="format-advanced-config-section"
     >

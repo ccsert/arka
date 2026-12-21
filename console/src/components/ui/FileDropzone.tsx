@@ -6,9 +6,10 @@ interface FileDropzoneProps {
   file: File | null;
   onFileChange: (file: File | null) => void;
   placeholder: string;
+  accept?: string;
 }
 
-export function FileDropzone({ file, onFileChange, placeholder }: FileDropzoneProps) {
+export function FileDropzone({ file, onFileChange, placeholder, accept }: FileDropzoneProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
 
@@ -24,6 +25,7 @@ export function FileDropzone({ file, onFileChange, placeholder }: FileDropzonePr
       <input
         ref={inputRef}
         type="file"
+        accept={accept}
         className="hidden"
         onChange={(e) => onFileChange(e.target.files?.[0] ?? null)}
       />

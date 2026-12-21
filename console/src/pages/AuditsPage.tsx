@@ -4,11 +4,14 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   ChevronDown,
   ChevronRight,
+  Code2,
   Download,
   FileClock,
   Filter,
+  Globe,
   RefreshCw,
   Search,
+  ShieldAlert,
   X,
 } from 'lucide-react';
 import { exportAuditEvents, listAuditEvents, listRepositories } from '../client/sdk.gen';
@@ -17,10 +20,22 @@ import { CopyButton } from '../components/ui/CopyButton';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ErrorState } from '../components/ui/ErrorState';
 import { TextInput } from '../components/ui/Input';
-import { StatusBadge, type StatusTone } from '../components/ui/StatusBadge';
+import { PageHeader } from '../components/ui/PageHeader';
+import { SegmentedControl } from '../components/ui/SegmentedControl';
+import { AppSelect, type SelectOption } from '../components/ui/Select';
+import { StatusBadge } from '../components/ui/StatusBadge';
 import { TableSkeleton } from '../components/ui/TableSkeleton';
 import { useToast } from '../components/ui/Toast';
 import { formatDate, unwrap } from '../lib/api';
+import {
+  AUDIT_ACTION_CATALOG,
+  categoryTone,
+  extractAuditSummary,
+  getCategoryLabelKey,
+  getResourceLabelKey,
+  normalizeAuditOutcome,
+  resolveActionMeta,
+} from '../lib/auditCatalog';
 import { useDebouncedValue } from '../lib/hooks';
 import { useI18n } from '../lib/i18n';
 
@@ -32,7 +47,7 @@ export function AuditsPage() {
   const [search, setSearch] = useState('');
   const [outcomeFilter, setOutcomeFilter] = useState<'all' | 'success' | 'denied' | 'failure'>('all');
   const [actorFilter, setActorFilter] = useState('');
-  const [actionFilter, setActionFilter] = useState('');
+  const [actionFilter, setActionFilter] = useState('__all__');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [showMoreFilters, setShowMoreFilters] = useState(false);
@@ -40,16 +55,16 @@ export function AuditsPage() {
   const cursor = cursors[cursors.length - 1];
   const offset = cursors.length * PAGE_SIZE;
   const [expandedId, setExpandedId] = useState('');
+  const [rawJsonOpenId, setRawJsonOpenId] = useState('');
 
   const debouncedSearch = useDebouncedValue(search.trim(), 300);
   const debouncedActor = useDebouncedValue(actorFilter.trim(), 300);
-  const debouncedAction = useDebouncedValue(actionFilter.trim(), 300);
 
   const queryParams = {
     q: debouncedSearch || undefined,
     outcome: outcomeFilter === 'all' ? undefined : outcomeFilter,
     actor: debouncedActor || undefined,
-    action: debouncedAction || undefined,
+    action: actionFilter === '__all__' ? undefined : actionFilter,
     from: fromDate || undefined,
     to: toDate || undefined,
   };
@@ -72,6 +87,16 @@ export function AuditsPage() {
     () => new Map((reposQuery.data?.items ?? []).map((r) => [r.id, r])),
     [reposQuery.data],
   );
+
+  const actionOptions = useMemo<SelectOption[]>(() => {
+    const all: SelectOption = { value: '__all__', label: t('audits.allActions') };
+    const entries = AUDIT_ACTION_CATALOG.map((item) => ({
+      value: item.action,
+      label: t(item.labelKey),
+      description: `${t(getCategoryLabelKey(item.category))} · ${item.action}`,
+    }));
+    return [all, ...entries];
+  }, [t]);
 
   const exportMut = useMutation({
     mutationFn: async (format: 'csv' | 'json') =>
@@ -102,29 +127,19 @@ export function AuditsPage() {
   const items = audits.data?.items ?? [];
   const total = audits.data?.total ?? 0;
 
-  const outcomeTone = (outcome: string): StatusTone => {
-    const lower = outcome.toLowerCase();
-    if (lower === 'success') return 'success';
-    if (lower === 'denied') return 'warning';
-    return 'danger';
-  };
-
-  const outcomeLabel = (outcome: string): string => {
-    const lower = outcome.toLowerCase();
-    if (lower === 'success') return t('audits.outcomeSuccess');
-    if (lower === 'denied') return t('audits.outcomeDenied');
-    if (lower === 'failure' || lower === 'failed') return t('audits.outcomeFailed');
-    return outcome;
-  };
-
-  const extraFilterCount = [actorFilter, actionFilter, fromDate, toDate].filter((v) => v.trim() !== '').length;
+  const extraFilterCount = [
+    actorFilter.trim() !== '',
+    actionFilter !== '__all__',
+    fromDate.trim() !== '',
+    toDate.trim() !== '',
+  ].filter(Boolean).length;
   const hasFilters = search.trim() !== '' || outcomeFilter !== 'all' || extraFilterCount > 0;
 
   const clearFilters = () => {
     setSearch('');
     setOutcomeFilter('all');
     setActorFilter('');
-    setActionFilter('');
+    setActionFilter('__all__');
     setFromDate('');
     setToDate('');
     setCursors([]);
@@ -132,48 +147,36 @@ export function AuditsPage() {
 
   return (
     <div>
-      {/* Header */}
-      <div
-        className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-4"
-        style={{ borderColor: 'var(--border-subtle)' }}
-      >
-        <div>
-          <h1
-            className="text-[19px] font-semibold tracking-[-0.02em]"
-            style={{ color: 'var(--text-primary)' }}
-          >
-            {t('audits.title')}
-          </h1>
-          <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-            {t('audits.subtitle')}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={exportMut.isPending}
-            onClick={() => exportMut.mutate('csv')}
-          >
-            <Download className="h-3.5 w-3.5" />
-            {t('audits.exportCsv')}
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={exportMut.isPending}
-            onClick={() => exportMut.mutate('json')}
-          >
-            <Download className="h-3.5 w-3.5" />
-            {t('audits.exportJson')}
-          </Button>
-          <Button size="sm" variant="secondary" onClick={() => void audits.refetch()}>
-            <RefreshCw className={`h-3.5 w-3.5 ${audits.isFetching ? 'animate-spin' : ''}`} />
-            {t('common.refresh')}
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        title={t('audits.title')}
+        subtitle={t('audits.subtitle')}
+        actions={
+          <>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={exportMut.isPending}
+              onClick={() => exportMut.mutate('csv')}
+            >
+              <Download className="h-3.5 w-3.5" />
+              {t('audits.exportCsv')}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={exportMut.isPending}
+              onClick={() => exportMut.mutate('json')}
+            >
+              <Download className="h-3.5 w-3.5" />
+              {t('audits.exportJson')}
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => void audits.refetch()}>
+              <RefreshCw className={`h-3.5 w-3.5 ${audits.isFetching ? 'animate-spin' : ''}`} />
+              {t('common.refresh')}
+            </Button>
+          </>
+        }
+      />
 
       {/* Filter & Pagination Toolbar */}
       <div
@@ -197,51 +200,19 @@ export function AuditsPage() {
               className="w-60 sm:w-72"
             />
 
-            <div
-              className="inline-flex rounded-md border p-0.5"
-              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-            >
-              {(
-                [
-                  { value: 'all', label: t('audits.allOutcomes') },
-                  { value: 'success', label: t('audits.outcomeSuccess') },
-                  { value: 'denied', label: t('audits.outcomeDenied') },
-                  { value: 'failure', label: t('audits.outcomeFailed') },
-                ] as const
-              ).map((opt) => {
-                const active = outcomeFilter === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => {
-                      setOutcomeFilter(opt.value);
-                      setCursors([]);
-                    }}
-                    className="inline-flex h-6.5 cursor-pointer items-center gap-1.5 rounded px-2 text-xs font-medium transition-colors"
-                    style={{
-                      backgroundColor: active ? 'var(--bg-active)' : 'transparent',
-                      color: active ? 'var(--text-primary)' : 'var(--text-muted)',
-                    }}
-                  >
-                    {opt.value !== 'all' && (
-                      <span
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{
-                          backgroundColor:
-                            opt.value === 'success'
-                              ? 'var(--status-success-base)'
-                              : opt.value === 'denied'
-                                ? 'var(--status-warning-base)'
-                                : 'var(--status-danger-base)',
-                        }}
-                      />
-                    )}
-                    <span>{opt.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <SegmentedControl
+              value={outcomeFilter}
+              onChange={(val) => {
+                setOutcomeFilter(val);
+                setCursors([]);
+              }}
+              options={[
+                { value: 'all', label: t('audits.allOutcomes') },
+                { value: 'success', label: t('audits.outcomeSuccess'), dotColor: 'var(--status-success-base)' },
+                { value: 'denied', label: t('audits.outcomeDenied'), dotColor: 'var(--status-warning-base)' },
+                { value: 'failure', label: t('audits.outcomeFailed'), dotColor: 'var(--status-danger-base)' },
+              ]}
+            />
 
             <Button size="sm" variant="secondary" onClick={() => setShowMoreFilters((v) => !v)}>
               <Filter className="h-3.5 w-3.5" />
@@ -282,7 +253,10 @@ export function AuditsPage() {
                   size="sm"
                   variant="secondary"
                   disabled={!audits.data?.nextCursor}
-                  onClick={() => { const next = audits.data?.nextCursor; if (next) setCursors([...cursors, next]); }}
+                  onClick={() => {
+                    const next = audits.data?.nextCursor;
+                    if (next) setCursors([...cursors, next]);
+                  }}
                 >
                   {t('search.next')}
                 </Button>
@@ -292,7 +266,7 @@ export function AuditsPage() {
         </div>
 
         {showMoreFilters && (
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-2.5 pt-1 sm:grid-cols-2 lg:grid-cols-4">
             <TextInput
               label={t('audits.filterActor')}
               value={actorFilter}
@@ -303,15 +277,15 @@ export function AuditsPage() {
               clearable
               placeholder="admin"
             />
-            <TextInput
+            <AppSelect
               label={t('audits.filterAction')}
               value={actionFilter}
-              onChange={(val) => {
+              onValueChange={(val) => {
                 setActionFilter(val);
                 setCursors([]);
               }}
-              clearable
-              placeholder="repository.create"
+              searchable
+              options={actionOptions}
             />
             <TextInput
               label={t('audits.filterFrom')}
@@ -340,19 +314,25 @@ export function AuditsPage() {
         <ErrorState error={audits.error} onRetry={() => void audits.refetch()} />
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left text-[13px]">
             <thead
-              className="border-b text-[11px] font-medium uppercase tracking-wider"
-              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+              className="sticky top-0 z-10 border-b text-[11px] font-medium uppercase tracking-wider backdrop-blur-xs"
+              style={{
+                backgroundColor: 'var(--bg-sticky)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-muted)',
+              }}
             >
               <tr>
-                <th className="w-8 whitespace-nowrap px-4 py-2.5" />
-                <th className="whitespace-nowrap px-2 py-2.5">{t('audits.colTime')}</th>
-                <th className="whitespace-nowrap px-4 py-2.5">{t('audits.colActor')}</th>
-                <th className="whitespace-nowrap px-4 py-2.5">{t('audits.colAction')}</th>
-                <th className="whitespace-nowrap px-4 py-2.5">{t('audits.colResource')}</th>
-                <th className="whitespace-nowrap px-4 py-2.5">{t('audits.colOutcome')}</th>
-                <th className="hidden whitespace-nowrap px-6 py-2.5 md:table-cell">{t('audits.colRequestId')}</th>
+                <th className="w-10 whitespace-nowrap py-2.5 pl-6 pr-1" />
+                <th className="whitespace-nowrap px-3 py-2.5">{t('audits.colTime')}</th>
+                <th className="whitespace-nowrap px-3 py-2.5">{t('audits.colActor')}</th>
+                <th className="whitespace-nowrap px-3 py-2.5">{t('audits.colAction')}</th>
+                <th className="whitespace-nowrap px-3 py-2.5">{t('audits.colTargetSummary')}</th>
+                <th className="whitespace-nowrap px-3 py-2.5">{t('audits.colOutcome')}</th>
+                <th className="hidden whitespace-nowrap py-2.5 pl-3 pr-6 text-right lg:table-cell">
+                  {t('audits.colRequestId')}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -377,11 +357,20 @@ export function AuditsPage() {
               ) : (
                 items.map((ev) => {
                   const expanded = expandedId === ev.id;
-                  const resourceFull = `${ev.resourceType}:${ev.resourceId}`;
+                  const meta = resolveActionMeta(ev.action);
+                  const actionLabel = meta.labelKey ? t(meta.labelKey) : meta.fallbackLabel;
+                  const categoryLabel = t(getCategoryLabelKey(meta.category));
+                  const resourceLabelKey = getResourceLabelKey(ev.resourceType);
+                  const resourceTypeLabel = resourceLabelKey ? t(resourceLabelKey) : ev.resourceType;
+                  const outcome = normalizeAuditOutcome(ev.outcome);
+                  const view = extractAuditSummary(ev, { t, repoById });
                   const linkedRepo =
                     ev.resourceType === 'repository' && ev.resourceId
                       ? repoById.get(ev.resourceId)
                       : undefined;
+                  const showRaw = rawJsonOpenId === ev.id;
+                  const rawJson = JSON.stringify(ev.detail ?? {}, null, 2);
+
                   return (
                     <Fragment key={ev.id}>
                       <tr
@@ -392,70 +381,112 @@ export function AuditsPage() {
                         }}
                         onClick={() => setExpandedId(expanded ? '' : ev.id)}
                       >
-                        <td className="px-4 py-2.5" style={{ color: 'var(--text-muted)' }}>
+                        <td className="py-3 pl-6 pr-1 align-top" style={{ color: 'var(--text-muted)' }}>
                           {expanded ? (
-                            <ChevronDown className="h-3.5 w-3.5" />
+                            <ChevronDown className="mt-0.5 h-3.5 w-3.5" />
                           ) : (
-                            <ChevronRight className="h-3.5 w-3.5" />
+                            <ChevronRight className="mt-0.5 h-3.5 w-3.5" />
                           )}
                         </td>
-                        <td className="tabular-nums whitespace-nowrap px-2 py-2.5" style={{ color: 'var(--text-muted)' }}>
+                        <td
+                          className="tabular-nums whitespace-nowrap px-3 py-3 align-top text-xs"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
                           {formatDate(ev.createdAt)}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-2.5 font-medium" style={{ color: 'var(--text-primary)' }}>
-                          {ev.actor}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-2.5 font-mono" style={{ color: 'var(--accent-text)' }}>
-                          {ev.action}
-                        </td>
-                        <td
-                          className="max-w-xs px-4 py-2.5"
-                          style={{ color: 'var(--text-secondary)' }}
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {linkedRepo ? (
-                            <span className="inline-flex max-w-full items-center gap-1.5">
-                              <Link
-                                to={`/repositories/${linkedRepo.id}`}
-                                className="truncate font-medium hover:underline"
-                                style={{ color: 'var(--text-primary)' }}
-                                title={resourceFull}
-                              >
-                                {linkedRepo.name}
-                              </Link>
+                        <td className="whitespace-nowrap px-3 py-3 align-top">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                              {ev.actor || '—'}
+                            </span>
+                            {view.authMethod && (
                               <span
-                                className="shrink-0 rounded border px-1 py-0.25 font-mono text-[10px]"
+                                className="rounded border px-1 py-0.25 text-[10px] font-medium"
                                 style={{
                                   borderColor: 'var(--border-subtle)',
                                   backgroundColor: 'var(--bg-subtle)',
                                   color: 'var(--text-muted)',
                                 }}
                               >
-                                {linkedRepo.format}
+                                {view.authMethod}
                               </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 align-top" title={ev.action}>
+                          <div className="flex items-center gap-2">
+                            <StatusBadge tone={categoryTone(meta.category)} dot={false}>
+                              {categoryLabel}
+                            </StatusBadge>
+                            <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                              {actionLabel}
                             </span>
-                          ) : (
-                            <span className="inline-flex max-w-full items-center gap-1 font-mono">
-                              <span className="truncate" title={resourceFull}>
-                                {ev.resourceType}:{ev.resourceId?.slice(0, 28)}
+                            {meta.risk === 'critical' && (
+                              <ShieldAlert
+                                className="h-3.5 w-3.5 shrink-0"
+                                style={{ color: 'var(--status-danger-text)' }}
+                                aria-label={t('audits.riskCritical')}
+                              />
+                            )}
+                          </div>
+                        </td>
+                        <td
+                          className="max-w-md px-3 py-3 align-top"
+                          style={{ color: 'var(--text-secondary)' }}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className="shrink-0 rounded border px-1.5 py-0.25 text-[10px] font-medium"
+                              style={{
+                                borderColor: 'var(--border-subtle)',
+                                backgroundColor: 'var(--bg-subtle)',
+                                color: 'var(--text-muted)',
+                              }}
+                            >
+                              {resourceTypeLabel}
+                            </span>
+                            {linkedRepo ? (
+                              <Link
+                                to={`/repositories/${linkedRepo.id}`}
+                                className="truncate font-medium hover:underline"
+                                style={{ color: 'var(--text-primary)' }}
+                              >
+                                {linkedRepo.name}
+                              </Link>
+                            ) : (
+                              <span
+                                className="truncate font-medium"
+                                style={{ color: 'var(--text-primary)' }}
+                                title={`${ev.resourceType}:${ev.resourceId}`}
+                              >
+                                {view.resourceName}
                               </span>
-                              {ev.resourceId && <CopyButton value={ev.resourceId} />}
-                            </span>
+                            )}
+                          </div>
+                          {view.summary && (
+                            <p
+                              className="mt-0.5 truncate text-xs"
+                              style={{ color: 'var(--text-muted)' }}
+                              title={view.summary}
+                            >
+                              {view.summary}
+                            </p>
                           )}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-2.5">
-                          <StatusBadge tone={outcomeTone(ev.outcome)} variant="dot">
-                            {outcomeLabel(ev.outcome)}
+                        <td className="whitespace-nowrap px-3 py-3 align-top">
+                          <StatusBadge tone={outcome.tone} variant="dot">
+                            {t(outcome.labelKey)}
                           </StatusBadge>
                         </td>
                         <td
-                          className="hidden whitespace-nowrap px-6 py-2.5 font-mono text-[11px] md:table-cell"
+                          className="hidden whitespace-nowrap py-3 pl-3 pr-6 text-right align-top font-mono text-[11px] lg:table-cell"
                           style={{ color: 'var(--text-muted)' }}
                           onClick={(e) => e.stopPropagation()}
                         >
                           {ev.requestId ? (
                             <span className="inline-flex items-center gap-1" title={ev.requestId}>
-                              <span>{ev.requestId.slice(0, 12)}</span>
+                              <span>{ev.requestId.slice(0, 10)}</span>
                               <CopyButton value={ev.requestId} />
                             </span>
                           ) : (
@@ -465,24 +496,95 @@ export function AuditsPage() {
                       </tr>
 
                       {expanded && (
-                        <tr style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}>
-                          <td colSpan={7} className="px-6 py-3.5">
-                            <div className="mb-1.5 flex items-center justify-between text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                              <span className="font-medium">{t('audits.detailTitle')}</span>
-                              <span className="font-mono" style={{ color: 'var(--text-muted)' }}>
-                                {resourceFull}
-                              </span>
+                        <tr
+                          style={{
+                            borderColor: 'var(--border-subtle)',
+                            backgroundColor: 'var(--bg-subtle)',
+                          }}
+                        >
+                          <td colSpan={7} className="px-6 py-4">
+                            <div className="space-y-3">
+                              {/* Metadata summary strip */}
+                              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                                <MetaTile label={t('audits.metaActionCode')} value={ev.action} mono copyable />
+                                <MetaTile
+                                  label={t('audits.metaResourceId')}
+                                  value={`${ev.resourceType}:${ev.resourceId || 'global'}`}
+                                  mono
+                                  copyable
+                                />
+                                <MetaTile
+                                  label={t('audits.metaClientIp')}
+                                  value={view.clientIp || '—'}
+                                  icon={<Globe className="h-3 w-3" />}
+                                  mono={Boolean(view.clientIp)}
+                                />
+                                <MetaTile
+                                  label={t('audits.colRequestId')}
+                                  value={ev.requestId || '—'}
+                                  mono={Boolean(ev.requestId)}
+                                  copyable={Boolean(ev.requestId)}
+                                />
+                              </div>
+
+                              {/* Structured detail facts */}
+                              {view.facts.length > 0 && (
+                                <div
+                                  className="rounded-lg border p-3.5"
+                                  style={{
+                                    backgroundColor: 'var(--bg-surface)',
+                                    borderColor: 'var(--border-subtle)',
+                                  }}
+                                >
+                                  <div
+                                    className="mb-2 text-[11px] font-semibold uppercase tracking-wider"
+                                    style={{ color: 'var(--text-muted)' }}
+                                  >
+                                    {t('audits.structuredDetails')}
+                                  </div>
+                                  <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                                    {view.facts.map((fact) => (
+                                      <div key={fact.label} className="min-w-0">
+                                        <dt className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                          {fact.label}
+                                        </dt>
+                                        <dd
+                                          className={`mt-0.5 break-all font-medium ${fact.mono ? 'font-mono text-[11px]' : ''}`}
+                                          style={{ color: 'var(--text-primary)' }}
+                                        >
+                                          {fact.value}
+                                        </dd>
+                                      </div>
+                                    ))}
+                                  </dl>
+                                </div>
+                              )}
+
+                              {/* Collapsible raw JSON */}
+                              <div className="flex items-center gap-2">
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => setRawJsonOpenId(showRaw ? '' : ev.id)}
+                                >
+                                  <Code2 className="h-3.5 w-3.5" />
+                                  {showRaw ? t('audits.hideRawJson') : t('audits.showRawJson')}
+                                </Button>
+                                <CopyButton value={rawJson} label={t('audits.copyJson')} />
+                              </div>
+                              {showRaw && (
+                                <pre
+                                  className="max-h-60 overflow-auto rounded-md border p-3 font-mono text-[11px]"
+                                  style={{
+                                    backgroundColor: 'var(--bg-code)',
+                                    borderColor: 'var(--border-subtle)',
+                                    color: 'var(--text-code)',
+                                  }}
+                                >
+                                  {rawJson}
+                                </pre>
+                              )}
                             </div>
-                            <pre
-                              className="max-h-56 overflow-auto rounded-md border p-2.5 font-mono text-[11px]"
-                              style={{
-                                backgroundColor: 'var(--bg-code)',
-                                borderColor: 'var(--border-subtle)',
-                                color: 'var(--text-code)',
-                              }}
-                            >
-                              {JSON.stringify(ev.detail ?? {}, null, 2)}
-                            </pre>
                           </td>
                         </tr>
                       )}
@@ -494,6 +596,45 @@ export function AuditsPage() {
           </table>
         </div>
       )}
+    </div>
+  );
+}
+
+function MetaTile({
+  label,
+  value,
+  mono,
+  copyable,
+  icon,
+}: {
+  label: string;
+  value: string;
+  mono?: boolean;
+  copyable?: boolean;
+  icon?: React.ReactNode;
+}) {
+  return (
+    <div
+      className="min-w-0 rounded-md border px-3 py-2"
+      style={{
+        backgroundColor: 'var(--bg-surface)',
+        borderColor: 'var(--border-subtle)',
+      }}
+    >
+      <div className="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+        {icon}
+        <span>{label}</span>
+      </div>
+      <div className="mt-0.5 flex items-center justify-between gap-1.5">
+        <span
+          className={`truncate text-xs ${mono ? 'font-mono' : 'font-medium'}`}
+          style={{ color: 'var(--text-primary)' }}
+          title={value}
+        >
+          {value}
+        </span>
+        {copyable && value !== '—' && <CopyButton value={value} />}
+      </div>
     </div>
   );
 }

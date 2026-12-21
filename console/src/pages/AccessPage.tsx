@@ -13,6 +13,7 @@ import {
 import { ContentSelectorsTab } from '../components/ContentSelectorsTab';
 import { SsoLdapTab } from '../components/SsoLdapTab';
 import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
+import { PageHeader } from '../components/ui/PageHeader';
 import { unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
@@ -97,24 +98,11 @@ export function AccessPage() {
   const users = usersQuery.data?.items ?? [];
   return (
     <div>
-      <div
-        className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-4"
-        style={{ borderColor: 'var(--border-subtle)' }}
-      >
-        <div>
-          <h1
-            className="text-[19px] font-semibold tracking-[-0.02em]"
-            style={{ color: 'var(--text-primary)' }}
-          >
-            {t('access.title')}
-          </h1>
-          <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-            {t('access.subtitle')}
-          </p>
-        </div>
-
-        <ChangePassword />
-      </div>
+      <PageHeader
+        title={t('access.title')}
+        subtitle={t('access.subtitle')}
+        actions={<ChangePassword />}
+      />
 
       <Tabs.Root value={activeTab} onValueChange={handleTabChange}>
         <AppTabsList>

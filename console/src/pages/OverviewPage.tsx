@@ -1,6 +1,6 @@
 import { useRepositoryDirectory } from '../lib/repositoryQueries';
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
@@ -27,6 +27,7 @@ import { Button } from '../components/ui/Button';
 import { CopyButton } from '../components/ui/CopyButton';
 import { ErrorState } from '../components/ui/ErrorState';
 import { AccessBadge, FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
+import { PageHeader } from '../components/ui/PageHeader';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { formatBytes, formatDate, unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -35,6 +36,7 @@ import { useI18n } from '../lib/i18n';
 export function OverviewPage() {
   const { t } = useI18n();
   const { principal } = useAuth();
+  const navigate = useNavigate();
   const isAdmin = principal?.role === 'admin';
   const [showAllFormats, setShowAllFormats] = useState(false);
 
@@ -180,40 +182,25 @@ export function OverviewPage() {
 
   return (
     <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-      {/* Header */}
-      <div
-        className="flex flex-wrap items-center justify-between gap-3 px-6 py-4"
-        style={{ borderColor: 'var(--border-subtle)' }}
-      >
-        <div>
-          <h1
-            className="text-[19px] font-semibold tracking-[-0.02em]"
-            style={{ color: 'var(--text-primary)' }}
-          >
-            {t('overview.title')}
-          </h1>
-          <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-            {t('overview.subtitle')}
-          </p>
-        </div>
-
-        {isAdmin && (
-          <div className="flex items-center gap-2">
-            <Link to="/migrations">
-              <Button variant="secondary" size="sm">
+      <PageHeader
+        bordered={false}
+        title={t('overview.title')}
+        subtitle={t('overview.subtitle')}
+        actions={
+          isAdmin ? (
+            <>
+              <Button variant="secondary" size="sm" onClick={() => navigate('/migrations')}>
                 <ArrowLeftRight className="h-3.5 w-3.5" />
                 {t('overview.ctaMigrate')}
               </Button>
-            </Link>
-            <Link to="/repositories?create=1">
-              <Button variant="primary" size="sm">
+              <Button variant="primary" size="sm" onClick={() => navigate('/repositories?create=1')}>
                 <Plus className="h-3.5 w-3.5" />
                 {t('repos.new')}
               </Button>
-            </Link>
-          </div>
-        )}
-      </div>
+            </>
+          ) : undefined
+        }
+      />
 
       {/* 4-KPI Hairline Strip */}
       <div

@@ -1722,6 +1722,18 @@ export const zStoragePoolUsage = z.object({
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
+export const zSystemBranding = z.object({
+    $schema: z.string().url().readonly().optional(),
+    darkLogoDataUrl: z.string().optional(),
+    hasDarkLogo: z.boolean(),
+    hasLightLogo: z.boolean(),
+    isCustom: z.boolean(),
+    lightLogoDataUrl: z.string().optional(),
+    siteName: z.string(),
+    subtitle: z.string(),
+    updatedAt: z.string().datetime().optional()
+});
+
 export const zTeam = z.object({
     $schema: z.string().url().readonly().optional(),
     capabilities: z.array(z.string()).max(6).nullish(),
@@ -1806,6 +1818,16 @@ export const zUpdateStoragePoolRequest = z.object({
     region: z.string().optional(),
     rootDir: z.string().optional(),
     secretKey: z.string().optional()
+});
+
+export const zUpdateSystemBrandingRequest = z.object({
+    $schema: z.string().url().readonly().optional(),
+    clearDarkLogo: z.boolean().optional(),
+    clearLightLogo: z.boolean().optional(),
+    darkLogoDataUrl: z.string().max(360000).optional(),
+    lightLogoDataUrl: z.string().max(360000).optional(),
+    siteName: z.string().max(64).optional(),
+    subtitle: z.string().max(120).optional()
 });
 
 export const zUpdateTeamRequest = z.object({
@@ -3418,6 +3440,17 @@ export const zStoragePoolUsageWritable = z.object({
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
+export const zSystemBrandingWritable = z.object({
+    darkLogoDataUrl: z.string().optional(),
+    hasDarkLogo: z.boolean(),
+    hasLightLogo: z.boolean(),
+    isCustom: z.boolean(),
+    lightLogoDataUrl: z.string().optional(),
+    siteName: z.string(),
+    subtitle: z.string(),
+    updatedAt: z.string().datetime().optional()
+});
+
 export const zTeamWritable = z.object({
     capabilities: z.array(z.string()).max(6).nullish(),
     createdAt: z.string().datetime(),
@@ -3493,6 +3526,15 @@ export const zUpdateStoragePoolRequestWritable = z.object({
     sasToken: z.string().optional(),
     secretKey: z.string().optional(),
     serviceAccountJson: z.string().max(65536).optional()
+});
+
+export const zUpdateSystemBrandingRequestWritable = z.object({
+    clearDarkLogo: z.boolean().optional(),
+    clearLightLogo: z.boolean().optional(),
+    darkLogoDataUrl: z.string().max(360000).optional(),
+    lightLogoDataUrl: z.string().max(360000).optional(),
+    siteName: z.string().max(64).optional(),
+    subtitle: z.string().max(120).optional()
 });
 
 export const zUpdateTeamRequestWritable = z.object({
@@ -5066,6 +5108,23 @@ export const zRunBlobGcBody = zBlobGcRequestWritable;
  * OK
  */
 export const zRunBlobGcResponse = zBlobGcResult;
+
+/**
+ * OK
+ */
+export const zResetSystemBrandingResponse = zSystemBranding;
+
+/**
+ * OK
+ */
+export const zGetSystemBrandingResponse = zSystemBranding;
+
+export const zUpdateSystemBrandingBody = zUpdateSystemBrandingRequestWritable;
+
+/**
+ * OK
+ */
+export const zUpdateSystemBrandingResponse = zSystemBranding;
 
 /**
  * OK

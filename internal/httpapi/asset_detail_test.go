@@ -30,6 +30,10 @@ func (s *assetDetailStore) GetUser(context.Context, domain.UserID) (domain.User,
 	return s.user, nil
 }
 
+func (s *assetDetailStore) InsertAuditEvent(context.Context, domain.AuditEvent) error {
+	return nil
+}
+
 func (s *assetDetailStore) GetRepository(context.Context, domain.RepoID) (domain.Repository, error) {
 	return s.repo, nil
 }

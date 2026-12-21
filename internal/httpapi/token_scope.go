@@ -24,7 +24,7 @@ func enforceAPITokenScope(ctx huma.Context, next func(huma.Context)) {
 	case "createMyToken", "revokeToken", "changeMyPassword":
 		writeAPITokenScopeError(ctx, "scoped API tokens cannot manage credentials")
 		return
-	case "getCurrentPrincipal", "listMyTokens", "getHealth", "getReadiness", "getOverview",
+	case "getCurrentPrincipal", "listMyTokens", "getHealth", "getReadiness", "getOverview", "getSystemBranding",
 		"listFormats", "listRepositories", "getRepository", "getRepositorySnippets", "searchAssets",
 		"getAssetProperties", "listBuilds", "getBuild",
 		"listRepositoryArtifacts", "listRepositoryAssets", "browseRepositoryTree", "getRepositoryAssetDetail",

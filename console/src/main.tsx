@@ -5,6 +5,7 @@ import { App } from './App';
 import { AppErrorBoundary } from './components/ui/AppErrorBoundary';
 import { ToastProvider } from './components/ui/Toast';
 import { AuthProvider } from './lib/auth';
+import { BrandingProvider } from './lib/branding';
 import { I18nProvider } from './lib/i18n';
 import { ThemeProvider } from './lib/theme';
 import './index.css';
@@ -30,9 +31,11 @@ createRoot(rootEl).render(
         <AppErrorBoundary>
           <ToastProvider>
             <QueryClientProvider client={queryClient}>
-              <AuthProvider>
-                <App />
-              </AuthProvider>
+              <BrandingProvider>
+                <AuthProvider>
+                  <App />
+                </AuthProvider>
+              </BrandingProvider>
             </QueryClientProvider>
           </ToastProvider>
         </AppErrorBoundary>

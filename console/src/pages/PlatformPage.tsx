@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link, Navigate, useSearchParams, type SetURLSearchParams } from 'react-router-dom';
+import { Navigate, useNavigate, useSearchParams, type SetURLSearchParams } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -26,6 +26,7 @@ import {
   listWebhooks,
   runBlobGc,
 } from '../client/sdk.gen';
+import { BrandingSettingsTab } from '../components/BrandingSettingsTab';
 import { Nexus3CompatCard } from '../components/Nexus3CompatCard';
 import { OutboundProxyTab } from '../components/OutboundProxyTab';
 import { RoutingRulesTab } from '../components/RoutingRulesTab';
@@ -39,6 +40,8 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { TextInput } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
 import { NumberInput } from '../components/ui/NumberInput';
+import { PageHeader } from '../components/ui/PageHeader';
+import { SectionToolbar } from '../components/ui/SectionToolbar';
 import { AppSelect } from '../components/ui/Select';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { AppSwitch } from '../components/ui/Switch';
@@ -69,6 +72,7 @@ function PlatformTabs({ searchParams, setSearchParams }: {
 }) {
   const { t } = useI18n();
   const { principal } = useAuth();
+  const navigate = useNavigate();
   const toast = useToast();
   const qc = useQueryClient();
 
@@ -103,7 +107,9 @@ function PlatformTabs({ searchParams, setSearchParams }: {
             ? 'keys'
             : rawTab === 'webhooks' && isAdmin
               ? 'webhooks'
-              : defaultTab;
+              : rawTab === 'branding' && isAdmin
+                ? 'branding'
+                : defaultTab;
 
   const handleTabChange = (nextTab: string) => {
     const next = new URLSearchParams(searchParams);
@@ -209,35 +215,24 @@ function PlatformTabs({ searchParams, setSearchParams }: {
 
   return (
     <div>
-      <div
-        className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-4"
-        style={{ borderColor: 'var(--border-subtle)' }}
-      >
-        <div>
-          <h1 className="text-[19px] font-semibold tracking-[-0.02em]" style={{ color: 'var(--text-primary)' }}>
-            {t('platform.title')}
-          </h1>
-          <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-            {t('platform.subtitle')}
-          </p>
-        </div>
-        {isAdmin && (
-          <div className="flex items-center gap-2">
-            <Link to="/storage-pools">
-              <Button size="sm" variant="secondary">
+      <PageHeader
+        title={t('platform.title')}
+        subtitle={t('platform.subtitle')}
+        actions={
+          isAdmin ? (
+            <>
+              <Button size="sm" variant="secondary" onClick={() => navigate('/storage-pools')}>
                 <HardDrive className="h-3.5 w-3.5" />
                 {t('platform.openPools')}
               </Button>
-            </Link>
-            <Link to="/jobs">
-              <Button size="sm" variant="secondary">
+              <Button size="sm" variant="secondary" onClick={() => navigate('/jobs')}>
                 <ListChecks className="h-3.5 w-3.5" />
                 {t('platform.openJobs')}
               </Button>
-            </Link>
-          </div>
-        )}
-      </div>
+            </>
+          ) : undefined
+        }
+      />
 
       <Tabs.Root value={activeTab} onValueChange={handleTabChange}>
         <AppTabsList>
@@ -261,6 +256,7 @@ function PlatformTabs({ searchParams, setSearchParams }: {
               Webhooks ({webhooks.length})
             </AppTabTrigger>
           )}
+          {isAdmin && <AppTabTrigger value="branding">{t('platform.tabBranding')}</AppTabTrigger>}
         </AppTabsList>
 
         {canRouting && (
@@ -278,7 +274,7 @@ function PlatformTabs({ searchParams, setSearchParams }: {
         {/* Tab 1: Health & Telemetry */}
         {isAdmin && (
           <Tabs.Content value="health" className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-            <section className="max-w-5xl px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+            <section className="px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
             <div className="mb-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Server className="h-4 w-4" style={{ color: 'var(--text-muted)' }} />
@@ -329,7 +325,7 @@ function PlatformTabs({ searchParams, setSearchParams }: {
             )}
           </section>
 
-          <section className="max-w-5xl px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+          <section className="px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -396,88 +392,84 @@ function PlatformTabs({ searchParams, setSearchParams }: {
 
         {/* Tab 2: Storage Maintenance (Blob GC) */}
         <Tabs.Content value="gc">
-          <div className="max-w-5xl px-6 py-5">
-            <section
-              className="rounded-lg border p-5"
-              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
-            >
-              <div className="mb-4">
-                <h2 className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-                  {t('platform.gcTitle')}
-                </h2>
-                <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {t('platform.gcHint')}
-                </p>
+          <SectionToolbar
+            icon={<HardDrive className="h-3.5 w-3.5" />}
+            title={t('platform.gcTitle')}
+            subtitle={t('platform.gcHint')}
+          />
+          <div className="px-6 py-6">
+            <div className="flex flex-wrap items-end gap-3">
+              <NumberInput
+                label={t('platform.gcBatchLimit')}
+                value={gcLimit}
+                onChange={setGcLimit}
+                min={1}
+                max={10000}
+                step={100}
+                className="w-40"
+              />
+              <Button variant="secondary" disabled={gcMut.isPending} onClick={() => gcMut.mutate(true)}>
+                {t('platform.gcDryRun')}
+              </Button>
+              <Button variant="danger" disabled={gcMut.isPending} onClick={() => setConfirmGcOpen(true)}>
+                {t('platform.gcRun')}
+              </Button>
+            </div>
+            {gcMut.data && (
+              <div
+                className="mt-4 max-w-2xl rounded-md border px-3.5 py-2.5 text-xs"
+                style={{
+                  backgroundColor: 'var(--bg-subtle)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                {t('platform.gcResultSummary', {
+                  mode: gcMut.data.dryRun ? t('platform.modeDryRun') : t('platform.modeReclaimed'),
+                  orphaned: gcMut.data.orphanedBlobs,
+                  deleted: gcMut.data.deletedBlobs,
+                  bytes: formatBytes(gcMut.data.reclaimedBytes),
+                })}
               </div>
-              <div className="flex flex-wrap items-end gap-3">
-                <NumberInput
-                  label={t('platform.gcBatchLimit')}
-                  value={gcLimit}
-                  onChange={setGcLimit}
-                  min={1}
-                  max={10000}
-                  step={100}
-                  className="w-40"
-                />
-                <Button variant="secondary" disabled={gcMut.isPending} onClick={() => gcMut.mutate(true)}>
-                  {t('platform.gcDryRun')}
-                </Button>
-                <Button variant="danger" disabled={gcMut.isPending} onClick={() => setConfirmGcOpen(true)}>
-                  {t('platform.gcRun')}
-                </Button>
-              </div>
-              {gcMut.data && (
-                <div
-                  className="mt-4 max-w-2xl rounded-md border px-3.5 py-2.5 text-xs"
-                  style={{
-                    backgroundColor: 'var(--bg-subtle)',
-                    borderColor: 'var(--border-subtle)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  {t('platform.gcResultSummary', {
-                    mode: gcMut.data.dryRun ? t('platform.modeDryRun') : t('platform.modeReclaimed'),
-                    orphaned: gcMut.data.orphanedBlobs,
-                    deleted: gcMut.data.deletedBlobs,
-                    bytes: formatBytes(gcMut.data.reclaimedBytes),
-                  })}
-                </div>
-              )}
-            </section>
+            )}
           </div>
         </Tabs.Content>
 
         {/* Tab 3: OpenPGP Signing Keys */}
         <Tabs.Content value="keys">
-          <div className="max-w-5xl px-6 py-5">
-            <section
-              className="overflow-hidden rounded-lg border"
-              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
-            >
-              <div
-                className="flex items-center justify-between border-b px-5 py-2.5"
-                style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
-              >
-                <span className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                  <Key className="h-3.5 w-3.5" />
-                  {t('sec.keysTitle')} ({signingKeys.length})
-                </span>
+          <SectionToolbar
+            icon={<Key className="h-3.5 w-3.5" />}
+            title={t('sec.keysTitle')}
+            count={signingKeys.length}
+            actions={
+              signingKeys.length > 0 ? (
                 <Button size="sm" variant="primary" onClick={() => setKeyDialogOpen(true)}>
                   <Plus className="h-3.5 w-3.5" />
                   {t('sec.keyGenerateBtn')}
                 </Button>
-              </div>
+              ) : undefined
+            }
+          />
 
-              <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                {signingKeys.length === 0 ? (
-                  <EmptyState compact icon={<Key className="h-4 w-4" />} title={t('sec.keyEmpty')} />
-                ) : (
-                  signingKeys.map((k) => (
-                    <div
-                      key={k.id}
-                      className="lin-row flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs"
-                      style={{ borderColor: 'var(--border-subtle)' }}
-                    >
+          <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            {signingKeys.length === 0 ? (
+              <EmptyState
+                icon={<Key className="h-4 w-4" />}
+                title={t('sec.keyEmpty')}
+                action={
+                  <Button size="sm" variant="primary" onClick={() => setKeyDialogOpen(true)}>
+                    <Plus className="h-3.5 w-3.5" />
+                    {t('sec.keyGenerateBtn')}
+                  </Button>
+                }
+              />
+            ) : (
+              signingKeys.map((k) => (
+                <div
+                  key={k.id}
+                  className="lin-row flex flex-wrap items-center justify-between gap-3 px-6 py-3.5 text-[13px]"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -545,10 +537,8 @@ function PlatformTabs({ searchParams, setSearchParams }: {
                         </button>
                       </div>
                     </div>
-                  ))
-                )}
-              </div>
-            </section>
+              ))
+            )}
           </div>
         </Tabs.Content>
 
@@ -556,6 +546,13 @@ function PlatformTabs({ searchParams, setSearchParams }: {
         <Tabs.Content value="webhooks">
           <WebhooksTab repositories={reposQuery.data?.items ?? []} />
         </Tabs.Content>
+
+        {/* Tab 5: Branding & Appearance */}
+        {isAdmin && (
+          <Tabs.Content value="branding">
+            <BrandingSettingsTab />
+          </Tabs.Content>
+        )}
       </Tabs.Root>
 
       {/* Generate Signing Key Modal */}

@@ -31,6 +31,8 @@ import { GroupMemberOrderEditor } from '../components/ui/GroupMemberOrderEditor'
 import { TextInput } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
 import { NumberInput } from '../components/ui/NumberInput';
+import { PageHeader } from '../components/ui/PageHeader';
+import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { AppSelect } from '../components/ui/Select';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { AppSwitch } from '../components/ui/Switch';
@@ -181,30 +183,18 @@ export function RepositoriesPage() {
 
   return (
     <div>
-      {/* Header */}
-      <div
-        className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-4"
-        style={{ borderColor: 'var(--border-subtle)' }}
-      >
-        <div>
-          <h1
-            className="text-[19px] font-semibold tracking-[-0.02em]"
-            style={{ color: 'var(--text-primary)' }}
-          >
-            {t('repos.title')}
-          </h1>
-          <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-            {t('repos.subtitle')}
-          </p>
-        </div>
-
-        {isAdmin && (
-          <Button variant="primary" size="sm" onClick={() => setDialogOpen(true)}>
-            <Plus className="h-3.5 w-3.5" />
-            {t('repos.new')}
-          </Button>
-        )}
-      </div>
+      <PageHeader
+        title={t('repos.title')}
+        subtitle={t('repos.subtitle')}
+        actions={
+          isAdmin ? (
+            <Button variant="primary" size="sm" onClick={() => setDialogOpen(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              {t('repos.new')}
+            </Button>
+          ) : undefined
+        }
+      />
 
       {/* Filter Bar */}
       <div
@@ -240,70 +230,26 @@ export function RepositoriesPage() {
             ]}
           />
 
-          {/* Type segmented filter */}
-          <div
-            className="inline-flex rounded-md border p-0.5"
-            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-          >
-            {(
-              [
-                { value: 'all', label: t('common.allTypes') },
-                { value: 'hosted', label: t('common.hosted') },
-                { value: 'proxy', label: t('common.proxy') },
-                { value: 'group', label: t('common.group') },
-              ] as const
-            ).map((opt) => {
-              const active = typeFilter === opt.value;
-              return (
-                <Button
-                  key={opt.value}
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-pressed={active}
-                  onClick={() => setTypeFilter(opt.value)}
-                  style={{
-                    backgroundColor: active ? 'var(--bg-active)' : 'transparent',
-                    color: active ? 'var(--text-primary)' : 'var(--text-muted)',
-                  }}
-                >
-                  {opt.label}
-                </Button>
-              );
-            })}
-          </div>
+          <SegmentedControl
+            value={typeFilter}
+            onChange={setTypeFilter}
+            options={[
+              { value: 'all', label: t('common.allTypes') },
+              { value: 'hosted', label: t('common.hosted') },
+              { value: 'proxy', label: t('common.proxy') },
+              { value: 'group', label: t('common.group') },
+            ]}
+          />
 
-          {/* Access segmented filter */}
-          <div
-            className="inline-flex rounded-md border p-0.5"
-            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-          >
-            {(
-              [
-                { value: 'all', label: t('common.allAccess') },
-                { value: 'public', label: t('common.public') },
-                { value: 'private', label: t('common.private') },
-              ] as const
-            ).map((opt) => {
-              const active = accessFilter === opt.value;
-              return (
-                <Button
-                  key={opt.value}
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-pressed={active}
-                  onClick={() => setAccessFilter(opt.value)}
-                  style={{
-                    backgroundColor: active ? 'var(--bg-active)' : 'transparent',
-                    color: active ? 'var(--text-primary)' : 'var(--text-muted)',
-                  }}
-                >
-                  {opt.label}
-                </Button>
-              );
-            })}
-          </div>
+          <SegmentedControl
+            value={accessFilter}
+            onChange={setAccessFilter}
+            options={[
+              { value: 'all', label: t('common.allAccess') },
+              { value: 'public', label: t('common.public') },
+              { value: 'private', label: t('common.private') },
+            ]}
+          />
         </div>
 
         <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>

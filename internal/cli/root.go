@@ -55,6 +55,7 @@ func NewRootCmd() *cobra.Command {
 		opts.auth(), opts.login(), opts.apiCommands(), opts.completion(),
 		opts.operation("health", "getHealth"), opts.operation("liveness", "getLiveness"), opts.ready(),
 		opts.operation("overview", "getOverview"), opts.operation("nexus3-compat", "getNexus3CompatStatus"), opts.operation("observability", "getObservabilityStatus"),
+		group("branding", "Manage console branding", opts.operation("get", "getSystemBranding"), opts.operation("update", "updateSystemBranding"), opts.operation("reset", "resetSystemBranding")),
 		opts.users(), opts.tokens(), group("audits", "Browse audit events", opts.operation("list", "listAuditEvents"), opts.operation("export", "exportAuditEvents")),
 		group("formats", "Inspect package formats", opts.operation("list", "listFormats")),
 		opts.repositories(), opts.assets(), opts.properties(), opts.builds(), opts.operation("search", "searchAssets"), opts.retention(), opts.pools(), opts.jobs(), opts.migration(),

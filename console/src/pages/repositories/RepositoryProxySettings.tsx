@@ -77,7 +77,7 @@ export function RepositoryProxySettings({ repo, canManageRouting, model, updateS
       {/* Proxy Progressive Streaming Download (Single-Field Dirty PATCH) */}
       {repo.type === 'proxy' && repo.upstream && (
         <section
-          className="max-w-3xl space-y-3 px-6 py-5"
+          className="max-w-4xl space-y-3 px-6 py-5"
           style={{ borderColor: 'var(--border-subtle)' }}
           data-testid="proxy-streaming-section"
         >
@@ -141,7 +141,7 @@ export function RepositoryProxySettings({ repo, canManageRouting, model, updateS
 
       {/* Proxy Cache Policy & Split TTL */}
       {repo.type === 'proxy' && repo.upstream && (
-        <section className="max-w-3xl space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+        <section className="max-w-4xl space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
           <div>
             <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
               <Gauge className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />

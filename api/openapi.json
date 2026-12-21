@@ -7539,6 +7539,61 @@
         ],
         "type": "object"
       },
+      "SystemBranding": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/SystemBranding.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "darkLogoDataUrl": {
+            "description": "Optional base64 data URL logo for dark theme",
+            "type": "string"
+          },
+          "hasDarkLogo": {
+            "description": "Whether a custom dark-theme logo is configured",
+            "type": "boolean"
+          },
+          "hasLightLogo": {
+            "description": "Whether a custom light-theme logo is configured",
+            "type": "boolean"
+          },
+          "isCustom": {
+            "description": "Whether any branding setting overrides the built-in Arka defaults",
+            "type": "boolean"
+          },
+          "lightLogoDataUrl": {
+            "description": "Optional base64 data URL logo for light theme",
+            "type": "string"
+          },
+          "siteName": {
+            "description": "Effective site name shown across console headers and page titles",
+            "type": "string"
+          },
+          "subtitle": {
+            "description": "Optional custom subtitle shown on the login screen",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "Last modification timestamp",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "siteName",
+          "subtitle",
+          "hasLightLogo",
+          "hasDarkLogo",
+          "isCustom"
+        ],
+        "type": "object"
+      },
       "Team": {
         "additionalProperties": false,
         "properties": {
@@ -8018,6 +8073,49 @@
             "maxLength": 65536,
             "type": "string",
             "writeOnly": true
+          }
+        },
+        "type": "object"
+      },
+      "UpdateSystemBrandingRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/UpdateSystemBrandingRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "clearDarkLogo": {
+            "description": "Remove the custom dark-theme logo",
+            "type": "boolean"
+          },
+          "clearLightLogo": {
+            "description": "Remove the custom light-theme logo",
+            "type": "boolean"
+          },
+          "darkLogoDataUrl": {
+            "description": "Base64 data URL logo for dark theme (max 256 KiB decoded)",
+            "maxLength": 360000,
+            "type": "string"
+          },
+          "lightLogoDataUrl": {
+            "description": "Base64 data URL logo for light theme (max 256 KiB decoded)",
+            "maxLength": 360000,
+            "type": "string"
+          },
+          "siteName": {
+            "description": "Custom site name (empty resets to Arka)",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "subtitle": {
+            "description": "Optional login screen subtitle",
+            "maxLength": 120,
+            "type": "string"
           }
         },
         "type": "object"
@@ -15642,6 +15740,126 @@
         "summary": "Run or dry-run race-safe unreferenced blob garbage collection (admin only)",
         "tags": [
           "Storage"
+        ]
+      }
+    },
+    "/api/v1/system/branding": {
+      "delete": {
+        "operationId": "resetSystemBranding",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemBranding"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Reset instance branding to built-in Arka defaults (admin only)",
+        "tags": [
+          "System"
+        ]
+      },
+      "get": {
+        "operationId": "getSystemBranding",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemBranding"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get effective instance branding (site name and optional dual-theme logos)",
+        "tags": [
+          "System"
+        ]
+      },
+      "put": {
+        "operationId": "updateSystemBranding",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSystemBrandingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemBranding"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Update instance site name, subtitle, or logos (admin only)",
+        "tags": [
+          "System"
         ]
       }
     },

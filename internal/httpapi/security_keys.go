@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/pkg/api"
 	"github.com/danielgtaylor/huma/v2"
@@ -47,6 +48,12 @@ func (s *Server) registerSigningKeyRoutes() {
 				generate = s.signingService.Stage
 			}
 			key, err := generate(ctx, in.Body.Name, in.Body.Algorithm, repo)
+			if err == nil {
+				s.recordPrincipalAudit(ctx, "signing_key.generate", "signing_key", key.ID.String(), "success", signingKeyAuditDetail{
+					ResourceName: key.Name, Algorithm: key.Algorithm, Staged: in.Body.Staged, RepoID: in.Body.RepoID,
+					ClientIP: auth.ClientIPFrom(ctx), AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+				})
+			}
 			return securityResponse(ctx, key, err, mapSigningKey)
 		})
 	huma.Register(s.humaAPI, securityOp("activateSigningKey", http.MethodPost, path+"/{id}/activate", "Activate a repository signing key atomically", 200),
@@ -62,6 +69,12 @@ func (s *Server) registerSigningKeyRoutes() {
 				return nil, toAPIError(ctx, err)
 			}
 			key, err := s.signingService.Activate(ctx, id)
+			if err == nil {
+				s.recordPrincipalAudit(ctx, "signing_key.activate", "signing_key", key.ID.String(), "success", signingKeyAuditDetail{
+					ResourceName: key.Name, Algorithm: key.Algorithm,
+					ClientIP: auth.ClientIPFrom(ctx), AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+				})
+			}
 			return securityResponse(ctx, key, err, mapSigningKey)
 		})
 	huma.Register(s.humaAPI, securityOp("getSigningPublicKey", http.MethodGet, path+"/{id}/public-key", "Get public signing key material", 200),
@@ -85,6 +98,12 @@ func (s *Server) registerSigningKeyRoutes() {
 			if err != nil {
 				return nil, toAPIError(ctx, err)
 			}
-			return nil, toAPIError(ctx, s.security.DeleteSigningKey(ctx, id))
+			if err := s.security.DeleteSigningKey(ctx, id); err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+			s.recordPrincipalAudit(ctx, "signing_key.delete", "signing_key", id.String(), "success", signingKeyAuditDetail{
+				ClientIP: auth.ClientIPFrom(ctx), AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+			})
+			return &struct{}{}, nil
 		})
 }

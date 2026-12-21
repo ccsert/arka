@@ -11,6 +11,7 @@ import { EmptyState } from '../../components/ui/EmptyState';
 import { TextInput } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { NumberInput } from '../../components/ui/NumberInput';
+import { SectionToolbar } from '../../components/ui/SectionToolbar';
 import { StatusBadge, type StatusTone } from '../../components/ui/StatusBadge';
 import { TableSkeleton } from '../../components/ui/TableSkeleton';
 import { useToast } from '../../components/ui/Toast';
@@ -80,68 +81,63 @@ export function AccessTokensTab({ tokensQuery, username }: { tokensQuery: UseQue
   return (
     <>
       <Tabs.Content value="tokens">
-        <div className="max-w-5xl space-y-5 px-6 py-5">
-          <div
-            className="overflow-hidden rounded-lg border"
-            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
-          >
-            <div
-              className="flex items-center justify-between border-b px-5 py-2.5"
-              style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
-            >
-              <span className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                <KeyRound className="h-3.5 w-3.5" />
-                {t('access.myTokens')} ({tokens.length})
-              </span>
+        <SectionToolbar
+          icon={<KeyRound className="h-3.5 w-3.5" />}
+          title={t('access.myTokens')}
+          count={tokens.length}
+          actions={
+            tokens.length > 0 ? (
               <Button size="sm" variant="primary" onClick={() => setTokenDialogOpen(true)}>
                 <Plus className="h-3.5 w-3.5" />
                 {t('access.createToken')}
               </Button>
-            </div>
+            ) : undefined
+          }
+        />
 
-            {newPlaintext && (
-              <div
-                className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3 text-xs"
-                style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--border-subtle)' }}
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
-                    {t('access.copyNotice')}
-                  </div>
-                  <div className="break-all font-mono font-semibold" style={{ color: 'var(--accent-text)' }}>
-                    {newPlaintext}
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <CopyButton value={newPlaintext} label={t('common.copy')} />
-                  <button
-                    type="button"
-                    onClick={() => setNewPlaintext('')}
-                    aria-label={t('common.close')}
-                    title={t('common.close')}
-                    className="cursor-pointer rounded p-1 hover:bg-[var(--bg-hover)]"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+        {newPlaintext && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 border-b px-6 py-3 text-xs"
+            style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--border-subtle)' }}
+          >
+            <div className="min-w-0 space-y-0.5">
+              <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                {t('access.copyNotice')}
               </div>
-            )}
+              <div className="break-all font-mono font-semibold" style={{ color: 'var(--accent-text)' }}>
+                {newPlaintext}
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <CopyButton value={newPlaintext} label={t('common.copy')} />
+              <button
+                type="button"
+                onClick={() => setNewPlaintext('')}
+                aria-label={t('common.close')}
+                title={t('common.close')}
+                className="cursor-pointer rounded p-1 hover:bg-[var(--bg-hover)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead
-                  className="border-b text-[11px] font-medium uppercase tracking-wider"
-                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
-                >
-                  <tr>
-                    <th className="whitespace-nowrap px-5 py-2.5">{t('access.tokenColName')}</th>
-                    <th className="whitespace-nowrap px-4 py-2.5">{t('access.tokenColStatus')}</th>
-                    <th className="whitespace-nowrap px-4 py-2.5">{t('access.tokenColExpires')}</th>
-                    <th className="hidden whitespace-nowrap px-4 py-2.5 md:table-cell">{t('access.tokenColLastUsed')}</th>
-                    <th className="hidden whitespace-nowrap px-4 py-2.5 lg:table-cell">{t('access.colCreated')}</th>
-                    <th className="whitespace-nowrap px-5 py-2.5 text-right">{t('repos.colActions')}</th>
-                  </tr>
-                </thead>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-[13px]">
+            <thead
+              className="border-b text-[11px] font-medium uppercase tracking-wider"
+              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+            >
+              <tr>
+                <th className="whitespace-nowrap px-6 py-2.5">{t('access.tokenColName')}</th>
+                <th className="whitespace-nowrap px-4 py-2.5">{t('access.tokenColStatus')}</th>
+                <th className="whitespace-nowrap px-4 py-2.5">{t('access.tokenColExpires')}</th>
+                <th className="hidden whitespace-nowrap px-4 py-2.5 md:table-cell">{t('access.tokenColLastUsed')}</th>
+                <th className="hidden whitespace-nowrap px-4 py-2.5 lg:table-cell">{t('access.colCreated')}</th>
+                <th className="whitespace-nowrap px-6 py-2.5 text-right">{t('repos.colActions')}</th>
+              </tr>
+            </thead>
                 <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
                   {tokensQuery.isLoading ? (
                     <TableSkeleton rows={4} columns={6} />
@@ -166,7 +162,7 @@ export function AccessTokensTab({ tokensQuery, username }: { tokensQuery: UseQue
                       const status = getTokenStatus(tok);
                       return (
                         <tr key={tok.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
-                          <td className="px-5 py-2.5">
+                          <td className="px-6 py-3">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
                                 {tok.name}
@@ -196,7 +192,7 @@ export function AccessTokensTab({ tokensQuery, username }: { tokensQuery: UseQue
                           <td className="tabular-nums hidden whitespace-nowrap px-4 py-2.5 lg:table-cell" style={{ color: 'var(--text-muted)' }}>
                             {formatDate(tok.createdAt)}
                           </td>
-                          <td className="whitespace-nowrap px-5 py-2.5 text-right">
+                          <td className="whitespace-nowrap px-6 py-3 text-right">
                             <button
                               type="button"
                               disabled={Boolean(tok.revokedAt)}
@@ -216,9 +212,9 @@ export function AccessTokensTab({ tokensQuery, username }: { tokensQuery: UseQue
                 </tbody>
               </table>
             </div>
-          </div>
 
-          {/* Collapsible CLI / Package Manager Token Quick Reference */}
+        {/* Collapsible CLI / Package Manager Token Quick Reference */}
+        <div className="border-t px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
           <TokenUsageQuickRef
             open={guideOpen}
             onToggle={() => setGuideOpen((v) => !v)}

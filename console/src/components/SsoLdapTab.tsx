@@ -18,6 +18,7 @@ import { CredentialStatusBadge } from './ui/CredentialStatusBadge';
 import { EmptyState } from './ui/EmptyState';
 import { TextInput } from './ui/Input';
 import { Modal } from './ui/Modal';
+import { SectionToolbar } from './ui/SectionToolbar';
 import { AppSelect } from './ui/Select';
 import { StatusBadge } from './ui/StatusBadge';
 import { AppSwitch } from './ui/Switch';
@@ -274,41 +275,55 @@ export function SsoLdapTab() {
   const oidcTargetWithSecret = findExistingOidcWithSecret(editingOidc, oidcName, oidcList);
 
   return (
-    <div className="max-w-5xl space-y-6 px-6 py-5">
+    <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
       {/* OIDC section */}
-      <section
-        className="overflow-hidden rounded-lg border"
-        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
-      >
-        <div
-          className="flex items-center justify-between border-b px-5 py-2.5"
-          style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
-        >
-          <span className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-            <KeyRound className="h-3.5 w-3.5" />
-            {t('platform.oidcTitle')} ({oidcList.length})
-          </span>
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => {
-              resetOidcForm();
-              setOidcDialogOpen(true);
-            }}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {t('platform.oidcAdd')}
-          </Button>
-        </div>
+      <section style={{ borderColor: 'var(--border-subtle)' }}>
+        <SectionToolbar
+          icon={<KeyRound className="h-3.5 w-3.5" />}
+          title={t('platform.oidcTitle')}
+          count={oidcList.length}
+          actions={
+            oidcList.length > 0 ? (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  resetOidcForm();
+                  setOidcDialogOpen(true);
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t('platform.oidcAdd')}
+              </Button>
+            ) : undefined
+          }
+        />
 
         <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
           {oidcList.length === 0 ? (
-            <EmptyState compact icon={<KeyRound className="h-4 w-4" />} title={t('platform.oidcEmpty')} />
+            <EmptyState
+              compact
+              icon={<KeyRound className="h-4 w-4" />}
+              title={t('platform.oidcEmpty')}
+              action={
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => {
+                    resetOidcForm();
+                    setOidcDialogOpen(true);
+                  }}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {t('platform.oidcAdd')}
+                </Button>
+              }
+            />
           ) : (
             oidcList.map((p) => (
               <div
                 key={p.id}
-                className="lin-row flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs"
+                className="lin-row flex flex-wrap items-center justify-between gap-3 px-6 py-3.5 text-[13px]"
                 style={{ borderColor: 'var(--border-subtle)' }}
               >
                 <div className="min-w-0 space-y-0.5">
@@ -354,41 +369,55 @@ export function SsoLdapTab() {
       </section>
 
       {/* LDAP section */}
-      <section
-        className="overflow-hidden rounded-lg border"
-        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
-      >
-        <div
-          className="flex items-center justify-between border-b px-5 py-2.5"
-          style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
-        >
-          <span className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-            <Building2 className="h-3.5 w-3.5" />
-            {t('platform.ldapTitle')} ({ldapList.length})
-          </span>
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => {
-              resetLdapForm();
-              setLdapDialogOpen(true);
-            }}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {t('platform.ldapSave')}
-          </Button>
-        </div>
+      <section style={{ borderColor: 'var(--border-subtle)' }}>
+        <SectionToolbar
+          icon={<Building2 className="h-3.5 w-3.5" />}
+          title={t('platform.ldapTitle')}
+          count={ldapList.length}
+          actions={
+            ldapList.length > 0 ? (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  resetLdapForm();
+                  setLdapDialogOpen(true);
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t('platform.ldapSave')}
+              </Button>
+            ) : undefined
+          }
+        />
 
         <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
           {ldapList.length === 0 ? (
-            <EmptyState compact icon={<Building2 className="h-4 w-4" />} title={t('platform.ldapEmpty')} />
+            <EmptyState
+              compact
+              icon={<Building2 className="h-4 w-4" />}
+              title={t('platform.ldapEmpty')}
+              action={
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => {
+                    resetLdapForm();
+                    setLdapDialogOpen(true);
+                  }}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {t('platform.ldapSave')}
+                </Button>
+              }
+            />
           ) : (
             ldapList.map((p) => {
               const tr = ldapTestResults[p.id];
               return (
                 <div
                   key={p.id}
-                  className="lin-row flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs"
+                  className="lin-row flex flex-wrap items-center justify-between gap-3 px-6 py-3.5 text-[13px]"
                   style={{ borderColor: 'var(--border-subtle)' }}
                 >
                   <div className="min-w-0 space-y-0.5">

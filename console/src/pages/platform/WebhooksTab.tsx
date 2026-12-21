@@ -33,6 +33,7 @@ import { EmptyState } from '../../components/ui/EmptyState';
 import { FormatIcon } from '../../components/ui/FormatIcon';
 import { TextInput } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
+import { SectionToolbar } from '../../components/ui/SectionToolbar';
 import { AppSelect } from '../../components/ui/Select';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { AppSwitch } from '../../components/ui/Switch';
@@ -313,40 +314,45 @@ export function WebhooksTab({ repositories }: { repositories: Repository[] }) {
   const selectedWebhook = webhooks.find((w) => w.id === selectedWhId) ?? null;
 
   return (
-    <div className="max-w-5xl space-y-4 px-6 py-5">
-      <section
-        className="overflow-hidden rounded-lg border"
-        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
-      >
-        <div
-          className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-2.5"
-          style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
-        >
-          <span className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-            <WebhookIcon className="h-3.5 w-3.5" />
-            {t('platform.whTitle')} ({webhooks.length})
-          </span>
-          <Button size="sm" variant="primary" onClick={openCreate}>
-            <Plus className="h-3.5 w-3.5" />
-            {t('platform.whAdd')}
-          </Button>
-        </div>
+    <div>
+      <SectionToolbar
+        icon={<WebhookIcon className="h-3.5 w-3.5" />}
+        title={t('platform.whTitle')}
+        count={webhooks.length}
+        actions={
+          webhooks.length > 0 ? (
+            <Button size="sm" variant="primary" onClick={openCreate}>
+              <Plus className="h-3.5 w-3.5" />
+              {t('platform.whAdd')}
+            </Button>
+          ) : undefined
+        }
+      />
 
-        <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-          {webhooks.length === 0 ? (
-            <EmptyState compact icon={<WebhookIcon className="h-4 w-4" />} title={t('platform.noWebhooks')} />
-          ) : (
-            webhooks.map((wh) => {
-              const eventList = wh.events ?? [];
-              const repoIds = wh.repositoryIds ?? [];
-              const formatList = wh.formats ?? [];
-              const headerNames = wh.headerNames ?? [];
-              return (
-                <div
-                  key={wh.id}
-                  className="lin-row flex flex-wrap items-start justify-between gap-3 px-5 py-3.5 text-xs"
-                  style={{ borderColor: 'var(--border-subtle)' }}
-                >
+      <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+        {webhooks.length === 0 ? (
+          <EmptyState
+            icon={<WebhookIcon className="h-4 w-4" />}
+            title={t('platform.noWebhooks')}
+            action={
+              <Button size="sm" variant="primary" onClick={openCreate}>
+                <Plus className="h-3.5 w-3.5" />
+                {t('platform.whAdd')}
+              </Button>
+            }
+          />
+        ) : (
+          webhooks.map((wh) => {
+            const eventList = wh.events ?? [];
+            const repoIds = wh.repositoryIds ?? [];
+            const formatList = wh.formats ?? [];
+            const headerNames = wh.headerNames ?? [];
+            return (
+              <div
+                key={wh.id}
+                className="lin-row flex flex-wrap items-start justify-between gap-3 px-6 py-3.5 text-[13px]"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -480,11 +486,11 @@ export function WebhooksTab({ repositories }: { repositories: Repository[] }) {
           )}
         </div>
 
-        {selectedWhId && (
-          <div
-            className="border-t px-5 py-4"
-            style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
-          >
+      {selectedWhId && (
+        <div
+          className="border-t px-6 py-4"
+          style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
+        >
             <div
               className="mb-2.5 flex items-center justify-between text-xs font-medium"
               style={{ color: 'var(--text-secondary)' }}
@@ -598,7 +604,6 @@ export function WebhooksTab({ repositories }: { repositories: Repository[] }) {
             )}
           </div>
         )}
-      </section>
 
       {/* Create / Edit Webhook Modal */}
       <Modal

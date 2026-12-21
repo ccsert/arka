@@ -27,6 +27,7 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { ErrorState } from '../components/ui/ErrorState';
 import { Modal } from '../components/ui/Modal';
 import { NumberInput } from '../components/ui/NumberInput';
+import { PageHeader } from '../components/ui/PageHeader';
 import { AppSelect } from '../components/ui/Select';
 import { StatusBadge, type StatusTone } from '../components/ui/StatusBadge';
 import { AppSwitch } from '../components/ui/Switch';
@@ -227,39 +228,29 @@ export function JobsPage() {
 
   return (
     <div>
-      {/* Header */}
-      <div
-        className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-4"
-        style={{ borderColor: 'var(--border-subtle)' }}
-      >
-        <div>
-          <h1
-            className="text-[19px] font-semibold tracking-[-0.02em]"
-            style={{ color: 'var(--text-primary)' }}
-          >
-            {t('jobs.title')}
-          </h1>
-          <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-            {t('jobs.subtitle')}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {hasLiveJobs && (
+      <PageHeader
+        title={t('jobs.title')}
+        subtitle={t('jobs.subtitle')}
+        meta={
+          hasLiveJobs ? (
             <StatusBadge tone="warning" pulse>
               {t('jobs.livePolling')}
             </StatusBadge>
-          )}
-          <Button size="sm" variant="secondary" onClick={() => void jobsQuery.refetch()}>
-            <RefreshCw className={`h-3.5 w-3.5 ${jobsQuery.isFetching ? 'animate-spin' : ''}`} />
-            {t('common.refresh')}
-          </Button>
-          <Button size="sm" variant="primary" onClick={() => setDispatchOpen(true)}>
-            <Plus className="h-3.5 w-3.5" />
-            {t('jobs.dispatchBtn')}
-          </Button>
-        </div>
-      </div>
+          ) : undefined
+        }
+        actions={
+          <>
+            <Button size="sm" variant="secondary" onClick={() => void jobsQuery.refetch()}>
+              <RefreshCw className={`h-3.5 w-3.5 ${jobsQuery.isFetching ? 'animate-spin' : ''}`} />
+              {t('common.refresh')}
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => setDispatchOpen(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              {t('jobs.dispatchBtn')}
+            </Button>
+          </>
+        }
+      />
 
       <Modal open={dispatchOpen} onOpenChange={setDispatchOpen} title={t('jobs.enqueueTitle')} size="md">
         <form onSubmit={handleDispatch} className="space-y-3.5">

@@ -31,6 +31,7 @@ import { ErrorState } from './ui/ErrorState';
 import { FormatIcon } from './ui/FormatIcon';
 import { TextInput } from './ui/Input';
 import { Modal } from './ui/Modal';
+import { SectionToolbar } from './ui/SectionToolbar';
 import { AppSelect } from './ui/Select';
 import { StatusBadge } from './ui/StatusBadge';
 import { TableSkeleton } from './ui/TableSkeleton';
@@ -102,11 +103,26 @@ export function ContentSelectorsTab() {
   };
 
   return (
-    <div className="max-w-5xl space-y-4 px-6 py-5">
+    <div>
+      <SectionToolbar
+        icon={<Filter className="h-3.5 w-3.5" />}
+        title={t('selector.title')}
+        count={selectors.length}
+        subtitle={t('selector.subtitle')}
+        actions={
+          selectors.length > 0 ? (
+            <Button size="sm" variant="primary" onClick={openCreate}>
+              <Plus className="h-3.5 w-3.5" />
+              {t('selector.new')}
+            </Button>
+          ) : undefined
+        }
+      />
+
       {deleteConflict && (
         <div
           role="alert"
-          className="rounded-lg border px-4 py-3 text-xs"
+          className="border-b px-6 py-3 text-xs"
           style={{
             backgroundColor: 'var(--status-warning-bg)',
             borderColor: 'var(--status-warning-border)',
@@ -152,48 +168,22 @@ export function ContentSelectorsTab() {
         </div>
       )}
 
-      <section
-        className="overflow-hidden rounded-lg border"
-        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
-      >
-        <div
-          className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-2.5"
-          style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
-        >
-          <div>
-            <span
-              className="flex items-center gap-1.5 text-xs font-medium"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <Filter className="h-3.5 w-3.5" />
-              {t('selector.title')} ({selectors.length})
-            </span>
-            <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              {t('selector.subtitle')}
-            </p>
-          </div>
-          <Button size="sm" variant="primary" onClick={openCreate}>
-            <Plus className="h-3.5 w-3.5" />
-            {t('selector.new')}
-          </Button>
-        </div>
-
-        {selectorsQuery.isError ? (
+      {selectorsQuery.isError ? (
           <ErrorState error={selectorsQuery.error} onRetry={() => void selectorsQuery.refetch()} />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-left text-[13px]">
               <thead
                 className="border-b text-[11px] font-medium uppercase tracking-wider"
                 style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
               >
                 <tr>
-                  <th className="whitespace-nowrap px-5 py-2.5">{t('selector.colName')}</th>
+                  <th className="whitespace-nowrap px-6 py-2.5">{t('selector.colName')}</th>
                   <th className="whitespace-nowrap px-4 py-2.5">{t('selector.colExpression')}</th>
                   <th className="hidden whitespace-nowrap px-4 py-2.5 md:table-cell">
                     {t('selector.colUpdated')}
                   </th>
-                  <th className="whitespace-nowrap px-5 py-2.5 text-right">{t('repos.colActions')}</th>
+                  <th className="whitespace-nowrap px-6 py-2.5 text-right">{t('repos.colActions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -280,7 +270,6 @@ export function ContentSelectorsTab() {
             </table>
           </div>
         )}
-      </section>
 
       <ContentSelectorDialog
         key={editing?.id ?? (dialogOpen ? 'create-open' : 'create-closed')}

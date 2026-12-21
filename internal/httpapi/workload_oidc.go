@@ -79,7 +79,15 @@ func (s *Server) registerWorkloadOIDCRoutes() {
 			if err := auth.ValidateWorkloadOIDCProvider(p); err != nil {
 				return nil, toAPIError(ctx, err)
 			}
-			return workloadProviderResponse(ctx, s.workloadOIDC.CreateWorkloadOIDCProvider, p)
+			out, err := workloadProviderResponse(ctx, s.workloadOIDC.CreateWorkloadOIDCProvider, p)
+			if err == nil && out != nil {
+				en := out.Body.Enabled
+				s.recordPrincipalAudit(ctx, "workload_oidc.provider.create", "workload_oidc_provider", out.Body.ID, "success", idpAuditDetail{
+					ResourceName: out.Body.Name, IssuerURL: out.Body.IssuerURL, Enabled: &en,
+					ClientIP: auth.ClientIPFrom(ctx), AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+				})
+			}
+			return out, err
 		})
 
 	huma.Register(s.humaAPI, adminOperation("getWorkloadOIDCProvider", http.MethodGet, "/{id}", "Get a workload OIDC provider", http.StatusOK),
@@ -103,7 +111,15 @@ func (s *Server) registerWorkloadOIDCRoutes() {
 			if err := patchWorkloadOIDCProvider(&p, in.Body); err != nil {
 				return nil, toAPIError(ctx, err)
 			}
-			return workloadProviderResponse(ctx, s.workloadOIDC.UpdateWorkloadOIDCProvider, p)
+			out, err := workloadProviderResponse(ctx, s.workloadOIDC.UpdateWorkloadOIDCProvider, p)
+			if err == nil && out != nil {
+				en := out.Body.Enabled
+				s.recordPrincipalAudit(ctx, "workload_oidc.provider.update", "workload_oidc_provider", out.Body.ID, "success", idpAuditDetail{
+					ResourceName: out.Body.Name, IssuerURL: out.Body.IssuerURL, Enabled: &en,
+					ClientIP: auth.ClientIPFrom(ctx), AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+				})
+			}
+			return out, err
 		})
 
 	huma.Register(s.humaAPI, adminOperation("deleteWorkloadOIDCProvider", http.MethodDelete, "/{id}", "Delete a workload OIDC provider", http.StatusNoContent),
@@ -118,6 +134,9 @@ func (s *Server) registerWorkloadOIDCRoutes() {
 			if err != nil {
 				return nil, toAPIError(ctx, err)
 			}
+			s.recordPrincipalAudit(ctx, "workload_oidc.provider.delete", "workload_oidc_provider", id.String(), "success", idpAuditDetail{
+				ClientIP: auth.ClientIPFrom(ctx), AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+			})
 			return &struct{}{}, nil
 		})
 

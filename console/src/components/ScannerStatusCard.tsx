@@ -78,7 +78,7 @@ export function ScannerStatusCard() {
 
   return (
     <section
-      className="max-w-5xl px-6 py-5"
+      className="px-6 py-5"
       style={{ borderColor: 'var(--border-subtle)' }}
       data-testid="scanner-sidecar-card"
     >

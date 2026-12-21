@@ -84,16 +84,79 @@ func (s *Server) registerRBACRoutes() {
 	const providerDetailPath = providersPath + "/{id}"
 
 	registerAdminRBAC(s, (*Server).teams, "Teams", "listTeams", http.MethodGet, teamsPath, http.StatusOK, listTeams)
-	registerAdminRBAC(s, (*Server).teams, "Teams", "createTeam", http.MethodPost, teamsPath, http.StatusCreated, createTeam)
+	registerAdminRBAC(s, (*Server).teams, "Teams", "createTeam", http.MethodPost, teamsPath, http.StatusCreated, func(ctx context.Context, store spi.TeamStore, in *struct{ Body api.CreateTeamRequest }) (*rbacResponse[api.Team], error) {
+		out, err := createTeam(ctx, store, in)
+		if err == nil && out != nil {
+			s.recordPrincipalAudit(ctx, "team.create", "team", out.Body.ID, "success", teamAuditDetail{
+				ResourceName: out.Body.Name, Role: out.Body.Role, Capabilities: out.Body.Capabilities,
+				ClientIP: auth.ClientIPFrom(ctx), AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+			})
+		}
+		return out, err
+	})
 	registerAdminRBAC(s, (*Server).teams, "Teams", "getTeam", http.MethodGet, teamDetailPath, http.StatusOK, getTeam)
-	registerAdminRBAC(s, (*Server).teams, "Teams", "updateTeam", http.MethodPatch, teamDetailPath, http.StatusOK, updateTeam)
-	registerAdminRBAC(s, (*Server).teams, "Teams", "deleteTeam", http.MethodDelete, teamDetailPath, http.StatusNoContent, deleteTeam)
-	registerAdminRBAC(s, (*Server).teams, "Teams", "addTeamMember", http.MethodPut, memberPath, http.StatusNoContent, teamMembership(true))
-	registerAdminRBAC(s, (*Server).teams, "Teams", "removeTeamMember", http.MethodDelete, memberPath, http.StatusNoContent, teamMembership(false))
+	registerAdminRBAC(s, (*Server).teams, "Teams", "updateTeam", http.MethodPatch, teamDetailPath, http.StatusOK, func(ctx context.Context, store spi.TeamStore, in *struct {
+		TeamPath
+		Body api.UpdateTeamRequest
+	}) (*rbacResponse[api.Team], error) {
+		out, err := updateTeam(ctx, store, in)
+		if err == nil && out != nil {
+			s.recordPrincipalAudit(ctx, "team.update", "team", out.Body.ID, "success", teamAuditDetail{
+				ResourceName: out.Body.Name, Role: out.Body.Role, Capabilities: out.Body.Capabilities,
+				ClientIP: auth.ClientIPFrom(ctx), AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+			})
+		}
+		return out, err
+	})
+	registerAdminRBAC(s, (*Server).teams, "Teams", "deleteTeam", http.MethodDelete, teamDetailPath, http.StatusNoContent, func(ctx context.Context, store spi.TeamStore, in *TeamPath) (*struct{}, error) {
+		out, err := deleteTeam(ctx, store, in)
+		if err == nil {
+			s.recordPrincipalAudit(ctx, "team.delete", "team", in.ID, "success", teamAuditDetail{
+				ClientIP: auth.ClientIPFrom(ctx), AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+			})
+		}
+		return out, err
+	})
+	registerAdminRBAC(s, (*Server).teams, "Teams", "addTeamMember", http.MethodPut, memberPath, http.StatusNoContent, func(ctx context.Context, store spi.TeamStore, in *teamMemberPath) (*struct{}, error) {
+		out, err := teamMembership(true)(ctx, store, in)
+		if err == nil {
+			s.recordPrincipalAudit(ctx, "team.member.add", "team", in.ID, "success", teamAuditDetail{
+				MemberUserID: in.UserID, ClientIP: auth.ClientIPFrom(ctx), AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+			})
+		}
+		return out, err
+	})
+	registerAdminRBAC(s, (*Server).teams, "Teams", "removeTeamMember", http.MethodDelete, memberPath, http.StatusNoContent, func(ctx context.Context, store spi.TeamStore, in *teamMemberPath) (*struct{}, error) {
+		out, err := teamMembership(false)(ctx, store, in)
+		if err == nil {
+			s.recordPrincipalAudit(ctx, "team.member.remove", "team", in.ID, "success", teamAuditDetail{
+				MemberUserID: in.UserID, ClientIP: auth.ClientIPFrom(ctx), AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+			})
+		}
+		return out, err
+	})
 
 	registerAdminRBAC(s, (*Server).ldapProviders, "LDAP", "listLDAPProviders", http.MethodGet, providersPath, http.StatusOK, listLDAPProviders)
-	registerAdminRBAC(s, (*Server).ldapProviders, "LDAP", "upsertLDAPProvider", http.MethodPost, providersPath, http.StatusOK, upsertLDAPProvider)
-	registerAdminRBAC(s, (*Server).ldapProviders, "LDAP", "deleteLDAPProvider", http.MethodDelete, providerDetailPath, http.StatusNoContent, deleteLDAPProvider)
+	registerAdminRBAC(s, (*Server).ldapProviders, "LDAP", "upsertLDAPProvider", http.MethodPost, providersPath, http.StatusOK, func(ctx context.Context, store spi.LDAPStore, in *struct{ Body api.UpsertLDAPProviderRequest }) (*rbacResponse[api.LDAPProvider], error) {
+		out, err := upsertLDAPProvider(ctx, store, in)
+		if err == nil && out != nil {
+			en := out.Body.Enabled
+			s.recordPrincipalAudit(ctx, "ldap_provider.upsert", "ldap_provider", out.Body.ID, "success", idpAuditDetail{
+				ResourceName: out.Body.Name, Host: out.Body.URL, Enabled: &en,
+				ClientIP: auth.ClientIPFrom(ctx), AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+			})
+		}
+		return out, err
+	})
+	registerAdminRBAC(s, (*Server).ldapProviders, "LDAP", "deleteLDAPProvider", http.MethodDelete, providerDetailPath, http.StatusNoContent, func(ctx context.Context, store spi.LDAPStore, in *ldapPath) (*struct{}, error) {
+		out, err := deleteLDAPProvider(ctx, store, in)
+		if err == nil {
+			s.recordPrincipalAudit(ctx, "ldap_provider.delete", "ldap_provider", in.ID, "success", idpAuditDetail{
+				ClientIP: auth.ClientIPFrom(ctx), AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+			})
+		}
+		return out, err
+	})
 	registerAdminRBAC(s, func(s *Server) *auth.LDAPService { return s.ldap }, "LDAP", "testLDAPProvider", http.MethodPost, providerDetailPath+"/test", http.StatusOK, testLDAPProvider)
 }
 

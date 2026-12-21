@@ -16,6 +16,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { TextInput } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
+import { SectionToolbar } from '../../components/ui/SectionToolbar';
 import { AppSelect } from '../../components/ui/Select';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { useToast } from '../../components/ui/Toast';
@@ -163,24 +164,13 @@ export function AccessTeamsTab({ teamsQuery, users }: { teamsQuery: UseQueryResu
   return (
     <>
       <Tabs.Content value="teams">
-        <div className="max-w-5xl px-6 py-5">
-          <div
-            className="overflow-hidden rounded-lg border"
-            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
-          >
-            <div
-              className="flex items-center justify-between border-b px-5 py-2.5"
-              style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
-            >
-              <div>
-                <span className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                  <Users className="h-3.5 w-3.5" />
-                  {t('access.teams')} ({teams.length})
-                </span>
-                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  {t('access.teamsHint')}
-                </p>
-              </div>
+        <SectionToolbar
+          icon={<Users className="h-3.5 w-3.5" />}
+          title={t('access.teams')}
+          count={teams.length}
+          subtitle={t('access.teamsHint')}
+          actions={
+            teams.length > 0 ? (
               <Button
                 size="sm"
                 variant="primary"
@@ -192,34 +182,36 @@ export function AccessTeamsTab({ teamsQuery, users }: { teamsQuery: UseQueryResu
                 <Plus className="h-3.5 w-3.5" />
                 {t('access.createTeam')}
               </Button>
-            </div>
+            ) : undefined
+          }
+        />
 
-            <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {teams.length === 0 ? (
-                <EmptyState
-                  icon={<Users className="h-4 w-4" />}
-                  title={t('access.teamEmpty')}
-                  action={
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={() => {
-                        resetTeamForm();
-                        setTeamDialogOpen(true);
-                      }}
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      {t('access.createTeam')}
-                    </Button>
-                  }
-                />
-              ) : (
-                teams.map((tm) => (
-                  <div
-                    key={tm.id}
-                    className="lin-row flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs"
-                    style={{ borderColor: 'var(--border-subtle)' }}
-                  >
+        <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+          {teams.length === 0 ? (
+            <EmptyState
+              icon={<Users className="h-4 w-4" />}
+              title={t('access.teamEmpty')}
+              action={
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => {
+                    resetTeamForm();
+                    setTeamDialogOpen(true);
+                  }}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {t('access.createTeam')}
+                </Button>
+              }
+            />
+          ) : (
+            teams.map((tm) => (
+              <div
+                key={tm.id}
+                className="lin-row flex flex-wrap items-center justify-between gap-3 px-6 py-3.5 text-[13px]"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
                     <div className="min-w-0 space-y-0.5">
                       <div className="flex items-center gap-2">
                         <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -280,10 +272,8 @@ export function AccessTeamsTab({ teamsQuery, users }: { teamsQuery: UseQueryResu
                       </button>
                     </div>
                   </div>
-                ))
-              )}
-            </div>
-          </div>
+            ))
+          )}
         </div>
       </Tabs.Content>
 

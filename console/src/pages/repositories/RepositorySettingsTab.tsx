@@ -91,7 +91,7 @@ export function RepositorySettingsTab({ repo, active, isAdmin, canManageRouting,
   return (
     <>
       <Tabs.Content value="settings" className="min-h-0 flex-1 divide-y overflow-y-auto data-[state=inactive]:hidden" style={{ borderColor: 'var(--border-subtle)' }}>
-        <div className="max-w-xl divide-y px-6 py-2" style={{ borderColor: 'var(--border-subtle)' }}>
+        <div className="max-w-4xl divide-y px-6 py-2" style={{ borderColor: 'var(--border-subtle)' }}>
           <div className="py-4" style={{ borderColor: 'var(--border-subtle)' }}>
             <AppSwitch
               checked={repo.anonymousRead}
@@ -114,7 +114,7 @@ export function RepositorySettingsTab({ repo, active, isAdmin, canManageRouting,
 
         {/* Hosted Repository Write Policy */}
         {repo.type === 'hosted' && (
-          <section className="max-w-3xl space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+          <section className="max-w-4xl space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -174,7 +174,7 @@ export function RepositorySettingsTab({ repo, active, isAdmin, canManageRouting,
 
         {/* Group Member Resolution Priority (Nested Groups Supported) */}
         {repo.type === 'group' && (
-          <section className="max-w-2xl space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+          <section className="max-w-4xl space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
             <div>
               <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
                 {t('repos.fieldMembers')}
@@ -267,7 +267,7 @@ export function RepositorySettingsTab({ repo, active, isAdmin, canManageRouting,
 
         {/* Storage Capacity Quota */}
         {repo.type !== 'group' && (
-          <section className="max-w-3xl space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+          <section className="max-w-4xl space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
             <div>
               <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
                 <HardDrive className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
@@ -334,7 +334,7 @@ export function RepositorySettingsTab({ repo, active, isAdmin, canManageRouting,
 
         {/* Metadata Index Maintenance */}
         {isAdmin && repo.type === 'hosted' && (
-          <section className="max-w-3xl space-y-3 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+          <section className="max-w-4xl space-y-3 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>

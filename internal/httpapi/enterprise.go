@@ -206,6 +206,14 @@ func (s *Server) registerEnterpriseRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
+		en := saved.Enabled
+		s.recordPrincipalAudit(ctx, "oidc_provider.upsert", "oidc_provider", saved.ID.String(), "success", idpAuditDetail{
+			ResourceName: saved.Name,
+			IssuerURL:    saved.IssuerURL,
+			Enabled:      &en,
+			ClientIP:     auth.ClientIPFrom(ctx),
+			AuthMethod:   auth.PrincipalFrom(ctx).AuthMethod,
+		})
 		return &struct{ Body api.OIDCProvider }{Body: mapOIDCProvider(saved)}, nil
 	})
 
@@ -229,6 +237,10 @@ func (s *Server) registerEnterpriseRoutes() {
 		if err := s.enterprise.DeleteOIDCProvider(ctx, id); err != nil {
 			return nil, toAPIError(ctx, err)
 		}
+		s.recordPrincipalAudit(ctx, "oidc_provider.delete", "oidc_provider", id.String(), "success", idpAuditDetail{
+			ClientIP:   auth.ClientIPFrom(ctx),
+			AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+		})
 		return &struct{}{}, nil
 	})
 
@@ -271,8 +283,30 @@ func (s *Server) registerEnterpriseRoutes() {
 		}
 		u, tok, exp, err := s.oidc.CompleteCallback(ctx, input.Provider, input.Body.Code, input.Body.State)
 		if err != nil {
+			clientIP := auth.ClientIPFrom(ctx)
+			if s.allowDeniedAudit(clientIP, "/api/v1/auth/oidc/callback") {
+				reason := "oidc callback failed"
+				if de, ok := domain.AsError(err); ok {
+					reason = de.Message
+				}
+				s.recordAudit(ctx, "anonymous", "auth.oidc.login", "oidc_provider", input.Provider, "denied", authLoginAuditDetail{
+					ResourceName: input.Provider,
+					Provider:     input.Provider,
+					Reason:       reason,
+					ClientIP:     clientIP,
+					AuthMethod:   "oidc",
+				})
+			}
 			return nil, toAPIError(ctx, err)
 		}
+		s.recordAudit(ctx, u.Username, "auth.oidc.login", "user", u.ID.String(), "success", authLoginAuditDetail{
+			ResourceName: u.Username,
+			Username:     u.Username,
+			Role:         string(u.Role),
+			Provider:     input.Provider,
+			ClientIP:     auth.ClientIPFrom(ctx),
+			AuthMethod:   "oidc",
+		})
 		return &struct{ Body api.LoginResponse }{
 			Body: api.LoginResponse{
 				Token:     tok,

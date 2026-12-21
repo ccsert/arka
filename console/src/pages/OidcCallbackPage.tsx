@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, Loader2 } from 'lucide-react';
 import { completeOidcCallback } from '../client/sdk.gen';
-import { ArkaMark } from '../components/ui/ArkaMark';
+import { BrandLogo } from '../components/ui/BrandLogo';
 import { ThemeLangControls } from '../components/ui/Button';
 import { unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { useBranding } from '../lib/branding';
 import { useI18n } from '../lib/i18n';
 
 export const OIDC_PROVIDER_STORAGE_KEY = 'arka_oidc_provider';
@@ -13,6 +14,7 @@ export const OIDC_PROVIDER_STORAGE_KEY = 'arka_oidc_provider';
 export function OidcCallbackPage() {
   const [searchParams] = useSearchParams();
   const { setToken } = useAuth();
+  const { branding } = useBranding();
   const { t } = useI18n();
   const navigate = useNavigate();
   const startedRef = useRef(false);
@@ -75,13 +77,13 @@ export function OidcCallbackPage() {
         }}
       >
         <div className="mb-4 flex items-center gap-2.5">
-          <ArkaMark size={28} className="shrink-0" />
+          <BrandLogo size={28} className="shrink-0" />
           <div>
             <h1 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
               {t('oidc.title')}
             </h1>
             <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              {t('brand.subtitle')}
+              {branding.subtitle || t('brand.subtitle')}
             </p>
           </div>
         </div>

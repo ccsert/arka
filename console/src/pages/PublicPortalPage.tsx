@@ -7,6 +7,8 @@ import { Button } from '../components/ui/Button';
 import { CopyButton } from '../components/ui/CopyButton';
 import { FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
 import { TextInput } from '../components/ui/Input';
+import { PageHeader } from '../components/ui/PageHeader';
+import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { AppSelect } from '../components/ui/Select';
 import { formatBytes, unwrap } from '../lib/api';
 import { useI18n } from '../lib/i18n';
@@ -58,41 +60,29 @@ export function PublicPortalPage() {
 
   return (
     <div>
-      {/* Header */}
-      <div
-        className="flex flex-wrap items-center justify-between gap-4 border-b px-6 py-4"
-        style={{ borderColor: 'var(--border-subtle)' }}
-      >
-        <div>
-          <h1
-            className="text-[19px] font-semibold tracking-[-0.02em]"
-            style={{ color: 'var(--text-primary)' }}
-          >
-            {t('public.title')}
-          </h1>
-          <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-            {t('public.subtitle')}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-5 text-xs" style={{ color: 'var(--text-secondary)' }}>
-          <span>
-            <b className="tabular-nums font-semibold" style={{ color: 'var(--text-primary)' }}>
-              {allRepos.length}
-            </b>{' '}
-            {t('public.statRepos')}
-          </span>
-          <span>
-            <b className="tabular-nums font-semibold" style={{ color: 'var(--text-primary)' }}>
-              {totalAssets}
-            </b>{' '}
-            {t('public.statAssets')}
-          </span>
-          <span className="tabular-nums font-medium" style={{ color: 'var(--text-primary)' }}>
-            {formatBytes(totalBytes)}
-          </span>
-        </div>
-      </div>
+      <PageHeader
+        title={t('public.title')}
+        subtitle={t('public.subtitle')}
+        actions={
+          <div className="flex items-center gap-5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+            <span>
+              <b className="tabular-nums font-semibold" style={{ color: 'var(--text-primary)' }}>
+                {allRepos.length}
+              </b>{' '}
+              {t('public.statRepos')}
+            </span>
+            <span>
+              <b className="tabular-nums font-semibold" style={{ color: 'var(--text-primary)' }}>
+                {totalAssets}
+              </b>{' '}
+              {t('public.statAssets')}
+            </span>
+            <span className="tabular-nums font-medium" style={{ color: 'var(--text-primary)' }}>
+              {formatBytes(totalBytes)}
+            </span>
+          </div>
+        }
+      />
 
       {/* Crisp single-row filter bar */}
       <div
@@ -126,35 +116,16 @@ export function PublicPortalPage() {
             ]}
           />
 
-          <div
-            className="inline-flex rounded-md border p-0.5"
-            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-          >
-            {(
-              [
-                { value: 'all', label: t('common.allTypes') },
-                { value: 'hosted', label: t('common.hosted') },
-                { value: 'proxy', label: t('common.proxy') },
-                { value: 'group', label: t('common.group') },
-              ] as const
-            ).map((opt) => {
-              const active = typeFilter === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setTypeFilter(opt.value)}
-                  className="h-6.5 cursor-pointer rounded px-2 text-xs font-medium transition-colors"
-                  style={{
-                    backgroundColor: active ? 'var(--bg-active)' : 'transparent',
-                    color: active ? 'var(--text-primary)' : 'var(--text-muted)',
-                  }}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
+          <SegmentedControl
+            value={typeFilter}
+            onChange={setTypeFilter}
+            options={[
+              { value: 'all', label: t('common.allTypes') },
+              { value: 'hosted', label: t('common.hosted') },
+              { value: 'proxy', label: t('common.proxy') },
+              { value: 'group', label: t('common.group') },
+            ]}
+          />
         </div>
 
         <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>

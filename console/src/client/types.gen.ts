@@ -2298,6 +2298,45 @@ export type StoragePoolUsage = {
     total: number;
 };
 
+export type SystemBranding = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Optional base64 data URL logo for dark theme
+     */
+    darkLogoDataUrl?: string;
+    /**
+     * Whether a custom dark-theme logo is configured
+     */
+    hasDarkLogo: boolean;
+    /**
+     * Whether a custom light-theme logo is configured
+     */
+    hasLightLogo: boolean;
+    /**
+     * Whether any branding setting overrides the built-in Arka defaults
+     */
+    isCustom: boolean;
+    /**
+     * Optional base64 data URL logo for light theme
+     */
+    lightLogoDataUrl?: string;
+    /**
+     * Effective site name shown across console headers and page titles
+     */
+    siteName: string;
+    /**
+     * Optional custom subtitle shown on the login screen
+     */
+    subtitle: string;
+    /**
+     * Last modification timestamp
+     */
+    updatedAt?: string;
+};
+
 export type Team = {
     /**
      * A URL to the JSON Schema for this object.
@@ -2425,6 +2464,37 @@ export type UpdateStoragePoolRequest = {
     region?: string;
     rootDir?: string;
     secretKey?: string;
+};
+
+export type UpdateSystemBrandingRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Remove the custom dark-theme logo
+     */
+    clearDarkLogo?: boolean;
+    /**
+     * Remove the custom light-theme logo
+     */
+    clearLightLogo?: boolean;
+    /**
+     * Base64 data URL logo for dark theme (max 256 KiB decoded)
+     */
+    darkLogoDataUrl?: string;
+    /**
+     * Base64 data URL logo for light theme (max 256 KiB decoded)
+     */
+    lightLogoDataUrl?: string;
+    /**
+     * Custom site name (empty resets to Arka)
+     */
+    siteName?: string;
+    /**
+     * Optional login screen subtitle
+     */
+    subtitle?: string;
 };
 
 export type UpdateTeamRequest = {
@@ -4238,6 +4308,41 @@ export type StoragePoolUsageWritable = {
     total: number;
 };
 
+export type SystemBrandingWritable = {
+    /**
+     * Optional base64 data URL logo for dark theme
+     */
+    darkLogoDataUrl?: string;
+    /**
+     * Whether a custom dark-theme logo is configured
+     */
+    hasDarkLogo: boolean;
+    /**
+     * Whether a custom light-theme logo is configured
+     */
+    hasLightLogo: boolean;
+    /**
+     * Whether any branding setting overrides the built-in Arka defaults
+     */
+    isCustom: boolean;
+    /**
+     * Optional base64 data URL logo for light theme
+     */
+    lightLogoDataUrl?: string;
+    /**
+     * Effective site name shown across console headers and page titles
+     */
+    siteName: string;
+    /**
+     * Optional custom subtitle shown on the login screen
+     */
+    subtitle: string;
+    /**
+     * Last modification timestamp
+     */
+    updatedAt?: string;
+};
+
 export type TeamWritable = {
     capabilities?: Array<string> | null;
     createdAt: string;
@@ -4336,6 +4441,33 @@ export type UpdateStoragePoolRequestWritable = {
      * Replace the GCS service account JSON key
      */
     serviceAccountJson?: string;
+};
+
+export type UpdateSystemBrandingRequestWritable = {
+    /**
+     * Remove the custom dark-theme logo
+     */
+    clearDarkLogo?: boolean;
+    /**
+     * Remove the custom light-theme logo
+     */
+    clearLightLogo?: boolean;
+    /**
+     * Base64 data URL logo for dark theme (max 256 KiB decoded)
+     */
+    darkLogoDataUrl?: string;
+    /**
+     * Base64 data URL logo for light theme (max 256 KiB decoded)
+     */
+    lightLogoDataUrl?: string;
+    /**
+     * Custom site name (empty resets to Arka)
+     */
+    siteName?: string;
+    /**
+     * Optional login screen subtitle
+     */
+    subtitle?: string;
 };
 
 export type UpdateTeamRequestWritable = {
@@ -8194,6 +8326,81 @@ export type RunBlobGcResponses = {
 };
 
 export type RunBlobGcResponse = RunBlobGcResponses[keyof RunBlobGcResponses];
+
+export type ResetSystemBrandingData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/system/branding';
+};
+
+export type ResetSystemBrandingErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ResetSystemBrandingError = ResetSystemBrandingErrors[keyof ResetSystemBrandingErrors];
+
+export type ResetSystemBrandingResponses = {
+    /**
+     * OK
+     */
+    200: SystemBranding;
+};
+
+export type ResetSystemBrandingResponse = ResetSystemBrandingResponses[keyof ResetSystemBrandingResponses];
+
+export type GetSystemBrandingData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/system/branding';
+};
+
+export type GetSystemBrandingErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetSystemBrandingError = GetSystemBrandingErrors[keyof GetSystemBrandingErrors];
+
+export type GetSystemBrandingResponses = {
+    /**
+     * OK
+     */
+    200: SystemBranding;
+};
+
+export type GetSystemBrandingResponse = GetSystemBrandingResponses[keyof GetSystemBrandingResponses];
+
+export type UpdateSystemBrandingData = {
+    body: UpdateSystemBrandingRequestWritable;
+    path?: never;
+    query?: never;
+    url: '/api/v1/system/branding';
+};
+
+export type UpdateSystemBrandingErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type UpdateSystemBrandingError = UpdateSystemBrandingErrors[keyof UpdateSystemBrandingErrors];
+
+export type UpdateSystemBrandingResponses = {
+    /**
+     * OK
+     */
+    200: SystemBranding;
+};
+
+export type UpdateSystemBrandingResponse = UpdateSystemBrandingResponses[keyof UpdateSystemBrandingResponses];
 
 export type ListTeamsData = {
     body?: never;

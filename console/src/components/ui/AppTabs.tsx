@@ -31,7 +31,7 @@ export function AppTabTrigger({
   return (
     <Tabs.Trigger
       value={value}
-      className="cursor-pointer whitespace-nowrap border-b-2 border-transparent px-3 py-2.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] data-[state=active]:border-[var(--accent)] data-[state=active]:text-[var(--text-primary)]"
+      className="cursor-pointer whitespace-nowrap rounded-t-md border-b-2 border-transparent px-3 py-2.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] data-[state=active]:border-[var(--accent)] data-[state=active]:text-[var(--text-primary)]"
     >
       {children}
     </Tabs.Trigger>

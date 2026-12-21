@@ -23,6 +23,7 @@ import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ErrorState } from '../components/ui/ErrorState';
 import { TextInput } from '../components/ui/Input';
+import { PageHeader } from '../components/ui/PageHeader';
 import { StatusBadge, type StatusTone } from '../components/ui/StatusBadge';
 import { TableSkeleton } from '../components/ui/TableSkeleton';
 import { useToast } from '../components/ui/Toast';
@@ -115,23 +116,7 @@ export function BuildsPage() {
 
   return (
     <div>
-      {/* Header */}
-      <div
-        className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-4"
-        style={{ borderColor: 'var(--border-subtle)' }}
-      >
-        <div>
-          <h1
-            className="text-[19px] font-semibold tracking-[-0.02em]"
-            style={{ color: 'var(--text-primary)' }}
-          >
-            {t('builds.title')}
-          </h1>
-          <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-            {t('builds.subtitle')}
-          </p>
-        </div>
-      </div>
+      <PageHeader title={t('builds.title')} subtitle={t('builds.subtitle')} />
 
       {/* Filter bar */}
       <div
@@ -184,7 +169,7 @@ export function BuildsPage() {
             style={{ borderColor: 'var(--border-subtle)' }}
           >
             {buildsQuery.isLoading ? (
-              <table className="w-full">
+              <table className="w-full text-left text-[13px]">
                 <tbody>
                   <TableSkeleton rows={5} columns={3} />
                 </tbody>

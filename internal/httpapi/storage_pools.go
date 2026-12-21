@@ -79,6 +79,13 @@ func (s *Server) registerStoragePoolRoutes() {
 					FSAccelEnabled: b.FSAccelEnabled, FSAccelPrefix: &b.FSAccelPrefix, FSAccelHeader: &b.FSAccelHeader,
 				},
 			})
+			if err == nil {
+				isDef := pool.IsDefault
+				s.recordPrincipalAudit(ctx, "storage_pool.create", "storage_pool", pool.ID.String(), "success", storagePoolAuditDetail{
+					ResourceName: pool.Name, Driver: pool.Driver, IsDefault: &isDef,
+					ClientIP: auth.ClientIPFrom(ctx), AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+				})
+			}
 			return storagePoolOutput(ctx, pool, err)
 		})
 	huma.Register(s.humaAPI, op("getStoragePool", http.MethodGet, "/{id}", "Get storage pool configuration and usage", http.StatusOK),
@@ -109,6 +116,13 @@ func (s *Server) registerStoragePoolRoutes() {
 					FSAccelEnabled: b.FSAccelEnabled, FSAccelPrefix: b.FSAccelPrefix, FSAccelHeader: b.FSAccelHeader,
 				},
 			})
+			if err == nil {
+				isDef := pool.IsDefault
+				s.recordPrincipalAudit(ctx, "storage_pool.update", "storage_pool", pool.ID.String(), "success", storagePoolAuditDetail{
+					ResourceName: pool.Name, Driver: pool.Driver, IsDefault: &isDef,
+					ClientIP: auth.ClientIPFrom(ctx), AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+				})
+			}
 			return storagePoolOutput(ctx, pool, err)
 		})
 	huma.Register(s.humaAPI, op("deleteStoragePool", http.MethodDelete, "/{id}", "Delete an unused storage pool", http.StatusNoContent),
@@ -120,6 +134,9 @@ func (s *Server) registerStoragePoolRoutes() {
 			if err != nil {
 				return nil, toAPIError(ctx, err)
 			}
+			s.recordPrincipalAudit(ctx, "storage_pool.delete", "storage_pool", id.String(), "success", storagePoolAuditDetail{
+				ClientIP: auth.ClientIPFrom(ctx), AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+			})
 			return &struct{}{}, nil
 		})
 	huma.Register(s.humaAPI, op("testStoragePool", http.MethodPost, "/{id}/test", "Test storage pool connectivity", http.StatusOK),

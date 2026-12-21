@@ -36,6 +36,7 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { ErrorState } from '../components/ui/ErrorState';
 import { TextInput } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
+import { PageHeader } from '../components/ui/PageHeader';
 import { AppSelect } from '../components/ui/Select';
 import { AppSwitch } from '../components/ui/Switch';
 import { TableSkeleton } from '../components/ui/TableSkeleton';
@@ -146,27 +147,18 @@ export function StoragePoolsPage() {
 
   return (
     <div>
-      <div
-        className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-4"
-        style={{ borderColor: 'var(--border-subtle)' }}
-      >
-        <div>
-          <h1
-            className="text-[19px] font-semibold tracking-[-0.02em]"
-            style={{ color: 'var(--text-primary)' }}
-          >
-            {t('pools.title')}
-          </h1>
-          <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-            {t('pools.subtitle')}
-          </p>
-        </div>
-
-        <Button variant="primary" size="sm" onClick={openCreate}>
-          <Plus className="h-3.5 w-3.5" />
-          {t('pools.new')}
-        </Button>
-      </div>
+      <PageHeader
+        title={t('pools.title')}
+        subtitle={t('pools.subtitle')}
+        actions={
+          pools.length > 0 ? (
+            <Button variant="primary" size="sm" onClick={openCreate}>
+              <Plus className="h-3.5 w-3.5" />
+              {t('pools.new')}
+            </Button>
+          ) : undefined
+        }
+      />
 
       {deleteError && (
         <div

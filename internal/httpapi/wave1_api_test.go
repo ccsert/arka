@@ -36,6 +36,10 @@ func (s *wave1TestStore) GetUser(_ context.Context, id domain.UserID) (domain.Us
 	return u, nil
 }
 
+func (s *wave1TestStore) InsertAuditEvent(context.Context, domain.AuditEvent) error {
+	return nil
+}
+
 func (s *wave1TestStore) UpdateUser(_ context.Context, user domain.User) (domain.User, error) {
 	if _, ok := s.users[user.ID]; !ok {
 		return domain.User{}, domain.NotFound("user not found")

@@ -25,6 +25,7 @@ import {
 import { getHealth, getReadiness } from '../client/sdk.gen';
 import { unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { useBranding } from '../lib/branding';
 import { formatRegistryVersion } from '../lib/buildVersion';
 import {
   canAccessAuditsPage,
@@ -34,7 +35,7 @@ import {
 import { BreadcrumbProvider, useBreadcrumbContext } from '../lib/breadcrumb';
 import { getCommandShortcutLabel } from '../lib/hooks';
 import { useI18n } from '../lib/i18n';
-import { ArkaMark } from './ui/ArkaMark';
+import { BrandLogo } from './ui/BrandLogo';
 import { Button, ThemeLangControls } from './ui/Button';
 import { RouteFallback } from './ui/RouteFallback';
 
@@ -71,6 +72,7 @@ export function Layout() {
 
 function LayoutShell() {
   const { principal, logout } = useAuth();
+  const { branding } = useBranding();
   const { t } = useI18n();
   const { detailLabel } = useBreadcrumbContext();
   const navigate = useNavigate();
@@ -247,7 +249,7 @@ function LayoutShell() {
       ];
     }
     if (p.startsWith('/public')) return [{ label: t('nav.groupWorkspace'), to: '/' }, { label: t('nav.publicBrowse') }];
-    return [{ label: 'Arka' }];
+    return [{ label: branding.siteName }];
   })();
 
   const versionLabel = formatRegistryVersion(healthQuery.data?.version);
@@ -257,11 +259,11 @@ function LayoutShell() {
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden select-none">
       {/* Brand header */}
       <div className={`mb-3 flex items-center ${compact ? 'justify-center px-0' : 'justify-between px-2'}`}>
-        <Link to={isAuthenticated ? '/' : '/public'} className="flex items-center gap-2">
-          <ArkaMark size={24} className="shrink-0" />
+        <Link to={isAuthenticated ? '/' : '/public'} className="flex min-w-0 items-center gap-2">
+          <BrandLogo size={24} className="shrink-0" />
           {!compact && (
-            <span className="text-[14px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-              Arka
+            <span className="truncate text-[14px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+              {branding.siteName}
             </span>
           )}
         </Link>

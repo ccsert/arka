@@ -62,6 +62,11 @@ func (s *Server) registerWebhookRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
+		en := created.Enabled
+		s.recordPrincipalAudit(ctx, "webhook.create", "webhook", created.ID.String(), "success", webhookAuditDetail{
+			ResourceName: created.Name, URL: created.URL, Enabled: &en, Events: created.Events,
+			ClientIP: auth.ClientIPFrom(ctx), AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+		})
 		return &struct{ Body api.Webhook }{Body: mapWebhook(created)}, nil
 	})
 
@@ -94,6 +99,11 @@ func (s *Server) registerWebhookRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
+		en := wh.Enabled
+		s.recordPrincipalAudit(ctx, "webhook.update", "webhook", wh.ID.String(), "success", webhookAuditDetail{
+			ResourceName: wh.Name, URL: wh.URL, Enabled: &en, Events: wh.Events,
+			ClientIP: auth.ClientIPFrom(ctx), AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+		})
 		return &struct{ Body api.Webhook }{Body: mapWebhook(wh)}, nil
 	})
 
@@ -116,6 +126,11 @@ func (s *Server) registerWebhookRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
+		en := wh.Enabled
+		s.recordPrincipalAudit(ctx, "webhook.update", "webhook", wh.ID.String(), "success", webhookAuditDetail{
+			ResourceName: wh.Name, URL: wh.URL, Enabled: &en, Events: wh.Events,
+			ClientIP: auth.ClientIPFrom(ctx), AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+		})
 		return &struct{ Body api.Webhook }{Body: mapWebhook(wh)}, nil
 	})
 
@@ -159,6 +174,9 @@ func (s *Server) registerWebhookRoutes() {
 		if err := s.enterprise.DeleteWebhook(ctx, id); err != nil {
 			return nil, toAPIError(ctx, err)
 		}
+		s.recordPrincipalAudit(ctx, "webhook.delete", "webhook", id.String(), "success", webhookAuditDetail{
+			ClientIP: auth.ClientIPFrom(ctx), AuthMethod: auth.PrincipalFrom(ctx).AuthMethod,
+		})
 		return &struct{}{}, nil
 	})
 

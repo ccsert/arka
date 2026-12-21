@@ -8,6 +8,7 @@ import { Button } from '../../components/ui/Button';
 import { CopyButton } from '../../components/ui/CopyButton';
 import { TextInput } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
+import { SectionToolbar } from '../../components/ui/SectionToolbar';
 import { AppSelect } from '../../components/ui/Select';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { AppSwitch } from '../../components/ui/Switch';
@@ -100,22 +101,20 @@ export function AccessUsersTab({ usersQuery, currentUserId }: { usersQuery: UseQ
   return (
     <>
       <Tabs.Content value="users">
-        <div
-          className="flex items-center justify-between border-b px-6 py-2.5"
-          style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
-        >
-          <span className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-            <UserIcon className="h-3.5 w-3.5" />
-            {t('access.users')} ({users.length})
-          </span>
-          <Button size="sm" variant="primary" onClick={() => setUserDialogOpen(true)}>
-            <Plus className="h-3.5 w-3.5" />
-            {t('access.createUser')}
-          </Button>
-        </div>
+        <SectionToolbar
+          icon={<UserIcon className="h-3.5 w-3.5" />}
+          title={t('access.users')}
+          count={users.length}
+          actions={
+            <Button size="sm" variant="primary" onClick={() => setUserDialogOpen(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              {t('access.createUser')}
+            </Button>
+          }
+        />
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left text-[13px]">
             <thead
               className="border-b text-[11px] font-medium uppercase tracking-wider"
               style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}

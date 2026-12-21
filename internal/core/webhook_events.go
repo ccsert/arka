@@ -25,6 +25,7 @@ func (k *Kernel) persistAuditedEvent(ctx context.Context, ev spi.Event, auditAct
 	}); err != nil {
 		return err
 	}
+	auth.MarkRequestAudited(ctx)
 	if err := k.enqueuePublicationWebhook(ctx, &ev); err != nil {
 		return err
 	}

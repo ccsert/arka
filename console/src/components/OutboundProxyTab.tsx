@@ -81,7 +81,7 @@ export function OutboundProxyTab() {
 
   if (proxyQuery.isError) {
     return (
-      <div className="max-w-5xl px-6 py-5">
+      <div className="px-6 py-5">
         <ErrorState error={proxyQuery.error} onRetry={() => void proxyQuery.refetch()} />
       </div>
     );
@@ -121,10 +121,14 @@ export function OutboundProxyTab() {
   };
 
   return (
-    <div className="max-w-4xl px-6 py-5">
+    <div className="px-6 py-6">
       <section
         className="overflow-hidden rounded-lg border"
-        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+        style={{
+          borderColor: 'var(--border-subtle)',
+          backgroundColor: 'var(--bg-surface)',
+          boxShadow: 'var(--shadow-card-highlight)',
+        }}
       >
         <div
           className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3"
