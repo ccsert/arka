@@ -146,3 +146,14 @@ arkactl security licenses set "$REPO_ID" --data '{
   ```bash
   arkactl security licenses set "$REPO_ID" --mode audit --json
   ```
+
+---
+
+## 6. 双层全面审计拦截与语义化审计控制台（`v1.2`）
+
+Arka 采用基于 PostgreSQL 的**双层审计模型**，确保关键变更与越权尝试无遗漏落盘：
+
+1. **高保真领域审计**：覆盖账号登录（成功与失败）、OIDC 单点登录、修改密码、用户增改与角色/禁用变更、团队与成员管理、API 令牌签发与吊销、OIDC/LDAP/Workload OIDC 提供方、OpenPGP 签名密钥、存储池、Webhook 与系统品牌配置等操作，记录资源名称快照、来源 IP 与认证方式，绝不记录密码、密钥或 Base64 Logo 原文。
+2. **全局 Huma 安全网中间件**：挂载于 `enforceAPITokenScope` 之前，结合请求级去重标记（`auth.WithAuditTracker`），对所有未显式写入领域审计的写操作、`exportAuditEvents` 以及 `401/403` 越权拒绝自动兜底记录；拒绝事件按 IP+路径限流（30 条/分钟）防止暴力泛洪打爆数据库，写入失败通过 `slog.Warn` 显式告警。
+
+在 **Console → 审计日志（`/audits`）** 中，90+ 动作代码与 29 类资源类型自动映射为中英文可读标签、分类与风险提示，并提供一句话目标/变更摘要、可搜索动作筛选器、结构化元数据卡片（动作代码 / 资源 ID / 来源 IP / Request ID）及可折叠原始 JSON。

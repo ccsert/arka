@@ -19,7 +19,7 @@ Precedence order: `--url` / `--token` flags → `ARKA_URL` / `ARKA_TOKEN` enviro
 
 | Area | Commands |
 | :--- | :--- |
-| **Health, Identity & Version** | `health`, `ready`, `auth whoami`, `auth logout`, `auth change-password`, `version`, `overview`, `observability` |
+| **Health, Identity & Version** | `health`, `ready`, `auth whoami`, `auth logout`, `auth change-password`, `version`, `overview`, `observability`, `branding get|update|reset` |
 | **Formats & Repositories** | `formats list`, `repo list`, `repo get <id>`, `repo create`, `repo update <id>`, `repo delete <id>`, `repo snippets <id>`, `repo promote <id>` |
 | **Assets, Properties & Search** | `asset list|tree|inspect|upload|download`, `properties get|set|delete`, `search --sha256 <hash> --property key=value` |
 | **Builds & Promotion** | `builds list|get|create|delete|promote --dry-run` |
@@ -35,6 +35,20 @@ Call any operation from the embedded OpenAPI 3.1 catalog directly:
 arkactl api list --json
 arkactl api call getStoragePoolUsage --param "id=$POOL_ID" --json
 ```
+
+---
+
+## System Branding (`v1.2`)
+
+Administrators can customize the Console site name, login subtitle, and optional Light/Dark logos (≤ 256 KiB each; PNG, WebP, JPEG, ICO, or sanitized SVG) in **Console → Platform → Branding** or via `arkactl`:
+
+```bash
+arkactl branding get --json
+arkactl branding update --data '{"siteName":"Acme Registry","subtitle":"Internal Artifact Hub"}' --json
+arkactl branding reset --json
+```
+
+Updates apply immediately to the sidebar, login page, browser `<title>`, and favicon without restarting the server.
 
 ---
 

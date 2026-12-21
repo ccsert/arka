@@ -19,7 +19,7 @@ arkactl --profile prod ready --json
 
 | 场景 | 常用命令 |
 | :--- | :--- |
-| **健康、身份与版本** | `health`、`ready`、`auth whoami`、`auth logout`、`auth change-password`、`version`、`overview`、`observability` |
+| **健康、身份与版本** | `health`、`ready`、`auth whoami`、`auth logout`、`auth change-password`、`version`、`overview`、`observability`、`branding get|update|reset` |
 | **格式与仓库** | `formats list`、`repo list`、`repo get <id>`、`repo create`、`repo update <id>`、`repo delete <id>`、`repo snippets <id>`、`repo promote <id>` |
 | **资产、属性与全局搜索** | `asset list|tree|inspect|upload|download`、`properties get|set|delete`、`search --sha256 <hash> --property key=value` |
 | **构建与不可变晋级** | `builds list|get|create|delete|promote --dry-run` |
@@ -35,6 +35,20 @@ arkactl --profile prod ready --json
 arkactl api list --json
 arkactl api call getStoragePoolUsage --param "id=$POOL_ID" --json
 ```
+
+---
+
+## 系统品牌配置（`v1.2`）
+
+管理员可在 **Console → 平台与运维 → 品牌与外观** 或通过 `arkactl` 自定义站点名称、登录副标题及亮/暗双主题 Logo（单张 ≤ 256 KiB，支持 PNG、WebP、JPEG、ICO 及安全校验后的 SVG）：
+
+```bash
+arkactl branding get --json
+arkactl branding update --data '{"siteName":"Acme Registry","subtitle":"内部制品中心"}' --json
+arkactl branding reset --json
+```
+
+保存后无需重启服务，立即同步生效于侧边栏、登录页、浏览器标题与 favicon。
 
 ---
 

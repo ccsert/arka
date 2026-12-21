@@ -173,13 +173,14 @@ curl -fsS -u admin:arka-admin-dev "$BASE/repository/my-raw/hello.txt"
 
 ---
 
-## 功能全景（`v1.0.0` & `v1.1+`）
+## 功能全景（`v1.0.0`–`v1.2+`）
 
 - **26 个独立格式插件**。覆盖 Hosted、Proxy 和 Group，按驱动能力启用：包括 `raw`、`maven`、`npm`、`pypi`、`oci`（Docker/OCI v2）、`go`（含离线 `sumdb` 代理）、`cargo`、`helm`、`conan`、`nuget`（v3）、`apt`（Debian/Ubuntu + OpenPGP 自动刷新）、`rpm`（YUM/DNF + 分拆索引 + OpenPGP）、`composer`（Packagist v2）、`rubygems`、`huggingface`（AI 模型 + Git LFS）、`alpine`（APK）、`conda`、`terraform`（Provider 与 Module）、`ohpm`（OpenHarmony）、`gitlfs`、`pub`（Dart/Flutter v2）、`swift`（SE-0292）、`cocoapods`（CDN Trunk）、`cran`（R）、`ansible`（Galaxy v3）和 `hex`（Elixir/Erlang）。
 - **统一双架构交付与离线验签**。双架构（`linux/amd64` + `linux/arm64`）`ghcr.io/ccsert/arka` 与 `arka-scanner` 镜像、OCI Helm Chart（`oci://ghcr.io/ccsert/charts/arka`）、Unix + Windows 独立 `arkactl` 归档、Cosign Keyless OIDC 签名，以及零外网 `scripts/verify-release-offline.sh` 离线校验。
 - **云原生数据面、存储与高可用**。RustFS/S3 302 预签名、Azure Blob 存储池（静态密钥、SAS、托管身份）、文件系统 `X-Accel-Redirect` / `X-Sendfile` 零拷贝卸载、HTTP `Range`（206）/`ETag`（304）、分设 TTL 与发布冷却期、流式代理下载、出站代理、Routing Rules、存储池热更新与容量配额（HTTP 507）、PostgreSQL `LISTEN/NOTIFY` 跨副本失效与 `FOR UPDATE SKIP LOCKED` 异步任务、Maven/OCI 语义化及 RE2 保留规则、Blob GC、Prometheus `/metrics`、Grafana 仪表板与 OTLP 追踪。
 - **供应链安全、漏洞库自动轮换与 SBOM 许可证门禁**。Teams 角色继承、Portable CSEL、OIDC PKCE + 纯 Go RFC 4511 LDAP/AD、独立 `arka-scanner` Sidecar（只读漏洞库 + 零外网 `egress: []`、双阶段 `scanner.dbUpdater` CronJob 原子轮换保留 `keepReleases: 2` 代际、`/readyz` 503 时 `/metrics` 仍 200 并暴露 96h 预警指标）、Group SHA-256 证据复用、下载隔离、**SBOM 许可证合规门禁**（`off`/`audit`/`enforce`，纯 Go SPDX 2.3 支持 `AND`/`OR`/`WITH`/`LicenseRef` 与带过期时间豁免）、Cosign/DSSE 验签与 OpenPGP 分阶段密钥轮换。
 - **Nexus 3 零停机切换**。健康与拓扑预检、`preserve_topology` 建仓、可恢复的多格式 SHA-256 同步、切换就绪工作台（`verified` / `manual_required` / `blocked`）、逐项 `retry-failed`、按水位增量同步、`arkactl migration cutover-check --source-wide`，以及按需启用的 `/service/rest/v1/*` 适配器。
+- **白标品牌配置、双层全面审计与统一质感管理台（`v1.2`）**。支持自定义网站名称、副标题与亮/暗双主题 Logo（`GET`/`PUT`/`DELETE /api/v1/system/branding`、`arkactl branding`、**平台与运维 → 品牌与外观**实时双主题预览）；双层审计拦截（领域精细审计 + Huma 安全网兜底 + 限流 `401/403` 越权拒绝记录，绝不落盘密码/密钥）；语义化审计日志页（90+ 中英文动作标签、操作摘要、结构化详情与可折叠 JSON）；全站统一满宽 `PageHeader`/`SectionToolbar`/`SegmentedControl` 布局原语，以及极简 50/50 亮/暗双主题分屏登录页。
 
 ---
 

@@ -4,6 +4,22 @@ All notable changes to Arka are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-21
+
+White-label system branding, two-layer comprehensive audit interception, semantic Audit Log Console, full-site UI consistency upgrade, and minimalist dual-theme login experience.
+
+### Added
+
+- **White-label system branding (`0035`).** Added `GET`/`PUT`/`DELETE /api/v1/system/branding` and `arkactl branding get|update|reset` backed by `system_settings` (with split `outbound_proxy_policy_upsert` / `outbound_proxy_policy_delete` triggers so branding updates never invalidate outbound proxy policies). Administrators can customize the site name, subtitle, and dual-theme Light/Dark logos (≤ 256 KiB each, raster magic-byte verification, strict SVG XSS rejection) with live side-by-side preview in **Console → Platform → Branding**, dynamic browser `<title>` and favicon updates, and `localStorage` cache hydration to avoid flashes on reload.
+- **Two-layer comprehensive audit interception.** Added rich, secret-free domain audits (login success/failure, OIDC SSO login, password changes, user/role/disable updates, team/member changes, API token issuance/revocation, OIDC/LDAP/Workload OIDC providers, OpenPGP signing keys, storage pools, webhooks, and branding changes) storing resource name snapshots, client IP, and auth method. Paired with Huma `auditSafetyNetMiddleware` (running before `enforceAPITokenScope`) capturing every mutating `/api/v1/*` endpoint, `exportAuditEvents`, and rate-limited `401/403` access denials (30/min per IP+path), plus `auth.WithAuditTracker` request deduplication and `slog.Warn` persistence failure logging.
+- **Semantic Audit Log Console (`/audits`).** Added `auditCatalog.ts` mapping 90+ audit actions across 8 categories and 29 resource types to bilingual labels and risk indicators, normalizing extended outcomes (`rejected`/`queued`/`completed`), and generating concise one-line target & change summaries. Upgraded `/audits` with a searchable action selector (`AppSelect`), `SegmentedControl` outcome filter, metadata summary tiles (`Action Code`, `Resource ID`, `Client IP`, `Request ID`), structured key-value detail view, and collapsible raw JSON inspection.
+- **Shared Console layout primitives & dual-theme login artwork.** Introduced `PageHeader`, `SectionToolbar`, `SegmentedControl`, and `BrandLogo` components plus `accept` support in `FileDropzone`. Added bespoke Light and Dark architectural vault visuals for `/login`.
+
+### Changed
+
+- **Full-site Console visual consistency & polish.** Unified `Access` (all 6 tabs) and `Platform` (all tabs including new `Branding`) to 100% full-bleed `SectionToolbar` + `text-[13px]` table/list layouts, aligned `Overview`, `Repositories`, `Storage Pools`, `Builds` (added missing `text-[13px]` table class), `Jobs`, and `Public Portal` onto `PageHeader` / `SegmentedControl`, standardized repository settings tabs to `max-w-4xl`, removed duplicate primary CTAs on empty states, replaced `<Link><Button>` nesting with navigation handlers, and refined keyboard-only `[role="tab"]:focus-visible` styling in Light & Dark themes (added `--bg-sticky` and `--shadow-card-highlight` tokens).
+- **Minimalist 50/50 split Login page.** Redesigned `/login` into a balanced 50/50 split with an unobstructed full-height rounded gallery frame on the left (bare logo + site name top-left, subtle subtitle + public portal link along the bottom, automatic Light/Dark artwork swap) and a centered 360px sign-in form on the right.
+
 ## [1.1.0] - 2026-12-03
 
 Enterprise supply-chain, keyless CI federation, multi-cloud storage, build promotion, and Webhook 2.0 release (zero new Go dependencies).

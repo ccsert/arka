@@ -146,3 +146,14 @@ arkactl security licenses set "$REPO_ID" --data '{
   ```bash
   arkactl security licenses set "$REPO_ID" --mode audit --json
   ```
+
+---
+
+## 6. Comprehensive Audit Interception & Semantic Audit Console (`v1.2`)
+
+Arka enforces a **two-layer audit model** backed by PostgreSQL so critical actions and denied access attempts cannot silently bypass the audit trail:
+
+1. **High-fidelity domain audits**: Explicit, secret-free events for logins (success and failure), OIDC SSO callbacks, password changes, user/role/disable updates, team/member management, API token creation/revocation, OIDC/LDAP/Workload OIDC providers, OpenPGP signing keys, storage pools, webhooks, and system branding. Events capture durable resource name snapshots, client IP, and auth method—never passwords, secrets, or base64 logo payloads.
+2. **Global Huma safety-net middleware**: Wraps every `/api/v1/*` operation ahead of `enforceAPITokenScope`. Using request-scoped deduplication (`auth.WithAuditTracker`), any mutating endpoint, `exportAuditEvents`, or `401/403` denial that did not already record a rich domain event is automatically persisted. Denied-event writes are bounded per IP+path (30/min) to protect PostgreSQL from brute-force floods, and persistence failures emit structured `slog.Warn` logs.
+
+In **Console → Audit Log (`/audits`)**, 90+ action codes across 8 categories and 29 resource types render as human-readable bilingual labels with risk indicators, one-line target/change summaries, searchable action filtering, structured metadata tiles (`Action Code`, `Resource ID`, `Client IP`, `Request ID`), and collapsible raw JSON.
