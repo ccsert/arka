@@ -94,34 +94,74 @@ func (s *Server) registerRetentionLibrary() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		id, err := domain.ParseRetentionDefinitionID(in.ID)
-		if err != nil || id.IsZero() {
-			return nil, toAPIError(ctx, domain.InvalidInput("invalid retention definition"))
-		}
-		b := in.Body
-		if len(b.RepoIDs) == 0 || (b.Action != "attach" && b.Action != "detach") {
-			return nil, toAPIError(ctx, domain.InvalidInput("provide repositories and a binding action"))
-		}
-		c := domain.RetentionBindingChange{DefinitionID: id, Detach: b.Action == "detach"}
-		if b.PreviousID != "" {
-			c.PreviousID, err = domain.ParseRetentionDefinitionID(b.PreviousID)
-			if err != nil || c.PreviousID.IsZero() || c.PreviousID == id || c.Detach {
-				return nil, toAPIError(ctx, domain.InvalidInput("invalid previous binding"))
-			}
-		}
-		seen := make(map[domain.RepoID]bool)
-		for _, raw := range b.RepoIDs {
-			repo, err := domain.ParseRepoID(raw)
-			if err != nil || repo.IsZero() || seen[repo] {
-				return nil, toAPIError(ctx, domain.InvalidInput("invalid or duplicate repository"))
-			}
-			seen[repo] = true
-			c.Repositories = append(c.Repositories, repo)
+		c, err := parseBindingChange(in.ID, in.Body)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
 		}
 		if err := lib.ChangeRetentionBindings(ctx, c); err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		s.recordPrincipalAudit(ctx, "retention.bindings", "retention_definition", id.String(), "success", b)
+		s.recordPrincipalAudit(ctx, "retention.bindings", "retention_definition", in.ID, "success", in.Body)
 		return &struct{}{}, nil
 	})
+	huma.Register(s.humaAPI, huma.Operation{OperationID: "previewRetentionBindings", Method: http.MethodPost, Path: path + "/{id}/impact", Summary: "Compare cleanup candidates before changing policy bindings without issuing plans", Tags: []string{"Retention"}}, func(ctx context.Context, in *struct {
+		ID   string `path:"id" format:"uuid"`
+		Body api.ChangeRetentionBindingsRequest
+	}) (*struct {
+		Body api.RetentionBindingImpactList
+	}, error) {
+		if _, err := s.retentionLibrary(ctx); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		if s.retention == nil {
+			return nil, toAPIError(ctx, domain.InvalidState("retention unavailable"))
+		}
+		c, err := parseBindingChange(in.ID, in.Body)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		result, err := s.retention.PreviewBindings(ctx, auth.PrincipalFrom(ctx), c)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		out := api.RetentionBindingImpactList{Total: len(result), Items: make([]api.RetentionBindingImpact, 0, len(result))}
+		for _, r := range result {
+			out.Items = append(out.Items, api.RetentionBindingImpact{
+				RepoID: r.RepoID.String(), Status: r.Status, PausesSchedule: r.PausesSchedule,
+				Before: r.Before, After: r.After, Added: r.Added, Removed: r.Removed, Bytes: r.Bytes, Guarded: r.Guarded,
+				AddedSample: r.AddedSample, RemovedSample: r.RemovedSample,
+			})
+		}
+		return &struct {
+			Body api.RetentionBindingImpactList
+		}{out}, nil
+	})
+}
+
+func parseBindingChange(rawID string, b api.ChangeRetentionBindingsRequest) (domain.RetentionBindingChange, error) {
+	id, err := domain.ParseRetentionDefinitionID(rawID)
+	if err != nil || id.IsZero() {
+		return domain.RetentionBindingChange{}, domain.InvalidInput("invalid retention definition")
+	}
+
+	if len(b.RepoIDs) == 0 || (b.Action != "attach" && b.Action != "detach") {
+		return domain.RetentionBindingChange{}, domain.InvalidInput("provide repositories and a binding action")
+	}
+	c := domain.RetentionBindingChange{DefinitionID: id, Detach: b.Action == "detach"}
+	if b.PreviousID != "" {
+		c.PreviousID, err = domain.ParseRetentionDefinitionID(b.PreviousID)
+		if err != nil || c.PreviousID.IsZero() || c.PreviousID == id || c.Detach {
+			return domain.RetentionBindingChange{}, domain.InvalidInput("invalid previous binding")
+		}
+	}
+	seen := make(map[domain.RepoID]bool)
+	for _, raw := range b.RepoIDs {
+		repo, err := domain.ParseRepoID(raw)
+		if err != nil || repo.IsZero() || seen[repo] {
+			return domain.RetentionBindingChange{}, domain.InvalidInput("invalid or duplicate repository")
+		}
+		seen[repo] = true
+		c.Repositories = append(c.Repositories, repo)
+	}
+	return c, nil
 }

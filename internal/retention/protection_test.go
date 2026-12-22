@@ -43,7 +43,7 @@ func TestExplainFileConditions(t *testing.T) {
 			if got != tc.reason || !slices.Equal(detail.Groups, tc.matched) || len(detail.Conditions) != 3 {
 				t.Fatalf("%s: %+v", got, detail)
 			}
-			candidates, _ := s.candidates([]domain.Asset{a}, pol, nil)
+			candidates, _ := s.candidates([]domain.Asset{a}, pol, nil, nil)
 			if (len(candidates) == 1) != (got == "candidate") {
 				t.Fatal("explanation diverged from preview")
 			}

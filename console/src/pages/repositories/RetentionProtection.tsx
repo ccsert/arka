@@ -7,9 +7,9 @@ import { Button } from '../../components/ui/Button';
 import { TextInput } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { AppSelect } from '../../components/ui/Select';
-import { StatusBadge } from '../../components/ui/StatusBadge';
+import { DecisionResult } from '../../components/RetentionDecision';
 import { useToast } from '../../components/ui/Toast';
-import { ApiError, formatDate, unwrap } from '../../lib/api';
+import { ApiError, unwrap } from '../../lib/api';
 import { useI18n } from '../../lib/i18n';
 
 const muted = 'text-xs leading-5 text-[var(--text-secondary)]';
@@ -25,10 +25,6 @@ function FileDecision({ policy }: { policy: RetentionPolicy }) {
   });
   const submit = () => { if (path && !query.isPending) query.mutate(path); };
   const data = query.data;
-  const label = (name: string) => {
-    const d = policy.bindings?.find((item) => item.name === name);
-    return d ? name + ' · v' + d.version : name;
-  };
   return <div className="space-y-3">
     <div className="flex items-end gap-2">
       <TextInput label={t('guard.file')} value={path} placeholder={t('guard.example')} className="min-w-0 flex-1"
@@ -40,38 +36,7 @@ function FileDecision({ policy }: { policy: RetentionPolicy }) {
     </div>
     {query.isError && <p role="alert" className={muted}>{t(query.error instanceof ApiError && query.error.status === 404
       ? 'guard.notFound' : 'guard.failed')}</p>}
-    {data && (data.policyUpdatedAt !== policy.updatedAt
-      ? <p role="alert" className={muted}>{t('retention.stale')}</p>
-      : <div className="space-y-3 border-t border-[var(--border-subtle)] pt-3 text-sm" role="status">
-        <div className="flex flex-wrap items-center gap-2">
-          <StatusBadge tone={data.reason === 'candidate' ? 'warning' : 'success'}>
-            {t(data.reason === 'candidate' ? 'guard.candidate' : 'guard.keep')}
-          </StatusBadge>
-          <span className={muted}>{formatDate(data.evaluatedAt)}</span>
-        </div>
-        <p>{t(`guard.reason.${data.reason}`)}</p>
-        <dl className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)] text-xs">
-          {data.conditions?.map((c) => <div className="flex justify-between gap-4 py-2" key={c.group}>
-            <dt className="min-w-0 break-all">{c.policy ? label(c.policy) : t('guard.group', { n: c.group })}</dt>
-            <dd className="text-right text-[var(--text-secondary)]">
-              {t(`guard.condition.${c.outcome}`)}
-              {c.policy && data.keptBy?.includes(c.policy) && <p className="mt-1 font-medium text-[var(--status-success-text)]">
-                {t('guard.floor', { count: policy.bindings?.find((item) => item.name === c.policy)?.keepLatest ?? 0 })}
-              </p>}
-            </dd>
-          </div>)}
-          {data.protectedBy?.map((name) => <div className="flex justify-between gap-4 py-2" key={name}>
-            <dt className="break-all">{label(name)}</dt><dd>{t('guard.protectOnly')}</dd>
-          </div>)}
-          {data.build && <div className="flex justify-between gap-4 py-2">
-            <dt>{t('guard.builds')}</dt><dd>{t(data.build === 'promoted' ? 'guard.promoted' : 'guard.build')}</dd>
-          </div>}
-          {data.protectedPrefix && <div className="flex justify-between gap-4 py-2">
-            <dt>{t('guard.directory')}</dt><dd className="break-all font-mono">{data.protectedPrefix}</dd>
-          </div>}
-        </dl>
-        <p className={muted}>{t('guard.readOnly')}</p>
-      </div>)}
+    {data && <DecisionResult policy={policy} data={data} />}
   </div>;
 }
 
@@ -131,6 +96,7 @@ export function RetentionProtection({ policy, name, busy }: {
           options={modes.map((value) => ({ value, label: t(`guard.mode.${value}`) }))}
           onValueChange={(value) => { const choice = modes.find((m) => m === value); if (choice) setMode(choice); }} />
         <p className={muted}>{t('guard.scope')}</p>
+        {policy.versionGrouping !== 'asset' && <p className={muted}>{t('guard.groupScope')}</p>}
         <TextInput label={t('guard.directory')} value={prefix} maxLength={4096} disabled={save.isPending}
           onChange={setPrefix} placeholder={t('guard.prefixExample')} hint={t('guard.prefixHint')} />
         {invalid && <p role="alert" className="text-xs text-[var(--status-danger-text)]">{t('guard.invalid')}</p>}

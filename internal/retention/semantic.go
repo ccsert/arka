@@ -14,6 +14,7 @@ import (
 )
 
 type evaluation struct {
+	buildRefs    map[string]string
 	scanned      int64
 	result       domain.RetentionRunResult
 	revision     int64
@@ -24,6 +25,29 @@ type evaluation struct {
 // Evaluate against one catalog revision. Both the generic path and format
 // planners use the same fixed clock for a preview and its subsequent replay.
 func (s *Service) evaluate(ctx context.Context, repo domain.Repository, pol domain.RetentionPolicy, now time.Time) (evaluation, error) {
+	var registry *spi.FormatRegistry
+	if s.semantic != nil {
+		registry = s.semantic.Formats()
+	}
+	prefix := ""
+	if len(pol.Rules) == 0 && len(pol.Bindings) == 0 {
+		var driver spi.FormatDriver
+		if registry != nil {
+			driver, _ = registry.Get(repo.Format)
+		}
+		if _, semantic := driver.(spi.SemanticRetentionPlanner); !semantic {
+			prefix = pol.PathPrefix
+		}
+	}
+	assets, revision, builds, err := s.semanticSnapshot(ctx, repo.ID, prefix, pol.BuildProtection)
+	if err != nil {
+		return evaluation{}, err
+	}
+	return s.evaluateSnapshot(ctx, repo, pol, now, assets, revision, builds, nil)
+}
+
+// The caller owns the asset slice. Generic selection may compact and sort it.
+func (s *Service) evaluateSnapshot(ctx context.Context, repo domain.Repository, pol domain.RetentionPolicy, now time.Time, assets []domain.Asset, revision int64, builds map[string]string, focus *Explanation) (evaluation, error) {
 	var out evaluation
 	var registry *spi.FormatRegistry
 	var driver spi.FormatDriver
@@ -46,18 +70,11 @@ func (s *Service) evaluate(ctx context.Context, repo domain.Repository, pol doma
 	planner, semantic := driver.(spi.SemanticRetentionPlanner)
 	combined := len(pol.Rules) > 0 || len(pol.Bindings) > 0
 
-	prefix := ""
-	if !semantic && !combined {
-		prefix = pol.PathPrefix
-	}
 	guarded := pol.ProtectedPrefix != "" || (pol.BuildProtection != "" && pol.BuildProtection != "off")
 	if guarded && !SupportsFileProtection(registry, repo) {
 		return out, domain.InvalidState("file protection unsupported for this repository")
 	}
-	assets, revision, builds, err := s.semanticSnapshot(ctx, repo.ID, prefix, pol.BuildProtection)
-	if err != nil {
-		return out, err
-	}
+	out.buildRefs = builds
 	out.revision = revision
 	out.scanned = int64(len(assets))
 	res := domain.RetentionRunResult{ProtectionChecked: guarded, RepoID: repo.ID, DryRun: true, DeletedPaths: []string{}}
@@ -83,7 +100,7 @@ func (s *Service) evaluate(ctx context.Context, repo domain.Repository, pol doma
 			check = selection.newKeepCheck
 		}
 		var bs spi.BlobStore
-		plan, err := planner.PlanRetention(ctx, spi.RetentionInput{
+		input := spi.RetentionInput{
 			Repository: repo, Assets: assets, KeepLastVersions: pol.KeepLastVersions, Now: now, NewKeepCheck: check,
 			Eligible: func(a domain.Asset) bool { return len(selection.matching(a)) > 0 },
 			Open: func(ctx context.Context, a domain.Asset) (io.ReadCloser, error) {
@@ -99,10 +116,12 @@ func (s *Service) evaluate(ctx context.Context, repo domain.Repository, pol doma
 				}
 				return bs.Open(ctx, a.ObjectKey())
 			},
-		})
+		}
+		plan, spared, err := planWithGuards(ctx, planner, input, pol, builds, selection, focus)
 		if err != nil {
 			return out, err
 		}
+		res.GuardedFiles = spared
 		res.Semantic = &plan.Summary
 		out.deleted = plan.Delete
 		out.replacements = plan.Replacements
@@ -114,8 +133,8 @@ func (s *Service) evaluate(ctx context.Context, repo domain.Repository, pol doma
 		sort.Slice(out.replacements, func(i, j int) bool { return out.replacements[i].Path < out.replacements[j].Path })
 		unmanaged = plan.Unmanaged
 	}
-	files, count := selection.candidates(unmanaged, pol, builds)
-	res.GuardedFiles = count
+	files, count := selection.candidates(unmanaged, pol, builds, focus)
+	res.GuardedFiles += count
 	out.deleted = append(out.deleted, files...)
 	if semantic {
 		sort.Slice(out.deleted, func(i, j int) bool { return out.deleted[i].Path < out.deleted[j].Path })

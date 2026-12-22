@@ -89,6 +89,9 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 	// follows their lifetime even if the retention scope excludes index paths.
 	entriesByReferrer := make(map[imageManifest][]domain.Asset)
 	for _, entry := range referrerEntries {
+		if input.Protected != nil && input.Protected(entry.Path) {
+			continue
+		}
 		image, _, digest, _ := parseReferrerKey(entry.Path)
 		referrer := imageManifest{image, digest}
 		if liveReferrers[referrer] == 0 {
@@ -367,4 +370,45 @@ func manifestReachable(graph map[string]manifestReferences, stack []string, atta
 		}
 	}
 	return marked
+}
+
+// Keep all tags and digest aliases of a protected manifest in its image.
+// The normal reachability walk then preserves children, referrers and blobs.
+// Legacy global manifest keys have no image scope.
+func (*Driver) RetentionGuards(assets []domain.Asset, protected func(string) bool) map[string]string {
+	guards := make(map[string]string)
+	pinned := make(map[imageManifest]string)
+	for _, a := range assets {
+		if !protected(a.Path) {
+			continue
+		}
+		guards[a.Path] = a.Path
+		if image, subject, referrer, ok := parseReferrerKey(a.Path); ok {
+			pinned[imageManifest{image, subject}] = a.Path
+			pinned[imageManifest{image, referrer}] = a.Path
+		}
+		if key, ok := parseManifestKey(a.Path); ok && key.kind != deletedDigestSuffix && sha256HexRe.MatchString(a.SHA256) {
+			pinned[imageManifest{key.image, a.SHA256}] = a.Path
+		}
+	}
+	if len(pinned) == 0 {
+		return guards
+	}
+	for _, a := range assets {
+		if guards[a.Path] != "" {
+			continue
+		}
+		key, ok := parseManifestKey(a.Path)
+		if !ok || key.kind == deletedDigestSuffix {
+			continue
+		}
+		anchor := pinned[imageManifest{key.image, a.SHA256}]
+		if anchor == "" {
+			anchor = pinned[imageManifest{"", a.SHA256}]
+		}
+		if anchor != "" {
+			guards[a.Path] = anchor
+		}
+	}
+	return guards
 }

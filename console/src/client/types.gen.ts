@@ -2100,6 +2100,32 @@ export type RestoreSummary = {
     usedBytes?: number;
 };
 
+export type RetentionBindingImpact = {
+    added: number;
+    addedSample?: Array<string> | null;
+    after: number;
+    before: number;
+    /**
+     * Logical bytes selected after the proposed change
+     */
+    bytes: number;
+    guarded: number;
+    pausesSchedule: boolean;
+    removed: number;
+    removedSample?: Array<string> | null;
+    repoId: string;
+    status: 'ready' | 'activeLocal' | 'stale';
+};
+
+export type RetentionBindingImpactList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<RetentionBindingImpact> | null;
+    total: number;
+};
+
 export type RetentionCandidate = {
     /**
      * Selected by the format driver, rather than matching a group directly
@@ -2156,6 +2182,10 @@ export type RetentionExplanation = {
     conditions?: Array<RetentionCondition> | null;
     evaluatedAt: string;
     groups?: Array<number> | null;
+    /**
+     * Protected member retaining this group
+     */
+    guardPath?: string;
     keptBy?: Array<string> | null;
     /**
      * Cleanup policies meeting all conditions before protection
@@ -2165,7 +2195,7 @@ export type RetentionExplanation = {
     policyUpdatedAt: string;
     protectedBy?: Array<string> | null;
     protectedPrefix?: string;
-    reason: 'candidate' | 'excluded' | 'protected' | 'latest' | 'release' | 'build' | 'promoted' | 'age' | 'unknownDownload' | 'recent' | 'outside';
+    reason: 'candidate' | 'excluded' | 'protected' | 'latest' | 'release' | 'build' | 'promoted' | 'age' | 'unknownDownload' | 'recent' | 'outside' | 'unit' | 'dependency' | 'derived' | 'metadata' | 'format';
 };
 
 export type RetentionHistoryEntry = {
@@ -4708,6 +4738,11 @@ export type RestoreSummaryWritable = {
     usedBytes?: number;
 };
 
+export type RetentionBindingImpactListWritable = {
+    items: Array<RetentionBindingImpact> | null;
+    total: number;
+};
+
 export type RetentionDefinitionWritable = {
     createdAt: string;
     id: string;
@@ -4730,6 +4765,10 @@ export type RetentionExplanationWritable = {
     conditions?: Array<RetentionCondition> | null;
     evaluatedAt: string;
     groups?: Array<number> | null;
+    /**
+     * Protected member retaining this group
+     */
+    guardPath?: string;
     keptBy?: Array<string> | null;
     /**
      * Cleanup policies meeting all conditions before protection
@@ -4739,7 +4778,7 @@ export type RetentionExplanationWritable = {
     policyUpdatedAt: string;
     protectedBy?: Array<string> | null;
     protectedPrefix?: string;
-    reason: 'candidate' | 'excluded' | 'protected' | 'latest' | 'release' | 'build' | 'promoted' | 'age' | 'unknownDownload' | 'recent' | 'outside';
+    reason: 'candidate' | 'excluded' | 'protected' | 'latest' | 'release' | 'build' | 'promoted' | 'age' | 'unknownDownload' | 'recent' | 'outside' | 'unit' | 'dependency' | 'derived' | 'metadata' | 'format';
 };
 
 export type RetentionHistoryItemListWritable = {
@@ -8870,6 +8909,33 @@ export type ChangeRetentionBindingsResponses = {
 };
 
 export type ChangeRetentionBindingsResponse = ChangeRetentionBindingsResponses[keyof ChangeRetentionBindingsResponses];
+
+export type PreviewRetentionBindingsData = {
+    body: ChangeRetentionBindingsRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/retention-policies/{id}/impact';
+};
+
+export type PreviewRetentionBindingsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type PreviewRetentionBindingsError = PreviewRetentionBindingsErrors[keyof PreviewRetentionBindingsErrors];
+
+export type PreviewRetentionBindingsResponses = {
+    /**
+     * OK
+     */
+    200: RetentionBindingImpactList;
+};
+
+export type PreviewRetentionBindingsResponse = PreviewRetentionBindingsResponses[keyof PreviewRetentionBindingsResponses];
 
 export type ListRoutingRulesData = {
     body?: never;

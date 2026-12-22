@@ -92,6 +92,7 @@ func (s *Service) PreviewJob(ctx context.Context, actor domain.Principal, job do
 		}
 		p.Stage = "storing"
 		p.Scanned = e.scanned
+		p.GuardedFiles = e.result.GuardedFiles
 		p.EvaluatedCount = e.result.EvaluatedCount
 		for i, a := range e.deleted {
 			if err := add(a, e.result.Candidates[i]); err != nil {

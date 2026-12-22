@@ -16,6 +16,8 @@ type SemanticRetentionPlanner interface {
 }
 
 type RetentionInput struct {
+	// Protected includes direct guards and their complete format units.
+	Protected func(string) bool
 	// NewKeepCheck creates independent counters for each image or snapshot coordinate.
 	// Call in newest-first order, once per complete version.
 	NewKeepCheck     func() func([]domain.Asset) bool
@@ -66,4 +68,10 @@ type RetentionLibrary interface {
 	ListRetentionDefinitions(context.Context) ([]domain.RetentionDefinition, error)
 	PublishRetentionDefinition(context.Context, domain.RetentionDefinition) (domain.RetentionDefinition, error)
 	ChangeRetentionBindings(context.Context, domain.RetentionBindingChange) error
+}
+
+// RetentionGuardProvider opts semantic planners into repository protection.
+// Keys are stored paths; values identify the protected file anchoring a unit.
+type RetentionGuardProvider interface {
+	RetentionGuards(assets []domain.Asset, protected func(string) bool) map[string]string
 }

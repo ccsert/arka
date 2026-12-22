@@ -6688,6 +6688,113 @@
         ],
         "type": "object"
       },
+      "RetentionBindingImpact": {
+        "additionalProperties": false,
+        "properties": {
+          "added": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "addedSample": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "after": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "before": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "bytes": {
+            "description": "Logical bytes selected after the proposed change",
+            "format": "int64",
+            "type": "integer"
+          },
+          "guarded": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pausesSchedule": {
+            "type": "boolean"
+          },
+          "removed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "removedSample": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "repoId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "activeLocal",
+              "stale"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "repoId",
+          "status",
+          "pausesSchedule",
+          "before",
+          "after",
+          "added",
+          "removed",
+          "bytes",
+          "guarded"
+        ],
+        "type": "object"
+      },
+      "RetentionBindingImpactList": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RetentionBindingImpactList.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RetentionBindingImpact"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
       "RetentionCandidate": {
         "additionalProperties": false,
         "properties": {
@@ -6890,6 +6997,10 @@
               "null"
             ]
           },
+          "guardPath": {
+            "description": "Protected member retaining this group",
+            "type": "string"
+          },
           "keptBy": {
             "items": {
               "type": "string"
@@ -6940,7 +7051,12 @@
               "age",
               "unknownDownload",
               "recent",
-              "outside"
+              "outside",
+              "unit",
+              "dependency",
+              "derived",
+              "metadata",
+              "format"
             ],
             "type": "string"
           }
@@ -16922,6 +17038,58 @@
           }
         },
         "summary": "Attach, upgrade or detach a manual retention version on hosted repositories (admin only)",
+        "tags": [
+          "Retention"
+        ]
+      }
+    },
+    "/api/v1/retention-policies/{id}/impact": {
+      "post": {
+        "operationId": "previewRetentionBindings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeRetentionBindingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionBindingImpactList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Compare cleanup candidates before changing policy bindings without issuing plans",
         "tags": [
           "Retention"
         ]

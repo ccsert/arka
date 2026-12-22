@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, ArrowUpRight, Plus, Search, ShieldCheck } from 'lucide-react';
-import { changeRetentionBindings, listRetentionDefinitions, publishRetentionDefinition } from '../client/sdk.gen';
+import { changeRetentionBindings, previewRetentionBindings, listRetentionDefinitions, publishRetentionDefinition } from '../client/sdk.gen';
 import type { Repository, RetentionDefinition } from '../client/types.gen';
+import { BindingImpact } from '../components/BindingImpact';
 import { Button } from '../components/ui/Button';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ErrorState } from '../components/ui/ErrorState';
@@ -79,6 +80,20 @@ function BindingForm({ binding, repos, focus, close }: {
   const { policy, action, previous } = binding;
   const [filter, setFilter] = useState('');
   const [ids, setIds] = useState<string[]>(() => repos.some((r) => r.id === focus) ? [focus] : []);
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
+  const impact = useMutation({
+    mutationFn: async () => {
+      const controller = new AbortController();
+      active.current = controller;
+      return unwrap(await previewRetentionBindings({
+        path: { id: policy.id }, body: { action, repoIds: ids, previousId: previous?.id }, signal: controller.signal,
+      }));
+    },
+    onError: (err) => { if (!active.current?.signal.aborted) toast.apiError(err); },
+    onSettled: () => { active.current = null; },
+  });
+  const blocked = impact.data?.items?.some((r) => r.status !== 'ready');
   const update = useMutation({
     mutationFn: async () => unwrapVoid(await changeRetentionBindings({
       path: { id: policy.id }, body: { action, repoIds: ids, previousId: previous?.id },
@@ -95,7 +110,7 @@ function BindingForm({ binding, repos, focus, close }: {
   });
   const title = previous ? t('library.upgrade', { version: policy.version }) : t(action === 'attach' ? 'library.attach' : 'library.detach');
   const visible = repos.filter((r) => r.name.toLowerCase().includes(filter.toLowerCase()));
-  return <Modal open title={title} description={t('library.bindHint')}
+  return <Modal open size="lg" title={title} description={t('library.bindHint')}
     onOpenChange={(open) => { if (!open && !update.isPending) close(); }}>
     <div className="space-y-3">
       <div className="break-words text-sm font-medium">{policy.name} {previous && <>v{previous.version} → </>}v{policy.version}</div>
@@ -108,15 +123,18 @@ function BindingForm({ binding, repos, focus, close }: {
       <div className="max-h-64 divide-y divide-[var(--border-subtle)] overflow-y-auto">
         {visible.map((r) => <div key={r.id} className="py-2">
           <AppSwitch label={r.name} description={r.format} checked={ids.includes(r.id)}
-            disabled={update.isPending || (!ids.includes(r.id) && ids.length >= 100)}
-            onCheckedChange={(on) => setIds((old) => on ? [...old, r.id] : old.filter((id) => id !== r.id))} />
+            disabled={update.isPending || impact.isPending || (!ids.includes(r.id) && ids.length >= 100)}
+            onCheckedChange={(on) => { impact.reset(); setIds((old) => on ? [...old, r.id] : old.filter((id) => id !== r.id)); }} />
         </div>)}
         {!visible.length && <p className={muted}>{t('library.noTargets')}</p>}
       </div>
-      {ids.length > 0 && <p className="max-h-24 overflow-y-auto break-words text-xs">{repos.filter((r) => ids.includes(r.id)).map((r) => r.name).join(' · ')}</p>}
-      <div className="flex justify-end gap-2">
+      {impact.data?.items && <BindingImpact rows={impact.data.items} repos={repos} />}
+      {!impact.data && ids.length > 0 && <p className="max-h-24 overflow-y-auto break-words text-xs">{repos.filter((r) => ids.includes(r.id)).map((r) => r.name).join(' · ')}</p>}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button size="sm" variant="secondary" disabled={update.isPending || impact.isPending || !ids.length}
+          onClick={() => impact.mutate()}>{t(impact.isPending ? 'impact.checking' : 'impact.check')}</Button>
         <Button size="sm" variant="secondary" disabled={update.isPending} onClick={close}>{t('common.cancel')}</Button>
-        <Button size="sm" variant={action === 'detach' ? 'danger' : 'primary'} disabled={!ids.length || update.isPending}
+        <Button size="sm" variant={action === 'detach' ? 'danger' : 'primary'} disabled={!ids.length || update.isPending || impact.isPending || blocked}
           onClick={() => update.mutate()}>{title} ({ids.length})</Button>
       </div>
     </div>

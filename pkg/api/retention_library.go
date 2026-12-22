@@ -34,3 +34,21 @@ type ChangeRetentionBindingsRequest struct {
 	Action     string   `json:"action" enum:"attach,detach"`
 	PreviousID string   `json:"previousId,omitempty" doc:"For explicit version changes, the currently pinned version ID"`
 }
+
+type RetentionBindingImpact struct {
+	RepoID         string   `json:"repoId" format:"uuid"`
+	Status         string   `json:"status" enum:"ready,activeLocal,stale"`
+	PausesSchedule bool     `json:"pausesSchedule"`
+	Before         int64    `json:"before"`
+	After          int64    `json:"after"`
+	Added          int64    `json:"added"`
+	Removed        int64    `json:"removed"`
+	Bytes          int64    `json:"bytes" doc:"Logical bytes selected after the proposed change"`
+	Guarded        int64    `json:"guarded"`
+	AddedSample    []string `json:"addedSample,omitempty"`
+	RemovedSample  []string `json:"removedSample,omitempty"`
+}
+type RetentionBindingImpactList struct {
+	Items []RetentionBindingImpact `json:"items"`
+	Total int                      `json:"total"`
+}

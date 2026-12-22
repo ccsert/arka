@@ -344,6 +344,7 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
             repo={repo}
             totalAssetCount={assetsQuery.data?.total ?? (repo.usageRestricted ? undefined : repo.assetCount)}
             canWrite={canRepoWrite}
+            canExplainRetention={isAdmin && repo.type === 'hosted'}
             canDirectoryDelete={canDirectoryDelete}
             initialUploadOpen={initialUploadOpen}
             showAssetEvidence={

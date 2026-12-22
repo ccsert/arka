@@ -239,6 +239,7 @@ test('a member can browse and download only the CSEL scope and cannot write or a
     await expect(member.getByRole('button', { name: /^restricted\b/ })).toHaveCount(0);
     await member.getByRole('button').filter({ has: member.getByText('visible.txt', { exact: true }) }).click();
     await downloadAndCheck(member, 'visible.txt', sha256(visibleBytes));
+    await expect(member.getByRole('button', { name: 'Explain a file' })).toHaveCount(0);
 
     await member.goto(`/repositories/${repo.id}?tab=html`);
     const directory = member.getByRole('table', { name: 'HTML View' });
@@ -1212,4 +1213,80 @@ test('retention protection explains build outputs, directory locks and overlappi
   await dialog.getByRole('button', { name: '查询', exact: true }).click();
   await expect(dialog).toContainText('文件路径和内容与构建记录一致');
   await page.screenshot({ path: testInfo.outputPath('guard-build.png') });
+});
+
+test('binding impact compares two repositories and the asset inspector explains a protected snapshot', async ({ page }, testInfo) => {
+  const headers = await signIn(page);
+  const create = async (name: string, format: string) => {
+    const response = await page.request.post('/api/v1/repositories', { headers, data: { name, format, type: 'hosted' } });
+    expect(response.status()).toBe(201);
+    return await response.json() as Repository;
+  };
+  const raw = await create('impact-ci', 'raw');
+  const java = await create('impact-java', 'maven');
+  const put = async (repo: Repository, path: string) => {
+    const file = await page.request.put('/repository/' + repo.name + '/' + path, { headers, data: path });
+    expect(file.status()).toBe(201);
+  };
+  for (const file of ['old.log', 'test.log', 'new.log']) await put(raw, 'ci/' + file);
+  const dir = 'org/example/app/1-SNAPSHOT/';
+  const stem = (i: number) => dir + 'app-1-20261222.0' + i + '0000-' + i;
+  for (const i of [1, 2, 3]) {
+    await put(java, stem(i) + '.jar');
+    await put(java, stem(i) + '-sources.jar');
+  }
+  const anchor = stem(1) + '.jar';
+  const sibling = stem(1) + '-sources.jar';
+  const build = await page.request.post('/api/v1/builds', { headers, data: {
+    name: 'impact-snapshot', number: '1', status: 'success', artifacts: [{ repositoryId: java.id, path: anchor }],
+  } });
+  expect(build.status()).toBe(201);
+  const published = await page.request.post('/api/v1/retention-policies', { headers, data: {
+    name: 'Keep most recent', allPaths: true, keepLatest: 1,
+  } });
+  expect(published.status()).toBe(201);
+  await page.goto('/retention');
+  const section = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Keep most recent' }) });
+  await section.getByRole('button', { name: 'Bind repositories' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('switch', { name: /impact-ci/ }).click();
+  await dialog.getByRole('switch', { name: /impact-java/ }).click();
+  const analyze = dialog.getByRole('button', { name: 'Analyze impact' });
+  await analyze.click();
+  await expect(dialog).toContainText('Analyzed 2/2 repositories');
+  await expect(dialog).toContainText('6 added');
+  await expect(dialog).toContainText('ci/old.log');
+  await expect(dialog).toContainText('Candidates 0 → 4');
+  const policy = '/api/v1/repositories/' + java.id + '/retention';
+  expect((await page.request.get(policy, { headers })).status()).toBe(404);
+  await page.screenshot({ path: testInfo.outputPath('impact.png') });
+  await dialog.getByRole('switch', { name: /impact-ci/ }).click();
+  await expect(dialog).not.toContainText('Analyzed 2/2 repositories');
+  await dialog.getByRole('button', { name: 'Bind repositories (1)' }).click();
+  await expect(section.getByRole('link', { name: java.name })).toBeVisible();
+  const saved = await (await page.request.get(policy, { headers })).json();
+  const protection = await page.request.put(policy + '/protection', { headers, data: {
+    buildProtection: 'all', protectedPrefix: '', expectedUpdatedAt: saved.updatedAt,
+  } });
+  expect(protection.status()).toBe(200);
+  const inspect = async (repo: Repository, path: string) => {
+    await page.goto('/repositories/' + repo.id + '?' + new URLSearchParams({ view: 'tree', path }));
+    await page.getByRole('button', { name: 'Explain a file', exact: true }).click();
+  };
+  await inspect(raw, 'ci/old.log');
+  await expect(dialog).toContainText('No retention policy');
+  await page.keyboard.press('Escape');
+  await inspect(java, sibling);
+  await expect(dialog).toContainText('A protected file retains');
+  await expect(dialog).toContainText(anchor);
+  await dialog.getByRole('link', { name: 'Open repository retention' }).click();
+  await expect(page).toHaveURL(new RegExp('tab=retention'));
+  await page.goto('/repositories/' + java.id + '?' + new URLSearchParams({ view: 'tree', path: sibling }));
+  await page.getByRole('button', { name: 'System Theme', exact: true }).click();
+  await page.getByRole('button', { name: 'Light Theme', exact: true }).click();
+  await page.getByRole('button', { name: '切换为简体中文' }).click();
+  await page.getByRole('button', { name: '查询文件去留' }).click();
+  await expect(dialog).toContainText('受保护的关联文件');
+  await expect(dialog).toContainText(anchor);
+  await page.screenshot({ path: testInfo.outputPath('snapshot-guard.png') });
 });

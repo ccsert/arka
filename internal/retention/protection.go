@@ -17,7 +17,8 @@ func SupportsFileProtection(registry *spi.FormatRegistry, repo domain.Repository
 	}
 	d, ok := registry.Get(repo.Format)
 	_, semantic := d.(spi.SemanticRetentionPlanner)
-	return ok && !semantic
+	_, grouped := d.(spi.RetentionGuardProvider)
+	return ok && (!semantic || grouped)
 }
 
 func (s *Service) protectionAccess(ctx context.Context, actor domain.Principal, id domain.RepoID) error {
@@ -72,6 +73,7 @@ type Condition struct {
 }
 
 type Explanation struct {
+	GuardPath                            string
 	Conditions                           []Condition
 	Path, Reason, Build, ProtectedPrefix string
 	PolicyUpdatedAt, EvaluatedAt         time.Time
@@ -90,6 +92,14 @@ func (s *Service) Explain(ctx context.Context, actor domain.Principal, id domain
 	pol, err := s.retention.GetRetentionPolicyByRepo(ctx, id)
 	if err != nil {
 		return result, err
+	}
+	repo, err := s.repos.GetRepository(ctx, id)
+	if err != nil {
+		return result, err
+	}
+	driver, _ := s.semantic.Formats().Get(repo.Format)
+	if _, ok := driver.(spi.SemanticRetentionPlanner); ok {
+		return s.explainSemantic(ctx, repo, pol, path)
 	}
 	store, ok := s.retention.(spi.RetentionPreviewStore)
 	if !ok {

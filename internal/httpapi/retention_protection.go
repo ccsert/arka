@@ -50,6 +50,6 @@ func (s *Server) registerRetentionProtection() {
 		for _, outcome := range v.Conditions {
 			conditions = append(conditions, api.RetentionCondition{Policy: outcome.Policy, Outcome: outcome.Outcome, Group: outcome.Group})
 		}
-		return &struct{ Body api.RetentionExplanation }{api.RetentionExplanation{Conditions: conditions, Path: v.Path, Reason: v.Reason, Build: v.Build, ProtectedPrefix: v.ProtectedPrefix, PolicyUpdatedAt: v.PolicyUpdatedAt, EvaluatedAt: v.EvaluatedAt, Matches: v.Matches, ProtectedBy: v.ProtectedBy, KeptBy: v.KeptBy, Groups: v.Groups}}, nil
+		return &struct{ Body api.RetentionExplanation }{api.RetentionExplanation{GuardPath: v.GuardPath, Conditions: conditions, Path: v.Path, Reason: v.Reason, Build: v.Build, ProtectedPrefix: v.ProtectedPrefix, PolicyUpdatedAt: v.PolicyUpdatedAt, EvaluatedAt: v.EvaluatedAt, Matches: v.Matches, ProtectedBy: v.ProtectedBy, KeptBy: v.KeptBy, Groups: v.Groups}}, nil
 	})
 }

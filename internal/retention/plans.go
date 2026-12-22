@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"maps"
 	"slices"
 	"time"
 
@@ -252,10 +253,15 @@ func (s *Service) commit(ctx context.Context, actor domain.Principal, id domain.
 		}
 		// Build creation and promotion lock the same repository row. Recheck
 		// under the publication lock after planning and before the first write.
-		if result.ProtectionChecked && len(e.deleted) > 0 {
+		if result.ProtectionChecked && (len(e.deleted) > 0 || len(e.replacements) > 0) {
 			refs, err := s.buildPaths(tx, id, pol.BuildProtection)
 			if err != nil {
 				return err
+			}
+			// A new reference on a sibling can pin a whole unit or prevent
+			// a metadata rewrite even if that sibling was never a candidate.
+			if result.Semantic != nil && !maps.Equal(refs, e.buildRefs) {
+				return domain.Conflict("group protection changed; preview again")
 			}
 			for _, a := range e.deleted {
 				if refs[a.Path] != "" {

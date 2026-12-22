@@ -150,13 +150,22 @@ func (s retentionSelection) groupMatches(a domain.Asset, detail *Explanation) ([
 	return nil, reason
 }
 
-func (s retentionSelection) candidates(assets []domain.Asset, pol domain.RetentionPolicy, builds map[string]string) ([]domain.Asset, int64) {
+func (s retentionSelection) candidates(assets []domain.Asset, pol domain.RetentionPolicy, builds map[string]string, focus *Explanation) ([]domain.Asset, int64) {
 	scoped := selectAssetCandidates(assets, s.inScope, 0)
 	next := s.fileSequence(pol)
 	var out []domain.Asset
 	var guarded int64
 	for _, a := range scoped {
-		switch next(a, builds[a.Path], nil) {
+		var detail *Explanation
+		if focus != nil && focus.Path == a.Path {
+			detail = focus
+			*detail = Explanation{Path: a.Path, PolicyUpdatedAt: focus.PolicyUpdatedAt, EvaluatedAt: focus.EvaluatedAt}
+		}
+		reason := next(a, builds[a.Path], detail)
+		if detail != nil {
+			detail.Reason = reason
+		}
+		switch reason {
 		case "candidate":
 			out = append(out, a)
 		case "build", "promoted", "release":

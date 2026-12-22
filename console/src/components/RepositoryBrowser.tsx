@@ -43,6 +43,7 @@ import type {
   DirectoryDeleteResponse,
   Repository,
 } from '../client/types.gen';
+import { AssetRetentionDecision } from './RetentionDecision';
 import { AssetDownloadLink } from './AssetDownloadLink';
 import { OciImagesBrowser } from './OciImagesBrowser';
 import { parseOciTagPath } from '../lib/ociBrowser';
@@ -83,6 +84,7 @@ export function RepositoryBrowser({
   totalAssetCount,
   canWrite,
   canDirectoryDelete = false,
+  canExplainRetention = false,
   initialUploadOpen = false,
   showAssetEvidence,
   onDeleteAsset,
@@ -92,6 +94,7 @@ export function RepositoryBrowser({
   totalAssetCount: number | undefined;
   canWrite: boolean;
   canDirectoryDelete?: boolean;
+  canExplainRetention?: boolean;
   initialUploadOpen?: boolean;
   showAssetEvidence: boolean;
   onDeleteAsset: (path: string) => void;
@@ -273,6 +276,7 @@ export function RepositoryBrowser({
               </div>
             ) : detailQuery.data ? (
               <AssetInspectorPane
+                canExplainRetention={canExplainRetention}
                 repo={repo}
                 detail={detailQuery.data}
                 assessmentRepositoryId={searchParams.get('licenseRepo') || undefined}
@@ -1038,6 +1042,7 @@ function PaginationFooter({
 }
 
 function AssetInspectorPane({
+  canExplainRetention,
   repo,
   detail,
   assessmentRepositoryId,
@@ -1049,6 +1054,7 @@ function AssetInspectorPane({
   hideUsage = false,
 }: {
   repo: Pick<Repository, 'id' | 'type' | 'anonymousRead' | 'format'>;
+  canExplainRetention: boolean;
   detail: AssetDetailResponse;
   assessmentRepositoryId?: string;
   canDelete: boolean;
@@ -1177,6 +1183,7 @@ function AssetInspectorPane({
         </div>
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-secondary)]">
+          {canExplainRetention && <AssetRetentionDecision key={detail.asset.id} id={repo.id} path={detail.asset.path} name={detail.repoName} />}
           <span className="font-medium">{formatBytes(detail.asset.sizeBytes)}</span>
           <span>{t('inspector.updatedAt')} {formatDate(detail.asset.updatedAt)}</span>
           {detail.asset.role && !fileOnly(detail.format) && <span>{t(`role.${detail.asset.role}`)}</span>}

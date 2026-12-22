@@ -15,9 +15,10 @@ type RetentionCondition struct {
 }
 
 type RetentionExplanation struct {
+	GuardPath       string               `json:"guardPath,omitempty" doc:"Protected member retaining this group"`
 	Conditions      []RetentionCondition `json:"conditions,omitempty"`
 	Path            string               `json:"path"`
-	Reason          string               `json:"reason" enum:"candidate,excluded,protected,latest,release,build,promoted,age,unknownDownload,recent,outside"`
+	Reason          string               `json:"reason" enum:"candidate,excluded,protected,latest,release,build,promoted,age,unknownDownload,recent,outside,unit,dependency,derived,metadata,format"`
 	Build           string               `json:"build,omitempty" enum:"build,promoted"`
 	ProtectedPrefix string               `json:"protectedPrefix,omitempty"`
 	PolicyUpdatedAt time.Time            `json:"policyUpdatedAt"`

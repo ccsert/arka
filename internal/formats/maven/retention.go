@@ -183,3 +183,52 @@ func (d *snapshotDirectory) refreshMetadata(dir string, retained []snapshotBuild
 	}
 	return result, nil
 }
+
+// A pinned part retains its entire timestamped build. A pinned metadata file
+// also prevents rewriting its snapshot directory when another build expires.
+func (*Driver) RetentionGuards(assets []domain.Asset, protected func(string) bool) map[string]string {
+	type unit struct {
+		dir string
+		key snapshotBuildKey
+	}
+	groups := make(map[unit]string)
+	metadata := make(map[string]string)
+	guards := make(map[string]string)
+	for _, a := range assets {
+		if !protected(a.Path) {
+			continue
+		}
+		guards[a.Path] = a.Path
+		dir := path.Dir(a.Path)
+		if !strings.HasSuffix(dir, "-SNAPSHOT") {
+			continue
+		}
+		if _, _, ok := splitMetadataRequest(a.Path); ok {
+			metadata[dir] = a.Path
+		} else if key, _, ok := parseSnapshotPart(a, dir, path.Base(a.Path)); ok {
+			groups[unit{dir, key}] = a.Path
+		}
+	}
+	if len(metadata) == 0 && len(groups) == 0 {
+		return guards
+	}
+	for _, a := range assets {
+		if guards[a.Path] != "" {
+			continue
+		}
+		dir := path.Dir(a.Path)
+		if !strings.HasSuffix(dir, "-SNAPSHOT") {
+			continue
+		}
+		if anchor := metadata[dir]; anchor != "" {
+			guards[a.Path] = anchor
+			continue
+		}
+		if key, _, ok := parseSnapshotPart(a, dir, path.Base(a.Path)); ok {
+			if anchor := groups[unit{dir, key}]; anchor != "" {
+				guards[a.Path] = anchor
+			}
+		}
+	}
+	return guards
+}
