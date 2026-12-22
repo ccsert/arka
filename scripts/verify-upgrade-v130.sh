@@ -10,7 +10,7 @@ baseline=${3:-}
 archive="$(cd "$(dirname "$archive")" && pwd)/$(basename "$archive")"
 [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+([.-][0-9A-Za-z.-]+)?$ ]]
 test -s "$archive"
-stage=$(mktemp -d "${TMPDIR:-/tmp}/arka-upgrade-v130.XXXXXXXX")
+stage=$(mktemp -d "/tmp/arka-upgrade-v130.XXXXXXXX")
 name=$(basename "$stage" | tr '[:upper:]' '[:lower:]')
 active="$name-server"
 db="$name-pg"
@@ -132,13 +132,22 @@ json PUT "api/v1/jobs/$archived_job/acknowledgement" "$(jq -nc --arg updated "$(
 req "$base/api/v1/jobs/summary" | jq -e '.openFailures==0 and .acknowledgedFailures==1' >/dev/null
 stop
 
+# Give the rolled-back scheduler a fresh lease in the isolated DB, not the
+# 24-hour lease held by the previous process.
+psql_fixture -c "DELETE FROM scheduler_leases WHERE lease_key='schedule:retention'" >/dev/null
 start old 1.3.0
 login
+for ((i=0; i<10; i++)); do
+  [[ "$(psql_fixture -c "SELECT count(*) FROM scheduler_leases WHERE lease_key='schedule:retention'")" = 1 ]] && break
+  sleep 1
+done
+test "$(psql_fixture -c "SELECT count(*) FROM scheduler_leases WHERE lease_key='schedule:retention'")" = 1
 req "$base/$retention" | jq -e '.enabled==false' >/dev/null
 code=$(curl --noproxy '*' -sS -o "$stage/rollback-response.json" -w '%{http_code}' -X POST   -H "Authorization: Bearer $token" -H 'Content-Type: application/json'   --data '{"dryRun":false}' "$base/$retention/run")
 [[ "$code" = 409 ]]
 jq -e '(.detail // "") | contains("disabled")' "$stage/rollback-response.json" >/dev/null
 assets_still_present
+test "$(psql_fixture -c "SELECT count(*) FROM async_jobs WHERE kind='retention_run' AND repo_id='$repo'")" = 0
 # An old client can still see the original dead-letter job. Its old retry
 # transition must not carry the acknowledgement into a new attempt.
 req "$base/api/v1/jobs/$archived_job" | jq -e '.status=="dead_letter" and .lastError=="isolated historical failure"' >/dev/null
