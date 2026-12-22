@@ -130,7 +130,8 @@ func (k *Kernel) ServeAsset(w http.ResponseWriter, r *http.Request, repo domain.
 	}
 	// 4. Optional RustFS / S3 302 presigned download offloading.
 	// Serve range and If-Range requests here, where Arka's validators apply.
-	if !hasRange && r.Header.Get("Range") == "" && opts.AllowPresignRedirect && k.presign.Enabled && delivery.AllowPresign && asset.SizeBytes >= k.presign.MinBytes {
+	// A same-origin browser fetch cannot follow an off-site signed URL under Console CSP.
+	if r.Header.Get("X-Arka-Download") != "stream" && !hasRange && r.Header.Get("Range") == "" && opts.AllowPresignRedirect && k.presign.Enabled && delivery.AllowPresign && asset.SizeBytes >= k.presign.MinBytes {
 		if presigner, ok := bs.(spi.PresignableBlobStore); ok {
 			ttl := k.presign.TTL
 			if ttl <= 0 {

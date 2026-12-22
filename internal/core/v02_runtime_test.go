@@ -113,12 +113,12 @@ func TestKernelServeAssetV02(t *testing.T) {
 	asset := domain.Asset{ID: domain.NewAssetID(), Path: "object", SizeBytes: 6, SHA256: "observed", ContentType: "application/example"}
 	store.assets[asset.Path] = asset
 	tests := []struct {
-		name, method, byteRange, ifNoneMatch string
-		minBytes                             int64
-		allowPresign                         bool
-		status                               int
-		body, headerRange                    string
-		openCalls, rangeCalls, presignCalls  int
+		name, method, byteRange, ifNoneMatch, delivery string
+		minBytes                                       int64
+		allowPresign                                   bool
+		status                                         int
+		body, headerRange                              string
+		openCalls, rangeCalls, presignCalls            int
 	}{
 		{name: "head avoids storage", method: http.MethodHead, status: 200},
 		{name: "conditional avoids storage", ifNoneMatch: `W/"observed"`, allowPresign: true, status: 304},
@@ -126,6 +126,8 @@ func TestKernelServeAssetV02(t *testing.T) {
 		{name: "invalid range before redirect", byteRange: "bytes=6-", allowPresign: true, status: 416, headerRange: "bytes */6"},
 		{name: "below minimum streams", minBytes: 7, allowPresign: true, status: 200, body: "abcdef", openCalls: 1},
 		{name: "opt out streams", status: 200, body: "abcdef", openCalls: 1},
+		{name: "console streams", delivery: "stream", allowPresign: true, status: 200, body: "abcdef", openCalls: 1},
+		{name: "console range", delivery: "stream", allowPresign: true, byteRange: "bytes=1-3", status: 206, body: "bcd", headerRange: "bytes 1-3/6", rangeCalls: 1},
 		{name: "redirect at minimum", minBytes: 6, allowPresign: true, status: 302, presignCalls: 1},
 	}
 	for _, tt := range tests {
@@ -135,6 +137,7 @@ func TestKernelServeAssetV02(t *testing.T) {
 			req := httptest.NewRequest(tt.method, "/object", nil)
 			store.downloads = 0
 			req.Header.Set("Range", tt.byteRange)
+			req.Header.Set("X-Arka-Download", tt.delivery)
 			req.Header.Set("If-None-Match", tt.ifNoneMatch)
 			ctx := auth.WithRequestID(auth.WithPrincipal(req.Context(), domain.Principal{Username: "reader"}), "download-request")
 			rec := httptest.NewRecorder()
