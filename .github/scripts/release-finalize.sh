@@ -6,6 +6,13 @@ gh release view "$TAG" --json isDraft,isPrerelease |
   jq -e --argjson prerelease "$IS_PRERELEASE" '.isDraft and .isPrerelease == $prerelease' >/dev/null
 readback=$(mktemp -d)
 trap 'rm -rf "$readback"' EXIT
+gh release view "$TAG" --json body |
+  jq -erj '.body | gsub("\\r\\n"; "\n") | sub("\\n+$"; "")' > "$readback/release-body"
+notes_sha256=$(sha256sum "$readback/release-body" | cut -d ' ' -f 1)
+if [[ $notes_sha256 != "$NOTES_SHA256" ]]; then
+  printf 'Release notes changed after draft verification; refusing to publish.\n' >&2
+  exit 1
+fi
 gh release download "$TAG" --pattern release-manifest.json --dir "$readback"
 manifest="$readback/release-manifest.json"
 printf '%s  %s\n' "$MANIFEST_SHA256" "$manifest" | sha256sum --check --strict
