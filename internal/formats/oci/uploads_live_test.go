@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/formats/oci"
@@ -73,10 +74,13 @@ func TestLiveUploadAcrossReplicas(t *testing.T) {
 			a, da := node()
 			b, db := node()
 			prefix := "/v2/" + repo.Name + "/"
+			// Direct driver calls bypass the router's authentication middleware.
+			// Publication of derived manifests also checks the request context.
+			actor := domain.Principal{Authenticated: true, Role: domain.RoleAdmin, UserID: domain.NewUserID()}
 			call := func(k *core.Kernel, d *oci.Driver, method, path, body string) *httptest.ResponseRecorder {
-				req := httptest.NewRequest(method, path, strings.NewReader(body))
+				req := httptest.NewRequestWithContext(auth.WithPrincipal(ctx, actor), method, path, strings.NewReader(body))
 				rr := httptest.NewRecorder()
-				d.ServeV2(rr, req, spi.ProtocolRequest{Repository: repo, RelPath: strings.TrimPrefix(req.URL.Path, prefix), Principal: domain.Principal{Authenticated: true, Role: domain.RoleAdmin}}, false, k)
+				d.ServeV2(rr, req, spi.ProtocolRequest{Repository: repo, RelPath: strings.TrimPrefix(req.URL.Path, prefix), Principal: actor}, false, k)
 				return rr
 			}
 			check := func(r *httptest.ResponseRecorder, want int) {
