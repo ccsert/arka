@@ -1570,6 +1570,10 @@
               "null"
             ]
           },
+          "canDelete": {
+            "description": "Build detail permission hint. Deletion always rechecks authorization.",
+            "type": "boolean"
+          },
           "ciUrl": {
             "type": "string"
           },
@@ -1599,6 +1603,16 @@
           },
           "number": {
             "type": "string"
+          },
+          "promotionTargets": {
+            "description": "Path-authorized source and target pairs for planning. Policy checks still apply.",
+            "items": {
+              "$ref": "#/components/schemas/BuildPromotionTargets"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "promotions": {
             "items": {
@@ -1732,6 +1746,29 @@
           "promotedCount",
           "skippedCount",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "BuildPromotionTargets": {
+        "additionalProperties": false,
+        "properties": {
+          "sourceRepositoryId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "targetRepositoryIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "sourceRepositoryId",
+          "targetRepositoryIds"
         ],
         "type": "object"
       },
@@ -5114,6 +5151,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "scoped": {
+            "description": "Counts cover readable online repositories, visible files and the distinct versions and blobs they reference",
+            "type": "boolean"
+          },
           "totalBytes": {
             "format": "int64",
             "type": "integer"
@@ -6054,6 +6095,10 @@
           },
           "upstream": {
             "$ref": "#/components/schemas/UpstreamConfigView"
+          },
+          "usageRestricted": {
+            "description": "Repository-wide totals are withheld. Zero counters must not be interpreted as an empty repository.",
+            "type": "boolean"
           },
           "writePolicy": {
             "description": "Hosted repository write policy (default allow)",
@@ -12926,7 +12971,7 @@
             "description": "Error"
           }
         },
-        "summary": "Get high-level registry metrics",
+        "summary": "Get registry metrics for administrators or readable asset metrics for members",
         "tags": [
           "System"
         ]

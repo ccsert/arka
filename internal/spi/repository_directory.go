@@ -23,3 +23,9 @@ type RepositoryDirectoryStore interface {
 	ListRepositoryDirectoryCandidates(context.Context, RepositoryDirectoryFilters) ([]domain.Repository, error)
 	ListRepositoryDirectoryDetails(context.Context, []domain.RepoID) ([]domain.Repository, error)
 }
+
+// ScopedOverviewStore must apply allow to every candidate in scoped repositories.
+// An empty Paths hint never grants unrestricted access.
+type ScopedOverviewStore interface {
+	ScopedOverviewStats(ctx context.Context, whole []domain.RepoID, scoped []AssetSearchScope, allow func(domain.RepoID, string) bool) (OverviewStats, error)
+}

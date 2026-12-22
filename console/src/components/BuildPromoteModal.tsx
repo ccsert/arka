@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -25,21 +25,41 @@ import { AppSelect } from './ui/Select';
 import { AppSwitch } from './ui/Switch';
 import { useToast } from './ui/Toast';
 import { unwrap } from '../lib/api';
+import { hasRepoAction } from '../lib/m2Payloads';
 import { useI18n } from '../lib/i18n';
 import { buildPromoteBuildBody } from '../lib/v11Payloads';
+
+type PromotionChoice = { source: Repository; targets: Repository[] };
+
+export function promotionChoices(build: BuildDetail, repositories: Repository[]): PromotionChoice[] {
+  const byID = new Map(repositories.map((r) => [r.id, r]));
+  const choices: PromotionChoice[] = [];
+  for (const pair of build.promotionTargets ?? []) {
+    const source = byID.get(pair.sourceRepositoryId);
+    if (!source?.online || !hasRepoAction(source, 'read')) continue;
+    const targets: Repository[] = [];
+    for (const id of pair.targetRepositoryIds ?? []) {
+      const target = byID.get(id);
+      if (target?.online && target.id !== source.id && target.type === 'hosted' && target.format === source.format &&
+          target.writePolicy !== 'deny' && hasRepoAction(target, 'write')) targets.push(target);
+    }
+    if (targets.length) choices.push({ source, targets });
+  }
+  return choices;
+}
 
 export function BuildPromoteModal({
   open,
   onOpenChange,
   build,
-  repositories,
+  choices,
   isAdmin,
   onPromoted,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   build: BuildDetail;
-  repositories: Repository[];
+  choices: PromotionChoice[];
   isAdmin: boolean;
   onPromoted: () => void;
 }) {
@@ -47,33 +67,11 @@ export function BuildPromoteModal({
   const toast = useToast();
   const qc = useQueryClient();
 
-  const repoById = useMemo(
-    () => new Map(repositories.map((r) => [r.id, r])),
-    [repositories],
-  );
-
-  const sourceRepos = useMemo(() => {
-    const ids = new Set((build.artifacts ?? []).map((a) => a.repositoryId));
-    return repositories.filter((r) => ids.has(r.id));
-  }, [build.artifacts, repositories]);
-
+  const sourceRepos = choices.map((entry) => entry.source);
   const [sourceRepoId, setSourceRepoId] = useState(sourceRepos[0]?.id ?? '');
-  const selectedSource = repoById.get(sourceRepoId);
-
-  const targetRepos = useMemo(() => {
-    if (!selectedSource) return [];
-    return repositories.filter(
-      (r) =>
-        r.id !== selectedSource.id &&
-        r.type === 'hosted' &&
-        r.format === selectedSource.format,
-    );
-  }, [repositories, selectedSource]);
-
-  const [targetRepoId, setTargetRepoId] = useState(() => targetRepos[0]?.id ?? '');
-  const resolvedTargetRepoId = targetRepos.some((r) => r.id === targetRepoId)
-    ? targetRepoId
-    : targetRepos[0]?.id ?? '';
+  const targetRepos = choices.find((entry) => entry.source.id === sourceRepoId)?.targets ?? [];
+  const [targetRepoId, setTargetRepoId] = useState(targetRepos[0]?.id ?? '');
+  const resolvedTargetRepoId = targetRepos.some((r) => r.id === targetRepoId) ? targetRepoId : '';
 
   const [copyProperties, setCopyProperties] = useState(true);
   const [enforcePolicyGate, setEnforcePolicyGate] = useState(true);
@@ -136,6 +134,7 @@ export function BuildPromoteModal({
             value={sourceRepoId}
             onValueChange={(v) => {
               setSourceRepoId(v);
+              setTargetRepoId(choices.find((entry) => entry.source.id === v)?.targets[0]?.id ?? '');
               setResult(null);
             }}
             options={sourceRepos.map((r) => ({

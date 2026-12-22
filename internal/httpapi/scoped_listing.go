@@ -1,23 +1,5 @@
 package httpapi
 
-import (
-	"context"
-
-	"github.com/ccsert/arka/internal/auth"
-	"github.com/ccsert/arka/internal/domain"
-)
-
-func (s *Server) visibleRepositoryStats(ctx context.Context, repo domain.Repository) (int64, int64, error) {
-	check, err := s.kernel.Auth().RepositoryAccess(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead)
-	if err != nil {
-		return 0, 0, err
-	}
-	if !check(auth.ResourceScope{}) {
-		return 0, 0, nil
-	}
-	return s.kernel.Store().RepositoryStats(ctx, repo.ID)
-}
-
 // Apply pagination after scope filtering so both the page and total describe visible records.
 func scopedPage[T any](limit, offset int, fullAccess bool, read func(int, int) ([]T, int64, error), allowed func(T) bool) ([]T, int64, error) {
 	if fullAccess {

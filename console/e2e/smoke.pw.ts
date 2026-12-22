@@ -59,14 +59,14 @@ async function createRawRepository(page: Page, name: string) {
   await expect(dialog.getByRole('combobox', { name: 'Repository Type', exact: true })).toHaveText('Hosted');
   await dialog.getByLabel(/^Repository Name\*?$/).fill(name);
   const anonymousRead = dialog.getByRole('switch', { name: /^Allow Anonymous Read/ });
-  if (await anonymousRead.isChecked()) await anonymousRead.click();
+  await expect(dialog.getByRole('radio', { name: /Disable Redeploy/ })).toBeChecked();
   await expect(anonymousRead).not.toBeChecked();
   const created = responseFor(page, 'POST', '/api/v1/repositories');
   await dialog.getByRole('button', { name: 'Create', exact: true }).click();
   const response = await created;
   expect(response.status()).toBe(201);
   const repo: Repository = await response.json();
-  expect(repo).toMatchObject({ name, type: 'hosted', format: 'raw', anonymousRead: false });
+  expect(repo).toMatchObject({ name, type: 'hosted', format: 'raw', anonymousRead: false, writePolicy: 'allow_once' });
   await expect(dialog).toBeHidden();
   await openRepository(page, name);
   return repo;
@@ -97,6 +97,26 @@ async function downloadAndCheck(page: Page, filename: string, checksum: string) 
   expect(sha256(await readFile((await file.path())!))).toBe(checksum);
 }
 
+test('repository defaults reset after discarding a public draft', async ({ page }, testInfo) => {
+  await signIn(page);
+  await page.goto('/repositories');
+  const open = page.getByRole('button', { name: 'New Repository', exact: true }).first();
+  const dialog = page.getByRole('dialog');
+  await open.click();
+  await selectOption(page, 'Package Format', 'Raw');
+  const publicRead = dialog.getByRole('switch', { name: /^Allow Anonymous Read/ });
+  await publicRead.click();
+  await expect(publicRead).toBeChecked();
+  await dialog.getByRole('radio', { name: /Allow Redeploy/ }).click();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await open.click();
+  await selectOption(page, 'Package Format', 'Raw');
+  await expect(publicRead).not.toBeChecked();
+  await expect(dialog.getByRole('radio', { name: /Disable Redeploy/ })).toBeChecked();
+  await dialog.screenshot({ path: testInfo.outputPath('repository-defaults.png') });
+});
+
 test('Raw Hosted upload persists after reload and the downloaded bytes match SHA-256', async ({ page }) => {
   const headers = await signIn(page);
   const health = await page.request.get('/api/v1/health');
@@ -112,6 +132,9 @@ test('Raw Hosted upload persists after reload and the downloaded bytes match SHA
   const content = Buffer.from('Arka Console browser smoke fixture\n');
   const hash = sha256(content);
   await upload(page, repo, filename, content);
+  const fileURL = `/repository/${repo.name}/${filename}`;
+  expect((await page.request.get(fileURL)).status()).toBe(401);
+  expect((await page.request.put(fileURL, { headers, data: 'overwrite' })).status()).toBe(409);
 
   await page.reload();
   await expect(page.getByRole('tab', { name: 'Assets (1)', exact: true })).toBeVisible();
@@ -127,8 +150,8 @@ test('Raw Hosted upload persists after reload and the downloaded bytes match SHA
   await downloadAndCheck(page, filename, hash);
 });
 
-test('a member can browse and download only the CSEL scope and cannot write or administer', async ({ page, browser }) => {
-  await signIn(page);
+test('a member can browse and download only the CSEL scope and cannot write or administer', async ({ page, browser }, testInfo) => {
+  const adminHeaders = await signIn(page);
   const repo = await createRawRepository(page, 'smoke-scoped-raw');
   const username = 'smoke-reader';
   const password = 'console-smoke-reader-password';
@@ -137,6 +160,22 @@ test('a member can browse and download only the CSEL scope and cannot write or a
   const visibleBytes = Buffer.from('member-readable bytes\n');
   await upload(page, repo, allowed, visibleBytes);
   await upload(page, repo, restricted, Buffer.from('restricted fixture bytes\n'));
+
+  const targetResult = await page.request.post('/api/v1/repositories', {
+    headers: adminHeaders,
+    data: { name: 'smoke-promo-target', format: 'raw', type: 'hosted', anonymousRead: false },
+  });
+  expect(targetResult.status()).toBe(201);
+  const target: Repository = await targetResult.json();
+  const buildResult = await page.request.post('/api/v1/builds', {
+    headers: adminHeaders,
+    data: {
+      name: 'scope-build', number: '1', status: 'success',
+      artifacts: [{ repositoryId: repo.id, path: allowed, sha256: sha256(visibleBytes) }],
+    },
+  });
+  expect(buildResult.status()).toBe(201);
+  const buildURL = `/api/v1/builds/${(await buildResult.json()).id}`;
 
   await page.getByRole('link', { name: 'Access & Tokens', exact: true }).click();
   await page.getByRole('tab', { name: /Platform Users/ }).click();
@@ -182,7 +221,17 @@ test('a member can browse and download only the CSEL scope and cannot write or a
   try {
     const member = await context.newPage();
     const headers = await signIn(member, username, password);
+    const overview = await member.request.get('/api/v1/overview', { headers });
+    expect(overview.status()).toBe(200);
+    expect(await overview.json()).toMatchObject({
+      scoped: true, repositories: 1, assets: 1, uniqueBlobs: 1, totalBytes: visibleBytes.length,
+    });
+    await member.goto('/');
+    await expect(member.getByText('Readable repositories', { exact: true })).toBeVisible();
+    await expect(member.getByText('Partial access', { exact: true })).toBeVisible();
+    await member.screenshot({ path: testInfo.outputPath('member-overview.png') });
     await openRepository(member, repo.name);
+    await expect(member.getByText('Partial access', { exact: true })).toBeVisible();
     await expect(member.getByRole('link', { name: 'Migrations & Sync' })).toHaveCount(0);
     await expect(member.getByRole('tab', { name: 'Access & Settings' })).toHaveCount(0);
     await expect(member.getByRole('button', { name: 'Upload Asset', exact: true })).toHaveCount(0);
@@ -209,6 +258,38 @@ test('a member can browse and download only the CSEL scope and cannot write or a
     expect(assets.items?.map((asset) => asset.path)).toEqual([allowed]);
     expect((await member.request.get(`/repository/${repo.name}/${restricted}`, { headers })).status()).toBe(403);
     expect((await member.request.put(`/repository/${repo.name}/allowed/new.txt`, { headers, data: 'denied' })).status()).toBe(403);
+
+    const promote = member.getByRole('button', { name: 'Promote build' });
+    const remove = member.getByRole('button', { name: 'Delete build' });
+    await member.goto('/builds');
+    await expect(member.getByRole('link', { name: allowed })).toBeVisible();
+    await expect(promote).toHaveCount(0);
+    await expect(remove).toHaveCount(0);
+    expect((await member.request.delete(buildURL, { headers })).status()).toBe(403);
+    const preview = { sourceRepositoryId: repo.id, targetRepositoryId: target.id, dryRun: true, enforcePolicyGate: true };
+    expect((await member.request.post(`${buildURL}/promote`, { headers, data: preview })).status()).toBe(403);
+    await page.goto('/builds');
+    await expect(page.getByRole('button', { name: 'Promote build' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Delete build' })).toBeVisible();
+    const targetGrant = await page.request.put(`/api/v1/repositories/${target.id}/grants`, {
+      headers: adminHeaders, data: { userId: user.id, permission: 'write', pathPrefix: 'allowed/' },
+    });
+    expect(targetGrant.ok()).toBe(true);
+    await member.reload();
+    await expect(promote).toBeVisible();
+    await expect(remove).toHaveCount(0);
+    await member.getByRole('button', { name: 'System Theme', exact: true }).click();
+    await member.getByRole('button', { name: 'Light Theme', exact: true }).click();
+    await member.getByRole('button', { name: '切换为简体中文' }).click();
+    await member.getByRole('button', { name: '晋级制品' }).click();
+    await expect(member.getByRole('dialog')).toContainText(target.name);
+    const planned = responseFor(member, 'POST', `${buildURL}/promote`);
+    await member.getByRole('button', { name: 'Dry-Run 预演' }).click();
+    expect(await (await planned).json()).toMatchObject({ status: 'planned', promotedPaths: [allowed] });
+    await expect(member.getByText('预演通过，可执行晋级')).toBeVisible();
+    await member.screenshot({ path: testInfo.outputPath('member-promotion.png') });
+    await member.keyboard.press('Escape');
+    await member.getByRole('button', { name: 'Switch to English', exact: true }).click();
 
     await member.goto('/migrations');
     await expect(member.getByText('Administrator Access Required', { exact: true })).toBeVisible();

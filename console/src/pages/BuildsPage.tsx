@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { deleteBuild, getBuild, listBuilds } from '../client/sdk.gen';
-import { BuildPromoteModal } from '../components/BuildPromoteModal';
+import { BuildPromoteModal, promotionChoices } from '../components/BuildPromoteModal';
 import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
@@ -54,8 +54,9 @@ export function BuildsPage() {
   const [propInput, setPropInput] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const [detailTab, setDetailTab] = useState('artifacts');
-  const [promoteOpen, setPromoteOpen] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [promoting, setPromoting] = useState('');
+  const [deleting, setDeleting] = useState('');
+  const identity = [principal?.userId ?? principal?.username, principal?.role];
 
   const debouncedName = useDebouncedValue(nameFilter.trim(), 250);
   const parsedProp = parsePropertyFilter(propInput);
@@ -94,7 +95,7 @@ export function BuildsPage() {
   );
 
   const buildsQuery = useQuery({
-    queryKey: ['builds', { name: debouncedName, property: activePropFilter }],
+    queryKey: ['builds', { name: debouncedName, property: activePropFilter }, ...identity],
     queryFn: async () =>
       unwrap(
         await listBuilds({
@@ -113,7 +114,7 @@ export function BuildsPage() {
     : builds[0]?.id ?? '';
 
   const detailQuery = useQuery({
-    queryKey: ['builds', resolvedSelectedId],
+    queryKey: ['builds', resolvedSelectedId, ...identity],
     enabled: Boolean(resolvedSelectedId),
     queryFn: async () =>
       unwrap(
@@ -126,18 +127,20 @@ export function BuildsPage() {
   const deleteMut = useMutation({
     mutationFn: async (id: string) => unwrapVoid(await deleteBuild({ path: { id } })),
     onSuccess: () => {
-      setDeleteOpen(false);
+      setDeleting('');
       setSelectedId('');
       toast.success(t('toast.deleted'));
       void qc.invalidateQueries({ queryKey: ['builds'] });
     },
     onError: (err) => {
-      setDeleteOpen(false);
+      setDeleting('');
       toast.apiError(err);
     },
   });
 
-  const detail = detailQuery.data ?? null;
+  const detail = detailQuery.isSuccess ? detailQuery.data : null;
+  const choices = useMemo(() => detail && reposQuery.isSuccess ? promotionChoices(detail, repositories) : [],
+    [detail, repositories, reposQuery.isSuccess]);
 
   return (
     <div>
@@ -336,23 +339,18 @@ export function BuildsPage() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      disabled={(detail.artifacts?.length ?? 0) === 0}
-                      onClick={() => setPromoteOpen(true)}
-                    >
-                      <Rocket className="h-3.5 w-3.5" />
-                      {t('builds.promoteBtn')}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => setDeleteOpen(true)}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      {t('builds.deleteBtn')}
-                    </Button>
+                    {choices.length > 0 && (
+                      <Button size="sm" variant="primary" onClick={() => setPromoting(detail.id)}>
+                        <Rocket className="h-3.5 w-3.5" />
+                        {t('builds.promoteBtn')}
+                      </Button>
+                    )}
+                    {detail.canDelete && (
+                      <Button size="sm" variant="secondary" onClick={() => setDeleting(detail.id)}>
+                        <Trash2 className="h-3.5 w-3.5" />
+                        {t('builds.deleteBtn')}
+                      </Button>
+                    )}
                   </div>
                 </div>
 
@@ -547,26 +545,30 @@ export function BuildsPage() {
                   </Tabs.Content>
                 </Tabs.Root>
 
-                <BuildPromoteModal
-                  key={`${detail.id}-${promoteOpen ? 'open' : 'closed'}`}
-                  open={promoteOpen}
-                  onOpenChange={setPromoteOpen}
-                  build={detail}
-                  repositories={repositories}
-                  isAdmin={isAdmin}
-                  onPromoted={() => setDetailTab('promotions')}
-                />
+                {promoting === detail.id && choices.length > 0 && (
+                  <BuildPromoteModal
+                    key={detail.id}
+                    open
+                    onOpenChange={(open) => { if (!open) setPromoting(''); }}
+                    build={detail}
+                    choices={choices}
+                    isAdmin={isAdmin}
+                    onPromoted={() => setDetailTab('promotions')}
+                  />
+                )}
 
-                <ConfirmDialog
-                  open={deleteOpen}
-                  onOpenChange={setDeleteOpen}
-                  title={t('builds.deleteConfirmTitle')}
-                  description={t('builds.deleteConfirmDesc')}
-                  targetName={`${detail.name} #${detail.number}`}
-                  confirmLabel={t('common.delete')}
-                  loading={deleteMut.isPending}
-                  onConfirm={() => deleteMut.mutate(detail.id)}
-                />
+                {detail.canDelete && deleting === detail.id && (
+                  <ConfirmDialog
+                    open
+                    onOpenChange={(open) => { if (!open) setDeleting(''); }}
+                    title={t('builds.deleteConfirmTitle')}
+                    description={t('builds.deleteConfirmDesc')}
+                    targetName={`${detail.name} #${detail.number}`}
+                    confirmLabel={t('common.delete')}
+                    loading={deleteMut.isPending}
+                    onConfirm={() => deleteMut.mutate(detail.id)}
+                  />
+                )}
               </div>
             )}
           </div>

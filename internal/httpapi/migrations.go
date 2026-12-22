@@ -43,19 +43,20 @@ func (s *Server) registerSystemRoutes() {
 		OperationID: "getOverview",
 		Method:      http.MethodGet,
 		Path:        "/api/v1/overview",
-		Summary:     "Get high-level registry metrics",
+		Summary:     "Get registry metrics for administrators or readable asset metrics for members",
 		Tags:        []string{"System"},
 	}, func(ctx context.Context, _ *struct{}) (*struct{ Body api.OverviewStats }, error) {
 		p := auth.PrincipalFrom(ctx)
 		if !p.Authenticated {
 			return nil, toAPIError(ctx, domain.Unauthorized("authentication required"))
 		}
-		st, err := s.kernel.Store().OverviewStats(ctx)
+		st, err := s.kernel.OverviewStats(ctx, p)
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
 		return &struct{ Body api.OverviewStats }{
 			Body: api.OverviewStats{
+				Scoped:       auth.RequireAdmin(p) != nil || !p.PublishRepoID.IsZero(),
 				Repositories: st.Repositories,
 				Artifacts:    st.Artifacts,
 				Assets:       st.Assets,

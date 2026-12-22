@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"net/http"
-	"slices"
 
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/core"
@@ -59,8 +58,10 @@ func (s *Server) registerRepositoryRoutes() {
 		}
 		items := make([]api.Repository, 0, len(page.Repositories))
 		for _, r := range page.Repositories {
-			st := page.Stats[r.ID]
-			items = append(items, mapRepository(s.kernel.BaseURL(), r, st.Assets, st.TotalBytes))
+			st, available := page.Stats[r.ID]
+			item := mapRepository(s.kernel.BaseURL(), r, st.Assets, st.TotalBytes)
+			item.UsageRestricted = !input.SkipStats && !available
+			items = append(items, item)
 		}
 		return &struct{ Body api.RepositoryList }{Body: api.RepositoryList{Items: items, Total: page.Total}}, nil
 	})
@@ -131,12 +132,8 @@ func (s *Server) registerRepositoryRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
 		}
-		repo, err := s.kernel.Store().GetRepository(ctx, id)
-		if err != nil {
-			return nil, toAPIError(ctx, err)
-		}
 		principal := auth.PrincipalFrom(ctx)
-		repo.AllowedActions, err = s.kernel.RepositoryActions(ctx, principal, repo)
+		repo, stats, err := s.kernel.RepositoryDirectoryEntry(ctx, principal, id)
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
@@ -144,14 +141,13 @@ func (s *Server) registerRepositoryRoutes() {
 		if !repositoryActionsPermitDetails(repo.AllowedActions) {
 			return nil, toAPIError(ctx, domain.Forbidden("repository read permission required"))
 		}
-		var cnt, bytes int64
-		if repo.Online && slices.Contains(repo.AllowedActions, "read") {
-			cnt, bytes, err = s.visibleRepositoryStats(ctx, repo)
-			if err != nil {
-				return nil, toAPIError(ctx, err)
-			}
+		var count, size int64
+		if stats != nil {
+			count, size = stats.Assets, stats.TotalBytes
 		}
-		return &struct{ Body api.Repository }{Body: mapRepository(s.kernel.BaseURL(), repo, cnt, bytes)}, nil
+		item := mapRepository(s.kernel.BaseURL(), repo, count, size)
+		item.UsageRestricted = stats == nil
+		return &struct{ Body api.Repository }{Body: item}, nil
 	})
 
 	huma.Register(s.humaAPI, huma.Operation{

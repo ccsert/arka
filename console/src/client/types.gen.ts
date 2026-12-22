@@ -461,6 +461,10 @@ export type BuildDetail = {
     readonly $schema?: string;
     artifactCount: number;
     artifacts: Array<BuildArtifact> | null;
+    /**
+     * Build detail permission hint. Deletion always rechecks authorization.
+     */
+    canDelete?: boolean;
     ciUrl?: string;
     createdAt: string;
     createdBy?: string;
@@ -468,6 +472,10 @@ export type BuildDetail = {
     id: string;
     name: string;
     number: string;
+    /**
+     * Path-authorized source and target pairs for planning. Policy checks still apply.
+     */
+    promotionTargets?: Array<BuildPromotionTargets> | null;
     promotions: Array<BuildPromotion> | null;
     properties: Array<PropertyEntry> | null;
     startedAt?: string;
@@ -497,6 +505,11 @@ export type BuildPromotion = {
     sourceRepositoryId: string;
     status: string;
     targetRepositoryId: string;
+};
+
+export type BuildPromotionTargets = {
+    sourceRepositoryId: string;
+    targetRepositoryIds: Array<string> | null;
 };
 
 export type BuildSummary = {
@@ -1577,6 +1590,10 @@ export type OverviewStats = {
     artifacts: number;
     assets: number;
     repositories: number;
+    /**
+     * Counts cover readable online repositories, visible files and the distinct versions and blobs they reference
+     */
+    scoped?: boolean;
     totalBytes: number;
     uniqueBlobs: number;
 };
@@ -1869,6 +1886,10 @@ export type Repository = {
     type: 'hosted' | 'proxy' | 'group';
     updatedAt: string;
     upstream?: UpstreamConfigView;
+    /**
+     * Repository-wide totals are withheld. Zero counters must not be interpreted as an empty repository.
+     */
+    usageRestricted?: boolean;
     /**
      * Hosted repository write policy (default allow)
      */
@@ -3421,6 +3442,10 @@ export type BlobGcResultWritable = {
 export type BuildDetailWritable = {
     artifactCount: number;
     artifacts: Array<BuildArtifact> | null;
+    /**
+     * Build detail permission hint. Deletion always rechecks authorization.
+     */
+    canDelete?: boolean;
     ciUrl?: string;
     createdAt: string;
     createdBy?: string;
@@ -3428,6 +3453,10 @@ export type BuildDetailWritable = {
     id: string;
     name: string;
     number: string;
+    /**
+     * Path-authorized source and target pairs for planning. Policy checks still apply.
+     */
+    promotionTargets?: Array<BuildPromotionTargets> | null;
     promotions: Array<BuildPromotion> | null;
     properties: Array<PropertyEntry> | null;
     startedAt?: string;
@@ -4115,6 +4144,10 @@ export type OverviewStatsWritable = {
     artifacts: number;
     assets: number;
     repositories: number;
+    /**
+     * Counts cover readable online repositories, visible files and the distinct versions and blobs they reference
+     */
+    scoped?: boolean;
     totalBytes: number;
     uniqueBlobs: number;
 };
@@ -4285,6 +4318,10 @@ export type RepositoryWritable = {
     type: 'hosted' | 'proxy' | 'group';
     updatedAt: string;
     upstream?: UpstreamConfigView;
+    /**
+     * Repository-wide totals are withheld. Zero counters must not be interpreted as an empty repository.
+     */
+    usageRestricted?: boolean;
     /**
      * Hosted repository write policy (default allow)
      */

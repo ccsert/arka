@@ -99,7 +99,14 @@ type BuildSummary struct {
 	ArtifactCount int        `json:"artifactCount"`
 }
 
+type BuildPromotionTargets struct {
+	SourceRepositoryID  string   `json:"sourceRepositoryId" format:"uuid"`
+	TargetRepositoryIDs []string `json:"targetRepositoryIds"`
+}
+
 type BuildDetail struct {
+	CanDelete        bool                    `json:"canDelete,omitempty" doc:"Build detail permission hint. Deletion always rechecks authorization."`
+	PromotionTargets []BuildPromotionTargets `json:"promotionTargets,omitempty" doc:"Path-authorized source and target pairs for planning. Policy checks still apply."`
 	BuildSummary
 	Artifacts    []BuildArtifact   `json:"artifacts"`
 	Dependencies []BuildDependency `json:"dependencies"`

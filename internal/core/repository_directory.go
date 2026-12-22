@@ -346,3 +346,36 @@ func (k *Kernel) repoActions(ctx context.Context, p domain.Principal, r domain.R
 
 	return actions, nil
 }
+
+// RepositoryDirectoryEntry applies the same visibility rules as the list,
+// including group membership and the distinction between discovery and usage.
+func (k *Kernel) RepositoryDirectoryEntry(ctx context.Context, actor domain.Principal, id domain.RepoID) (domain.Repository, *spi.OverviewStats, error) {
+	var repo domain.Repository
+	var stats *spi.OverviewStats
+	err := k.withReadSnapshot(ctx, func(ctx context.Context) error {
+		item, err := k.store.GetRepository(ctx, id)
+		if err != nil {
+			return err
+		}
+		visible, full, err := k.authorizeDirectoryCandidates(ctx, actor, []domain.Repository{item}, true, false)
+		if err != nil {
+			return err
+		}
+		if len(visible) != 1 {
+			return domain.Forbidden("repository read permission required")
+		}
+		if err := k.filterDirectoryMemberIDs(ctx, actor, visible); err != nil {
+			return err
+		}
+		repo = visible[0]
+		if full[id] {
+			count, size, err := k.store.RepositoryStats(ctx, id)
+			if err != nil {
+				return err
+			}
+			stats = &spi.OverviewStats{Assets: count, TotalBytes: size}
+		}
+		return nil
+	})
+	return repo, stats, err
+}

@@ -462,11 +462,11 @@ export function RepositoriesPage() {
                         <AccessBadge anonymousRead={repo.anonymousRead} />
                       </td>
                       <td className="tabular-nums whitespace-nowrap px-4 py-2.5 text-right text-xs" style={{ color: 'var(--text-secondary)' }}>
-                        {repo.assetCount}
+                        {repo.usageRestricted ? (repo.online ? t('repos.partial') : '—') : repo.assetCount}
                       </td>
                       <td className="tabular-nums whitespace-nowrap px-4 py-2.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-                        <div>{formatBytes(repo.totalBytes)}</div>
-                        {repo.quotaBytes > 0 && (
+                        <div>{repo.usageRestricted ? '—' : formatBytes(repo.totalBytes)}</div>
+                        {!repo.usageRestricted && repo.quotaBytes > 0 && (
                           <div className="mt-1 space-y-0.5">
                             <div
                               className="h-1 w-24 overflow-hidden rounded-full"
@@ -563,9 +563,9 @@ export function RepositoriesPage() {
         </div>
       )}
 
-      {isAdmin && (
+      {isAdmin && dialogOpen && (
         <CreateRepositoryModal
-          open={dialogOpen}
+          open
           onOpenChange={setDialogOpen}
           formats={formatList.map((f) => ({ name: f.name, displayName: f.displayName }))}
           pools={(poolsQuery.data?.items ?? []).map((p) => ({
@@ -696,12 +696,12 @@ function CreateRepositoryModal({
   const [name, setName] = useState('');
   const [format, setFormat] = useState(initialFormat ?? formats[0]?.name ?? 'maven');
   const [type, setType] = useState<'hosted' | 'proxy' | 'group'>('hosted');
-  const [writePolicy, setWritePolicy] = useState<WritePolicy>('allow');
+  const [writePolicy, setWritePolicy] = useState<WritePolicy>('allow_once');
   const [poolId, setPoolId] = useState('__default__');
   const [quotaMiB, setQuotaMiB] = useState(0);
   const [quotaWarnPercent, setQuotaWarnPercent] = useState(80);
   const [description, setDescription] = useState('');
-  const [anonymousRead, setAnonymousRead] = useState(true);
+  const [anonymousRead, setAnonymousRead] = useState(false);
   const [upstreamUrl, setUpstreamUrl] = useState('');
   const [proxyUrl, setProxyUrl] = useState('');
   const [proxyUsername, setProxyUsername] = useState('');
@@ -771,25 +771,6 @@ function CreateRepositoryModal({
         }),
       ),
     onSuccess: () => {
-      setName('');
-      setDescription('');
-      setWritePolicy('allow');
-      setPoolId('__default__');
-      setQuotaMiB(0);
-      setQuotaWarnPercent(80);
-      setUpstreamUrl('');
-      setProxyUrl('');
-      setProxyUsername('');
-      setProxyPassword('');
-      setCacheTtlSeconds(3600);
-      setMetadataCacheTtlSeconds(300);
-      setNegativeCacheTtlSeconds(60);
-      setStreamingDownloadEnabled(false);
-      setRepodataDepth(0);
-      setAptRefreshSeconds(0);
-      setAptValiditySeconds(0);
-      setFormatConfigError('');
-      setMemberIds([]);
       onCreated();
     },
   });
@@ -829,7 +810,7 @@ function CreateRepositoryModal({
   };
 
   return (
-    <Modal open={open} onOpenChange={onOpenChange} title={t('repos.dialogTitle')} size="lg">
+    <Modal open={open} onOpenChange={(next) => { if (!createMut.isPending) onOpenChange(next); }} title={t('repos.dialogTitle')} size="lg">
       <form onSubmit={handleSubmit} className="space-y-3.5">
         <div className="grid grid-cols-2 gap-3">
           <AppSelect
@@ -865,7 +846,7 @@ function CreateRepositoryModal({
           value={name}
           onChange={setName}
           required
-          placeholder="maven-releases"
+          placeholder={`${format}-${type}`}
         />
 
         <TextInput
@@ -1138,7 +1119,7 @@ function CreateRepositoryModal({
             checked={anonymousRead}
             onCheckedChange={setAnonymousRead}
             label={t('repos.fieldAnon')}
-            description={t('repos.fieldAnonHint')}
+            description={t(anonymousRead ? 'repos.fieldAnonHint' : 'repos.privateHint')}
           />
         </div>
 
@@ -1156,7 +1137,7 @@ function CreateRepositoryModal({
         )}
 
         <div className="flex justify-end gap-2 pt-2">
-          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="secondary" disabled={createMut.isPending} onClick={() => onOpenChange(false)}>
             {t('common.cancel')}
           </Button>
           <Button type="submit" variant="primary" disabled={createMut.isPending || (type === 'group' && !members.isSuccess)}>

@@ -76,28 +76,36 @@ func (k *Kernel) SearchAssetPage(ctx context.Context, actor domain.Principal, q 
 	return page, err
 }
 
-func (k *Kernel) searchAssets(ctx context.Context, actor domain.Principal, q SearchAssetsQuery) (spi.ScopedAssetSearchPage, error) {
-	repos, err := k.searchRepositories(ctx, q)
+type repositoryAccess struct {
+	repo     domain.Repository
+	check    func(auth.ResourceScope) bool
+	unscoped bool
+}
+
+type catalogAccess struct {
+	byID    map[domain.RepoID]repositoryAccess
+	ids     []domain.RepoID
+	scopes  []spi.AssetSearchScope
+	allFull bool
+}
+
+func (a catalogAccess) allowed(k *Kernel, id domain.RepoID, path string) bool {
+	entry, ok := a.byID[id]
+	return ok && (entry.unscoped || entry.check(k.AssetScope(entry.repo, path, nil)))
+}
+
+func (k *Kernel) catalogAccess(ctx context.Context, actor domain.Principal, repos []domain.Repository, format string) (catalogAccess, error) {
+	ctx, err := k.directoryContext(ctx, actor, repos)
 	if err != nil {
-		return spi.ScopedAssetSearchPage{}, err
-	}
-	ctx, err = k.directoryContext(ctx, actor, repos)
-	if err != nil {
-		return spi.ScopedAssetSearchPage{}, err
-	}
-	type repositoryAccess struct {
-		repo     domain.Repository
-		check    func(auth.ResourceScope) bool
-		unscoped bool
+		return catalogAccess{}, err
 	}
 	access := make(map[domain.RepoID]repositoryAccess, len(repos))
 	ids := make([]domain.RepoID, 0, len(repos))
 	scopes := make([]spi.AssetSearchScope, 0, len(repos))
 	grants, _ := k.store.(spi.RBACGrantStore)
-	presentations := make(map[domain.RepoID]spi.CatalogPresentation)
 	allFull := true
 	for _, repo := range repos {
-		if !repo.Online || q.Format != "" && q.Format != repo.Format {
+		if !repo.Online || format != "" && format != repo.Format {
 			continue
 		}
 		check, err := k.auth.RepositoryAccess(ctx, actor, repo, domain.PermRead)
@@ -105,39 +113,54 @@ func (k *Kernel) searchAssets(ctx context.Context, actor domain.Principal, q Sea
 			continue
 		}
 		if err != nil {
-			return spi.ScopedAssetSearchPage{}, err
+			return catalogAccess{}, err
 		}
 		if check(auth.ResourceScope{RepoDiscoveryOnly: true}) {
 			access[repo.ID] = repositoryAccess{repo, check, check(auth.ResourceScope{})}
 			ids = append(ids, repo.ID)
-			if k.formats != nil {
-				driver, _ := k.formats.Get(repo.Format)
-				presentations[repo.ID] = spi.PresentationFor(driver)
-			}
 			unscoped := access[repo.ID].unscoped
 			allFull = allFull && unscoped
 			scope := spi.AssetSearchScope{Repository: repo.ID}
 			if !unscoped && k.auth.UsesGrantStore(grants) {
 				effective, err := grants.ListEffectiveUserRepoGrants(ctx, actor.UserID, repo.ID)
 				if err != nil {
-					return spi.ScopedAssetSearchPage{}, err
+					return catalogAccess{}, err
 				}
 				scope.Paths = k.searchPathRules(repo, effective)
 			}
 			scopes = append(scopes, scope)
 		}
 	}
+	return catalogAccess{byID: access, ids: ids, scopes: scopes, allFull: allFull}, nil
+}
+
+func (k *Kernel) searchAssets(ctx context.Context, actor domain.Principal, q SearchAssetsQuery) (spi.ScopedAssetSearchPage, error) {
+	repos, err := k.searchRepositories(ctx, q)
+	if err != nil {
+		return spi.ScopedAssetSearchPage{}, err
+	}
+	visibility, err := k.catalogAccess(ctx, actor, repos, q.Format)
+	if err != nil {
+		return spi.ScopedAssetSearchPage{}, err
+	}
+	access, ids, scopes, allFull := visibility.byID, visibility.ids, visibility.scopes, visibility.allFull
+	presentations := make(map[domain.RepoID]spi.CatalogPresentation)
+	if k.formats != nil {
+		for id, entry := range access {
+			driver, _ := k.formats.Get(entry.repo.Format)
+			presentations[id] = spi.PresentationFor(driver)
+		}
+	}
 	items := make([]SearchAssetResult, 0, q.Limit)
 	var total int64
 	allowed := func(id domain.RepoID, path string) bool {
-		a, ok := access[id]
-		if !ok || !a.unscoped && !a.check(k.AssetScope(a.repo, path, nil)) {
+		if !visibility.allowed(k, id, path) {
 			return false
 		}
 		if q.ExcludeEvidence && presentations[id].Role(path, "").IsCompanion() {
 			return false
 		}
-		prefix := q.PrimaryPathPrefixes[a.repo.Format]
+		prefix := q.PrimaryPathPrefixes[access[id].repo.Format]
 		return prefix == "" || strings.HasPrefix(path, prefix)
 	}
 	withRepository := func(match spi.AssetSearchMatch) spi.AssetSearchMatch {

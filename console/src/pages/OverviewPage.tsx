@@ -48,7 +48,8 @@ export function OverviewPage() {
   const [showAllFormats, setShowAllFormats] = useState(false);
 
   const overview = useQuery({
-    queryKey: ['overview'],
+    queryKey: ['overview', principal?.userId ?? principal?.username, principal?.role],
+    enabled: Boolean(principal?.authenticated),
     queryFn: async () => unwrap(await getOverview()),
   });
 
@@ -80,9 +81,12 @@ export function OverviewPage() {
     queryFn: async () => unwrap(await listAuditEvents({ query: { limit: 5 } })),
   });
 
-  const stats = overview.data;
+  const stats = overview.isSuccess && (isAdmin || overview.data.scoped) ? overview.data : undefined;
+  const scoped = !isAdmin || Boolean(stats?.scoped);
   const formatList = formats.data?.items ?? [];
-  const repoList = repos.data?.items ?? [];
+  const repoList = (repos.isSuccess ? repos.data.items ?? [] : []).filter((repo) =>
+    !scoped || (repo.online && repo.allowedActions?.includes('read')),
+  );
 
   const hostedCount = repoList.filter((r) => r.type === 'hosted').length;
   const proxyCount = repoList.filter((r) => r.type === 'proxy').length;
@@ -138,7 +142,7 @@ export function OverviewPage() {
       detail: string;
     }> = [];
     for (const r of repoList) {
-      if (r.quotaBytes > 0 && r.quotaStatus === 'exceeded') {
+      if (!r.usageRestricted && r.quotaBytes > 0 && r.quotaStatus === 'exceeded') {
         alerts.push({
           id: `${r.id}-exceeded`,
           repoId: r.id,
@@ -147,7 +151,7 @@ export function OverviewPage() {
           badge: t('overview.alertQuotaExceeded'),
           detail: `${formatBytes(r.totalBytes)} / ${formatBytes(r.quotaBytes)} (${Math.round(r.quotaUsagePercent)}%)`,
         });
-      } else if (r.quotaBytes > 0 && r.quotaStatus === 'warning') {
+      } else if (!r.usageRestricted && r.quotaBytes > 0 && r.quotaStatus === 'warning') {
         alerts.push({
           id: `${r.id}-warning`,
           repoId: r.id,
@@ -178,7 +182,7 @@ export function OverviewPage() {
       <PageHeader
         bordered={false}
         title={t('overview.title')}
-        subtitle={t('overview.subtitle')}
+        subtitle={t(scoped ? 'overview.scopedSubtitle' : 'overview.subtitle')}
         actions={
           isAdmin ? (
             <>
@@ -195,13 +199,15 @@ export function OverviewPage() {
         }
       />
 
+      {overview.isError && <ErrorState compact error={overview.error} onRetry={() => void overview.refetch()} />}
+
       {/* 4-KPI Hairline Strip */}
       <div
         className="grid grid-cols-2 divide-y lg:grid-cols-4 lg:divide-x lg:divide-y-0"
         style={{ borderColor: 'var(--border-subtle)' }}
       >
         <KpiCell
-          label={t('overview.statRepos')}
+          label={t(scoped ? 'overview.visibleRepos' : 'overview.statRepos')}
           value={stats ? stats.repositories.toLocaleString() : '—'}
           sub={`${hostedCount.toLocaleString()} ${t('common.hosted')} · ${proxyCount.toLocaleString()} ${t('common.proxy')} · ${groupCount.toLocaleString()} ${t('common.group')}`}
         />
@@ -216,7 +222,7 @@ export function OverviewPage() {
           sub={`${publicCount.toLocaleString()} ${t('common.public')} · ${privateCount.toLocaleString()} ${t('common.private')}`}
         />
         <KpiCell
-          label={t('overview.statStorage')}
+          label={t(scoped ? 'overview.visibleStorage' : 'overview.statStorage')}
           value={stats ? formatBytes(stats.totalBytes) : '—'}
           sub={stats ? t('overview.uniqueBlobs', { count: stats.uniqueBlobs.toLocaleString() }) : ''}
         />
@@ -378,11 +384,11 @@ export function OverviewPage() {
                           <span className="truncate">/repository/{repo.name}/</span>
                           <CopyButton value={endpoint} />
                         </span>
-                        <span className="tabular-nums w-14 text-right" style={{ color: 'var(--text-secondary)' }}>
-                          {repo.assetCount.toLocaleString()}
+                        <span className="tabular-nums whitespace-nowrap text-right" style={{ color: 'var(--text-secondary)' }}>
+                          {repo.usageRestricted ? (repo.online ? t('repos.partial') : '—') : repo.assetCount.toLocaleString()}
                         </span>
                         <span className="tabular-nums w-16 text-right" style={{ color: 'var(--text-muted)' }}>
-                          {formatBytes(repo.totalBytes)}
+                          {repo.usageRestricted ? '—' : formatBytes(repo.totalBytes)}
                         </span>
                       </div>
                     </div>
@@ -687,7 +693,8 @@ export function OverviewPage() {
               )}
             </div>
             <div className="px-5 py-4 text-xs">
-              {repoAlerts.length === 0 ? (
+              {repos.isError ? <ErrorState compact error={repos.error} onRetry={() => void repos.refetch()} />
+              : !repos.isSuccess ? t('common.loading') : repoAlerts.length === 0 ? (
                 <div
                   className="flex items-center gap-2 rounded-md border px-3 py-2.5"
                   style={{
@@ -697,7 +704,7 @@ export function OverviewPage() {
                   }}
                 >
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span className="font-medium">{t('overview.alertsAllClear')}</span>
+                  <span className="font-medium">{t(scoped ? 'overview.visibleAlerts' : 'overview.alertsAllClear')}</span>
                 </div>
               ) : (
                 <div className="space-y-2">

@@ -417,7 +417,7 @@ export const verifyMigrationParity = <ThrowOnError extends boolean = false>(opti
 export const getObservabilityStatus = <ThrowOnError extends boolean = false>(options?: Options<GetObservabilityStatusData, ThrowOnError>): RequestResult<GetObservabilityStatusResponses, GetObservabilityStatusErrors, ThrowOnError> => (options?.client ?? client).get<GetObservabilityStatusResponses, GetObservabilityStatusErrors, ThrowOnError>({ url: '/api/v1/observability/status', ...options });
 
 /**
- * Get high-level registry metrics
+ * Get registry metrics for administrators or readable asset metrics for members
  */
 export const getOverview = <ThrowOnError extends boolean = false>(options?: Options<GetOverviewData, ThrowOnError>): RequestResult<GetOverviewResponses, GetOverviewErrors, ThrowOnError> => (options?.client ?? client).get<GetOverviewResponses, GetOverviewErrors, ThrowOnError>({ url: '/api/v1/overview', ...options });
 

@@ -226,6 +226,9 @@ func TestLiveBuildPropertiesAndPromotion(t *testing.T) {
 		assertBuildProblem(t, err, http.StatusConflict, "conflict")
 		detail, err := viewer.GetBuild(ctx, b.ID)
 		mustOperations(t, err)
+		if !detail.CanDelete || len(detail.PromotionTargets) != 0 {
+			t.Fatalf("write grant on source only: %+v", detail)
+		}
 		if detail.VCSRevision != "abc123" || len(detail.Artifacts) != 1 || len(detail.Dependencies) != 2 || detail.Dependencies[0].SHA256 != a.SHA256 ||
 			detail.Artifacts[0].AssetID == nil || *detail.Artifacts[0].AssetID != a.ID.String() || detail.Artifacts[0].SizeBytes != int64(len(payload)) {
 			t.Fatalf("lineage detail: %+v", detail)
@@ -272,7 +275,13 @@ func TestLiveBuildPropertiesAndPromotion(t *testing.T) {
 	t.Run("dry run, same-pool reference reuse and reindex", func(t *testing.T) {
 		_, err := viewer.PromoteBuild(ctx, b.ID, p)
 		assertBuildProblem(t, err, http.StatusForbidden, "forbidden")
+		grant(limited, "write", "other-path/")
 		grant(target, "write", "example/")
+		permitted, err := viewer.GetBuild(ctx, b.ID)
+		mustOperations(t, err)
+		if len(permitted.PromotionTargets) != 1 || permitted.PromotionTargets[0].SourceRepositoryID != source.ID || !slices.Equal(permitted.PromotionTargets[0].TargetRepositoryIDs, []string{target.ID}) {
+			t.Fatalf("promotion choices must check the actual paths: %+v", permitted.PromotionTargets)
+		}
 		reads.Store(0)
 		writes.Store(0)
 		plan, err := viewer.PromoteBuild(ctx, b.ID, p)
@@ -374,8 +383,11 @@ func TestLiveBuildPropertiesAndPromotion(t *testing.T) {
 		assertBuildProblem(t, err, http.StatusForbidden, "forbidden")
 		assertBuildProblem(t, viewer.DeleteBuild(ctx, b.ID), http.StatusForbidden, "forbidden")
 		grant(cross, "read", "example/")
-		_, err = viewer.GetBuild(ctx, b.ID)
+		readOnlyHistory, err := viewer.GetBuild(ctx, b.ID)
 		mustOperations(t, err)
+		if readOnlyHistory.CanDelete {
+			t.Fatal("read-only promotion target must prevent build deletion")
+		}
 		assertBuildProblem(t, viewer.DeleteBuild(ctx, b.ID), http.StatusForbidden, "forbidden")
 
 	})

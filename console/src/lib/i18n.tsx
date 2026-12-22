@@ -204,6 +204,12 @@ const zhCN = {
   'oidc.backLogin': '返回登录页',
 
   // Overview
+  'overview.scopedSubtitle': '仅统计你能读取的在线仓库和文件。版本数与去重容量按可见文件的引用计算。',
+  'overview.visibleRepos': '可读仓库',
+  'overview.visibleStorage': '可见文件去重容量',
+  'overview.visibleAlerts': '当前权限范围内暂无可见告警。',
+  'repos.partial': '部分可见',
+  'repos.privateHint': '仅获授权的用户可以读取。开启匿名访问后，任何能连接服务的人均可下载。',
   'overview.title': '总览仪表盘',
   'overview.subtitle': '云原生微内核通用制品库 · 26 种包格式插件化架构，原生兼容 Nexus 3 协议路径',
   'overview.ctaMigrate': '多源迁移',
@@ -2301,6 +2307,12 @@ const enUS: Record<MessageKey, string> = {
   'oidc.failed': 'SSO sign-in failed',
   'oidc.backLogin': 'Back to Sign In',
 
+  'overview.scopedSubtitle': 'Only online repositories and files you can read are counted. Versions and storage are deduplicated across visible files.',
+  'overview.visibleRepos': 'Readable repositories',
+  'overview.visibleStorage': 'Visible storage after deduplication',
+  'overview.visibleAlerts': 'No alerts are visible within your access scope.',
+  'repos.partial': 'Partial access',
+  'repos.privateHint': 'Only authorized users can read this repository. Allowing anonymous access lets anyone who can reach the service download files.',
   'overview.title': 'Overview',
   'overview.subtitle': 'Cloud-native universal artifact registry with 26 pluggable formats and drop-in Nexus 3 protocol support',
   'overview.ctaMigrate': 'Migrations',

@@ -27,6 +27,7 @@ type HealthResponse struct {
 }
 
 type OverviewStats struct {
+	Scoped       bool  `json:"scoped,omitempty" doc:"Counts cover readable online repositories, visible files and the distinct versions and blobs they reference"`
 	Repositories int64 `json:"repositories"`
 	Artifacts    int64 `json:"artifacts"`
 	Assets       int64 `json:"assets"`
@@ -134,6 +135,7 @@ type ObservabilityStatus struct {
 }
 
 type Repository struct {
+	UsageRestricted   bool                `json:"usageRestricted,omitempty" doc:"Repository-wide totals are withheld. Zero counters must not be interpreted as an empty repository."`
 	AllowedActions    []string            `json:"allowedActions,omitempty"`
 	RoutingRuleID     string              `json:"routingRuleId,omitempty" doc:"Routing rule UUID. An empty string removes a binding."`
 	ProxyPolicy       *ProxyPolicy        `json:"proxyPolicy,omitempty"`

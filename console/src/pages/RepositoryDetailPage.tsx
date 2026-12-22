@@ -259,6 +259,7 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
               </span>
               <RepoTypeBadge type={repo.type} />
               <AccessBadge anonymousRead={repo.anonymousRead} />
+              {repo.online && repo.usageRestricted && <StatusBadge tone="neutral">{t('repos.partial')}</StatusBadge>}
               {repo.type === 'hosted' && <WritePolicyBadge policy={repo.writePolicy} />}
               {repo.type === 'proxy' && repo.proxyPolicy?.outboundBlocked && (
                 <StatusBadge tone="warning">
@@ -270,7 +271,7 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
             <div className="mt-0.5 flex flex-wrap items-center gap-3 text-xs">
               <RepositoryClientEndpoint repo={repo} publicMode={publicMode} />
 
-              {repo.quotaBytes > 0 && (
+              {!repo.usageRestricted && repo.quotaBytes > 0 && (
                 <span className="inline-flex items-center gap-2" style={{ color: 'var(--text-secondary)' }}>
                   <span
                     className="h-1.5 w-24 overflow-hidden rounded-full"
@@ -335,7 +336,7 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
           ) : <RepositoryBrowser
             key={repo.id}
             repo={repo}
-            totalAssetCount={assetsQuery.data?.total ?? repo.assetCount}
+            totalAssetCount={assetsQuery.data?.total ?? (repo.usageRestricted ? undefined : repo.assetCount)}
             canWrite={canRepoWrite}
             canDirectoryDelete={canDirectoryDelete}
             initialUploadOpen={initialUploadOpen}

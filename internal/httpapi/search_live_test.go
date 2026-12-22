@@ -83,11 +83,17 @@ func TestLiveRepositoryDirectoryAndScopedSearch(t *testing.T) {
 	denied := repository("f-denied", "raw", false)
 	public := repository("g-public", "raw", true)
 
-	blob, err := pg.UpsertBlob(ctx, domain.Blob{PoolID: pool.ID, SHA256: "qa"})
+	blob, err := pg.UpsertBlob(ctx, domain.Blob{PoolID: pool.ID, SHA256: "qa", SizeBytes: 10})
+	must(err)
+	hiddenBlob, err := pg.UpsertBlob(ctx, domain.Blob{PoolID: pool.ID, SHA256: "restricted", SizeBytes: 31})
 	must(err)
 	asset := func(repo domain.Repository, path string) {
 		t.Helper()
-		_, err := pg.UpsertAsset(ctx, domain.Asset{RepoID: repo.ID, BlobID: blob.ID, Path: path, SizeBytes: 10})
+		stored := blob
+		if repo.ID == denied.ID || path == "visible-almost/hidden" {
+			stored = hiddenBlob
+		}
+		_, err := pg.UpsertAsset(ctx, domain.Asset{RepoID: repo.ID, BlobID: stored.ID, Path: path, SizeBytes: stored.SizeBytes})
 		must(err)
 	}
 	asset(whole, "whole")
@@ -164,10 +170,35 @@ func TestLiveRepositoryDirectoryAndScopedSearch(t *testing.T) {
 	}
 	for offset, repo := range []domain.Repository{pathOnly, complex, literal, coordinate} {
 		page := directory(cli, &client.ListRepositoriesParams{Limit: new(1), Offset: new(offset + 1)}, 6, repo.Name)
-		if page.Items[0].AssetCount != 0 || page.Items[0].TotalBytes != 0 {
+		detail, err := cli.GetRepository(ctx, repo.ID.String())
+		must(err)
+		if !detail.UsageRestricted || detail.TotalBytes != 0 || detail.AssetCount != 0 {
+			t.Fatalf("detail must withhold global usage: %+v", detail)
+		}
+		if !page.Items[0].UsageRestricted || page.Items[0].AssetCount != 0 || page.Items[0].TotalBytes != 0 {
 			t.Fatalf("scoped stats exposed: %+v", page.Items[0])
 		}
 	}
+	t.Run("overview counts only authorized paths and deduplicates shared blobs", func(t *testing.T) {
+		for _, test := range []struct {
+			who  *client.Client
+			want api.OverviewStats
+		}{
+			{admin, api.OverviewStats{Repositories: 7, Assets: 152, UniqueBlobs: 2, TotalBytes: 41}},
+			{cli, api.OverviewStats{Scoped: true, Repositories: 6, Assets: 8, UniqueBlobs: 1, TotalBytes: 10}},
+			{outsider, api.OverviewStats{Scoped: true, Repositories: 1, Assets: 1, UniqueBlobs: 1, TotalBytes: 10}},
+		} {
+			got, err := test.who.GetOverview(ctx)
+			if err != nil || got != test.want {
+				t.Fatalf("overview got %+v, want %+v: %v", got, test.want, err)
+			}
+		}
+		_, err := client.New(server.URL, "").GetOverview(ctx)
+		var problem *client.APIError
+		if !errors.As(err, &problem) || problem.Status != http.StatusUnauthorized {
+			t.Fatalf("anonymous overview: %v", err)
+		}
+	})
 	sortBy := &client.ListRepositoriesParams{Limit: new(1), Sort: new("assets"), Direction: new("desc")}
 	directory(admin, sortBy, 7, complex.Name)
 	directory(cli, sortBy, 6, whole.Name)
@@ -333,6 +364,11 @@ func TestLiveRepositoryDirectoryAndScopedSearch(t *testing.T) {
 	checkMembers := func(who *client.Client, want ...string) {
 		t.Helper()
 		page := directory(who, groupOnly, 1, group.Name)
+		detail, err := who.GetRepository(ctx, group.ID.String())
+		must(err)
+		if !slices.Equal(detail.MemberIDs, want) {
+			t.Fatalf("group detail members=%v, want %v", detail.MemberIDs, want)
+		}
 		if !slices.Equal(page.Items[0].MemberIDs, want) {
 			t.Fatalf("group members=%v, want %v", page.Items[0].MemberIDs, want)
 		}

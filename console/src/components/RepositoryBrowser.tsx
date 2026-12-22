@@ -89,7 +89,7 @@ export function RepositoryBrowser({
   deletingAsset,
 }: {
   repo: Repository;
-  totalAssetCount: number;
+  totalAssetCount: number | undefined;
   canWrite: boolean;
   canDirectoryDelete?: boolean;
   initialUploadOpen?: boolean;

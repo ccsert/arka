@@ -85,11 +85,20 @@ func (s *Server) getBuild(ctx context.Context, in *api.BuildInput) (*buildDetail
 	if err != nil {
 		return nil, toAPIError(ctx, err)
 	}
-	b, err := s.kernel.GetBuild(ctx, auth.PrincipalFrom(ctx), id)
+	b, actions, err := s.kernel.GetBuildWithActions(ctx, auth.PrincipalFrom(ctx), id)
 	if err != nil {
 		return nil, toAPIError(ctx, err)
 	}
-	return &buildDetailOutput{Body: mapBuild(b)}, nil
+	out := mapBuild(b)
+	out.CanDelete = actions.CanDelete
+	for _, g := range actions.Targets {
+		pair := api.BuildPromotionTargets{SourceRepositoryID: g.Source.String()}
+		for _, target := range g.Targets {
+			pair.TargetRepositoryIDs = append(pair.TargetRepositoryIDs, target.String())
+		}
+		out.PromotionTargets = append(out.PromotionTargets, pair)
+	}
+	return &buildDetailOutput{Body: out}, nil
 }
 
 func (s *Server) deleteBuild(ctx context.Context, in *api.BuildInput) (*struct{}, error) {
