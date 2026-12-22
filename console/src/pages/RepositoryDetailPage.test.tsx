@@ -310,3 +310,36 @@ it('edits a template as a draft when a saved policy already exists', async () =>
   expect(button('Dry-Run Sweep')?.disabled).toBe(true);
   expect(queryClient.getQueryData<RetentionPolicy>(['repository', 'a', 'retention'])?.maxAgeDays).toBe(5000);
 });
+
+it('pages HTML directories without loading the entire asset list and preserves URL literals as text', async () => {
+  const prefix = 'build 1/中文 & #/';
+  const name = '<img src=x>.html';
+  const calls: URL[] = [];
+  client.setConfig({ fetch: async (input) => {
+    const request = input instanceof Request ? input : new Request(input);
+    const url = new URL(request.url);
+    if (!url.pathname.endsWith('/assets/tree')) return fixtureAPI(request);
+    calls.push(url);
+    const more = !url.searchParams.has('cursor');
+    return Response.json({
+      prefix, totalEntries: 2, hasMore: more, nextCursor: more ? 'd:%2F' : '',
+      directories: more ? [{ name: '%2F', prefix: prefix + '%2F/', itemCount: 7 }] : [],
+      files: more ? [] : [asset('a', prefix + name)],
+    });
+  } });
+  await renderPage('/repositories/a?tab=html&dir=' + encodeURIComponent(prefix) + '&action=upload');
+  const find = (text: string) => [...container.querySelectorAll('table a')].find((a) => a.textContent === text);
+  await waitForUI(() => expect(find('%2F/')).toBeDefined());
+  expect(new URL((find('%2F/') as HTMLAnchorElement).href).searchParams.get('dir')).toBe(prefix + '%2F/');
+  expect(new URL((find('Parent directory') as HTMLAnchorElement).href).searchParams.get('dir')).toBe('build 1/');
+  expect(detailRequests).toEqual([]);
+  expect(queryClient.getQueryData(['repository', 'a', 'assets-paged', '', 0])).toBeUndefined();
+  await click(button('Load more...'));
+  await waitForUI(() => expect(find(name)).toBeDefined());
+  expect(calls.map((url) => url.searchParams.get('cursor'))).toEqual([null, 'd:%2F']);
+  expect(calls[1]?.searchParams.get('prefix')).toBe(prefix);
+  expect(container.querySelector('table img')).toBeNull();
+  const href = new URL((find(name) as HTMLAnchorElement).href);
+  expect(href.searchParams.get('path')).toBe(prefix + name);
+  expect(href.searchParams.has('action')).toBe(false);
+});

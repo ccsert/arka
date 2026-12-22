@@ -29,6 +29,7 @@ import { useI18n } from '../lib/i18n';
 import { hasCapability, hasRepoAction, isPlatformAdmin } from '../lib/m2Payloads';
 import { canShowDirectoryDeleteEntry } from '../lib/m3Payloads';
 
+import { RepositoryDirectory } from './repositories/RepositoryDirectory';
 import { RepositorySnippetsTab } from './repositories/RepositorySnippetsTab';
 
 const loadSecurityTab = () =>
@@ -93,12 +94,6 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
   const toast = useToast();
   const qc = useQueryClient();
 
-  const initialTabParam = searchParams.get('tab');
-  const [tab, setTab] = useState(
-    initialTabParam && ['assets', 'snippets', 'security', 'retention', 'settings'].includes(initialTabParam)
-      ? initialTabParam
-      : 'assets',
-  );
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<string>>(() => new Set());
   const initialUploadOpen = searchParams.get('action') === 'upload';
 
@@ -139,10 +134,11 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
     Boolean(principal?.authenticated) &&
     (hasRepoAction(repoQuery.data, 'read') || canReadScans || canManageWaivers || canRepoAdmin);
 
-  useEffect(() => {
-    const qpTab = searchParams.get('tab');
-    setTab(qpTab && ['assets', 'snippets', 'security', 'retention', 'settings'].includes(qpTab) ? qpTab : 'assets');
-  }, [searchParams]);
+  const requestedTab = searchParams.get('tab');
+  const tab = requestedTab === 'html' || requestedTab === 'snippets' ||
+    (requestedTab === 'security' && canViewSecurity) ||
+    (requestedTab === 'retention' && isAdmin) ||
+    (requestedTab === 'settings' && canRepoAdmin) ? requestedTab : 'assets';
 
   useEffect(() => {
     if ((tab === 'settings' && canRepoAdmin) || (tab === 'retention' && isAdmin)) {
@@ -151,11 +147,19 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
   }, [tab, canRepoAdmin, isAdmin]);
 
   const handleTabChange = (nextTab: string) => {
-    setTab(nextTab);
     const next = new URLSearchParams(searchParams);
     if (nextTab === 'assets') next.delete('tab');
     else next.set('tab', nextTab);
     next.delete('action');
+    if (nextTab === 'html') {
+      const path = next.get('path') ?? '';
+      if (path.includes('/')) next.set('dir', path.slice(0, path.lastIndexOf('/') + 1));
+      next.delete('path');
+      next.delete('view');
+      next.delete('licenseRepo');
+    } else {
+      next.delete('dir');
+    }
     setSearchParams(next, { replace: true });
   };
 
@@ -314,8 +318,9 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
       <Tabs.Root value={tab} onValueChange={handleTabChange} className="flex min-h-0 flex-1 flex-col">
         <AppTabsList>
           <AppTabTrigger value="assets">
-            {t('repoDetail.tabAssets')}{repo.format !== 'oci' && ` (${assetsQuery.data?.total ?? repo.assetCount})`}
+            {t('repoDetail.tabAssets')}{repo.format !== 'oci' && repo.type !== 'group' && assetsQuery.data && ` (${assetsQuery.data.total})`}
           </AppTabTrigger>
+          <AppTabTrigger value="html">{t('directory.title')}</AppTabTrigger>
           <AppTabTrigger value="snippets">{t('repoDetail.tabSnippets')}</AppTabTrigger>
           {canViewSecurity && (
             <AppTabTrigger value="security">{t('repoDetail.tabSecurity')}</AppTabTrigger>
@@ -325,7 +330,9 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
         </AppTabsList>
 
         <Tabs.Content value="assets" className="min-h-0 flex-1 data-[state=inactive]:hidden">
-          <RepositoryBrowser
+          {repo.type === 'group' && repo.format !== 'oci' && assetsQuery.data?.total === 0 ? (
+            <p className="px-6 py-5 text-sm text-[var(--text-secondary)]">{t('directory.group')}</p>
+          ) : <RepositoryBrowser
             key={repo.id}
             repo={repo}
             totalAssetCount={assetsQuery.data?.total ?? repo.assetCount}
@@ -337,9 +344,12 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
             }
             onDeleteAsset={(path) => setPendingDeleteAsset({ repoId: id, path })}
             deletingAsset={deleteAssetMut.isPending}
-          />
+          />}
         </Tabs.Content>
 
+        <Tabs.Content value="html" className="min-h-0 flex-1 overflow-y-auto" key={searchParams.get('dir')}>
+          <RepositoryDirectory repo={repo} />
+        </Tabs.Content>
         <RepositorySnippetsTab id={id} active={tab === 'snippets'} />
 
         {canViewSecurity && tab === 'security' && (

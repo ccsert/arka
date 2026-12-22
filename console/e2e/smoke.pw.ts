@@ -191,6 +191,18 @@ test('a member can browse and download only the CSEL scope and cannot write or a
     await member.getByRole('button').filter({ has: member.getByText('visible.txt', { exact: true }) }).click();
     await downloadAndCheck(member, 'visible.txt', sha256(visibleBytes));
 
+    await member.goto(`/repositories/${repo.id}?tab=html`);
+    const directory = member.getByRole('table', { name: 'HTML View' });
+    await expect(directory.getByRole('link', { name: 'allowed/' })).toBeVisible();
+    await expect(directory).not.toContainText('restricted');
+    await directory.getByRole('link', { name: 'allowed/' }).click();
+    await member.reload();
+    await directory.getByRole('link', { name: 'visible.txt' }).click();
+    await downloadAndCheck(member, 'visible.txt', sha256(visibleBytes));
+    await member.goBack();
+    await directory.getByRole('link', { name: 'Parent directory' }).click();
+    await expect(directory.getByRole('link', { name: 'allowed/' })).toBeVisible();
+
     const list = await member.request.get(`/api/v1/repositories/${repo.id}/assets`, { headers });
     expect(list.status()).toBe(200);
     const assets: AssetList = await list.json();
