@@ -1091,6 +1091,10 @@
             "type": "string"
           },
           "result": {},
+          "retentionPreview": {
+            "$ref": "#/components/schemas/RetentionPreview",
+            "description": "Progress and totals for a read-only retention job. The raw result includes at most 50 sample paths."
+          },
           "runAfter": {
             "format": "date-time",
             "type": "string"
@@ -3050,6 +3054,11 @@
           "dryRun": {
             "description": "Simulate execution without deleting assets or blobs. Required for manually queued retention_run jobs",
             "type": "boolean"
+          },
+          "expectedUpdatedAt": {
+            "description": "Pin a retention preview to this saved policy revision.",
+            "format": "date-time",
+            "type": "string"
           },
           "kind": {
             "enum": [
@@ -6950,6 +6959,144 @@
           "pathPrefix",
           "createdAt",
           "updatedAt"
+        ],
+        "type": "object"
+      },
+      "RetentionPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "candidateCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "companionCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "evaluatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "evaluatedCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "logicalBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "policyUpdatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "scanned": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "stage": {
+            "enum": [
+              "scanning",
+              "planning",
+              "storing",
+              "completed"
+            ],
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "stage",
+          "scanned",
+          "evaluatedCount",
+          "candidateCount",
+          "logicalBytes",
+          "companionCount",
+          "policyUpdatedAt",
+          "evaluatedAt"
+        ],
+        "type": "object"
+      },
+      "RetentionPreviewItem": {
+        "additionalProperties": false,
+        "properties": {
+          "derived": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "policies": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "ruleGroups": {
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "sizeBytes": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "sizeBytes",
+          "derived"
+        ],
+        "type": "object"
+      },
+      "RetentionPreviewPage": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RetentionPreviewPage.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RetentionPreviewItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
         ],
         "type": "object"
       },
@@ -12525,6 +12672,71 @@
           }
         },
         "summary": "Cancel a queued or running job",
+        "tags": [
+          "Operations"
+        ]
+      }
+    },
+    "/api/v1/jobs/{id}/retention-preview": {
+      "get": {
+        "operationId": "listRetentionPreviewItems",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionPreviewPage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Page through a completed read-only retention preview for seven days (admin only)",
         "tags": [
           "Operations"
         ]

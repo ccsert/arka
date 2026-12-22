@@ -97,6 +97,7 @@ func JobLeaseFromContext(ctx context.Context) (string, int) {
 }
 
 type MaintenanceJobPayload struct {
+	PreviewPolicyVersion   *time.Time `json:"previewPolicyVersion,omitempty"`
 	ScheduledPolicyVersion *time.Time `json:"scheduledPolicyVersion,omitempty"`
 	DryRun                 bool       `json:"dryRun,omitempty"`
 	Limit                  int        `json:"limit,omitempty"`

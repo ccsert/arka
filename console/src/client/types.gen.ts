@@ -316,6 +316,10 @@ export type AsyncJob = {
     payload?: unknown;
     repoId?: string;
     result?: unknown;
+    /**
+     * Progress and totals for a read-only retention job. The raw result includes at most 50 sample paths.
+     */
+    retentionPreview?: RetentionPreview;
     runAfter: string;
     startedAt?: string;
     status: 'queued' | 'running' | 'succeeded' | 'failed' | 'dead_letter' | 'canceled';
@@ -960,6 +964,10 @@ export type EnqueueJobRequest = {
      * Simulate execution without deleting assets or blobs. Required for manually queued retention_run jobs
      */
     dryRun?: boolean;
+    /**
+     * Pin a retention preview to this saved policy revision.
+     */
+    expectedUpdatedAt?: string;
     kind: 'blob_gc' | 'retention_run' | 'metadata_reindex';
     /**
      * Optional batch size for blob_gc
@@ -2177,6 +2185,36 @@ export type RetentionPolicy = {
      * Format-derived unit of retention
      */
     versionGrouping: 'asset' | 'maven_snapshot_build' | 'oci_manifest_digest';
+};
+
+export type RetentionPreview = {
+    candidateCount: number;
+    companionCount: number;
+    evaluatedAt: string;
+    evaluatedCount: number;
+    expiresAt?: string;
+    logicalBytes: number;
+    policyUpdatedAt: string;
+    scanned: number;
+    stage: 'scanning' | 'planning' | 'storing' | 'completed';
+    versions?: Array<string> | null;
+};
+
+export type RetentionPreviewItem = {
+    derived: boolean;
+    path: string;
+    policies?: Array<string> | null;
+    ruleGroups?: Array<number> | null;
+    sizeBytes: number;
+};
+
+export type RetentionPreviewPage = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<RetentionPreviewItem> | null;
+    total: number;
 };
 
 export type RetentionRule = {
@@ -3554,6 +3592,10 @@ export type AsyncJobWritable = {
     payload?: unknown;
     repoId?: string;
     result?: unknown;
+    /**
+     * Progress and totals for a read-only retention job. The raw result includes at most 50 sample paths.
+     */
+    retentionPreview?: RetentionPreview;
     runAfter: string;
     startedAt?: string;
     status: 'queued' | 'running' | 'succeeded' | 'failed' | 'dead_letter' | 'canceled';
@@ -3976,6 +4018,10 @@ export type EnqueueJobRequestWritable = {
      * Simulate execution without deleting assets or blobs. Required for manually queued retention_run jobs
      */
     dryRun?: boolean;
+    /**
+     * Pin a retention preview to this saved policy revision.
+     */
+    expectedUpdatedAt?: string;
     kind: 'blob_gc' | 'retention_run' | 'metadata_reindex';
     /**
      * Optional batch size for blob_gc
@@ -4621,6 +4667,11 @@ export type RetentionPolicyWritable = {
      * Format-derived unit of retention
      */
     versionGrouping: 'asset' | 'maven_snapshot_build' | 'oci_manifest_digest';
+};
+
+export type RetentionPreviewPageWritable = {
+    items: Array<RetentionPreviewItem> | null;
+    total: number;
 };
 
 export type RetentionRunRequestWritable = {
@@ -6505,6 +6556,36 @@ export type CancelJobResponses = {
 };
 
 export type CancelJobResponse = CancelJobResponses[keyof CancelJobResponses];
+
+export type ListRetentionPreviewItemsData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        limit?: number;
+        offset?: number;
+    };
+    url: '/api/v1/jobs/{id}/retention-preview';
+};
+
+export type ListRetentionPreviewItemsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListRetentionPreviewItemsError = ListRetentionPreviewItemsErrors[keyof ListRetentionPreviewItemsErrors];
+
+export type ListRetentionPreviewItemsResponses = {
+    /**
+     * OK
+     */
+    200: RetentionPreviewPage;
+};
+
+export type ListRetentionPreviewItemsResponse = ListRetentionPreviewItemsResponses[keyof ListRetentionPreviewItemsResponses];
 
 export type RetryJobData = {
     body?: never;

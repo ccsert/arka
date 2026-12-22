@@ -65,7 +65,7 @@ func (o *options) jobs() *cobra.Command {
 	enqueue.Flags().IntVar(&in.Limit, "limit", 0, "Maximum blob GC batch size")
 	enqueue.Flags().BoolVar(&in.DryRun, "dry-run", false, "Preview garbage collection or retention (required for retention_run)")
 	return group("jobs", "Manage background jobs", o.operation("list", "listJobs"), o.operation("get", "getJob"),
-		enqueue, o.operation("retry", "retryJob"), o.operation("cancel", "cancelJob"),
+		enqueue, o.exportPreview(), o.operation("preview-items", "listRetentionPreviewItems"), o.operation("retry", "retryJob"), o.operation("cancel", "cancelJob"),
 		o.operation("summary", "getJobSummary"), o.operation("acknowledgement", "setJobAcknowledgement"))
 }
 

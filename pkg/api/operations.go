@@ -105,27 +105,28 @@ type StoragePoolTestResponse struct {
 // --- Durable Async Job & Maintenance Center ---
 
 type AsyncJob struct {
-	AcknowledgedAt        *time.Time      `json:"acknowledgedAt,omitempty"`
-	AcknowledgedBy        string          `json:"acknowledgedBy,omitempty"`
-	AcknowledgementReason string          `json:"acknowledgementReason,omitempty"`
-	ID                    string          `json:"id"`
-	Kind                  string          `json:"kind" enum:"blob_gc,retention_run,metadata_reindex,webhook_delivery,migration_sync,vulnerability_scan"`
-	Status                string          `json:"status" enum:"queued,running,succeeded,failed,dead_letter,canceled"`
-	Payload               json.RawMessage `json:"payload,omitempty"`
-	Result                json.RawMessage `json:"result,omitempty"`
-	Attempts              int             `json:"attempts"`
-	MaxAttempts           int             `json:"maxAttempts"`
-	RunAfter              time.Time       `json:"runAfter"`
-	LockedBy              string          `json:"lockedBy,omitempty"`
-	LockedAt              *time.Time      `json:"lockedAt,omitempty"`
-	LeaseUntil            *time.Time      `json:"leaseUntil,omitempty"`
-	LastError             string          `json:"lastError,omitempty"`
-	CreatedBy             string          `json:"createdBy"`
-	RepoID                string          `json:"repoId,omitempty"`
-	StartedAt             *time.Time      `json:"startedAt,omitempty"`
-	CompletedAt           *time.Time      `json:"completedAt,omitempty"`
-	CreatedAt             time.Time       `json:"createdAt"`
-	UpdatedAt             time.Time       `json:"updatedAt"`
+	RetentionPreview      *RetentionPreview `json:"retentionPreview,omitempty" doc:"Progress and totals for a read-only retention job. The raw result includes at most 50 sample paths."`
+	AcknowledgedAt        *time.Time        `json:"acknowledgedAt,omitempty"`
+	AcknowledgedBy        string            `json:"acknowledgedBy,omitempty"`
+	AcknowledgementReason string            `json:"acknowledgementReason,omitempty"`
+	ID                    string            `json:"id"`
+	Kind                  string            `json:"kind" enum:"blob_gc,retention_run,metadata_reindex,webhook_delivery,migration_sync,vulnerability_scan"`
+	Status                string            `json:"status" enum:"queued,running,succeeded,failed,dead_letter,canceled"`
+	Payload               json.RawMessage   `json:"payload,omitempty"`
+	Result                json.RawMessage   `json:"result,omitempty"`
+	Attempts              int               `json:"attempts"`
+	MaxAttempts           int               `json:"maxAttempts"`
+	RunAfter              time.Time         `json:"runAfter"`
+	LockedBy              string            `json:"lockedBy,omitempty"`
+	LockedAt              *time.Time        `json:"lockedAt,omitempty"`
+	LeaseUntil            *time.Time        `json:"leaseUntil,omitempty"`
+	LastError             string            `json:"lastError,omitempty"`
+	CreatedBy             string            `json:"createdBy"`
+	RepoID                string            `json:"repoId,omitempty"`
+	StartedAt             *time.Time        `json:"startedAt,omitempty"`
+	CompletedAt           *time.Time        `json:"completedAt,omitempty"`
+	CreatedAt             time.Time         `json:"createdAt"`
+	UpdatedAt             time.Time         `json:"updatedAt"`
 }
 
 type AsyncJobList struct {
@@ -134,11 +135,12 @@ type AsyncJobList struct {
 }
 
 type EnqueueJobRequest struct {
-	Kind        string `json:"kind" required:"true" enum:"blob_gc,retention_run,metadata_reindex"`
-	RepoID      string `json:"repoId,omitempty" doc:"Target repository UUID (required for retention_run and metadata_reindex)"`
-	DryRun      bool   `json:"dryRun,omitempty" doc:"Simulate execution without deleting assets or blobs. Required for manually queued retention_run jobs"`
-	Limit       int    `json:"limit,omitempty" minimum:"0" maximum:"5000" doc:"Optional batch size for blob_gc"`
-	MaxAttempts int    `json:"maxAttempts,omitempty" minimum:"1" maximum:"10"`
+	ExpectedUpdatedAt *time.Time `json:"expectedUpdatedAt,omitempty" doc:"Pin a retention preview to this saved policy revision."`
+	Kind              string     `json:"kind" required:"true" enum:"blob_gc,retention_run,metadata_reindex"`
+	RepoID            string     `json:"repoId,omitempty" doc:"Target repository UUID (required for retention_run and metadata_reindex)"`
+	DryRun            bool       `json:"dryRun,omitempty" doc:"Simulate execution without deleting assets or blobs. Required for manually queued retention_run jobs"`
+	Limit             int        `json:"limit,omitempty" minimum:"0" maximum:"5000" doc:"Optional batch size for blob_gc"`
+	MaxAttempts       int        `json:"maxAttempts,omitempty" minimum:"1" maximum:"10"`
 }
 
 type PoolRepositoryUsage struct {

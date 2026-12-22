@@ -893,3 +893,77 @@ test('pool usage shows deduplicated references, repository ranking and daily cha
   await expect(dialog.getByRole('table').getByRole('row')).toHaveCount(29);
   await page.screenshot({ path: testInfo.outputPath('capacity-month.png') });
 });
+
+test('background retention preview survives reload, paginates and exports all rows without authorizing deletion', async ({ page }, testInfo) => {
+  const large = process.env.ARKA_CONSOLE_E2E_PREVIEW_SCALE === '1';
+  if (large) test.setTimeout(180_000);
+  const entries = large ? 100_000 : 525;
+  const count = entries - 2;
+  const display = count.toLocaleString('en-US');
+  const container = process.env.ARKA_CONSOLE_E2E_FIXTURE_DB_CONTAINER ?? '';
+  test.skip(!/^arka-console-e2e\.[a-zA-Z0-9]+$/.test(container), 'requires the disposable browser database');
+  expect(execFileSync('docker', ['inspect', '--format', '{{index .Config.Labels "arka.console-e2e"}}', container],
+    { encoding: 'utf8' }).trim()).toBe('true');
+  const headers = await signIn(page);
+  const repo = await createRawRepository(page, 'smoke-async');
+  const path = '/repositories/' + repo.id + '?tab=retention';
+  const endpoint = '/api/v1/repositories/' + repo.id + '/retention';
+  await page.goto(path);
+  const run = page.getByRole('button', { name: 'Run in background', exact: true });
+  await expect(run).toBeDisabled();
+  const file = '/repository/' + repo.name + '/keep.txt';
+  expect((await page.request.put(file, { headers, data: 'seed' })).status()).toBe(201);
+  execFileSync('docker', ['exec', container, 'psql', '-XAt', '-v', 'ON_ERROR_STOP=1', '-U', 'arka_console_e2e', '-d', 'arka_console_e2e', '-c',
+    `INSERT INTO assets(id,repo_id,blob_id,path,content_type,size_bytes,sha256,sha1,md5,updated_at,created_at)
+     SELECT gen_random_uuid(),a.repo_id,a.blob_id,'ci/artifact-'||lpad(n::text,6,'0')||'.log',a.content_type,a.size_bytes,a.sha256,a.sha1,a.md5,now(),now()
+     FROM assets a JOIN repositories r ON a.repo_id=r.id CROSS JOIN generate_series(1,${entries}) n
+     WHERE r.name='smoke-async' AND a.path='keep.txt'`]);
+  const saved = await page.request.put(endpoint, { headers, data: {
+    enabled: true, manualOnly: true, keepLastVersions: 2, maxAgeDays: 0, pathPrefix: 'ci/',
+  } });
+  expect(saved.ok()).toBe(true);
+  const policy = await saved.json();
+  await page.reload();
+  const queued = responseFor(page, 'POST', '/api/v1/jobs');
+  await run.click();
+  const response = await queued;
+  expect(response.status()).toBe(202);
+  expect(response.request().postDataJSON()).toMatchObject({ dryRun: true, expectedUpdatedAt: policy.updatedAt, repoId: repo.id });
+  const job = await response.json();
+  await expect(page).toHaveURL(new RegExp('previewJob=' + job.id));
+  await page.reload();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText(`Candidate files (${display})`, { timeout: large ? 90_000 : 10_000 });
+  await expect(dialog).toContainText('ci/artifact-000003.log');
+  await expect(dialog.getByRole('row')).toHaveCount(21);
+  await dialog.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(dialog).toContainText('ci/artifact-000023.log');
+  await expect(dialog).not.toContainText('ci/artifact-000003.log');
+  await page.screenshot({ path: testInfo.outputPath('async-en.png') });
+  const download = page.waitForEvent('download', { timeout: large ? 60_000 : 15_000 });
+  await dialog.getByRole('button', { name: 'Export all JSONL' }).click();
+  const result = await download;
+  expect(result.suggestedFilename()).toBe('retention-' + job.id + '.jsonl');
+  const lines = (await readFile((await result.path())!, 'utf8')).trim().split('\n');
+  expect(lines).toHaveLength(count);
+  expect(JSON.parse(lines[0]!)).toMatchObject({ path: 'ci/artifact-000003.log', sizeBytes: 4, ruleGroups: [1] });
+  expect(JSON.parse(lines.at(-1)!)).toMatchObject({ path: `ci/artifact-${String(entries).padStart(6,'0')}.log` });
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Execute Cleanup', exact: true })).toBeDisabled();
+  if (large) {
+    const tracked = await (await page.request.get('/api/v1/jobs/' + job.id, { headers })).json();
+    expect(tracked.retentionPreview).toMatchObject({ scanned: entries + 1, candidateCount: count, logicalBytes: count * 4 });
+    expect(JSON.stringify(tracked.result).length).toBeLessThan(4096);
+  }
+  const snapshot = await page.request.get('/api/v1/repositories/' + repo.id, { headers });
+  expect(await snapshot.json()).toMatchObject({ assetCount: entries + 1 });
+  await page.getByRole('button', { name: 'System Theme', exact: true }).click();
+  await page.getByRole('button', { name: 'Light Theme', exact: true }).click();
+  await page.getByRole('button', { name: '切换为简体中文' }).click();
+  await page.goto('/jobs');
+  await page.getByRole('row').filter({ hasText: job.id.slice(0, 8) }).click();
+  await page.getByRole('link', { name: '查看后台预演' }).click();
+  await expect(dialog).toContainText(`候选明细（${display}）`);
+  await expect(dialog).toContainText('ci/artifact-000003.log');
+  await page.screenshot({ path: testInfo.outputPath('async-zh.png') });
+});

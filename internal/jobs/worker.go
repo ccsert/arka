@@ -16,7 +16,7 @@ import (
 )
 
 type Maintenance interface {
-	Preview(context.Context, domain.Principal, domain.RepoID, *domain.RetentionPolicy, *time.Time) (domain.RetentionRunResult, error)
+	PreviewJob(context.Context, domain.Principal, domain.AsyncJob, *time.Time) (spi.RetentionPreviewProgress, error)
 	RunScheduled(context.Context, domain.Principal, domain.AsyncJob, time.Time) (domain.RetentionRunResult, error)
 	RunBlobGC(context.Context, domain.Principal, bool, int) (domain.BlobGCResult, error)
 }
@@ -98,6 +98,9 @@ func (w *Worker) Start() {
 	}
 	if w.notifications != nil {
 		w.wg.Go(func() { w.listen(wakes) })
+	}
+	if previews, ok := w.opts.Store.(interface{ PruneRetentionPreviews(context.Context) error }); ok {
+		w.wg.Go(func() { w.schedule("schedule:preview-expiry", time.Hour, previews.PruneRetentionPreviews) })
 	}
 	if sampler, ok := w.opts.Store.(interface{ SampleStorageUsage(context.Context) error }); ok {
 		w.wg.Go(func() { w.schedule("schedule:pool-usage", time.Hour, sampler.SampleStorageUsage) })
@@ -346,7 +349,8 @@ func (w *Worker) executeMaintenance(ctx context.Context, job domain.AsyncJob, ac
 		var err error
 		switch {
 		case input.DryRun:
-			got, err = w.opts.Maintenance.Preview(ctx, actor, *job.RepoID, nil, nil)
+			progress, err := w.opts.Maintenance.PreviewJob(ctx, actor, job, input.PreviewPolicyVersion)
+			return encodeResult(progress, err)
 		case input.ScheduledPolicyVersion != nil:
 			got, err = w.opts.Maintenance.RunScheduled(ctx, actor, job, *input.ScheduledPolicyVersion)
 		default:

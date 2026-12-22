@@ -21,6 +21,7 @@ import { useI18n } from '../../lib/i18n';
 import { hasSemanticRetentionSummary, resolveRetentionVersionGrouping } from '../../lib/m4Payloads';
 import type { Repository, RetentionRule, RetentionRunRequest, UpsertRetentionPolicyRequest } from '../../client/types.gen';
 import { retentionTemplates, type RetentionTemplate } from '../../lib/retentionTemplates';
+import { BackgroundPreview } from './BackgroundPreview';
 import { RecoverySettings } from './RetentionRecovery';
 import { DailyRetention, RetentionHistory } from './RetentionOperations';
 import { RepositoryPanel } from './RepositoryPanel';
@@ -332,6 +333,7 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
                 {changedElsewhere && <p role="alert">{t('retention.changedElsewhere')}</p>}
                 {dirty && savedMode === 'scheduled' && <p className="text-[var(--status-warning-text)]">{t('retention.stillActive')}</p>}
                 {dirty && <p role="status">{t('retention.saveBeforePreview')}</p>}
+                <p>{t('background.hint')}</p>
                 {!dirty && saved?.enabled && !canExecute && <p>{t('retention.previewBeforeExecute')}</p>}
                 {retentionQuery.isError && !notConfigured && <div role="alert">
                   {retentionQuery.error.message}{' '}
@@ -342,6 +344,8 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
                 <Button variant="primary" disabled={!ready || badRule || busy} onClick={preview}>
                   {t('repoDetail.dryRun')}
                 </Button>
+                <BackgroundPreview repoId={id} name={repo.name} active={active} revision={saved?.updatedAt}
+                  disabled={!ready || dirty || busy || badRule} />
                 {!managed && <Button variant="secondary" disabled={!ready || !dirty || changedElsewhere || badRule || busy ||
                   (mode === 'scheduled' && !runResult?.dryRun)}
                   onClick={() => saveRetentionMut.mutate({ ...body, createOnly: notConfigured || undefined, expectedUpdatedAt: saved?.updatedAt })}>

@@ -86,6 +86,7 @@ func (s *Server) registerOperationsRoutes() {
 			return &struct{ Body api.AsyncJobList }{Body: api.AsyncJobList{Items: items, Total: total}}, nil
 		})
 	s.registerJobAcknowledgementRoutes()
+	s.registerRetentionJobPreview()
 	huma.Register(s.humaAPI, op("enqueueJob", http.MethodPost, "", "Enqueue a maintenance job", http.StatusAccepted),
 		func(ctx context.Context, input *struct{ Body api.EnqueueJobRequest }) (*jobOutput, error) {
 			if err := s.requireOperations(ctx); err != nil {
@@ -121,7 +122,21 @@ func (s *Server) registerOperationsRoutes() {
 			if kind != domain.JobKindBlobGC && b.Limit != 0 {
 				return nil, toAPIError(ctx, domain.InvalidInput("limit is only supported by blob GC"))
 			}
-			raw, _ := json.Marshal(spi.MaintenanceJobPayload{DryRun: b.DryRun, Limit: b.Limit})
+			if b.ExpectedUpdatedAt != nil && kind != domain.JobKindRetentionRun {
+				return nil, toAPIError(ctx, domain.InvalidInput("expectedUpdatedAt requires a retention preview"))
+			}
+			if kind == domain.JobKindRetentionRun && s.enterprise != nil {
+				policy, err := s.enterprise.GetRetentionPolicyByRepo(ctx, *repo)
+				if err == nil {
+					if b.ExpectedUpdatedAt != nil && !policy.UpdatedAt.Equal(*b.ExpectedUpdatedAt) {
+						return nil, toAPIError(ctx, domain.Conflict("policy changed; reload before previewing"))
+					}
+					b.ExpectedUpdatedAt = &policy.UpdatedAt
+				} else if b.ExpectedUpdatedAt != nil || !domain.IsCode(err, domain.ErrCodeNotFound) {
+					return nil, toAPIError(ctx, err)
+				}
+			}
+			raw, _ := json.Marshal(spi.MaintenanceJobPayload{PreviewPolicyVersion: b.ExpectedUpdatedAt, DryRun: b.DryRun, Limit: b.Limit})
 			job, err := s.operations.EnqueueAsyncJob(ctx, domain.AsyncJob{Kind: kind, RepoID: repo, Payload: raw,
 				CreatedBy: auth.PrincipalFrom(ctx).Username, MaxAttempts: b.MaxAttempts})
 			return asyncJobOutput(ctx, job, err)
@@ -167,7 +182,7 @@ func asyncJobOutput(ctx context.Context, j domain.AsyncJob, err error) (*jobOutp
 }
 
 func mapJob(j domain.AsyncJob) api.AsyncJob {
-	job := api.AsyncJob{ID: j.ID.String(), Kind: string(j.Kind), Status: string(j.Status),
+	job := api.AsyncJob{RetentionPreview: retentionJobPreview(j), ID: j.ID.String(), Kind: string(j.Kind), Status: string(j.Status),
 		Payload: j.Payload, Result: j.Result, Attempts: j.Attempts, MaxAttempts: j.MaxAttempts,
 		AcknowledgedAt: j.AcknowledgedAt, AcknowledgedBy: j.AcknowledgedBy, AcknowledgementReason: j.AcknowledgementReason,
 		RunAfter: j.RunAfter, LockedBy: j.LockedBy, LockedAt: j.LockedAt, LeaseUntil: j.LeaseUntil,

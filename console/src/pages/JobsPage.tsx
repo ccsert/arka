@@ -504,6 +504,7 @@ export function JobsPage() {
                 const archived = failed && Boolean(job.acknowledgedAt);
                 const retryAllowed = job.kind !== 'retention_run' ||
                   (typeof job.payload === 'object' && job.payload !== null && 'dryRun' in job.payload && job.payload.dryRun === true);
+                const background = job.kind === 'retention_run' && retryAllowed && job.repoId;
                 const canRetry = retryAllowed && ((failed && !archived) || job.status === 'canceled');
                 const canCancel = job.status === 'queued' || job.status === 'running';
 
@@ -545,7 +546,7 @@ export function JobsPage() {
                       <td className="px-4 py-2.5">
                         {linkedRepo ? (
                           <Link
-                            to={`/repositories/${linkedRepo.id}`}
+                            to={background ? `/repositories/${linkedRepo.id}?tab=retention&previewJob=${job.id}` : `/repositories/${linkedRepo.id}`}
                             onClick={(e) => e.stopPropagation()}
                             className="font-mono text-[11px] font-medium hover:underline"
                             style={{ color: 'var(--text-primary)' }}
@@ -642,7 +643,13 @@ export function JobsPage() {
                             </div>
                           )}
 
-                          {(() => {
+                          {background ? <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="text-[var(--text-secondary)]">{job.retentionPreview
+                              ? t('background.jobSummary', { scanned: job.retentionPreview.scanned, count: job.retentionPreview.candidateCount })
+                              : t('background.readOnly')}</span>
+                            <Link className="font-medium text-[var(--accent-text)] hover:underline"
+                              to={`/repositories/${background}?tab=retention&previewJob=${job.id}`}>{t('background.view')}</Link>
+                          </div> : (() => {
                             const hasResult =
                               job.result !== null &&
                               job.result !== undefined &&

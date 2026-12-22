@@ -14,6 +14,7 @@ import (
 )
 
 type evaluation struct {
+	scanned      int64
 	result       domain.RetentionRunResult
 	revision     int64
 	deleted      []domain.Asset
@@ -54,6 +55,7 @@ func (s *Service) evaluate(ctx context.Context, repo domain.Repository, pol doma
 		return out, err
 	}
 	out.revision = revision
+	out.scanned = int64(len(assets))
 	res := domain.RetentionRunResult{RepoID: repo.ID, DryRun: true, DeletedPaths: []string{}}
 	if len(pol.Bindings) > 0 {
 		res.RepositoryFiles = int64(len(assets))
