@@ -318,7 +318,7 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
       <Tabs.Root value={tab} onValueChange={handleTabChange} className="flex min-h-0 flex-1 flex-col">
         <AppTabsList>
           <AppTabTrigger value="assets">
-            {t('repoDetail.tabAssets')}{repo.format !== 'oci' && repo.type !== 'group' && assetsQuery.data && ` (${assetsQuery.data.total})`}
+            {t('repoDetail.tabAssets')}{repo.format !== 'oci' && repo.type !== 'group' && assetsQuery.isEnabled && assetsQuery.data && ` (${assetsQuery.data.total})`}
           </AppTabTrigger>
           <AppTabTrigger value="html">{t('directory.title')}</AppTabTrigger>
           <AppTabTrigger value="snippets">{t('repoDetail.tabSnippets')}</AppTabTrigger>

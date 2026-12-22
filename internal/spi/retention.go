@@ -16,6 +16,9 @@ type SemanticRetentionPlanner interface {
 }
 
 type RetentionInput struct {
+	// NewKeepCheck creates independent counters for each image or snapshot coordinate.
+	// Call in newest-first order, once per complete version.
+	NewKeepCheck     func() func([]domain.Asset) bool
 	Repository       domain.Repository
 	Assets           []domain.Asset
 	KeepLastVersions int
@@ -51,4 +54,10 @@ type RetentionPlanStore interface {
 	SaveRetentionPlan(context.Context, domain.RetentionRunPlan) error
 	LoadRetentionPlan(context.Context, domain.RetentionPlanID, domain.RepoID, domain.UserID) (domain.RetentionRunPlan, error)
 	CompleteRetentionPlan(context.Context, domain.RetentionRunPlan, domain.RetentionRunResult) error
+}
+
+type RetentionLibrary interface {
+	ListRetentionDefinitions(context.Context) ([]domain.RetentionDefinition, error)
+	PublishRetentionDefinition(context.Context, domain.RetentionDefinition) (domain.RetentionDefinition, error)
+	ChangeRetentionBindings(context.Context, domain.RetentionBindingChange) error
 }

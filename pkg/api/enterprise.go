@@ -128,22 +128,23 @@ type RetentionRule struct {
 }
 
 type RetentionPolicy struct {
-	ManualOnly              bool            `json:"manualOnly,omitempty" doc:"Only administrator-confirmed plans may execute"`
-	ScheduleIntervalSeconds int64           `json:"scheduleIntervalSeconds,omitempty" doc:"Server scheduler interval; omitted if disabled"`
-	Rules                   []RetentionRule `json:"rules,omitempty" doc:"Additional groups; conditions within each group are AND, groups are OR. Global protections win."`
-	IncludeRegex            string          `json:"includeRegex,omitempty"`
-	ExcludeRegex            string          `json:"excludeRegex,omitempty"`
-	MinSizeBytes            int64           `json:"minSizeBytes,omitempty"`
-	ID                      string          `json:"id"`
-	RepoID                  string          `json:"repoId"`
-	Enabled                 bool            `json:"enabled"`
-	MaxAgeDays              int             `json:"maxAgeDays"`
-	KeepLastVersions        int             `json:"keepLastVersions" doc:"Number of versions to retain using versionGrouping"`
-	VersionGrouping         string          `json:"versionGrouping" enum:"asset,maven_snapshot_build,oci_manifest_digest" doc:"Format-derived unit of retention"`
-	PathPrefix              string          `json:"pathPrefix"`
-	LastRunAt               *time.Time      `json:"lastRunAt,omitempty"`
-	CreatedAt               time.Time       `json:"createdAt"`
-	UpdatedAt               time.Time       `json:"updatedAt"`
+	Bindings                []RetentionDefinition `json:"bindings,omitempty" doc:"Pinned manual policy versions in evaluation order"`
+	ManualOnly              bool                  `json:"manualOnly,omitempty" doc:"Only administrator-confirmed plans may execute"`
+	ScheduleIntervalSeconds int64                 `json:"scheduleIntervalSeconds,omitempty" doc:"Server scheduler interval; omitted if disabled"`
+	Rules                   []RetentionRule       `json:"rules,omitempty" doc:"Additional groups; conditions within each group are AND, groups are OR. Global protections win."`
+	IncludeRegex            string                `json:"includeRegex,omitempty"`
+	ExcludeRegex            string                `json:"excludeRegex,omitempty"`
+	MinSizeBytes            int64                 `json:"minSizeBytes,omitempty"`
+	ID                      string                `json:"id"`
+	RepoID                  string                `json:"repoId"`
+	Enabled                 bool                  `json:"enabled"`
+	MaxAgeDays              int                   `json:"maxAgeDays"`
+	KeepLastVersions        int                   `json:"keepLastVersions" doc:"Number of versions to retain using versionGrouping"`
+	VersionGrouping         string                `json:"versionGrouping" enum:"asset,maven_snapshot_build,oci_manifest_digest" doc:"Format-derived unit of retention"`
+	PathPrefix              string                `json:"pathPrefix"`
+	LastRunAt               *time.Time            `json:"lastRunAt,omitempty"`
+	CreatedAt               time.Time             `json:"createdAt"`
+	UpdatedAt               time.Time             `json:"updatedAt"`
 }
 
 type UpsertRetentionPolicyRequest struct {
@@ -168,9 +169,10 @@ type RetentionRunRequest struct {
 }
 
 type RetentionCandidate struct {
-	Path       string `json:"path"`
-	RuleGroups []int  `json:"ruleGroups,omitempty" doc:"1-based matching groups, with 1 being the original group"`
-	Derived    bool   `json:"derived,omitempty" doc:"Selected by the format driver, rather than matching a group directly"`
+	Policies   []string `json:"policies,omitempty" doc:"Shared policies selecting this asset"`
+	Path       string   `json:"path"`
+	RuleGroups []int    `json:"ruleGroups,omitempty" doc:"1-based matching groups, with 1 being the original group"`
+	Derived    bool     `json:"derived,omitempty" doc:"Selected by the format driver, rather than matching a group directly"`
 }
 
 type RetentionRunResult struct {

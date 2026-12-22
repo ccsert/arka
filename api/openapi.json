@@ -1819,6 +1819,48 @@
         ],
         "type": "object"
       },
+      "ChangeRetentionBindingsRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/ChangeRetentionBindingsRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "attach",
+              "detach"
+            ],
+            "type": "string"
+          },
+          "previousId": {
+            "description": "For explicit version changes, the currently pinned version ID",
+            "type": "string"
+          },
+          "repoIds": {
+            "description": "Explicit hosted repositories, changed atomically",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "repoIds",
+          "action"
+        ],
+        "type": "object"
+      },
       "ClientSnippet": {
         "additionalProperties": false,
         "properties": {
@@ -5610,6 +5652,60 @@
         },
         "type": "object"
       },
+      "PublishRetentionDefinitionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/PublishRetentionDefinitionRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "allPaths": {
+            "description": "Explicit whole-repository scope. Mutually exclusive with pathPrefix.",
+            "type": "boolean"
+          },
+          "keepLatest": {
+            "format": "int64",
+            "maximum": 10000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxAgeDays": {
+            "format": "int64",
+            "maximum": 3650,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "pathPrefix": {
+            "description": "Directory prefix relative to repository root",
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "previousVersion": {
+            "description": "Latest version expected. Omit when publishing a new name.",
+            "format": "int64",
+            "maximum": 2147483646,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "protectOnly": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "QuarantineAllowlist": {
         "additionalProperties": false,
         "properties": {
@@ -6278,6 +6374,16 @@
           "path": {
             "type": "string"
           },
+          "policies": {
+            "description": "Shared policies selecting this asset",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "ruleGroups": {
             "description": "1-based matching groups, with 1 being the original group",
             "items": {
@@ -6295,6 +6401,102 @@
         ],
         "type": "object"
       },
+      "RetentionDefinition": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RetentionDefinition.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "keepLatest": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "maxAgeDays": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pathPrefix": {
+            "type": "string"
+          },
+          "protectOnly": {
+            "type": "boolean"
+          },
+          "repoIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "pathPrefix",
+          "protectOnly",
+          "keepLatest",
+          "maxAgeDays",
+          "createdAt",
+          "repoIds"
+        ],
+        "type": "object"
+      },
+      "RetentionDefinitionList": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RetentionDefinitionList.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RetentionDefinition"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
       "RetentionPolicy": {
         "additionalProperties": false,
         "properties": {
@@ -6306,6 +6508,16 @@
             "format": "uri",
             "readOnly": true,
             "type": "string"
+          },
+          "bindings": {
+            "description": "Pinned manual policy versions in evaluation order",
+            "items": {
+              "$ref": "#/components/schemas/RetentionDefinition"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "createdAt": {
             "format": "date-time",
@@ -15065,6 +15277,121 @@
         "summary": "Get format-specific client configuration snippets",
         "tags": [
           "Repositories"
+        ]
+      }
+    },
+    "/api/v1/retention-policies": {
+      "get": {
+        "operationId": "listRetentionDefinitions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionDefinitionList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List published retention policy versions and pinned repositories (admin only)",
+        "tags": [
+          "Retention"
+        ]
+      },
+      "post": {
+        "operationId": "publishRetentionDefinition",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishRetentionDefinitionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionDefinition"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Publish an immutable retention policy version without changing bindings (admin only)",
+        "tags": [
+          "Retention"
+        ]
+      }
+    },
+    "/api/v1/retention-policies/{id}/bindings": {
+      "post": {
+        "operationId": "changeRetentionBindings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeRetentionBindingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Attach, upgrade or detach a manual retention version on hosted repositories (admin only)",
+        "tags": [
+          "Retention"
         ]
       }
     },

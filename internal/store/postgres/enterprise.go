@@ -139,7 +139,7 @@ func (s *Store) saveRetentionPolicy(ctx context.Context, pol domain.RetentionPol
 			manual_only = EXCLUDED.manual_only,
 			updated_at = GREATEST(clock_timestamp(), retention_policies.updated_at + interval '1 microsecond')
 		WHERE ($13::timestamptz IS NULL OR retention_policies.updated_at=$13)
-		  AND NOT $10::boolean AND (retention_policies.combined_rules IS NULL OR $12::boolean)
+		  AND NOT retention_policies.library_managed AND NOT $10::boolean AND (retention_policies.combined_rules IS NULL OR $12::boolean)
 		  AND (NOT retention_policies.manual_only OR $13 IS NOT NULL OR $14)
 		RETURNING id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at, combined_rules, manual_only
 	`, pol.ID, pol.RepoID, pol.Enabled && !pol.ManualOnly && len(pol.Rules) == 0, pol.MaxAgeDays, pol.KeepLastVersions, pol.PathPrefix, pol.IncludeRegex, pol.ExcludeRegex, pol.MinSizeBytes, createOnly, config, pol.Rules != nil, pol.ExpectedUpdatedAt, pol.Enabled && pol.ManualOnly).Scan(
@@ -164,20 +164,40 @@ func (s *Store) saveRetentionPolicy(ctx context.Context, pol domain.RetentionPol
 	return out, err
 }
 
-func (s *Store) GetRetentionPolicyByRepo(ctx context.Context, repoID domain.RepoID) (domain.RetentionPolicy, error) {
+func (s *Store) GetRetentionPolicyByRepo(ctx context.Context, repoID domain.RepoID) (p domain.RetentionPolicy, err error) {
+	err = s.WithReadSnapshot(ctx, func(ctx context.Context) error {
+		var loadErr error
+		p, loadErr = s.readRetentionPolicy(ctx, repoID)
+		return loadErr
+	})
+	return p, err
+}
+
+func (s *Store) readRetentionPolicy(ctx context.Context, repoID domain.RepoID) (domain.RetentionPolicy, error) {
+	var managed bool
 	var out domain.RetentionPolicy
 	var raw []byte
-	err := s.pool.QueryRow(ctx, `
-		SELECT id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at, combined_rules, manual_only
+	err := s.readQueries(ctx).QueryRow(ctx, `
+		SELECT id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at, combined_rules, manual_only, library_managed
 		FROM retention_policies WHERE repo_id = $1
 	`, repoID).Scan(
-		&out.ID, &out.RepoID, &out.Enabled, &out.MaxAgeDays, &out.KeepLastVersions, &out.PathPrefix, &out.IncludeRegex, &out.ExcludeRegex, &out.MinSizeBytes, &out.LastRunAt, &out.CreatedAt, &out.UpdatedAt, &raw, &out.ManualOnly,
+		&out.ID, &out.RepoID, &out.Enabled, &out.MaxAgeDays, &out.KeepLastVersions, &out.PathPrefix, &out.IncludeRegex, &out.ExcludeRegex, &out.MinSizeBytes, &out.LastRunAt, &out.CreatedAt, &out.UpdatedAt, &raw, &out.ManualOnly, &managed,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.RetentionPolicy{}, domain.NotFound("retention policy not found")
 	}
 	if err != nil {
 		return domain.RetentionPolicy{}, domain.Internal("get retention policy", err)
+	}
+	if managed {
+		defs, err := s.retentionDefinitions(ctx, repoID)
+		if err != nil {
+			return domain.RetentionPolicy{}, err
+		}
+		if len(defs) == 0 {
+			return domain.RetentionPolicy{}, domain.InvalidState("shared retention policy is missing")
+		}
+		return domain.RetentionPolicy{ID: out.ID, RepoID: repoID, Enabled: true, ManualOnly: true, Bindings: defs, CreatedAt: out.CreatedAt, UpdatedAt: out.UpdatedAt, LastRunAt: out.LastRunAt}, nil
 	}
 	err = decodeRetentionRules(&out, raw)
 	return out, err
@@ -186,7 +206,7 @@ func (s *Store) GetRetentionPolicyByRepo(ctx context.Context, repoID domain.Repo
 func (s *Store) ListRetentionPolicies(ctx context.Context) ([]domain.RetentionPolicy, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at, combined_rules, manual_only
-		FROM retention_policies ORDER BY created_at ASC
+		FROM retention_policies WHERE NOT library_managed ORDER BY created_at ASC
 	`)
 	if err != nil {
 		return nil, domain.Internal("list retention policies", err)
@@ -230,7 +250,7 @@ func (s *Store) TouchRetentionPolicyRun(ctx context.Context, repoID domain.RepoI
 }
 
 func (s *Store) DeleteRetentionPolicy(ctx context.Context, repoID domain.RepoID) error {
-	tag, err := s.pool.Exec(ctx, "DELETE FROM retention_policies WHERE repo_id = $1", repoID)
+	tag, err := s.pool.Exec(ctx, "DELETE FROM retention_policies WHERE repo_id = $1 AND NOT library_managed", repoID)
 	if err != nil {
 		return domain.Internal("delete retention policy", err)
 	}

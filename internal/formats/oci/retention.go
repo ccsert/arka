@@ -268,8 +268,12 @@ func selectManifestVersions(versions map[string]*manifestVersion, input spi.Rete
 		}
 		return ordered[i].latest.After(ordered[j].latest)
 	})
+	var keep func([]domain.Asset) bool
+	if input.NewKeepCheck != nil {
+		keep = input.NewKeepCheck()
+	}
 	for i, version := range ordered {
-		if i < input.KeepLastVersions {
+		if i < input.KeepLastVersions || keep != nil && keep(version.tags) {
 			retain(version.digest)
 			continue
 		}

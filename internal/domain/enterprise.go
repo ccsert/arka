@@ -99,6 +99,7 @@ type RetentionRule struct {
 }
 
 type RetentionPolicy struct {
+	Bindings          []RetentionDefinition
 	ManualOnly        bool
 	ExpectedUpdatedAt *time.Time
 	Rules             []RetentionRule
@@ -132,6 +133,7 @@ type RetentionRunResult struct {
 }
 
 type RetentionCandidate struct {
+	Policies   []string
 	Path       string
 	RuleGroups []int
 	Derived    bool
@@ -187,4 +189,23 @@ type RetentionRunPlan struct {
 	Fingerprint            []byte
 	EvaluatedAt, ExpiresAt time.Time
 	Result                 *RetentionRunResult
+}
+
+type RetentionDefinition struct {
+	ID           RetentionDefinitionID
+	Name         string
+	Version      int
+	PathPrefix   string
+	ProtectOnly  bool
+	KeepLatest   int
+	MaxAgeDays   int
+	CreatedAt    time.Time
+	Repositories []RepoID
+}
+
+type RetentionBindingChange struct {
+	DefinitionID RetentionDefinitionID
+	PreviousID   RetentionDefinitionID
+	Detach       bool
+	Repositories []RepoID
 }

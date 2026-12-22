@@ -30,6 +30,9 @@ func (s *Service) evaluate(ctx context.Context, repo domain.Repository, pol doma
 			driver, _ = registry.Get(repo.Format)
 		}
 	}
+	if len(pol.Bindings) > 0 && driver == nil {
+		return out, domain.InvalidState("shared retention requires a registered format driver")
+	}
 	if err := ValidateRuleSupport(pol, repo, spi.RetentionGrouping(registry, repo)); err != nil {
 		return out, err
 	}
@@ -38,7 +41,7 @@ func (s *Service) evaluate(ctx context.Context, repo domain.Repository, pol doma
 		return out, err
 	}
 	planner, semantic := driver.(spi.SemanticRetentionPlanner)
-	combined := len(pol.Rules) > 0
+	combined := len(pol.Rules) > 0 || len(pol.Bindings) > 0
 
 	prefix := ""
 	if !semantic && !combined {
@@ -50,6 +53,10 @@ func (s *Service) evaluate(ctx context.Context, repo domain.Repository, pol doma
 	}
 	out.revision = revision
 	res := domain.RetentionRunResult{RepoID: repo.ID, DryRun: true, DeletedPaths: []string{}}
+	if len(pol.Bindings) > 0 && len(selection.groups) == 0 {
+		out.result = res
+		return out, nil
+	}
 	for _, asset := range assets {
 		if combined && selection.inScope(asset) || !combined && strings.HasPrefix(asset.Path, pol.PathPrefix) {
 			res.EvaluatedCount++
@@ -57,9 +64,13 @@ func (s *Service) evaluate(ctx context.Context, repo domain.Repository, pol doma
 	}
 	unmanaged := assets
 	if semantic {
+		var check func() func([]domain.Asset) bool
+		if len(pol.Bindings) > 0 {
+			check = selection.newKeepCheck
+		}
 		var bs spi.BlobStore
 		plan, err := planner.PlanRetention(ctx, spi.RetentionInput{
-			Repository: repo, Assets: assets, KeepLastVersions: pol.KeepLastVersions, Now: now,
+			Repository: repo, Assets: assets, KeepLastVersions: pol.KeepLastVersions, Now: now, NewKeepCheck: check,
 			Eligible: func(a domain.Asset) bool { return len(selection.matching(a)) > 0 },
 			Open: func(ctx context.Context, a domain.Asset) (io.ReadCloser, error) {
 				if bs == nil {
@@ -81,6 +92,11 @@ func (s *Service) evaluate(ctx context.Context, repo domain.Repository, pol doma
 		res.Semantic = &plan.Summary
 		out.deleted = plan.Delete
 		out.replacements = plan.Replacements
+		for _, replacement := range out.replacements {
+			if selection.protected(domain.Asset{Path: replacement.Path}) {
+				return out, domain.Conflict("cleanup would rewrite protected metadata")
+			}
+		}
 		sort.Slice(out.replacements, func(i, j int) bool { return out.replacements[i].Path < out.replacements[j].Path })
 		unmanaged = plan.Unmanaged
 	}

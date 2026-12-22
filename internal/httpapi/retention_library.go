@@ -1,0 +1,127 @@
+package httpapi
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"unicode"
+
+	"github.com/ccsert/arka/internal/auth"
+	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
+	"github.com/ccsert/arka/pkg/api"
+	"github.com/danielgtaylor/huma/v2"
+)
+
+func definitionDTO(d domain.RetentionDefinition) api.RetentionDefinition {
+	ids := make([]string, 0, len(d.Repositories))
+	for _, id := range d.Repositories {
+		ids = append(ids, id.String())
+	}
+	return api.RetentionDefinition{ID: d.ID.String(), Name: d.Name, Version: d.Version, PathPrefix: d.PathPrefix, ProtectOnly: d.ProtectOnly, MaxAgeDays: d.MaxAgeDays, KeepLatest: d.KeepLatest, RepoIDs: ids, CreatedAt: d.CreatedAt}
+}
+
+func (s *Server) retentionLibrary(ctx context.Context) (spi.RetentionLibrary, error) {
+	if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
+		return nil, err
+	}
+	lib, ok := s.enterprise.(spi.RetentionLibrary)
+	if !ok {
+		return nil, domain.InvalidState("retention library unavailable")
+	}
+	return lib, nil
+}
+
+func (s *Server) registerRetentionLibrary() {
+	const path = "/api/v1/retention-policies"
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "listRetentionDefinitions", Method: http.MethodGet, Path: path, Summary: "List published retention policy versions and pinned repositories (admin only)", Tags: []string{"Retention"},
+	}, func(ctx context.Context, _ *struct{}) (*struct{ Body api.RetentionDefinitionList }, error) {
+		lib, err := s.retentionLibrary(ctx)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		defs, err := lib.ListRetentionDefinitions(ctx)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		items := make([]api.RetentionDefinition, 0, len(defs))
+		for _, d := range defs {
+			items = append(items, definitionDTO(d))
+		}
+		return &struct{ Body api.RetentionDefinitionList }{api.RetentionDefinitionList{Items: items, Total: len(items)}}, nil
+	})
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "publishRetentionDefinition", Method: http.MethodPost, Path: path, Summary: "Publish an immutable retention policy version without changing bindings (admin only)", Tags: []string{"Retention"}, DefaultStatus: http.StatusCreated,
+	}, func(ctx context.Context, in *struct {
+		Body api.PublishRetentionDefinitionRequest
+	}) (*struct{ Body api.RetentionDefinition }, error) {
+		lib, err := s.retentionLibrary(ctx)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		b := in.Body
+		name := strings.TrimSpace(b.Name)
+		prefix := b.PathPrefix
+		if name == "" || strings.IndexFunc(name, unicode.IsControl) >= 0 || b.AllPaths != (prefix == "") || strings.TrimSpace(prefix) != prefix {
+			return nil, toAPIError(ctx, domain.InvalidInput("provide a policy name and either one directory or an explicit whole-repository scope"))
+		}
+		if prefix != "" {
+			if !strings.HasSuffix(prefix, "/") {
+				prefix += "/"
+			}
+			if !auth.ValidResourcePath(prefix) || strings.HasPrefix(prefix, "/") || strings.Contains(prefix, "//") || len(prefix) > 1024 {
+				return nil, toAPIError(ctx, domain.InvalidInput("invalid retention directory"))
+			}
+		}
+		if b.ProtectOnly != (b.KeepLatest == 0 && b.MaxAgeDays == 0) {
+			return nil, toAPIError(ctx, domain.InvalidInput("cleanup requires age or a keep count; protection cannot have cleanup conditions"))
+		}
+		d, err := lib.PublishRetentionDefinition(ctx, domain.RetentionDefinition{ID: domain.NewRetentionDefinitionID(), Name: name, Version: b.PreviousVersion + 1, PathPrefix: prefix, ProtectOnly: b.ProtectOnly, KeepLatest: b.KeepLatest, MaxAgeDays: b.MaxAgeDays})
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		s.recordPrincipalAudit(ctx, "retention.publish", "retention_definition", d.ID.String(), "success", b)
+		return &struct{ Body api.RetentionDefinition }{definitionDTO(d)}, nil
+	})
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "changeRetentionBindings", Method: http.MethodPost, Path: path + "/{id}/bindings", Summary: "Attach, upgrade or detach a manual retention version on hosted repositories (admin only)", Tags: []string{"Retention"}, DefaultStatus: http.StatusNoContent,
+	}, func(ctx context.Context, in *struct {
+		ID   string `path:"id" format:"uuid"`
+		Body api.ChangeRetentionBindingsRequest
+	}) (*struct{}, error) {
+		lib, err := s.retentionLibrary(ctx)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		id, err := domain.ParseRetentionDefinitionID(in.ID)
+		if err != nil || id.IsZero() {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid retention definition"))
+		}
+		b := in.Body
+		if len(b.RepoIDs) == 0 || (b.Action != "attach" && b.Action != "detach") {
+			return nil, toAPIError(ctx, domain.InvalidInput("provide repositories and a binding action"))
+		}
+		c := domain.RetentionBindingChange{DefinitionID: id, Detach: b.Action == "detach"}
+		if b.PreviousID != "" {
+			c.PreviousID, err = domain.ParseRetentionDefinitionID(b.PreviousID)
+			if err != nil || c.PreviousID.IsZero() || c.PreviousID == id || c.Detach {
+				return nil, toAPIError(ctx, domain.InvalidInput("invalid previous binding"))
+			}
+		}
+		seen := make(map[domain.RepoID]bool)
+		for _, raw := range b.RepoIDs {
+			repo, err := domain.ParseRepoID(raw)
+			if err != nil || repo.IsZero() || seen[repo] {
+				return nil, toAPIError(ctx, domain.InvalidInput("invalid or duplicate repository"))
+			}
+			seen[repo] = true
+			c.Repositories = append(c.Repositories, repo)
+		}
+		if err := lib.ChangeRetentionBindings(ctx, c); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		s.recordPrincipalAudit(ctx, "retention.bindings", "retention_definition", id.String(), "success", b)
+		return &struct{}{}, nil
+	})
+}

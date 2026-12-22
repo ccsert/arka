@@ -380,6 +380,51 @@ test('retention groups show preview reasons and never execute a disabled policy'
   expect((await page.request.get('/repository/' + repo.name + '/logs/one.log', { headers })).status()).toBe(200);
 });
 
+test('publish and bind two independent retention policies then inspect their combined preview', async ({ page }, testInfo) => {
+  const headers = await signIn(page);
+  const repo = await createRawRepository(page, 'smoke-library');
+  for (const dir of ['ci', 'release']) {
+    for (const file of ['old', 'new']) {
+      const path = dir + '/' + file;
+      expect((await page.request.put('/repository/' + repo.name + '/' + path, { headers, data: path })).status()).toBe(201);
+    }
+  }
+  await page.getByRole('link', { name: 'Retention policies', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  for (const dir of ['ci', 'release']) {
+    await page.getByRole('button', { name: 'New policy', exact: true }).click();
+    await dialog.getByLabel('Policy name').fill(dir + ' builds');
+    await dialog.getByLabel('Directory prefix').fill(dir);
+    await dialog.getByRole('spinbutton').first().fill('1');
+    await dialog.getByRole('spinbutton').last().fill('0');
+    await dialog.getByRole('button', { name: 'Publish v1' }).click();
+    const policy = page.locator('section').filter({ has: page.getByRole('heading', { name: dir + ' builds', exact: true }) });
+    await policy.getByRole('button', { name: 'Bind repositories' }).click();
+    await dialog.getByRole('switch', { name: /smoke-library/ }).click();
+    await dialog.getByRole('button', { name: 'Bind repositories (1)' }).click();
+    await expect(policy.getByRole('link', { name: repo.name })).toBeVisible();
+  }
+  await page.getByRole('button', { name: '切换为简体中文' }).click();
+  await expect(page.getByRole('heading', { name: '留存策略库' })).toBeVisible();
+  await expect(page.getByText('Created successfully', { exact: true })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('library.png') });
+  await page.getByRole('button', { name: 'Switch to English' }).click();
+  await page.getByRole('link', { name: repo.name, exact: true }).first().click();
+  await page.getByRole('button', { name: 'Dry-Run Sweep' }).click();
+  const result = page.getByTestId('retention-run-result');
+  for (const dir of ['ci', 'release']) {
+    await expect(result).toContainText(dir + '/old');
+    await expect(result).not.toContainText(dir + '/new');
+    await expect(result).toContainText('Selected by ' + dir + ' builds');
+  }
+  await expect(page.getByRole('button', { name: 'Execute Cleanup' })).toBeEnabled();
+  await page.getByRole('button', { name: 'System Theme', exact: true }).click();
+  await page.getByRole('button', { name: 'Light Theme', exact: true }).click();
+  await page.getByRole('button', { name: '切换为简体中文' }).click();
+  await expect(result).toContainText('命中策略 ci builds');
+  await page.screenshot({ path: testInfo.outputPath('merged-preview.png') });
+});
+
 test('manual retention requires the reviewed saved plan and invalidates it when the repository changes', async ({ page }, testInfo) => {
   const headers = await signIn(page);
   const repo = await createRawRepository(page, 'smoke-cleanup-manual');

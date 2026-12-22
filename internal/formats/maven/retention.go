@@ -69,9 +69,20 @@ func (d *Driver) PlanRetention(_ context.Context, input spi.RetentionInput) (spi
 		slices.SortFunc(keys, func(a, b snapshotBuildKey) int { return compareSnapshotBuilds(b, a) })
 		var retained []snapshotBuildKey
 		changed := false
+		var keep func([]domain.Asset) bool
+		if input.NewKeepCheck != nil {
+			keep = input.NewKeepCheck()
+		}
 		for i, key := range keys {
 			parts := state.builds[key]
 			remove := i >= input.KeepLastVersions
+			if keep != nil {
+				group := make([]domain.Asset, len(parts))
+				for i, part := range parts {
+					group[i] = part.asset
+				}
+				remove = !keep(group)
+			}
 			for _, part := range parts {
 				if !input.Eligible(part.asset) {
 					remove = false

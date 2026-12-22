@@ -523,6 +523,22 @@ export type ChangePasswordRequest = {
     newPassword: string;
 };
 
+export type ChangeRetentionBindingsRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    action: 'attach' | 'detach';
+    /**
+     * For explicit version changes, the currently pinned version ID
+     */
+    previousId?: string;
+    /**
+     * Explicit hosted repositories, changed atomically
+     */
+    repoIds: Array<string> | null;
+};
+
 export type ClientSnippet = {
     content: string;
     description: string;
@@ -1723,6 +1739,29 @@ export type ProxyPolicyPatch = {
     remoteIndexPath?: string;
 };
 
+export type PublishRetentionDefinitionRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Explicit whole-repository scope. Mutually exclusive with pathPrefix.
+     */
+    allPaths?: boolean;
+    keepLatest?: number;
+    maxAgeDays?: number;
+    name: string;
+    /**
+     * Directory prefix relative to repository root
+     */
+    pathPrefix?: string;
+    /**
+     * Latest version expected. Omit when publishing a new name.
+     */
+    previousVersion?: number;
+    protectOnly?: boolean;
+};
+
 export type QuarantineAllowlist = {
     /**
      * A URL to the JSON Schema for this object.
@@ -1941,9 +1980,38 @@ export type RetentionCandidate = {
     derived?: boolean;
     path: string;
     /**
+     * Shared policies selecting this asset
+     */
+    policies?: Array<string> | null;
+    /**
      * 1-based matching groups, with 1 being the original group
      */
     ruleGroups?: Array<number> | null;
+};
+
+export type RetentionDefinition = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    createdAt: string;
+    id: string;
+    keepLatest: number;
+    maxAgeDays: number;
+    name: string;
+    pathPrefix: string;
+    protectOnly: boolean;
+    repoIds: Array<string> | null;
+    version: number;
+};
+
+export type RetentionDefinitionList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<RetentionDefinition> | null;
+    total: number;
 };
 
 export type RetentionPolicy = {
@@ -1951,6 +2019,10 @@ export type RetentionPolicy = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    /**
+     * Pinned manual policy versions in evaluation order
+     */
+    bindings?: Array<RetentionDefinition> | null;
     createdAt: string;
     enabled: boolean;
     excludeRegex?: string;
@@ -3370,6 +3442,18 @@ export type BuildListWritable = {
     total: number;
 };
 
+export type ChangeRetentionBindingsRequestWritable = {
+    action: 'attach' | 'detach';
+    /**
+     * For explicit version changes, the currently pinned version ID
+     */
+    previousId?: string;
+    /**
+     * Explicit hosted repositories, changed atomically
+     */
+    repoIds: Array<string> | null;
+};
+
 export type ClientSnippetListWritable = {
     items: Array<ClientSnippet> | null;
     total: number;
@@ -4117,6 +4201,25 @@ export type ProvisionFromSourceResponseWritable = {
     unsupported: number;
 };
 
+export type PublishRetentionDefinitionRequestWritable = {
+    /**
+     * Explicit whole-repository scope. Mutually exclusive with pathPrefix.
+     */
+    allPaths?: boolean;
+    keepLatest?: number;
+    maxAgeDays?: number;
+    name: string;
+    /**
+     * Directory prefix relative to repository root
+     */
+    pathPrefix?: string;
+    /**
+     * Latest version expected. Omit when publishing a new name.
+     */
+    previousVersion?: number;
+    protectOnly?: boolean;
+};
+
 export type QuarantineAllowlistWritable = {
     assetPath: string;
     createdAt: string;
@@ -4221,7 +4324,28 @@ export type RepositoryListWritable = {
     total: number;
 };
 
+export type RetentionDefinitionWritable = {
+    createdAt: string;
+    id: string;
+    keepLatest: number;
+    maxAgeDays: number;
+    name: string;
+    pathPrefix: string;
+    protectOnly: boolean;
+    repoIds: Array<string> | null;
+    version: number;
+};
+
+export type RetentionDefinitionListWritable = {
+    items: Array<RetentionDefinitionWritable> | null;
+    total: number;
+};
+
 export type RetentionPolicyWritable = {
+    /**
+     * Pinned manual policy versions in evaluation order
+     */
+    bindings?: Array<RetentionDefinitionWritable> | null;
     createdAt: string;
     enabled: boolean;
     excludeRegex?: string;
@@ -7919,6 +8043,83 @@ export type GetRepositorySnippetsResponses = {
 };
 
 export type GetRepositorySnippetsResponse = GetRepositorySnippetsResponses[keyof GetRepositorySnippetsResponses];
+
+export type ListRetentionDefinitionsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/retention-policies';
+};
+
+export type ListRetentionDefinitionsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListRetentionDefinitionsError = ListRetentionDefinitionsErrors[keyof ListRetentionDefinitionsErrors];
+
+export type ListRetentionDefinitionsResponses = {
+    /**
+     * OK
+     */
+    200: RetentionDefinitionList;
+};
+
+export type ListRetentionDefinitionsResponse = ListRetentionDefinitionsResponses[keyof ListRetentionDefinitionsResponses];
+
+export type PublishRetentionDefinitionData = {
+    body: PublishRetentionDefinitionRequestWritable;
+    path?: never;
+    query?: never;
+    url: '/api/v1/retention-policies';
+};
+
+export type PublishRetentionDefinitionErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type PublishRetentionDefinitionError = PublishRetentionDefinitionErrors[keyof PublishRetentionDefinitionErrors];
+
+export type PublishRetentionDefinitionResponses = {
+    /**
+     * Created
+     */
+    201: RetentionDefinition;
+};
+
+export type PublishRetentionDefinitionResponse = PublishRetentionDefinitionResponses[keyof PublishRetentionDefinitionResponses];
+
+export type ChangeRetentionBindingsData = {
+    body: ChangeRetentionBindingsRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/retention-policies/{id}/bindings';
+};
+
+export type ChangeRetentionBindingsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ChangeRetentionBindingsError = ChangeRetentionBindingsErrors[keyof ChangeRetentionBindingsErrors];
+
+export type ChangeRetentionBindingsResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type ChangeRetentionBindingsResponse = ChangeRetentionBindingsResponses[keyof ChangeRetentionBindingsResponses];
 
 export type ListRoutingRulesData = {
     body?: never;

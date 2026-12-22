@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Layers, ShieldCheck } from 'lucide-react';
@@ -42,6 +43,8 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
   });
 
   const saved = retentionQuery.data;
+  const bindings = saved?.bindings ?? [];
+  const managed = bindings.length > 0;
   const notConfigured = retentionQuery.error instanceof ApiError && retentionQuery.error.status === 404;
   const ready = retentionQuery.isSuccess || notConfigured;
   const baseline: UpsertRetentionPolicyRequest = {
@@ -51,11 +54,11 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
     excludeRegex: saved?.excludeRegex ?? '', minSizeBytes: saved?.minSizeBytes ?? 0,
     rules: saved?.rules ?? [],
   };
-  const rule = edits?.rule ?? baseline;
+  const rule = managed ? baseline : edits?.rule ?? baseline;
   const { enabled, manualOnly, maxAgeDays, keepLastVersions, pathPrefix = '', includeRegex = '',
     excludeRegex = '', minSizeBytes = 0, rules = [] } = rule;
   const changedElsewhere = Boolean(edits && edits.version !== saved?.updatedAt);
-  const dirty = !saved || changedElsewhere || JSON.stringify(rule) !== JSON.stringify(baseline);
+  const dirty = !managed && (!saved || changedElsewhere || JSON.stringify(rule) !== JSON.stringify(baseline));
   const mode = !enabled ? 'off' : manualOnly ? 'manual' : 'scheduled';
   const savedMode = !saved?.enabled ? 'off' : saved.manualOnly ? 'manual' : 'scheduled';
   const previewKey = JSON.stringify([saved?.updatedAt, rule]);
@@ -161,8 +164,12 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
           const semantic = hasSemanticRetentionSummary(runResult) ? runResult.semantic : null;
           const deletedPaths = runResult?.deletedPaths ?? [];
           const reasons = new Map(runResult?.candidates?.map((c) => [c.path, c]));
-          const reasonFor = (p: string) => reasons.get(p)?.derived ? t('retention.derivedReason')
-            : t('retention.matchingGroups', { groups: reasons.get(p)?.ruleGroups?.join(', ') ?? '' });
+          const reasonFor = (p: string) => {
+            const candidate = reasons.get(p);
+            if (candidate?.derived) return t('retention.derivedReason');
+            if (candidate?.policies?.length) return t('library.selected', { names: candidate.policies.join(' · ') });
+            return t('retention.matchingGroups', { groups: candidate?.ruleGroups?.join(', ') ?? '' });
+          };
           const idleSupported = grouping === 'asset';
           const prefixOnly = (group: RetentionRule) => Boolean(!keepLastVersions && group.pathPrefix?.trim() &&
             !group.includeRegex?.trim() && !group.minSizeBytes && !group.maxAgeDays && !group.idleDays);
@@ -192,9 +199,19 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
                     </div>
                   )}
                 </div>
+                {repo.type === 'hosted' && <Link to={`/retention?repo=${id}`} className="inline-flex items-center gap-1 text-xs text-[var(--accent)] hover:underline">
+                  {t('nav.retention')} <ArrowRight className="size-3" />
+                </Link>}
               </div>
 
-              <fieldset className="min-w-0 space-y-5" disabled={busy || !ready}>
+              {managed ? <div className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)] text-xs">
+                <p className="py-3 text-[var(--text-secondary)]">{t('library.merged')} {groupingLabel}</p>
+                {bindings.map((item) => <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                  <span className="break-all font-medium">{item.name} · v{item.version}</span>
+                  <code className="break-all text-[var(--text-secondary)]">{item.pathPrefix || t('library.all')}</code>
+                  <span>{item.protectOnly ? t('library.protect') : t(item.keepLatest && item.maxAgeDays ? 'library.summary' : item.keepLatest ? 'library.countOnly' : 'library.ageOnly', { keep: item.keepLatest, age: item.maxAgeDays })}</span>
+                </div>)}
+              </div> : <fieldset className="min-w-0 space-y-5" disabled={busy || !ready}>
                 {templates.length > 0 && <section aria-labelledby="retention-template-heading" className="space-y-2.5">
                   <header className="flex flex-wrap items-baseline justify-between gap-1">
                     <h2 id="retention-template-heading" className="text-[13px] font-semibold">{t('retention.templatesTitle')}</h2>
@@ -299,7 +316,7 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
                       ? t('retention.interval', { seconds: saved.scheduleIntervalSeconds }) : t('retention.schedulerOff')))}
                   </p>
                 </div>
-              </fieldset>
+              </fieldset>}
 
               <div className="space-y-1 text-xs text-[var(--text-muted)]">
                 <p>{t('retention.ageBasis')}</p>
@@ -318,11 +335,11 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
                 <Button variant="primary" disabled={!ready || badRule || busy} onClick={preview}>
                   {t('repoDetail.dryRun')}
                 </Button>
-                <Button variant="secondary" disabled={!ready || !dirty || changedElsewhere || badRule || busy ||
+                {!managed && <Button variant="secondary" disabled={!ready || !dirty || changedElsewhere || badRule || busy ||
                   (mode === 'scheduled' && !runResult?.dryRun)}
                   onClick={() => saveRetentionMut.mutate({ ...body, createOnly: notConfigured || undefined, expectedUpdatedAt: saved?.updatedAt })}>
                   {saveRetentionMut.isPending ? t('common.saving') : t('common.save')}
-                </Button>
+                </Button>}
                 {edits && <Button variant="ghost" disabled={busy} onClick={() => {
                   setEdits(undefined);
                   runRetentionMut.reset();

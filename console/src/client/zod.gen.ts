@@ -365,6 +365,13 @@ export const zChangePasswordRequest = z.object({
     newPassword: z.string().min(8)
 });
 
+export const zChangeRetentionBindingsRequest = z.object({
+    $schema: z.string().url().readonly().optional(),
+    action: z.enum(['attach', 'detach']),
+    previousId: z.string().optional(),
+    repoIds: z.array(z.string()).min(1).max(100).nullable()
+});
+
 export const zClientSnippet = z.object({
     content: z.string(),
     description: z.string(),
@@ -1297,6 +1304,17 @@ export const zProxyPolicyPatch = z.object({
     remoteIndexPath: z.string().max(2048).optional()
 });
 
+export const zPublishRetentionDefinitionRequest = z.object({
+    $schema: z.string().url().readonly().optional(),
+    allPaths: z.boolean().optional(),
+    keepLatest: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(10000)).optional(),
+    maxAgeDays: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(3650)).optional(),
+    name: z.string().min(1).max(100),
+    pathPrefix: z.string().max(1024).optional(),
+    previousVersion: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(2147483646)).optional(),
+    protectOnly: z.boolean().optional()
+});
+
 export const zQuarantineAllowlist = z.object({
     $schema: z.string().url().readonly().optional(),
     assetPath: z.string(),
@@ -1419,7 +1437,27 @@ export const zRepositoryFormatConfig = z.object({
 export const zRetentionCandidate = z.object({
     derived: z.boolean().optional(),
     path: z.string(),
+    policies: z.array(z.string()).nullish(),
     ruleGroups: z.array(z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })).nullish()
+});
+
+export const zRetentionDefinition = z.object({
+    $schema: z.string().url().readonly().optional(),
+    createdAt: z.string().datetime(),
+    id: z.string().uuid(),
+    keepLatest: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    maxAgeDays: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    name: z.string(),
+    pathPrefix: z.string(),
+    protectOnly: z.boolean(),
+    repoIds: z.array(z.string()).nullable(),
+    version: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
+});
+
+export const zRetentionDefinitionList = z.object({
+    $schema: z.string().url().readonly().optional(),
+    items: z.array(zRetentionDefinition).nullable(),
+    total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
 export const zRetentionRule = z.object({
@@ -1432,6 +1470,7 @@ export const zRetentionRule = z.object({
 
 export const zRetentionPolicy = z.object({
     $schema: z.string().url().readonly().optional(),
+    bindings: z.array(zRetentionDefinition).nullish(),
     createdAt: z.string().datetime(),
     enabled: z.boolean(),
     excludeRegex: z.string().optional(),
@@ -2603,6 +2642,12 @@ export const zBuildListWritable = z.object({
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
+export const zChangeRetentionBindingsRequestWritable = z.object({
+    action: z.enum(['attach', 'detach']),
+    previousId: z.string().optional(),
+    repoIds: z.array(z.string()).min(1).max(100).nullable()
+});
+
 export const zClientSnippetListWritable = z.object({
     items: z.array(zClientSnippet).nullable(),
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
@@ -3165,6 +3210,16 @@ export const zProvisionFromSourceResponseWritable = z.object({
     unsupported: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
+export const zPublishRetentionDefinitionRequestWritable = z.object({
+    allPaths: z.boolean().optional(),
+    keepLatest: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(10000)).optional(),
+    maxAgeDays: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(3650)).optional(),
+    name: z.string().min(1).max(100),
+    pathPrefix: z.string().max(1024).optional(),
+    previousVersion: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(2147483646)).optional(),
+    protectOnly: z.boolean().optional()
+});
+
 export const zQuarantineAllowlistWritable = z.object({
     assetPath: z.string(),
     createdAt: z.string().datetime(),
@@ -3271,7 +3326,25 @@ export const zRepositoryListWritable = z.object({
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
+export const zRetentionDefinitionWritable = z.object({
+    createdAt: z.string().datetime(),
+    id: z.string().uuid(),
+    keepLatest: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    maxAgeDays: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    name: z.string(),
+    pathPrefix: z.string(),
+    protectOnly: z.boolean(),
+    repoIds: z.array(z.string()).nullable(),
+    version: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
+});
+
+export const zRetentionDefinitionListWritable = z.object({
+    items: z.array(zRetentionDefinitionWritable).nullable(),
+    total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
+});
+
 export const zRetentionPolicyWritable = z.object({
+    bindings: z.array(zRetentionDefinitionWritable).nullish(),
     createdAt: z.string().datetime(),
     enabled: z.boolean(),
     excludeRegex: z.string().optional(),
@@ -5030,6 +5103,29 @@ export const zGetRepositorySnippetsPath = z.object({
  * OK
  */
 export const zGetRepositorySnippetsResponse = zClientSnippetList;
+
+/**
+ * OK
+ */
+export const zListRetentionDefinitionsResponse = zRetentionDefinitionList;
+
+export const zPublishRetentionDefinitionBody = zPublishRetentionDefinitionRequestWritable;
+
+/**
+ * Created
+ */
+export const zPublishRetentionDefinitionResponse = zRetentionDefinition;
+
+export const zChangeRetentionBindingsBody = zChangeRetentionBindingsRequestWritable;
+
+export const zChangeRetentionBindingsPath = z.object({
+    id: z.string().uuid()
+});
+
+/**
+ * No Content
+ */
+export const zChangeRetentionBindingsResponse = z.void();
 
 /**
  * OK

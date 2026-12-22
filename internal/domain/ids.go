@@ -209,3 +209,14 @@ func ParseRetentionPlanID(s string) (RetentionPlanID, error) {
 func (id RetentionPlanID) IsZero() bool                 { return id.UUID == uuid.Nil }
 func (id *RetentionPlanID) Scan(src any) error          { return scanUUID(&id.UUID, src) }
 func (id RetentionPlanID) Value() (driver.Value, error) { return id.UUID.String(), nil }
+
+type RetentionDefinitionID struct{ uuid.UUID }
+
+func NewRetentionDefinitionID() RetentionDefinitionID { return RetentionDefinitionID{uuid.New()} }
+func ParseRetentionDefinitionID(s string) (RetentionDefinitionID, error) {
+	id, err := uuid.Parse(s)
+	return RetentionDefinitionID{id}, err
+}
+func (id RetentionDefinitionID) IsZero() bool                 { return id.UUID == uuid.Nil }
+func (id *RetentionDefinitionID) Scan(src any) error          { return scanUUID(&id.UUID, src) }
+func (id RetentionDefinitionID) Value() (driver.Value, error) { return id.String(), nil }

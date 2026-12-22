@@ -14,6 +14,7 @@ import {
   Layers,
   LayoutDashboard,
   ListChecks,
+  Archive,
   LogOut,
   Menu,
   PanelLeftClose,
@@ -183,6 +184,7 @@ function LayoutShell() {
             label: t('nav.groupOperations'),
             items: [
               { to: '/storage-pools', label: t('nav.storagePools'), icon: HardDrive, end: false },
+              { to: '/retention', label: t('nav.retention'), icon: Archive, end: false },
               { to: '/jobs', label: t('nav.jobs'), icon: ListChecks, end: false },
               { to: '/migrations', label: t('nav.migrations'), icon: ArrowLeftRight, end: false },
             ],
@@ -237,6 +239,7 @@ function LayoutShell() {
     if (p.startsWith('/builds')) return [{ label: t('nav.groupWorkspace'), to: '/' }, { label: t('nav.builds') }];
     if (p.startsWith('/search')) return [{ label: t('nav.groupWorkspace'), to: '/' }, { label: t('nav.search') }];
     if (p.startsWith('/storage-pools')) return [{ label: t('nav.groupOperations') }, { label: t('nav.storagePools') }];
+    if (p.startsWith('/retention')) return [{ label: t('nav.groupOperations') }, { label: t('nav.retention') }];
     if (p.startsWith('/jobs')) return [{ label: t('nav.groupOperations') }, { label: t('nav.jobs') }];
     if (p.startsWith('/migrations')) return [{ label: t('nav.groupOperations') }, { label: t('nav.migrations') }];
     if (p.startsWith('/platform')) return [{ label: t('nav.groupGovernance') }, { label: t('nav.platform') }];

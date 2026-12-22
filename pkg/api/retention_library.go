@@ -1,0 +1,36 @@
+package api
+
+import "time"
+
+type RetentionDefinition struct {
+	ID          string    `json:"id" format:"uuid"`
+	Name        string    `json:"name"`
+	Version     int       `json:"version"`
+	PathPrefix  string    `json:"pathPrefix"`
+	ProtectOnly bool      `json:"protectOnly"`
+	KeepLatest  int       `json:"keepLatest"`
+	MaxAgeDays  int       `json:"maxAgeDays"`
+	CreatedAt   time.Time `json:"createdAt"`
+	RepoIDs     []string  `json:"repoIds"`
+}
+
+type RetentionDefinitionList struct {
+	Items []RetentionDefinition `json:"items"`
+	Total int                   `json:"total"`
+}
+
+type PublishRetentionDefinitionRequest struct {
+	Name            string `json:"name" minLength:"1" maxLength:"100"`
+	PreviousVersion int    `json:"previousVersion,omitempty" minimum:"0" maximum:"2147483646" doc:"Latest version expected. Omit when publishing a new name."`
+	PathPrefix      string `json:"pathPrefix,omitempty" maxLength:"1024" doc:"Directory prefix relative to repository root"`
+	AllPaths        bool   `json:"allPaths,omitempty" doc:"Explicit whole-repository scope. Mutually exclusive with pathPrefix."`
+	ProtectOnly     bool   `json:"protectOnly,omitempty"`
+	KeepLatest      int    `json:"keepLatest,omitempty" minimum:"0" maximum:"10000"`
+	MaxAgeDays      int    `json:"maxAgeDays,omitempty" minimum:"0" maximum:"3650"`
+}
+
+type ChangeRetentionBindingsRequest struct {
+	RepoIDs    []string `json:"repoIds" minItems:"1" maxItems:"100" doc:"Explicit hosted repositories, changed atomically"`
+	Action     string   `json:"action" enum:"attach,detach"`
+	PreviousID string   `json:"previousId,omitempty" doc:"For explicit version changes, the currently pinned version ID"`
+}

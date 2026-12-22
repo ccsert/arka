@@ -70,6 +70,18 @@ func TestLiveM4SemanticRetention(t *testing.T) {
 		// that activity must not remove it, even for grouped formats.
 		_, err = cli.RunRepositoryRetention(f.ctx, repo.ID, api.RetentionRunRequest{PlanID: preview.PlanID})
 		expectArkaStatus(t, err, http.StatusConflict)
+		// A shared policy must select exactly the same complete builds and
+		// digests, even with a second independently bound protection scope.
+		_, err = cli.UpsertRepositoryRetention(f.ctx, repo.ID, api.UpsertRetentionPolicyRequest{Enabled: false, KeepLastVersions: keep})
+		mustV10(t, err)
+		for _, definition := range []api.PublishRetentionDefinitionRequest{
+			{Name: grouping, KeepLatest: keep, AllPaths: true},
+			{Name: grouping + "-protect", ProtectOnly: true, PathPrefix: "pinned/"},
+		} {
+			d, err := cli.PublishRetentionDefinition(f.ctx, definition)
+			mustV10(t, err)
+			mustV10(t, cli.ChangeRetentionBindings(f.ctx, d.ID, api.ChangeRetentionBindingsRequest{Action: "attach", RepoIDs: []string{repo.ID}}))
+		}
 		fresh, err := cli.RunRepositoryRetention(f.ctx, repo.ID, api.RetentionRunRequest{DryRun: true})
 		mustV10(t, err)
 		live, err := cli.RunRepositoryRetention(f.ctx, repo.ID, api.RetentionRunRequest{PlanID: fresh.PlanID})

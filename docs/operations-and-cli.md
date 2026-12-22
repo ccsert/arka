@@ -83,6 +83,23 @@ Repository quotas (`quotaBytes`, `quotaWarnPercent`) count logical bytes per rep
 
 ## 3. Retention Policies, Hosted Directory Deletion & Blob GC
 
+### Shared policies and repository bindings
+
+Open **Operations → Retention policies** as an administrator. Publish named versions and bind each to up to 100 Hosted repositories per change. Each repository may use multiple policies. Set the local rule to **Preview only** before binding. A conflict rolls back the entire batch. Removing the last binding leaves the local policy disabled.
+
+Each policy keeps its own latest N files, snapshot builds per version or image digests per image. Directory prefixes match whole segments. Cleanup candidates are combined and deduplicated. An age condition only limits that policy. A keep floor or an explicit protection policy overrides all cleanup candidates. Publishing a new version leaves repositories pinned until explicitly upgraded. Follow a repository link to review the merged plan. Binding changes invalidate existing plans. Shared policies currently require manual confirmation and support directory scope, age, keep count or protection. Scheduling, idle time, patterns and size filters remain local-policy features.
+
+Set `POLICY_ID` to the published ID. Use `action=detach` to unbind. For an upgrade, target the new ID and pass the pinned ID as `previousId`.
+
+```bash
+arkactl retention library publish --data '{"name":"CI","pathPrefix":"ci/","maxAgeDays":7,"keepLatest":10}' --json
+arkactl retention library list --json
+arkactl retention library bind "${POLICY_ID:?}" --data "{\"repoIds\":[\"${REPO_ID:?}\"],\"action\":\"attach\"}" --json
+arkactl retention run "$REPO_ID" --dry-run --json
+```
+
+### Local repository policies and confirmation
+
 In **Repositories → Retention**, a template replaces the groups in your draft only. Preview the draft without saving. Age is measured from the last update. All groups share one keep count. A prefix alone cannot select files for removal. Configure retention on individual group members.
 
 - **Preview only** disables deletion. **Manual confirmation** allows only reviewed plans. **Automatic schedule** authorizes independent background deletion. The Console requires a draft preview before saving a scheduled policy. Existing settings remain active until saved.

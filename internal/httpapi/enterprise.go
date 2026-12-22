@@ -14,6 +14,7 @@ import (
 
 func (s *Server) registerEnterpriseRoutes() {
 	s.registerWebhookRoutes()
+	s.registerRetentionLibrary()
 
 	// --- Retention & Blob GC ---
 	huma.Register(s.humaAPI, huma.Operation{
@@ -368,7 +369,12 @@ func (s *Server) retentionPolicyOutput(ctx context.Context, p domain.RetentionPo
 	for _, r := range p.Rules {
 		rules = append(rules, api.RetentionRule(r))
 	}
+	var bindings []api.RetentionDefinition
+	for _, d := range p.Bindings {
+		bindings = append(bindings, definitionDTO(d))
+	}
 	return &struct{ Body api.RetentionPolicy }{Body: api.RetentionPolicy{
+		Bindings:   bindings,
 		Rules:      rules,
 		ManualOnly: p.ManualOnly, ScheduleIntervalSeconds: int64(s.retentionInterval.Seconds()),
 		VersionGrouping:  string(spi.RetentionGrouping(s.kernel.Formats(), repo)),
