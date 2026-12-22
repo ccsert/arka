@@ -1009,7 +1009,19 @@
           "focusedFile": {
             "$ref": "#/components/schemas/Asset"
           },
+          "groupFiles": {
+            "items": {
+              "$ref": "#/components/schemas/GroupTreeFile"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "hasMore": {
+            "type": "boolean"
+          },
+          "hasProxy": {
             "type": "boolean"
           },
           "htmlReports": {
@@ -1023,6 +1035,9 @@
               "array",
               "null"
             ]
+          },
+          "merged": {
+            "type": "boolean"
           },
           "nextCursor": {
             "type": "string"
@@ -3434,6 +3449,44 @@
         "required": [
           "items",
           "total"
+        ],
+        "type": "object"
+      },
+      "GroupTreeFile": {
+        "additionalProperties": false,
+        "properties": {
+          "downloadPath": {
+            "description": "Download through the group with current permissions and priority.",
+            "type": "string"
+          },
+          "otherSources": {
+            "description": "Number of other visible members with this exact stored path.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "source": {
+            "description": "First visible member storing this path at listing time.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "downloadPath",
+          "source",
+          "otherSources",
+          "sizeBytes",
+          "updatedAt"
         ],
         "type": "object"
       },
@@ -14562,6 +14615,16 @@
       "get": {
         "operationId": "browseRepositoryTree",
         "parameters": [
+          {
+            "description": "Merge visible stored paths for supported groups in path order. Members with no cached file do not contribute a row.",
+            "explode": false,
+            "in": "query",
+            "name": "mergeMembers",
+            "schema": {
+              "description": "Merge visible stored paths for supported groups in path order. Members with no cached file do not contribute a row.",
+              "type": "boolean"
+            }
+          },
           {
             "description": "For groups, list accessible leaf repositories in resolution order",
             "explode": false,

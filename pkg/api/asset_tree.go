@@ -1,5 +1,7 @@
 package api
 
+import "time"
+
 type ListRepositoryAssetsInput struct {
 	ID              string `path:"id" format:"uuid"`
 	Prefix          string `query:"prefix"`
@@ -11,6 +13,7 @@ type ListRepositoryAssetsInput struct {
 }
 
 type BrowseRepositoryTreeInput struct {
+	MergeMembers    bool   `query:"mergeMembers" doc:"Merge visible stored paths for supported groups in path order. Members with no cached file do not contribute a row."`
 	IncludeMembers  bool   `query:"includeMembers" doc:"For groups, list accessible leaf repositories in resolution order"`
 	ID              string `path:"id" format:"uuid"`
 	Prefix          string `query:"prefix" doc:"Repository-relative directory prefix"`
@@ -39,7 +42,19 @@ type AssetTreeMember struct {
 	Name string `json:"name"`
 }
 
+type GroupTreeFile struct {
+	Path         string    `json:"path"`
+	DownloadPath string    `json:"downloadPath" doc:"Download through the group with current permissions and priority."`
+	Source       string    `json:"source" doc:"First visible member storing this path at listing time."`
+	OtherSources int       `json:"otherSources" doc:"Number of other visible members with this exact stored path."`
+	SizeBytes    int64     `json:"sizeBytes"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+}
+
 type AssetTreeResponse struct {
+	Merged              bool                     `json:"merged,omitempty"`
+	HasProxy            bool                     `json:"hasProxy,omitempty"`
+	GroupFiles          []GroupTreeFile          `json:"groupFiles,omitempty"`
 	Members             []AssetTreeMember        `json:"members,omitempty"`
 	HTMLReports         bool                     `json:"htmlReports,omitempty"`
 	Prefix              string                   `json:"prefix"`

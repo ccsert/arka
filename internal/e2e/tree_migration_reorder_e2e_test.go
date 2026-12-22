@@ -436,7 +436,18 @@ func TestLiveRoutingRulesColdWarmGroupAndQuery(t *testing.T) {
 			t.Fatalf("%s/%s: %d %q", repo, path, resp.StatusCode, body)
 		}
 	}
+	checkIndex := func(source string, others int) {
+		t.Helper()
+		before := requests.Load()
+		tree, err := admin.BrowseRepositoryTree(ctx, group.ID, &client.BrowseRepositoryTreeParams{MergeMembers: new(true)})
+		mustV10(t, err)
+		if requests.Load() != before || !tree.HasProxy || len(tree.GroupFiles) != 1 || tree.GroupFiles[0].Source != source || tree.GroupFiles[0].OtherSources != others {
+			t.Fatalf("unexpected proxy listing: %+v", tree)
+		}
+	}
+	checkIndex(local.Name, 0)
 	read(proxy.Name, "warm", 200, payload)
+	checkIndex(proxy.Name, 1)
 	rule, err := admin.CreateRoutingRule(ctx, api.RoutingRuleInput{Name: "private", Mode: "block", Matchers: []string{"/cold", "/warm", `/query\?denied=1`}})
 	mustV10(t, err)
 	revoke.Store(new(func() {
@@ -447,6 +458,7 @@ func TestLiveRoutingRulesColdWarmGroupAndQuery(t *testing.T) {
 	}))
 	_, err = admin.UpdateRepository(ctx, proxy.ID, api.UpdateRepositoryRequest{RoutingRuleID: &rule.ID})
 	mustV10(t, err)
+	checkIndex(local.Name, 0)
 	_, err = admin.UpdateRepository(ctx, proxy.ID, api.UpdateRepositoryRequest{ProxyPolicy: &api.ProxyPolicyPatch{OutboundProxyMode: new("inherit"), AllowedRedirectHosts: new([]string{"*", "*.example.org"}), MinimumReleaseAgeMinutes: new(30)}})
 	mustV10(t, err)
 	_, err = admin.UpdateRepository(ctx, proxy.ID, api.UpdateRepositoryRequest{ProxyPolicy: &api.ProxyPolicyPatch{RemoteIndexPath: new("index/root")}})

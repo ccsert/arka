@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/ccsert/arka/internal/auth"
+	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/htmlview"
 	"github.com/ccsert/arka/internal/spi"
@@ -22,12 +23,13 @@ var indexTemplate = template.Must(template.New("index").Parse(indexSource))
 type indexLink struct{ Name, URL string }
 type indexEntry struct {
 	indexLink
-	Size             int64
-	Directory        bool
-	Updated, Preview string
+	Size                     int64
+	Directory                bool
+	Updated, Preview, Source string
+	OtherSources             int
 }
 type indexData struct {
-	Chinese, Proxy, Group                         bool
+	Chinese, Proxy, Group, Merged                 bool
 	Repo, Prefix, Parent, Next, First, ReportName string
 	Total                                         int64
 	Members                                       []indexLink
@@ -125,23 +127,29 @@ func (rt *Router) index(r *http.Request) (indexData, error) {
 			return out, domain.InvalidInput("invalid limit")
 		}
 	}
-	tree, err := rt.kernel.BrowseRepositoryTree(ctx, auth.PrincipalFrom(ctx), repo.ID, prefix, limit, q.Get("cursor"))
-	if err != nil {
-		return out, err
-	}
-	repo = tree.Repository
+	var tree core.RepositoryTree
 	out.Group = repo.Type == domain.RepoTypeGroup
 	if out.Group {
-		members, err := htmlview.Members(ctx, rt.kernel, repo)
+		group, err := rt.kernel.BrowseGroupTree(ctx, auth.PrincipalFrom(ctx), repo.ID, prefix, limit, q.Get("cursor"))
 		if err != nil {
 			return out, err
 		}
-		for _, member := range members {
+		for _, member := range group.Members {
 			out.Members = append(out.Members, indexLink{member.Name, indexPath(member.Name, prefix)})
 		}
-		return out, nil
+		if !group.Merged {
+			return out, nil
+		}
+		tree = group.RepositoryTree
+		out.Merged, out.Proxy = true, group.HasProxy
+	} else {
+		tree, err = rt.kernel.BrowseRepositoryTree(ctx, auth.PrincipalFrom(ctx), repo.ID, prefix, limit, q.Get("cursor"))
+		if err != nil {
+			return out, err
+		}
+		out.Proxy = tree.Repository.Type == domain.RepoTypeProxy
 	}
-	out.Proxy = repo.Type == domain.RepoTypeProxy
+	repo = tree.Repository
 	out.Total = tree.Page.TotalEntries
 	if q.Has("cursor") {
 		out.First = here + "?limit=" + strconv.Itoa(limit)
@@ -180,6 +188,7 @@ func (rt *Router) index(r *http.Request) (indexData, error) {
 			a := entry.Asset
 			row.Name = strings.TrimPrefix(a.Path, prefix)
 			row.Size = a.SizeBytes
+			row.Source, row.OtherSources = entry.Source, entry.OtherSources
 			row.Updated = a.UpdatedAt.UTC().Format("2006-01-02 15:04")
 			var art *domain.Artifact
 			if a.ArtifactID != nil {

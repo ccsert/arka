@@ -4,19 +4,20 @@ import { getStoredToken } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useToast } from './ui/Toast';
 
-export function AssetDownloadLink({ path, filename, authenticated, compact = false, manifest = false }: {
+export function AssetDownloadLink({ path, filename, authenticated, compact = false, manifest = false, showFilename = false }: {
   path: string;
   filename: string;
   authenticated: boolean;
   compact?: boolean;
   manifest?: boolean;
+  showFilename?: boolean;
 }) {
   const { t } = useI18n();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), [path]);
-  const label = t(manifest ? 'inspector.downloadManifest' : 'common.download');
+  const label = showFilename ? filename : t(manifest ? 'inspector.downloadManifest' : 'common.download');
   const downloadPrivateAsset = async (event: MouseEvent<HTMLAnchorElement>) => {
     if (!authenticated) return;
     event.preventDefault();
@@ -60,10 +61,12 @@ export function AssetDownloadLink({ path, filename, authenticated, compact = fal
   if (!path) return null;
   return <a href={path} download={filename} title={busy ? t('common.cancel') : label} aria-label={busy ? t('common.cancel') : label}
     onClick={(event) => void downloadPrivateAsset(event)}
-    className={compact
+    className={showFilename
+      ? 'inline-flex min-w-0 items-center gap-2 py-2.5 text-[var(--accent)] hover:underline [overflow-wrap:anywhere]'
+      : compact
       ? 'inline-flex rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
       : 'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-[var(--border-strong)] px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'}>
     {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-    {!compact && (busy ? t('common.cancel') : label)}
+    {!compact && <bdi>{busy ? t('common.cancel') : label}</bdi>}
   </a>;
 }

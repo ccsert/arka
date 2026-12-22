@@ -5,10 +5,11 @@ import { ArrowUp, ExternalLink, File, Folder } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { browseRepositoryTree } from '../../client/sdk.gen';
 import type { Repository } from '../../client/types.gen';
+import { AssetDownloadLink } from '../../components/AssetDownloadLink';
 import { Button } from '../../components/ui/Button';
 import { CopyButton } from '../../components/ui/CopyButton';
 import { ErrorState } from '../../components/ui/ErrorState';
-import { formatBytes, formatDate, unwrap } from '../../lib/api';
+import { formatBytes, formatDate, getStoredToken, unwrap } from '../../lib/api';
 import { useI18n } from '../../lib/i18n';
 
 function directoryLink(prefix: string) {
@@ -30,12 +31,16 @@ export function RepositoryDirectory({ repo, publicMode }: { repo: Repository; pu
     initialPageParam: '',
     queryFn: async ({ pageParam, signal }) => unwrap(await browseRepositoryTree({
       path: { id: repo.id },
-      query: { prefix: prefix || undefined, cursor: pageParam || undefined, order: 'path', limit: 100, includeMembers: repo.type === 'group' || undefined },
+      query: {
+        prefix: prefix || undefined, cursor: pageParam || undefined, order: 'path', limit: 100,
+        includeMembers: repo.type === 'group' || undefined, mergeMembers: repo.type === 'group' || undefined,
+      },
       signal,
     })),
     getNextPageParam: (page) => page.hasMore && page.nextCursor ? page.nextCursor : undefined,
   });
   const pages = query.data?.pages ?? [];
+  const merged = pages[0]?.merged;
   const current = pages[0]?.prefix ?? '';
   const parts = current.split('/').filter(Boolean);
   const parent = parts.slice(0, -1).map((part) => part + '/').join('');
@@ -64,31 +69,38 @@ export function RepositoryDirectory({ repo, publicMode }: { repo: Repository; pu
       {query.isPending && <p role="status">{t('common.loading')}</p>}
       {query.isError && <ErrorState compact error={query.error}
         onRetry={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())} />}
-      {repo.type === 'group' && query.data && <>
-        <p className="mb-3 text-sm">{t('directory.group')}</p>
-        <ol className="border-t border-[var(--border-subtle)]">
-          {pages[0]?.members?.map((member, i) => (
-            <li className={row} key={member.id}>
-              <Link className={link} to={(publicMode ? '/public' : '') + '/repositories/' + member.id + directoryLink(current)}>
-                <span className="w-6 text-center tabular-nums text-[var(--text-muted)]">{i + 1}</span>
-                <Folder className="size-4" />{member.name}
-              </Link>
-            </li>
-          ))}
-        </ol>
-        {!pages[0]?.members?.length && <p className="py-4">{t('directory.noMembers')}</p>}
-      </>}
-      {repo.type !== 'group' && query.data && (!query.isError || query.isFetchNextPageError) && (
+      {repo.type === 'group' && query.data && !query.isError && <div className="mb-4 space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium">{t('directory.priority')}</span>
+          <ol className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
+            {pages[0]?.members?.map((member, i) => (
+              <li key={member.id}>
+                <Link className="flex items-center gap-2 rounded-md border border-[var(--border-subtle)] px-2 py-1 hover:bg-[var(--bg-hover)]"
+                  to={(publicMode ? '/public' : '') + '/repositories/' + member.id + directoryLink(current)}>
+                  <span className="tabular-nums text-[var(--text-muted)]">{i + 1}</span>
+                  <span className="break-all text-[var(--text-primary)]">{member.name}</span>
+                </Link>
+              </li>
+            ))}
+          </ol>
+          {!pages[0]?.members?.length && <span>{t('directory.noMembers')}</span>}
+        </div>
+        <p className="leading-5">{t(merged ? 'directory.mergeHint' : 'directory.group')}
+          {merged && pages[0]?.hasProxy && <> {t('directory.proxyHint')}</>}
+        </p>
+      </div>}
+      {(repo.type !== 'group' || merged) && query.data && (!query.isError || query.isFetchNextPageError) && (
         <table aria-label={t('directory.title')} className="w-full table-fixed text-left">
           <thead className="border-y border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-muted)]">
             <tr>
               <th scope="col" className="px-2 py-2 font-medium">{t('directory.name')}</th>
+              {merged && <th scope="col" className="hidden w-56 font-medium md:table-cell">{t('directory.source')}</th>}
               <th scope="col" className="hidden w-48 font-medium sm:table-cell">{t('inspector.updatedAt')}</th>
               <th scope="col" className="w-24 pr-2 text-right font-medium sm:w-32">{t('directory.size')}</th>
             </tr>
           </thead>
           <tbody className="tabular-nums">
-            {current && <tr className={row}><td colSpan={3} className="px-2">
+            {current && <tr className={row}><td colSpan={merged ? 4 : 3} className="px-2">
               <Link to={directoryLink(parent)} className={link}>
                 <ArrowUp aria-hidden className="size-4 shrink-0" />{t('directory.parent')}
               </Link>
@@ -98,10 +110,31 @@ export function RepositoryDirectory({ repo, publicMode }: { repo: Repository; pu
                 <td className="px-2"><Link to={directoryLink(dir.prefix)} className={link}>
                   <Folder aria-hidden className="size-4 shrink-0" /><bdi>{dir.name}/</bdi>
                 </Link></td>
+                {merged && <td className="hidden md:table-cell" />}
                 <td className="hidden sm:table-cell" />
                 <td className="pr-2 text-right">{t('directory.files', { count: dir.itemCount })}</td>
               </tr>
             ))}
+            {pages.flatMap((page) => page.groupFiles ?? []).map((asset) => {
+              const source = <div className="break-all py-1 pr-2">{asset.source}
+                {asset.otherSources > 0 && <span className="ml-2 inline-block text-[var(--text-muted)]">
+                  {t('directory.others', { count: asset.otherSources })}
+                </span>}
+              </div>;
+              return <tr key={asset.path} className={row}>
+                <td className="px-2">
+                  <div className="flex items-center gap-1">
+                    <AssetDownloadLink path={asset.downloadPath} filename={asset.path.slice(current.length)}
+                      authenticated={Boolean(getStoredToken())} showFilename />
+                    <CopyButton value={new URL(asset.downloadPath, window.location.origin).href} title={t('directory.copyGroup')} />
+                  </div>
+                  <div className="pb-1 md:hidden">{source}</div>
+                </td>
+                <td className="hidden md:table-cell">{source}</td>
+                <td className="hidden sm:table-cell">{formatDate(asset.updatedAt)}</td>
+                <td className="pr-2 text-right">{formatBytes(asset.sizeBytes)}</td>
+              </tr>;
+            })}
             {/* The detail endpoint resolves the native download route, including OCI and Swift. */}
             {pages.flatMap((page) => page.files ?? []).map((asset) => (
               <tr key={asset.id} className={row}>
@@ -117,7 +150,7 @@ export function RepositoryDirectory({ repo, publicMode }: { repo: Repository; pu
                 <td className="pr-2 text-right">{formatBytes(asset.sizeBytes)}</td>
               </tr>
             ))}
-            {pages[0]?.totalEntries === 0 && <tr><td className="px-2 py-6" colSpan={3}>{t('directory.empty')}</td></tr>}
+            {pages[0]?.totalEntries === 0 && <tr><td className="px-2 py-6" colSpan={merged ? 4 : 3}>{t('directory.empty')}</td></tr>}
           </tbody>
         </table>
       )}

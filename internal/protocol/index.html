@@ -18,33 +18,42 @@ th,td{text-align:left;padding:10px;border-block:1px solid var(--line)}
 th,pre{background:var(--panel)}th{font-weight:500;color:var(--muted);font-size:13px}
 .list td:first-child{font-family:ui-monospace,monospace}.list :is(td,th):last-child{text-align:right}
 .list :is(td,th):not(:first-child){white-space:nowrap;width:18%}.list tr:hover{background:var(--panel)}
-small{margin-inline-start:14px}footer{margin-top:18px}article,pre{overflow:auto}pre{padding:12px}
+.members{display:flex;flex-wrap:wrap;gap:5px 24px;max-height:9rem;overflow:auto;padding-left:22px;color:var(--muted)}
+.source{font:12px/1.6 system-ui,sans-serif;color:var(--muted)}small{margin-inline-start:14px}footer{margin-top:18px}article,pre{overflow:auto}pre{padding:12px}
 aside{padding:12px;background:var(--panel);color:var(--muted);border-block:1px solid var(--line)}
 @media(max-width:620px){.when{display:none}main{padding:16px 3vw}th,td{padding:8px 5px}}
 </style>
 </head>
 <body><main>
 <header><strong>Arka / {{if .Chinese}}HTML 目录{{else}}HTML View{{end}}</strong>
-{{if not (or .ReportName .Group)}}<span>{{.Total}} {{if .Chinese}}项{{else}}entries{{end}}</span>{{end}}</header>
+{{if and (not .ReportName) (or .Merged (not .Group))}}<span>{{.Total}} {{if .Chinese}}项{{else}}entries{{end}}</span>{{end}}</header>
 <nav>{{range .Crumbs}}<a href="{{.URL}}"><bdi>{{.Name}}</bdi></a>{{end}}{{.ReportName}}</nav>
 {{if .ReportName}}
 <aside>{{if .Chinese}}静态报告 · 已移除脚本、样式和外部资源{{else}}Static report · Scripts, styles and external resources removed{{end}}</aside>
 <article>{{if .Report}}{{.Report}}{{else}}<p>{{if .Chinese}}没有可显示的静态内容，请下载原文件查看。{{else}}No static content. Download the original file to view it.{{end}}</p>{{end}}</article>
-{{else if .Group}}
-<aside>{{if .Chinese}}组合仓库按成员顺序解析请求。请在有权访问的成员仓库中浏览文件。{{else}}Browse an authorized member repository. Group downloads resolve in member order.{{end}}</aside>
-<ol>{{range .Members}}<li><a href="{{.URL}}">{{.Name}}</a></li>{{else}}<li>{{if .Chinese}}没有可访问的成员仓库。{{else}}No accessible members.{{end}}</li>{{end}}</ol>
 {{else}}
-{{if .Proxy}}<p>{{if .Chinese}}仅显示已缓存文件。{{else}}Only cached files are listed.{{end}}</p>{{end}}
+{{if .Group}}
+{{if .Merged}}
+<aside>{{if .Chinese}}同路径文件仅显示第一个可见来源。下载时重新按组合仓库顺序解析。{{else}}Each path shows its first visible source. Downloads resolve through the group at request time.{{end}}</aside>
+{{else}}
+<aside>{{if .Chinese}}组合仓库按成员顺序解析请求。请在有权访问的成员仓库中浏览文件。{{else}}Browse an authorized member repository. Group downloads resolve in member order.{{end}}</aside>
+{{end}}
+<ol class="members">{{range .Members}}<li><a href="{{.URL}}">{{.Name}}</a></li>{{else}}<li>{{if .Chinese}}没有可访问的成员仓库。{{else}}No accessible members.{{end}}</li>{{end}}</ol>
+{{end}}
+{{if or .Merged (not .Group)}}
+{{if and .Merged .Proxy}}<p>{{if .Chinese}}代理成员仅列缓存文件，实际下载可能来自更靠前的上游。{{else}}Only cached proxy files are listed. An earlier upstream may serve the download.{{end}}</p>
+{{else if .Proxy}}<p>{{if .Chinese}}仅显示已缓存文件。{{else}}Only cached files are listed.{{end}}</p>{{end}}
 <table class="list">
 <thead><tr>{{if .Chinese}}<th>名称</th><th class="when">更新时间 (UTC)</th><th>字节 / 文件数</th>{{else}}<th>Name</th><th class="when">Updated (UTC)</th><th>Bytes / files</th>{{end}}</tr></thead>
 <tbody>
 {{if .Parent}}<tr><td colspan="3" style="text-align:left"><a href="{{.Parent}}">../</a></td></tr>{{end}}
 {{range .Rows}}
-<tr><td><a href="{{.URL}}"{{if not .Directory}} download{{end}}><bdi>{{.Name}}</bdi></a>{{if .Preview}}<small><a href="{{.Preview}}">{{if $.Chinese}}预览{{else}}Preview{{end}}</a></small>{{end}}</td>
+<tr><td><a href="{{.URL}}"{{if not .Directory}} download{{end}}><bdi>{{.Name}}</bdi></a>{{if .Source}}<br><span class="source">{{if $.Chinese}}来源{{else}}Source{{end}} · {{.Source}}{{if .OtherSources}} · {{if $.Chinese}}另有 {{.OtherSources}} 个同路径来源{{else}}{{.OtherSources}} other source{{if ne .OtherSources 1}}s{{end}}{{end}}{{end}}</span>{{end}}{{if .Preview}}<small><a href="{{.Preview}}">{{if $.Chinese}}预览{{else}}Preview{{end}}</a></small>{{end}}</td>
 <td class="when">{{.Updated}}</td><td>{{.Size}}{{if .Directory}} {{if $.Chinese}}个文件{{else}}files{{end}}{{else}} B{{end}}</td></tr>
 {{else}}<tr><td colspan="3" style="text-align:left">{{if .Chinese}}没有可见条目{{else}}No visible entries{{end}}</td></tr>
 {{end}}</tbody></table>
 <footer>{{if .First}}<a href="{{.First}}">{{if .Chinese}}首页{{else}}First page{{end}}</a>{{else}}<span></span>{{end}}
 {{if .Next}}<a rel="next" href="{{.Next}}">{{if .Chinese}}下一页{{else}}Next page{{end}} →</a>{{end}}</footer>
+{{end}}
 {{end}}
 </main></body></html>

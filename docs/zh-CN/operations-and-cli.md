@@ -80,7 +80,7 @@ arkactl branding reset --json
 | 打开静态报告 | `/browse/releases/ci/build%2042/?report=index.html` |
 | 限制每页条数 | `/browse/releases/?limit=25`，后续跟随 `rel="next"` 的链接 |
 
-独立目录每页默认 100 项，`limit` 可选 1 到 100。文件名链接下载原文件，「预览」读取同目录下的指定报告。路径按段编码，`report` 只接受文件名。访问者只能看到自己有权读取的目录、文件和计数。Proxy 只列已缓存的内容。Group 按解析顺序列出可访问的成员仓库，同一成员只出现一次。选择成员会进入该仓库，按成员仓库自身权限浏览和下载。这里不合并成员目录，也不预测同名文件的最终下载来源。
+独立目录每页默认 100 项，`limit` 可选 1 到 100。文件名链接下载原文件，「预览」读取同目录下的指定报告。路径按段编码，`report` 只接受文件名。访问者只能看到自己有权读取的目录、文件和计数。Proxy 只列已缓存的内容。Group 按解析顺序列出可访问的成员仓库，同一成员只出现一次。选择成员会进入该仓库，按成员仓库自身权限浏览和下载。Raw 和 Maven 还支持下方的合并目录。
 
 **私有仓库**　独立链接不传递 Console 登录令牌。浏览器可用 Basic 身份验证，命令行也可使用 Bearer 请求头。只在控制台中登录的用户可直接点「预览报告」。复制报告链接后，收件人仍需有自己的读取权限。不要把凭据放入 URL。
 
@@ -92,6 +92,21 @@ arkactl asset html-report "$REPO_ID" --path 'ci/build 42/index.html' --json
 ```
 
 管理接口 `GET /api/v1/repositories/{id}/assets/html-report?path=...` 返回路径、原文件 SHA-256 和静态 `fragment`。自建页面嵌入时应使用禁止脚本和同源访问的沙箱。目录客户端可以通过 `assets/tree` 返回的 `htmlReports` 判断是否提供预览。
+
+### 浏览组合仓库的合并目录
+
+在控制台或公开门户打开 Raw 或 Maven 组合仓库，默认进入「HTML 目录」。也可以直接打开 `/browse/{仓库名}/`。目录上方列出可访问的成员，点击成员名会在该成员仓库中打开相同目录。其他格式保留成员导航，OCI 仓库仍默认进入镜像浏览。
+
+- **同路径文件**　同一完整路径只列一次。按组合仓库配置的顺序显示第一个有权限且本地存有该文件的成员、文件大小和更新时间。其他来源的数量只计算也可访问的不同成员。目录计数按可见文件路径去重。同名文件和目录分别展示。
+- **嵌套与权限**　每条访问路径都要同时满足组合仓库、各级父组及成员仓库的读取授权。若某成员在两条路径下出现，按具体文件选择第一条允许读取的路径。无权查看的文件不会参与目录、来源计数或分页。
+- **下载与缓存**　点击文件名或复制下载链接使用组合仓库地址。下载时重新检查顺序、授权和下载策略，目录不锁定文件版本。浏览只读本地元数据，不访问上游。代理只列已缓存且通过路由规则的文件，更靠前的代理在下载时仍可能从上游取回文件。
+- **格式范围**　Maven 的合成校验和与合并元数据可能由协议动态生成，合并目录不列校验文件和 `maven-metadata.xml` 等动态入口。各成员的原有目录和构建工具使用的协议地址保持不变。
+
+```bash
+arkactl asset tree "$GROUP_ID" --merge-members --include-members --prefix 'releases/' --limit 100 --json
+```
+
+`GET /api/v1/repositories/{id}/assets/tree` 通过 `mergeMembers=true` 请求合并，`includeMembers=true` 可同时获取成员导航。`merged=true` 时读取 `directories` 与 `groupFiles`。后者含 `source`、`otherSources`、`sizeBytes`、`updatedAt` 和 `downloadPath` 等字段。未支持的格式仍可读取 `members`。合并只支持路径排序，不能同时请求版本排序、焦点定位或扫描证据。不传 `mergeMembers` 时保留原接口行为。翻页使用返回的 `nextCursor`，每页使用当次读取的快照。调整成员或权限后请从首页重新核对。
 
 ## Artifactory 与 Harbor v2.0 迁移导入
 

@@ -668,3 +668,13 @@ func (*Driver) Presentation() spi.CatalogPresentation {
 		return spi.Primary
 	}, Compare: compareMavenVersions}
 }
+
+// Metadata is merged by the protocol and checksums can be synthesized by a
+// higher-priority member even when only a lower-priority sidecar is stored.
+func (d *Driver) GroupFile(p string) bool {
+	if _, _, meta := splitMetadataRequest(p); meta || isChecksumFile(p) {
+		return false
+	}
+	clean, _, err := d.ParsePath(p)
+	return err == nil && clean == p
+}

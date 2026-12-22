@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/ccsert/arka/internal/auth"
+	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/htmlview"
 	"github.com/ccsert/arka/pkg/api"
@@ -19,11 +20,22 @@ func (s *Server) browseRepositoryTree(ctx context.Context, input *api.BrowseRepo
 	if input.IncludeEvidence && !principal.Authenticated {
 		return nil, toAPIError(ctx, domain.Unauthorized("authentication required"))
 	}
-	tree, err := s.kernel.BrowseRepositoryTreeOrdered(ctx, principal, id, input.Prefix, input.Limit, input.Cursor, input.Order == "version", input.Focus)
+	var tree core.RepositoryTree
+	var group core.GroupTree
+	if input.MergeMembers {
+		if input.IncludeEvidence || input.Order == "version" || input.Focus != "" {
+			return nil, toAPIError(ctx, domain.InvalidInput("merged group directories require path order without focus or evidence"))
+		}
+		group, err = s.kernel.BrowseGroupTree(ctx, principal, id, input.Prefix, input.Limit, input.Cursor)
+		tree = group.RepositoryTree
+	} else {
+		tree, err = s.kernel.BrowseRepositoryTreeOrdered(ctx, principal, id, input.Prefix, input.Limit, input.Cursor, input.Order == "version", input.Focus)
+	}
 	if err != nil {
 		return nil, toAPIError(ctx, err)
 	}
 	response := api.AssetTreeResponse{
+		Merged: group.Merged, HasProxy: group.HasProxy,
 		HTMLReports: htmlview.Supported(s.kernel, tree.Repository),
 		Prefix:      tree.Prefix, TotalEntries: tree.Page.TotalEntries,
 		HasMore: tree.Page.HasMore, NextCursor: tree.Page.NextCursor,
@@ -31,9 +43,12 @@ func (s *Server) browseRepositoryTree(ctx context.Context, input *api.BrowseRepo
 		Files:       make([]api.Asset, 0),
 	}
 	if input.IncludeMembers && tree.Repository.Type == domain.RepoTypeGroup {
-		members, err := htmlview.Members(ctx, s.kernel, tree.Repository)
-		if err != nil {
-			return nil, toAPIError(ctx, err)
+		members := group.Members
+		if !input.MergeMembers {
+			members, err = htmlview.Members(ctx, s.kernel, tree.Repository)
+			if err != nil {
+				return nil, toAPIError(ctx, err)
+			}
 		}
 		for _, member := range members {
 			response.Members = append(response.Members, api.AssetTreeMember{ID: member.ID.String(), Name: member.Name})
@@ -47,6 +62,12 @@ func (s *Server) browseRepositoryTree(ctx context.Context, input *api.BrowseRepo
 			}
 			response.Directories = append(response.Directories, api.AssetTreeDirectory{
 				Name: name, CompactPrefix: compact, Prefix: tree.Prefix + name + "/", ItemCount: entry.ItemCount,
+			})
+		} else if group.Merged {
+			a := entry.Asset
+			response.GroupFiles = append(response.GroupFiles, api.GroupTreeFile{
+				Path: a.Path, Source: entry.Source, OtherSources: entry.OtherSources, SizeBytes: a.SizeBytes, UpdatedAt: a.UpdatedAt,
+				DownloadPath: s.kernel.AssetDownloadPath(tree.Repository, a, nil),
 			})
 		} else {
 			response.Files = append(response.Files, s.mapAsset(s.kernel.BaseURL(), tree.Repository, entry.Asset))

@@ -134,11 +134,14 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
     Boolean(principal?.authenticated) &&
     (hasRepoAction(repoQuery.data, 'read') || canReadScans || canManageWaivers || canRepoAdmin);
 
+  const groupDirectory = repoQuery.data?.type === 'group' && repoQuery.data.format !== 'oci';
   const requestedTab = searchParams.get('tab');
+  const defaultTab = groupDirectory && !requestedTab && !searchParams.has('view') && !searchParams.has('path')
+    ? 'html' : 'assets';
   const tab = requestedTab === 'html' || requestedTab === 'snippets' ||
     (requestedTab === 'security' && canViewSecurity) ||
     (requestedTab === 'retention' && isAdmin) ||
-    (requestedTab === 'settings' && canRepoAdmin) ? requestedTab : 'assets';
+    (requestedTab === 'settings' && canRepoAdmin) ? requestedTab : defaultTab;
 
   useEffect(() => {
     if ((tab === 'settings' && canRepoAdmin) || (tab === 'retention' && isAdmin)) {
@@ -148,7 +151,7 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
 
   const handleTabChange = (nextTab: string) => {
     const next = new URLSearchParams(searchParams);
-    if (nextTab === 'assets') next.delete('tab');
+    if (nextTab === 'assets' && !groupDirectory) next.delete('tab');
     else next.set('tab', nextTab);
     next.delete('action');
     if (nextTab === 'html') {
@@ -331,8 +334,11 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
         </AppTabsList>
 
         <Tabs.Content value="assets" className="min-h-0 flex-1 data-[state=inactive]:hidden">
-          {repo.type === 'group' && repo.format !== 'oci' && assetsQuery.data?.total === 0 ? (
-            <p className="px-6 py-5 text-sm text-[var(--text-secondary)]">{t('directory.group')}</p>
+          {groupDirectory && assetsQuery.data?.total === 0 ? (
+            <div className="space-y-3 px-6 py-5 text-sm text-[var(--text-secondary)]">
+              <p>{t('directory.group')}</p>
+              <Button variant="secondary" onClick={() => handleTabChange('html')}>{t('directory.openGroup')}</Button>
+            </div>
           ) : <RepositoryBrowser
             key={repo.id}
             repo={repo}

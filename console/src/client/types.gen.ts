@@ -293,9 +293,12 @@ export type AssetTreeResponse = {
     files: Array<Asset> | null;
     focusedDirectory?: AssetTreeDirectory;
     focusedFile?: Asset;
+    groupFiles?: Array<GroupTreeFile> | null;
     hasMore: boolean;
+    hasProxy?: boolean;
     htmlReports?: boolean;
     members?: Array<AssetTreeMember> | null;
+    merged?: boolean;
     nextCursor: string;
     prefix: string;
     totalEntries: number;
@@ -1081,6 +1084,24 @@ export type GrantList = {
     readonly $schema?: string;
     items: Array<Grant> | null;
     total: number;
+};
+
+export type GroupTreeFile = {
+    /**
+     * Download through the group with current permissions and priority.
+     */
+    downloadPath: string;
+    /**
+     * Number of other visible members with this exact stored path.
+     */
+    otherSources: number;
+    path: string;
+    sizeBytes: number;
+    /**
+     * First visible member storing this path at listing time.
+     */
+    source: string;
+    updatedAt: string;
 };
 
 export type HtmlReport = {
@@ -3589,9 +3610,12 @@ export type AssetTreeResponseWritable = {
     files: Array<Asset> | null;
     focusedDirectory?: AssetTreeDirectory;
     focusedFile?: Asset;
+    groupFiles?: Array<GroupTreeFile> | null;
     hasMore: boolean;
+    hasProxy?: boolean;
     htmlReports?: boolean;
     members?: Array<AssetTreeMember> | null;
+    merged?: boolean;
     nextCursor: string;
     prefix: string;
     totalEntries: number;
@@ -7623,6 +7647,10 @@ export type BrowseRepositoryTreeData = {
         id: string;
     };
     query?: {
+        /**
+         * Merge visible stored paths for supported groups in path order. Members with no cached file do not contribute a row.
+         */
+        mergeMembers?: boolean;
         /**
          * For groups, list accessible leaf repositories in resolution order
          */

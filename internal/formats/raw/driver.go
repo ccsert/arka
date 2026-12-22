@@ -288,3 +288,8 @@ func setAssetHeaders(w http.ResponseWriter, asset domain.Asset) {
 func (*Driver) Presentation() spi.CatalogPresentation {
 	return spi.CatalogPresentation{Compare: spi.Unversioned}
 }
+
+func (*Driver) GroupFile(p string) bool {
+	clean, err := CleanRelPath(p)
+	return err == nil && clean == p
+}
