@@ -36,6 +36,8 @@ type LeaseStore interface {
 
 // OperationsStore combines durable async jobs and distributed leases (implemented by postgres.Store).
 type OperationsStore interface {
+	JobSummary(ctx context.Context) (domain.AsyncJobSummary, error)
+	SetJobAcknowledgement(ctx context.Context, id domain.AsyncJobID, actor, reason string, acknowledged bool, expectedUpdatedAt time.Time) (domain.AsyncJob, error)
 	AsyncJobStore
 	LeaseStore
 }

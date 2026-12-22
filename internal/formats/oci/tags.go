@@ -18,11 +18,13 @@ import (
 )
 
 type listingPage struct {
-	last  string
-	limit int
+	last        string
+	limit       int
+	search      string
+	versionDesc bool
 }
 
-func parseListingPage(r *http.Request, validLast func(string) bool) (listingPage, error) {
+func parseListingPage(r *http.Request, validLast func(string) bool, tags bool) (listingPage, error) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return listingPage{}, domain.InvalidInput("invalid pagination query")
@@ -38,17 +40,48 @@ func parseListingPage(r *http.Request, validLast func(string) bool) (listingPage
 		}
 		page.limit = n
 	}
+	if query.Has("order") {
+		if !tags || len(query["order"]) != 1 || query.Get("order") != "version-desc" {
+			return listingPage{}, domain.InvalidInput("unsupported listing order")
+		}
+		page.versionDesc = true
+	}
+	if query.Has("q") {
+		if len(query["q"]) != 1 || len(query.Get("q")) > 255 {
+			return listingPage{}, domain.InvalidInput("q must be a single search term of at most 255 bytes")
+		}
+		page.search = strings.ToLower(strings.TrimSpace(query.Get("q")))
+	}
+	if page.search != "" || page.versionDesc {
+		if page.limit < 0 {
+			page.limit = 50
+		}
+		if page.limit > 1000 {
+			return listingPage{}, domain.InvalidInput("n must not exceed 1000 when searching or sorting by version")
+		}
+	}
 	return page, nil
+}
+
+func (p listingPage) matches(item string, tagSearch bool) bool {
+	if p.search == "" {
+		return true
+	}
+	candidate := strings.ToLower(item)
+	if tagSearch {
+		return strings.HasPrefix(candidate, p.search)
+	}
+	return strings.Contains(candidate, p.search)
 }
 
 func (p listingPage) selectItems(w http.ResponseWriter, r *http.Request, items map[string]struct{}) []string {
 	result := make([]string, 0, len(items))
 	for item := range items {
-		if compareTags(item, p.last) > 0 {
+		if p.afterCursor(item) {
 			result = append(result, item)
 		}
 	}
-	slices.SortFunc(result, compareTags)
+	slices.SortFunc(result, p.compare)
 	if p.limit > 0 && len(result) > p.limit {
 		result = result[:p.limit]
 		query := r.URL.Query()
@@ -71,14 +104,14 @@ func (d *Driver) handleListing(w http.ResponseWriter, r *http.Request, repo doma
 	if image == "" {
 		validLast = isValidImageName
 	}
-	page, err := parseListingPage(r, validLast)
+	page, err := parseListingPage(r, validLast, image != "")
 	if err != nil {
 		writeOCIError(w, http.StatusBadRequest, "PAGINATION_NUMBER_INVALID", err.Error())
 		return
 	}
 	items := make(map[string]struct{})
 	if page.limit != 0 {
-		if err := collectListing(r.Context(), rt, repo, principal, image, items); err != nil {
+		if err := collectListing(r.Context(), rt, repo, principal, image, page, items); err != nil {
 			writeDomainOCIError(w, err)
 			return
 		}
@@ -104,7 +137,7 @@ func (d *Driver) handleListing(w http.ResponseWriter, r *http.Request, repo doma
 	}
 }
 
-func collectListing(ctx context.Context, rt spi.Runtime, repo domain.Repository, principal domain.Principal, image string, items map[string]struct{}) error {
+func collectListing(ctx context.Context, rt spi.Runtime, repo domain.Repository, principal domain.Principal, image string, page listingPage, items map[string]struct{}) error {
 	members := []domain.Repository{repo}
 	if repo.Type == domain.RepoTypeGroup {
 		var err error
@@ -120,6 +153,9 @@ func collectListing(ctx context.Context, rt spi.Runtime, repo domain.Repository,
 	var budget *upstreamTagBudget
 	for _, member := range members {
 		collect := func(ctx context.Context, path, item string) error {
+			if !page.matches(item, image != "") || !page.afterCursor(item) {
+				return nil
+			}
 			allowed, err := visibleListingAsset(ctx, rt, member, principal, path)
 			if allowed {
 				items[item] = struct{}{}

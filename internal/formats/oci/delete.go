@@ -81,3 +81,12 @@ func hasDigestDeletion(ctx context.Context, rt spi.Runtime, repo domain.Reposito
 	})
 	return found, err
 }
+
+// NamedReferencePath returns only a mutable tag path, never a digest or blob key.
+func (*Driver) NamedReferencePath(name, ref string) (string, bool) {
+	if !imageNameRe.MatchString(name) {
+		return "", false
+	}
+	path, ok := manifestAssetPath(name, ref)
+	return path, ok && strings.HasPrefix(path, tagManifestPrefix)
+}

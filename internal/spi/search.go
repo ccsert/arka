@@ -6,7 +6,15 @@ import (
 	"github.com/ccsert/arka/internal/domain"
 )
 
+// SearchPrimaryAssets is implemented by formats with protocol-facing published
+// assets distinct from internal storage objects.
+type SearchPrimaryAssets interface {
+	PrimaryAssetPathPrefix() string
+}
+
 type AssetSearchFilters struct {
+	VersionFirst                    bool              `json:"VersionFirst,omitempty"`
+	PrimaryPathPrefixes             map[string]string `json:"PrimaryPathPrefixes,omitempty"`
 	Query, Namespace, Name, Version string
 	SHA256, SHA1, MD5               string
 	Properties                      []domain.PropertyEntry `json:"Properties,omitempty"`

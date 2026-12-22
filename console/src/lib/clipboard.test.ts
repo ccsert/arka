@@ -31,11 +31,15 @@ describe('copyToClipboard', () => {
 });
 
 describe('api helpers', () => {
-  it('formats bytes cleanly', () => {
+  it('labels base-1024 storage and transfer sizes with IEC units', () => {
     expect(formatBytes(0)).toBe('0 B');
     expect(formatBytes(512)).toBe('512 B');
-    expect(formatBytes(1536)).toBe('1.5 KB');
-    expect(formatBytes(10 * 1024 * 1024)).toBe('10 MB');
+    expect(formatBytes(1023)).toBe('1023 B');
+    expect(formatBytes(1024)).toBe('1.0 KiB');
+    expect(formatBytes(1536)).toBe('1.5 KiB');
+    expect(formatBytes(10 * 1024 * 1024)).toBe('10 MiB');
+    expect(formatBytes(447 * 2 ** 30)).toBe('447 GiB');
+    expect(formatBytes(2 ** 40)).toBe('1.0 TiB');
   });
 
   it('handles empty or invalid dates gracefully', () => {

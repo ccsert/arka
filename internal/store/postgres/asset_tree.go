@@ -14,10 +14,10 @@ var treeLikeEscape = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
 // PostgreSQL's C collation orders entry keys the same way as Go string comparisons.
 const treeCandidates = `
 WITH candidates AS (
-	SELECT path, substring(path FROM char_length($3::text) + 1) AS remainder
+	SELECT path, updated_at, substring(path FROM char_length($3::text) + 1) AS remainder
 	FROM assets WHERE repo_id = $1 AND path LIKE $2
 ), children AS (
-	SELECT path, (CASE WHEN strpos(remainder, '/') > 0
+	SELECT path, updated_at, (CASE WHEN strpos(remainder, '/') > 0
 		THEN 'd:' || split_part(remainder, '/', 1)
 		ELSE 'f:' || remainder END) COLLATE "C" AS key
 	FROM candidates WHERE remainder <> '' AND left(remainder, 1) <> '/'
@@ -25,6 +25,14 @@ WITH candidates AS (
 `
 
 func (s *Store) BrowseRepositoryTree(ctx context.Context, repoID domain.RepoID, prefix string, limit int, cursor string, allowedPath func(string) bool) (spi.AssetTreePage, error) {
+	return s.browseRepositoryTree(ctx, repoID, prefix, limit, cursor, allowedPath, nil)
+}
+
+func (s *Store) BrowseOrderedRepositoryTree(ctx context.Context, repoID domain.RepoID, prefix string, limit int, cursor string, allowedPath func(string) bool, order spi.AssetTreeOrder) (spi.AssetTreePage, error) {
+	return s.browseRepositoryTree(ctx, repoID, prefix, limit, cursor, allowedPath, order)
+}
+
+func (s *Store) browseRepositoryTree(ctx context.Context, repoID domain.RepoID, prefix string, limit int, cursor string, allowedPath func(string) bool, order spi.AssetTreeOrder) (spi.AssetTreePage, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return spi.AssetTreePage{}, domain.Internal("begin asset tree read", err)
@@ -33,18 +41,26 @@ func (s *Store) BrowseRepositoryTree(ctx context.Context, repoID domain.RepoID, 
 
 	pattern := treeLikeEscape.Replace(prefix) + "%"
 	var page spi.AssetTreePage
-	if allowedPath == nil {
+	if order != nil {
+		page, err = orderedTreePage(ctx, tx, repoID, pattern, prefix, limit, cursor, allowedPath, order)
+	} else if allowedPath == nil {
 		page, err = treePage(ctx, tx, repoID, pattern, prefix, limit, cursor)
 	} else {
 		page, err = scopedTreePage(ctx, tx, repoID, pattern, prefix, limit, cursor, allowedPath)
 	}
 	if err != nil {
+		if domain.IsCode(err, domain.ErrCodeInvalidInput) {
+			return spi.AssetTreePage{}, err
+		}
 		return spi.AssetTreePage{}, domain.Internal("list asset tree", err)
 	}
 	if len(page.Entries) > limit {
 		page.Entries = page.Entries[:limit]
 		page.HasMore = true
 		page.NextCursor = page.Entries[limit-1].Key
+		if order != nil {
+			page.NextCursor = encodeOrderedTreeCursor(page.Entries[limit-1])
+		}
 	}
 	if err := loadTreeFiles(ctx, tx, repoID, prefix, page.Entries); err != nil {
 		return spi.AssetTreePage{}, domain.Internal("load asset tree files", err)
@@ -57,10 +73,10 @@ func (s *Store) BrowseRepositoryTree(ctx context.Context, repoID domain.RepoID, 
 
 func treePage(ctx context.Context, tx pgx.Tx, repoID domain.RepoID, pattern, prefix string, limit int, cursor string) (spi.AssetTreePage, error) {
 	rows, err := tx.Query(ctx, treeCandidates+`,
-		grouped AS (SELECT key, count(*) AS item_count FROM children GROUP BY key),
+		grouped AS (SELECT key, count(*) AS item_count, min(path COLLATE "C") AS first_path, max(path COLLATE "C") AS last_path FROM children GROUP BY key),
 		totals AS (SELECT count(*) AS total FROM grouped),
-		page AS (SELECT key, item_count FROM grouped WHERE key > $4 ORDER BY key LIMIT $5)
-		SELECT coalesce(page.key, ''), coalesce(page.item_count, 0), totals.total
+		page AS (SELECT key, item_count, first_path, last_path FROM grouped WHERE key > $4 ORDER BY key LIMIT $5)
+		SELECT coalesce(page.key, ''), coalesce(page.item_count, 0), totals.total, coalesce(page.first_path, ''), coalesce(page.last_path, '')
 		FROM totals LEFT JOIN page ON true ORDER BY page.key
 	`, repoID, pattern, prefix, cursor, limit+1)
 	if err != nil {
@@ -71,10 +87,12 @@ func treePage(ctx context.Context, tx pgx.Tx, repoID domain.RepoID, pattern, pre
 	var page spi.AssetTreePage
 	for rows.Next() {
 		var entry spi.AssetTreeEntry
-		if err := rows.Scan(&entry.Key, &entry.ItemCount, &page.TotalEntries); err != nil {
+		var first, last string
+		if err := rows.Scan(&entry.Key, &entry.ItemCount, &page.TotalEntries, &first, &last); err != nil {
 			return spi.AssetTreePage{}, err
 		}
 		if entry.Key != "" {
+			entry.CompactName = compactTreeName(entry.Key, strings.TrimPrefix(first, prefix), strings.TrimPrefix(last, prefix))
 			page.Entries = append(page.Entries, entry)
 		}
 	}
@@ -82,14 +100,14 @@ func treePage(ctx context.Context, tx pgx.Tx, repoID domain.RepoID, pattern, pre
 }
 
 func scopedTreePage(ctx context.Context, tx pgx.Tx, repoID domain.RepoID, pattern, prefix string, limit int, cursor string, allowedPath func(string) bool) (spi.AssetTreePage, error) {
-	rows, err := tx.Query(ctx, treeCandidates+`SELECT key, path FROM children ORDER BY key`, repoID, pattern, prefix)
+	rows, err := tx.Query(ctx, treeCandidates+`SELECT key, path FROM children ORDER BY key, path COLLATE "C"`, repoID, pattern, prefix)
 	if err != nil {
 		return spi.AssetTreePage{}, err
 	}
 	defer rows.Close()
 
 	var page spi.AssetTreePage
-	var previous string
+	var previous, first string
 	for rows.Next() {
 		var key, path string
 		if err := rows.Scan(&key, &path); err != nil {
@@ -100,16 +118,35 @@ func scopedTreePage(ctx context.Context, tx pgx.Tx, repoID domain.RepoID, patter
 		}
 		if key != previous {
 			page.TotalEntries++
-			previous = key
+			previous, first = key, path
 			if key > cursor && len(page.Entries) <= limit {
 				page.Entries = append(page.Entries, spi.AssetTreeEntry{Key: key})
 			}
 		}
 		if n := len(page.Entries); n > 0 && page.Entries[n-1].Key == key {
 			page.Entries[n-1].ItemCount++
+			page.Entries[n-1].CompactName = compactTreeName(key, strings.TrimPrefix(first, prefix), strings.TrimPrefix(path, prefix))
 		}
 	}
 	return page, rows.Err()
+}
+
+// The common prefix of the lexical endpoints is shared by every visible descendant.
+func compactTreeName(key, first, last string) string {
+	name, directory := strings.CutPrefix(key, "d:")
+	if !directory {
+		return ""
+	}
+	end := 0
+	for i := 0; i < min(len(first), len(last)) && first[i] == last[i]; i++ {
+		if first[i] == '/' {
+			end = i
+		}
+	}
+	if end <= len(name) {
+		return ""
+	}
+	return first[:end]
 }
 
 func loadTreeFiles(ctx context.Context, tx pgx.Tx, repoID domain.RepoID, prefix string, entries []spi.AssetTreeEntry) error {

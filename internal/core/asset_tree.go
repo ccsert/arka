@@ -38,6 +38,19 @@ func (k *Kernel) BrowseRepositoryTree(ctx context.Context, actor domain.Principa
 			return check(k.AssetScope(repo, path, nil))
 		}
 	}
+	var driver spi.FormatDriver
+	if registry := k.Formats(); registry != nil {
+		driver, _ = registry.Get(repo.Format)
+	}
+	if ordering, ok := driver.(spi.AssetTreeOrderProvider); ok {
+		if order := ordering.TreeEntryOrder(prefix); order != nil {
+			if store, ok := k.store.(spi.OrderedAssetTreeStore); ok {
+				page, err := store.BrowseOrderedRepositoryTree(ctx, repoID, prefix, limit, cursor, allowedPath, order)
+				return RepositoryTree{Repository: repo, Prefix: prefix, Page: page}, err
+			}
+			return RepositoryTree{}, domain.InvalidState("version-ordered asset tree is unavailable")
+		}
+	}
 	page, err := k.store.BrowseRepositoryTree(ctx, repoID, prefix, limit, cursor, allowedPath)
 	return RepositoryTree{Repository: repo, Prefix: prefix, Page: page}, err
 }

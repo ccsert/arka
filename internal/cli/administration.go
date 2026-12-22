@@ -65,7 +65,8 @@ func (o *options) jobs() *cobra.Command {
 	enqueue.Flags().IntVar(&in.Limit, "limit", 0, "Maximum blob GC batch size")
 	enqueue.Flags().BoolVar(&in.DryRun, "dry-run", false, "Simulate retention or garbage collection")
 	return group("jobs", "Manage background jobs", o.operation("list", "listJobs"), o.operation("get", "getJob"),
-		enqueue, o.operation("retry", "retryJob"), o.operation("cancel", "cancelJob"))
+		enqueue, o.operation("retry", "retryJob"), o.operation("cancel", "cancelJob"),
+		o.operation("summary", "getJobSummary"), o.operation("acknowledgement", "setJobAcknowledgement"))
 }
 
 func (o *options) pools() *cobra.Command {

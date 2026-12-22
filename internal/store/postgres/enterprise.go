@@ -102,42 +102,69 @@ func (s *Store) ListWebhookDeliveries(ctx context.Context, webhookID domain.Webh
 // ---------------------------------------------------------------------------
 
 func (s *Store) UpsertRetentionPolicy(ctx context.Context, pol domain.RetentionPolicy) (domain.RetentionPolicy, error) {
+	return s.saveRetentionPolicy(ctx, pol, false)
+}
+
+func (s *Store) CreateRetentionPolicy(ctx context.Context, pol domain.RetentionPolicy) (domain.RetentionPolicy, error) {
+	return s.saveRetentionPolicy(ctx, pol, true)
+}
+
+func (s *Store) saveRetentionPolicy(ctx context.Context, pol domain.RetentionPolicy, createOnly bool) (domain.RetentionPolicy, error) {
 	if pol.ID.IsZero() {
 		pol.ID = domain.NewRetentionPolicyID()
 	}
 	var out domain.RetentionPolicy
+	var config []byte
+	var raw []byte
+	if len(pol.Rules) > 0 {
+		var err error
+		config, err = encodeRetentionRules(pol)
+		if err != nil {
+			return out, err
+		}
+	}
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO retention_policies (id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		INSERT INTO retention_policies (id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, combined_rules)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $11::jsonb)
 		ON CONFLICT (repo_id) DO UPDATE SET
 			enabled = EXCLUDED.enabled,
 			max_age_days = EXCLUDED.max_age_days,
 			keep_last_versions = EXCLUDED.keep_last_versions,
 			path_prefix = EXCLUDED.path_prefix,
- include_regex = EXCLUDED.include_regex,
- exclude_regex = EXCLUDED.exclude_regex,
- min_size_bytes = EXCLUDED.min_size_bytes,
+			include_regex = EXCLUDED.include_regex,
+			exclude_regex = EXCLUDED.exclude_regex,
+			min_size_bytes = EXCLUDED.min_size_bytes,
+			combined_rules = EXCLUDED.combined_rules,
 			updated_at = NOW()
-		RETURNING id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at
-	`, pol.ID, pol.RepoID, pol.Enabled, pol.MaxAgeDays, pol.KeepLastVersions, pol.PathPrefix, pol.IncludeRegex, pol.ExcludeRegex, pol.MinSizeBytes).Scan(
-		&out.ID, &out.RepoID, &out.Enabled, &out.MaxAgeDays, &out.KeepLastVersions, &out.PathPrefix, &out.IncludeRegex, &out.ExcludeRegex, &out.MinSizeBytes, &out.LastRunAt, &out.CreatedAt, &out.UpdatedAt,
+		WHERE NOT $10::boolean AND (retention_policies.combined_rules IS NULL OR $12::boolean)
+		RETURNING id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at, combined_rules
+	`, pol.ID, pol.RepoID, pol.Enabled && len(pol.Rules) == 0, pol.MaxAgeDays, pol.KeepLastVersions, pol.PathPrefix, pol.IncludeRegex, pol.ExcludeRegex, pol.MinSizeBytes, createOnly, config, pol.Rules != nil).Scan(
+		&out.ID, &out.RepoID, &out.Enabled, &out.MaxAgeDays, &out.KeepLastVersions, &out.PathPrefix, &out.IncludeRegex, &out.ExcludeRegex, &out.MinSizeBytes, &out.LastRunAt, &out.CreatedAt, &out.UpdatedAt, &raw,
 	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if createOnly {
+			return domain.RetentionPolicy{}, domain.Conflict("retention policy already exists")
+		}
+		return domain.RetentionPolicy{}, domain.Conflict("explicit rules are required to change a combined retention policy")
+	}
 	if isForeignKeyViolation(err) {
 		return domain.RetentionPolicy{}, domain.NotFound("repository not found")
 	}
 	if err != nil {
 		return domain.RetentionPolicy{}, domain.Internal("upsert retention policy", err)
 	}
-	return out, nil
+	err = decodeRetentionRules(&out, raw)
+	return out, err
 }
 
 func (s *Store) GetRetentionPolicyByRepo(ctx context.Context, repoID domain.RepoID) (domain.RetentionPolicy, error) {
 	var out domain.RetentionPolicy
+	var raw []byte
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at
+		SELECT id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at, combined_rules
 		FROM retention_policies WHERE repo_id = $1
 	`, repoID).Scan(
-		&out.ID, &out.RepoID, &out.Enabled, &out.MaxAgeDays, &out.KeepLastVersions, &out.PathPrefix, &out.IncludeRegex, &out.ExcludeRegex, &out.MinSizeBytes, &out.LastRunAt, &out.CreatedAt, &out.UpdatedAt,
+		&out.ID, &out.RepoID, &out.Enabled, &out.MaxAgeDays, &out.KeepLastVersions, &out.PathPrefix, &out.IncludeRegex, &out.ExcludeRegex, &out.MinSizeBytes, &out.LastRunAt, &out.CreatedAt, &out.UpdatedAt, &raw,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.RetentionPolicy{}, domain.NotFound("retention policy not found")
@@ -145,12 +172,13 @@ func (s *Store) GetRetentionPolicyByRepo(ctx context.Context, repoID domain.Repo
 	if err != nil {
 		return domain.RetentionPolicy{}, domain.Internal("get retention policy", err)
 	}
-	return out, nil
+	err = decodeRetentionRules(&out, raw)
+	return out, err
 }
 
 func (s *Store) ListRetentionPolicies(ctx context.Context) ([]domain.RetentionPolicy, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at
+		SELECT id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at, combined_rules
 		FROM retention_policies ORDER BY created_at ASC
 	`)
 	if err != nil {
@@ -161,8 +189,12 @@ func (s *Store) ListRetentionPolicies(ctx context.Context) ([]domain.RetentionPo
 	var items []domain.RetentionPolicy
 	for rows.Next() {
 		var p domain.RetentionPolicy
-		if err := rows.Scan(&p.ID, &p.RepoID, &p.Enabled, &p.MaxAgeDays, &p.KeepLastVersions, &p.PathPrefix, &p.IncludeRegex, &p.ExcludeRegex, &p.MinSizeBytes, &p.LastRunAt, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		var raw []byte
+		if err := rows.Scan(&p.ID, &p.RepoID, &p.Enabled, &p.MaxAgeDays, &p.KeepLastVersions, &p.PathPrefix, &p.IncludeRegex, &p.ExcludeRegex, &p.MinSizeBytes, &p.LastRunAt, &p.CreatedAt, &p.UpdatedAt, &raw); err != nil {
 			return nil, domain.Internal("scan retention policy", err)
+		}
+		if err := decodeRetentionRules(&p, raw); err != nil {
+			return nil, err
 		}
 		items = append(items, p)
 	}
@@ -178,8 +210,7 @@ func (s *Store) TouchRetentionPolicyRun(ctx context.Context, repoID domain.RepoI
 	}
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE retention_policies
-		SET last_run_at = $2,
-		    updated_at = NOW()
+		SET last_run_at = GREATEST(last_run_at, $2)
 		WHERE repo_id = $1
 	`, repoID, at)
 	if err != nil {

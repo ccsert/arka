@@ -58,11 +58,12 @@ func (s *Server) registerOperationsRoutes() {
 	}
 	huma.Register(s.humaAPI, op("listJobs", http.MethodGet, "", "List durable jobs", http.StatusOK),
 		func(ctx context.Context, input *struct {
-			Kind   string `query:"kind" enum:",blob_gc,retention_run,metadata_reindex,webhook_delivery,migration_sync,vulnerability_scan"`
-			Status string `query:"status" enum:",queued,running,succeeded,failed,dead_letter,canceled"`
-			RepoID string `query:"repoId" format:"uuid"`
-			Limit  int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
-			Offset int    `query:"offset" default:"0" minimum:"0"`
+			Kind      string `query:"kind" enum:",blob_gc,retention_run,metadata_reindex,webhook_delivery,migration_sync,vulnerability_scan"`
+			Status    string `query:"status" enum:",queued,running,succeeded,failed,dead_letter,canceled"`
+			Attention string `query:"attention" enum:",open,acknowledged" doc:"Filter terminal failed jobs by acknowledgement state"`
+			RepoID    string `query:"repoId" format:"uuid"`
+			Limit     int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
+			Offset    int    `query:"offset" default:"0" minimum:"0"`
 		}) (*struct{ Body api.AsyncJobList }, error) {
 			if err := s.requireOperations(ctx); err != nil {
 				return nil, toAPIError(ctx, err)
@@ -73,7 +74,7 @@ func (s *Server) registerOperationsRoutes() {
 			}
 			jobs, total, err := s.operations.ListAsyncJobs(ctx, domain.AsyncJobFilter{
 				Kind: domain.AsyncJobKind(input.Kind), Status: domain.AsyncJobStatus(input.Status), RepoID: repo,
-				Limit: input.Limit, Offset: input.Offset,
+				Limit: input.Limit, Offset: input.Offset, Attention: input.Attention,
 			})
 			if err != nil {
 				return nil, toAPIError(ctx, err)
@@ -84,6 +85,7 @@ func (s *Server) registerOperationsRoutes() {
 			}
 			return &struct{ Body api.AsyncJobList }{Body: api.AsyncJobList{Items: items, Total: total}}, nil
 		})
+	s.registerJobAcknowledgementRoutes()
 	huma.Register(s.humaAPI, op("enqueueJob", http.MethodPost, "", "Enqueue a maintenance job", http.StatusAccepted),
 		func(ctx context.Context, input *struct{ Body api.EnqueueJobRequest }) (*jobOutput, error) {
 			if err := s.requireOperations(ctx); err != nil {
@@ -164,6 +166,7 @@ func asyncJobOutput(ctx context.Context, j domain.AsyncJob, err error) (*jobOutp
 func mapJob(j domain.AsyncJob) api.AsyncJob {
 	job := api.AsyncJob{ID: j.ID.String(), Kind: string(j.Kind), Status: string(j.Status),
 		Payload: j.Payload, Result: j.Result, Attempts: j.Attempts, MaxAttempts: j.MaxAttempts,
+		AcknowledgedAt: j.AcknowledgedAt, AcknowledgedBy: j.AcknowledgedBy, AcknowledgementReason: j.AcknowledgementReason,
 		RunAfter: j.RunAfter, LockedBy: j.LockedBy, LockedAt: j.LockedAt, LeaseUntil: j.LeaseUntil,
 		LastError: j.LastError, CreatedBy: j.CreatedBy, StartedAt: j.StartedAt, CompletedAt: j.CompletedAt,
 		CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt}

@@ -8,6 +8,7 @@ import (
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
 	"github.com/ccsert/arka/pkg/api"
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -273,10 +274,13 @@ func (s *Server) registerRepositoryRoutes() {
 		Summary:     "List logical artifacts in a repository",
 		Tags:        []string{"Artifacts"},
 	}, func(ctx context.Context, input *struct {
-		ID     string `path:"id" format:"uuid"`
-		Query  string `query:"q"`
-		Limit  int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
-		Offset int    `query:"offset" default:"0" minimum:"0"`
+		ID                 string `path:"id" format:"uuid"`
+		Query              string `query:"q"`
+		GroupBy            string `query:"groupBy" enum:",component" doc:"Return one row per namespace and component name."`
+		ComponentName      string `query:"componentName" doc:"List versions for this exact component name."`
+		ComponentNamespace string `query:"componentNamespace" doc:"Namespace for componentName, empty for unscoped names."`
+		Limit              int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
+		Offset             int    `query:"offset" default:"0" minimum:"0"`
 	}) (*struct{ Body api.ArtifactList }, error) {
 		id, err := domain.ParseRepoID(input.ID)
 		if err != nil {
@@ -293,8 +297,21 @@ func (s *Server) registerRepositoryRoutes() {
 		if !check(auth.ResourceScope{RepoDiscoveryOnly: true}) {
 			return nil, toAPIError(ctx, domain.Forbidden("insufficient repository permission"))
 		}
+		if input.GroupBy != "" && input.ComponentName != "" || input.ComponentNamespace != "" && input.ComponentName == "" {
+			return nil, toAPIError(ctx, domain.InvalidInput("component grouping and exact component selection are mutually exclusive"))
+		}
+		components, supportsComponents := s.kernel.Store().(spi.ArtifactComponentStore)
+		if (input.GroupBy != "" || input.ComponentName != "") && !supportsComponents {
+			return nil, toAPIError(ctx, domain.InvalidState("component browsing is unavailable"))
+		}
 		arts, total, err := scopedPage(input.Limit, input.Offset, check(auth.ResourceScope{}),
 			func(limit, offset int) ([]domain.Artifact, int64, error) {
+				if input.GroupBy == "component" {
+					return components.ListArtifactComponents(ctx, repo.ID, input.Query, limit, offset)
+				}
+				if input.ComponentName != "" {
+					return components.ListArtifactVersions(ctx, repo.ID, input.ComponentNamespace, input.ComponentName, limit, offset)
+				}
 				return s.kernel.Store().ListArtifacts(ctx, repo.ID, input.Query, limit, offset)
 			}, func(a domain.Artifact) bool {
 				return check(auth.ResourceScope{Namespace: a.Namespace, Name: a.Name})

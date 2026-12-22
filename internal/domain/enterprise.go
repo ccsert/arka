@@ -90,7 +90,16 @@ type WebhookDelivery struct {
 }
 
 // RetentionPolicy governs automated asset cleanup on a repository.
+type RetentionRule struct {
+	PathPrefix   string
+	IncludeRegex string
+	MaxAgeDays   int
+	IdleDays     int
+	MinSizeBytes int64
+}
+
 type RetentionPolicy struct {
+	Rules            []RetentionRule
 	IncludeRegex     string
 	ExcludeRegex     string
 	MinSizeBytes     int64
@@ -114,6 +123,13 @@ type RetentionRunResult struct {
 	ReclaimedBytes int64
 	DeletedPaths   []string
 	Semantic       *RetentionSemanticSummary
+	Candidates     []RetentionCandidate
+}
+
+type RetentionCandidate struct {
+	Path       string
+	RuleGroups []int
+	Derived    bool
 }
 
 type RetentionGrouping string

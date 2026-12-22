@@ -1,4 +1,4 @@
-import { useRepositoryDirectory } from '../lib/repositoryQueries';
+import { repositoryResultHref, useRepositoryDirectory } from '../lib/repositoryQueries';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -78,6 +78,8 @@ export function CommandPalette({
         await searchAssets({
           query: {
             q: debouncedQuery,
+            view: 'primary',
+            order: 'version',
             limit: 5,
             offset: 0,
           },
@@ -202,9 +204,7 @@ export function CommandPalette({
               meta: `${a.repoName} · ${a.format}`,
               icon: <FileCode2 className="h-3.5 w-3.5" />,
               run: () =>
-                go(
-                  `${isAuth ? `/repositories/${a.repoId}` : `/public/repositories/${a.repoId}`}?path=${encodeURIComponent(a.path)}`,
-                ),
+                go(repositoryResultHref(a, isAuth)),
             })),
             {
               id: 'search-all-artifacts',

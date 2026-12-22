@@ -3,8 +3,9 @@ import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, Search, X } from 'lucide-react';
 import { listFormats, listRepositories } from '../client/sdk.gen';
+import { ErrorState } from '../components/ui/ErrorState';
 import { Button } from '../components/ui/Button';
-import { CopyButton } from '../components/ui/CopyButton';
+import { RepositoryClientEndpoint } from '../components/RepositoryClientEndpoint';
 import { FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
 import { TextInput } from '../components/ui/Input';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -150,14 +151,17 @@ export function PublicPortalPage() {
       </div>
 
       {/* Full-bleed public repository rows */}
-      {filtered.length === 0 ? (
+      {reposQuery.isError ? (
+        <ErrorState error={reposQuery.error} onRetry={() => void reposQuery.refetch()} />
+      ) : reposQuery.isPending ? (
+        <p role="status" className="px-6 py-10 text-center text-xs text-[var(--text-muted)]">{t('common.loading')}</p>
+      ) : filtered.length === 0 ? (
         <div className="px-6 py-16 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
           {t('public.empty')}
         </div>
       ) : (
         <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
           {filtered.map((repo) => {
-            const fullUrl = `${window.location.origin}/repository/${repo.name}/`;
             return (
               <div
                 key={repo.id}
@@ -204,8 +208,7 @@ export function PublicPortalPage() {
                       color: 'var(--text-secondary)',
                     }}
                   >
-                    <span>/repository/{repo.name}/</span>
-                    <CopyButton value={fullUrl} />
+                    <RepositoryClientEndpoint repo={repo} publicMode />
                   </div>
 
                   <div className="tabular-nums w-28 text-right text-xs" style={{ color: 'var(--text-muted)' }}>

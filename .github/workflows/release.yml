@@ -126,6 +126,25 @@ jobs:
           compression-level: 0
           overwrite: true
 
+  upgrade:
+    name: Upgrade and rollback with the release archive
+    needs: [verify, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      TAG: ${{ needs.verify.outputs.tag }}
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: unix-distributions
+          path: ${{ runner.temp }}/distributions
+      - name: Verify v1.3.0 upgrade, safe binary rollback and reinstall
+        run: scripts/verify-upgrade-v130.sh "$RUNNER_TEMP/distributions/arka-$TAG-linux-amd64.tar.gz" "$VERSION"
+
   windows:
     name: Standalone CLI archive (Windows AMD64)
     needs: verify
@@ -279,7 +298,7 @@ jobs:
 
   assemble:
     name: Assemble release manifest and SHA256 checksums
-    needs: [verify, package, windows, images, chart, full-cli-matrix]
+    needs: [verify, package, upgrade, windows, images, chart, full-cli-matrix]
     runs-on: ubuntu-latest
     env:
       TAG: ${{ needs.verify.outputs.tag }}

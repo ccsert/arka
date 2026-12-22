@@ -20,6 +20,18 @@ func (s *Service) runSemanticRetention(ctx context.Context, actor domain.Princip
 	cutoff := now.AddDate(0, 0, -pol.MaxAgeDays)
 	positiveRule := pol.KeepLastVersions > 0 || pol.MaxAgeDays > 0 || pol.IncludeRegex != "" || pol.MinSizeBytes > 0
 	inScope := func(asset domain.Asset) bool { return strings.HasPrefix(asset.Path, pol.PathPrefix) }
+	eligible := func(asset domain.Asset) bool {
+		return positiveRule && inScope(asset) && match(asset) && (pol.MaxAgeDays == 0 || assetTimestamp(asset).Before(cutoff))
+	}
+	var combined retentionSelection
+	if len(pol.Rules) > 0 {
+		combined, err = compileRetentionRules(pol, now)
+		if err != nil {
+			return domain.RetentionRunResult{}, err
+		}
+		inScope = combined.inScope
+		eligible = func(asset domain.Asset) bool { return len(combined.matching(asset)) > 0 }
+	}
 	res := domain.RetentionRunResult{RepoID: repo.ID, DryRun: dryRun, DeletedPaths: []string{}}
 	store, versioned := s.artifacts.(semanticSnapshotStore)
 	if !versioned && !dryRun {
@@ -37,9 +49,7 @@ func (s *Service) runSemanticRetention(ctx context.Context, actor domain.Princip
 	var bs spi.BlobStore
 	plan, err := planner.PlanRetention(ctx, spi.RetentionInput{
 		Repository: repo, Assets: assets, KeepLastVersions: pol.KeepLastVersions, Now: now,
-		Eligible: func(asset domain.Asset) bool {
-			return positiveRule && inScope(asset) && match(asset) && (pol.MaxAgeDays == 0 || assetTimestamp(asset).Before(cutoff))
-		},
+		Eligible: eligible,
 		Open: func(ctx context.Context, asset domain.Asset) (io.ReadCloser, error) {
 			if bs == nil {
 				if s.resolveBS == nil {
@@ -58,9 +68,20 @@ func (s *Service) runSemanticRetention(ctx context.Context, actor domain.Princip
 		return domain.RetentionRunResult{}, err
 	}
 	res.Semantic = &plan.Summary
-	legacy := selectAssetCandidates(plan.Unmanaged, func(a domain.Asset) bool { return inScope(a) && match(a) }, pol, now)
+	var legacy []domain.Asset
+	if len(pol.Rules) > 0 {
+		legacy = combined.candidates(plan.Unmanaged, pol.KeepLastVersions, now)
+	} else {
+		legacy = selectAssetCandidates(plan.Unmanaged, func(a domain.Asset) bool { return inScope(a) && match(a) }, pol, now)
+	}
 	deleted := append(plan.Delete, legacy...)
 	sort.Slice(deleted, func(i, j int) bool { return deleted[i].Path < deleted[j].Path })
+	if len(pol.Rules) > 0 {
+		res.Candidates, err = combined.explain(deleted)
+		if err != nil {
+			return domain.RetentionRunResult{}, err
+		}
+	}
 	if dryRun {
 		err = s.deleteCandidates(ctx, &res, deleted, true)
 	} else if len(deleted) > 0 || len(plan.Replacements) > 0 {
@@ -77,6 +98,11 @@ func (s *Service) runSemanticRetention(ctx context.Context, actor domain.Princip
 			}
 			// New or changed assets can invalidate dependency and shared-layer
 			// decisions even when every deletion candidate is unchanged.
+			if len(pol.Rules) > 0 {
+				if err := s.lockCombinedPolicy(ctx, pol); err != nil {
+					return err
+				}
+			}
 			if current != revision {
 				return domain.Conflict("repository assets changed during semantic retention")
 			}

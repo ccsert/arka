@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { client } from '../client/client.gen';
 import type { Asset, AssetEvidenceStatus, AssetSignature, AssetTreeResponse, Repository, VulnerabilityScan } from '../client/types.gen';
 import { I18nProvider } from '../lib/i18n';
+import { ThemeProvider } from '../lib/theme';
 import { RepositoryBrowser } from './RepositoryBrowser';
 import { RepositorySecurityTab } from './RepositorySecurityTab';
 import { ToastProvider } from './ui/Toast';
@@ -72,12 +73,12 @@ function mockAPI(respond: (url: URL, method: string) => Response) {
 const browser = <RepositoryBrowser repo={repo} totalAssetCount={2} canWrite={false} showAssetEvidence
   onDeleteAsset={() => {}} deletingAsset={false} />;
 
-async function renderView(view: ReactNode) {
+async function renderView(view: ReactNode, entry = '/?path=first.txt') {
   await act(async () => root.render(
-    <MemoryRouter initialEntries={['/?path=first.txt']}>
+    <MemoryRouter initialEntries={[entry]}>
       <QueryClientProvider client={queryClient}>
         <I18nProvider>
-          <ToastProvider>{view}</ToastProvider>
+          <ThemeProvider><ToastProvider>{view}</ToastProvider></ThemeProvider>
         </I18nProvider>
       </QueryClientProvider>
     </MemoryRouter>,
@@ -129,13 +130,13 @@ it('shows the server evidence failure without making a second page request', asy
   expect(attempts).toEqual(['true']);
 });
 
-it('loads all 201 files of an expanded artifact and preserves the first page when the second fails', async () => {
+it('loads all 201 files in the detail pane for a selected version and preserves the first page when the second fails', async () => {
   const artifactId = 'artifact';
   const files = Array.from({ length: 201 }, (_, index) => asset(`file-${index + 1}.txt`, first.sha256));
   const offsets: number[] = [];
   mockAPI((url) => {
     if (url.pathname.endsWith('/artifacts')) {
-      return Response.json({ items: [{ id: artifactId, namespace: '', name: 'Package fixture', version: '1.0' }], total: 1 });
+      return Response.json({ items: [{ id: artifactId, repoId: repo.id, namespace: '', name: 'Package fixture', version: '1.0' }], total: 1 });
     }
     if (url.pathname.endsWith('/assets') && url.searchParams.get('artifactId') === artifactId) {
       const offset = Number(url.searchParams.get('offset'));
@@ -156,8 +157,11 @@ it('loads all 201 files of an expanded artifact and preserves the first page whe
   expect(offsets).toEqual([]);
   await click(artifact() ?? undefined);
   expect(artifact()?.getAttribute('aria-expanded')).toBe('true');
+  await waitForUI(() => expect(control(container, 'button', '1.0')).toBeDefined());
+  await click(control(container, 'button', '1.0'));
   await waitForUI(() => expect(container.textContent).toContain('200 / 201 files loaded'));
   expect(row('file-200.txt')).toBeDefined();
+  expect(container.querySelector('[aria-label="Version files"]')?.textContent).toContain('file-200.txt');
   expect(row('file-201.txt')).toBeUndefined();
 
   await click(control(container, 'button', 'Load more...'));
@@ -173,7 +177,7 @@ it('loads all 201 files of an expanded artifact and preserves the first page whe
 
   await click(artifact() ?? undefined);
   expect(artifact()?.getAttribute('aria-expanded')).toBe('false');
-  expect(row('file-201.txt')).toBeUndefined();
+  expect(container.querySelector('[aria-label="Version files"]')?.textContent).toContain('file-201.txt');
 });
 
 function control<T extends HTMLElement>(scope: ParentNode, selector: string, label: string) {
@@ -337,4 +341,84 @@ it.each([
     expect(filteredReads).toBe(2);
     expectAssetBadges(scenario.after);
   });
+});
+
+it('keeps OCI directory queries inside published tags until internal objects are explicitly requested', async () => {
+  const prefixes: string[] = [];
+  mockAPI((url) => {
+    if (url.pathname.endsWith('/assets/tree')) {
+      prefixes.push(url.searchParams.get('prefix') ?? '');
+      return Response.json({ files: [], directories: [], totalEntries: 0, hasMore: false });
+    }
+    if (url.pathname.endsWith('/_catalog')) return Response.json({ repositories: [] });
+    return Response.json({ items: [], total: 0 });
+  });
+  await renderView(<RepositoryBrowser repo={{ ...repo, format: 'oci' }} totalAssetCount={2} canWrite={false}
+    showAssetEvidence={false} onDeleteAsset={() => {}} deletingAsset={false} />, '/');
+  function findButton(label: string) {
+    const button = [...container.querySelectorAll('button')].find((x) => x.textContent?.trim() === label);
+    expect(button, label).toBeDefined();
+    return button!;
+  }
+  await act(async () => findButton('Tree').click());
+  await waitForUI(() => expect(prefixes).toEqual(['manifests/tags/']));
+  await act(async () => findButton('Show internal objects').click());
+  await waitForUI(() => expect(prefixes).toEqual(['manifests/tags/', '']));
+});
+
+it('highlights a deep linked version and locates its file in the right pane even off the first pages', async () => {
+  const chosen = { ...asset('@pipeone/api-client/-/api-client-2.14.0.tgz', first.sha256), id: 'chosen-file' };
+  const located = { id: 'chosen-version', repoId: repo.id, namespace: '@pipeone', name: 'api-client', version: '2.14.0', createdAt: now, updatedAt: now };
+  const top = { ...located, id: 'other-component', name: 'cli', version: '2.99.0' };
+  const exact: string[] = [];
+  mockAPI((url) => {
+    if (url.pathname.endsWith('/assets/detail')) return Response.json({
+      asset: chosen, artifact: located, siblingAssets: [], usageSnippets: [], downloadPath: '/repository/npm/a',
+      security: { sbomCount: 0, verifiedSignatures: 0, latestScanStatus: '', criticalCount: 0, highCount: 0, mediumCount: 0, lowCount: 0, quarantined: false, quarantineReason: '' },
+      filename: 'api-client-2.14.0.tgz', format: 'npm', repoName: 'npm-hosted', repoType: 'hosted',
+    });
+    if (url.pathname.endsWith('/artifacts')) {
+      if (url.searchParams.get('groupBy') === 'component') return Response.json({ items: [top], total: 100 });
+      exact.push((url.searchParams.get('componentNamespace') ?? '') + '/' + url.searchParams.get('componentName'));
+      return Response.json({ items: [{ ...located, id: 'other-version', version: '2.15.0' }], total: 51 });
+    }
+    if (url.pathname.endsWith('/assets')) return Response.json({ items: [first], total: 201 });
+    return Response.json({}, { status: 404 });
+  });
+  await renderView(<RepositoryBrowser repo={{ ...repo, format: 'npm' }} totalAssetCount={205}
+    canWrite={false} showAssetEvidence={false} onDeleteAsset={() => {}} deletingAsset={false} />,
+  '/?view=packages&path=' + encodeURIComponent(chosen.path));
+  await waitForUI(() => {
+    const selected = [...container.querySelectorAll('[aria-current=true]')].map((el) => el.textContent ?? '');
+    expect(selected.some((x) => x.includes('@pipeone/api-client'))).toBe(true);
+    expect(selected.some((x) => x.includes('2.14.0'))).toBe(true);
+    expect(container.querySelector('[aria-label="Version files"] [aria-current=true]')?.textContent).toContain('api-client-2.14.0.tgz');
+    expect(exact).toEqual(['@pipeone/api-client']);
+  });
+  expect([...container.querySelectorAll('button')].filter((b) => b.textContent?.trim().startsWith('@pipeone/api-client'))).toHaveLength(1);
+});
+
+it('uses the visible compact directory for deletion preview and never deletes before confirmation', async () => {
+  const calls: [string, string][] = [];
+  mockAPI((url, method) => {
+    calls.push([method, url.pathname]);
+    if (url.pathname.endsWith('/assets/tree')) return Response.json({
+      ...page(first, []), directories: [{ name: 'org', prefix: 'org/', compactPrefix: 'org/example/app/', itemCount: 2 }],
+    });
+    if (method === 'POST') return Response.json({
+      prefix: 'org/example/app/', matchedCount: 2, totalBytes: 4, deniedCount: 0,
+      allowed: true, samplePaths: ['org/example/app/one.txt', 'org/example/app/two.txt'],
+    });
+    return Response.json({}, { status: 404 });
+  });
+  await renderView(<RepositoryBrowser repo={repo} totalAssetCount={2} canWrite canDirectoryDelete
+    showAssetEvidence={false} onDeleteAsset={() => {}} deletingAsset={false} />);
+  const remove = () => container.querySelector<HTMLButtonElement>('button[aria-label="Delete directory org/example/app/"]');
+  await waitForUI(() => expect(remove()).not.toBeNull());
+  expect(container.textContent).toContain('org/example/app');
+  await click(remove() ?? undefined);
+  await waitForUI(() => expect(document.querySelector('[role=dialog]')?.textContent).toContain('org/example/app/two.txt'));
+  const confirm = control<HTMLButtonElement>(document, 'button', 'Permanently Delete Directory');
+  expect(confirm?.disabled).toBe(true);
+  expect(calls.filter(([method]) => method !== 'GET').map(([method]) => method)).toEqual(['POST']);
 });

@@ -181,3 +181,92 @@ func searchUsageFixture(t *testing.T) (*Store, domain.Repository, domain.Asset) 
 	}
 	return usageFixtureForDSN(t, dsn)
 }
+
+func TestLivePrimaryAssetSearchFiltersBeforePaging(t *testing.T) {
+	s, repo, base := searchUsageFixture(t)
+	ctx := t.Context()
+	for _, path := range []string{"blobs/pipeone-layer", "manifests/digests/pipeone/sha256:raw", "manifests/tags/pipeone/1", "manifests/tags/pipeone/2"} {
+		a := base
+		a.ID = domain.AssetID{}
+		a.Path = path
+		if _, err := s.UpsertAsset(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	actor := domain.Principal{Authenticated: true, Role: domain.RoleAdmin}
+	primary := map[string]string{repo.Format: "manifests/tags/"}
+	for _, q := range []string{"", "pipeone"} {
+		f := spi.AssetSearchFilters{Query: q, PrimaryPathPrefixes: primary}
+		for i, expected := range []string{"manifests/tags/pipeone/1", "manifests/tags/pipeone/2"} {
+			page, err := s.SearchCatalogPage(ctx, actor, "", repo.Name, f, 1, i)
+			if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0].Asset.Path != expected {
+				t.Fatalf("q=%q offset=%d: page=%+v err=%v", q, i, page, err)
+			}
+		}
+	}
+	full, err := s.SearchCatalogPage(ctx, actor, "", repo.Name, spi.AssetSearchFilters{Query: "pipeone"}, 1, 0)
+	if err != nil || full.Total != 4 || len(full.Items) != 1 || full.Items[0].Asset.Path != "blobs/pipeone-layer" {
+		t.Fatalf("all assets: page=%+v err=%v", full, err)
+	}
+}
+
+func TestLiveGlobalSearchVersionAndTimeOrdering(t *testing.T) {
+	s, repo, base := searchUsageFixture(t)
+	ctx := t.Context()
+	table := []struct {
+		path, version string
+		age           int
+	}{
+		{"sample-01-low", "2.9.0", 1},
+		{"sample-02-rc2", "2.10.0-rc.2", 1},
+		{"sample-03-rc10", "2.10.0-rc.10", 2},
+		{"sample-04-old", "2.10.0", 11},
+		{"sample-05-new", "v2.10.0", 7},
+		{"sample-06-pr", "2.10.1-dev.1", 10},
+		{"sample-07-noversion", "", 4},
+		{"sample-08-latest", "latest", 3},
+	}
+	for _, x := range table {
+		a := base
+		a.ID = domain.AssetID{}
+		a.Path = x.path
+		if x.version != "" {
+			artifact, err := s.UpsertArtifact(ctx, domain.Artifact{RepoID: repo.ID, Name: "sample", Version: x.version})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.ArtifactID = &artifact.ID
+		}
+		saved, err := s.UpsertAsset(ctx, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.pool.Exec(ctx, "UPDATE assets SET updated_at=NOW()-make_interval(days=>$1) WHERE id=$2", x.age, saved.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	admin := domain.Principal{Authenticated: true, Role: domain.RoleAdmin}
+	filters := spi.AssetSearchFilters{Query: "sample", VersionFirst: true}
+	want := []string{"sample-06-pr", "sample-05-new", "sample-04-old", "sample-03-rc10", "sample-02-rc2", "sample-01-low", "sample-08-latest", "sample-07-noversion"}
+	paths := func(items []spi.AssetSearchMatch) []string {
+		t.Helper()
+		result := make([]string, 0, len(items))
+		for _, m := range items {
+			result = append(result, m.Asset.Path)
+		}
+		return result
+	}
+	for offset := 0; offset < len(want); offset += 2 {
+		got, err := s.SearchCatalogPage(ctx, admin, "", repo.Name, filters, 2, offset)
+		if err != nil || got.Total != 8 || !slices.Equal(paths(got.Items), want[offset:offset+2]) {
+			t.Fatalf("offset %d: %v (total %d, error %v)", offset, paths(got.Items), got.Total, err)
+		}
+	}
+	scoped, err := s.SearchScopedAssetsPage(ctx, spi.ScopedAssetSearch{
+		Scopes: []spi.AssetSearchScope{{Repository: repo.ID}}, Filters: filters, Limit: 2, Offset: 2,
+		Allow: func(_ domain.RepoID, path string) bool { return path != want[0] },
+	})
+	if err != nil || scoped.Total != 7 || !slices.Equal(paths(scoped.Items), want[3:5]) {
+		t.Fatalf("scoped order/exclusion: %v (total %d, error %v)", paths(scoped.Items), scoped.Total, err)
+	}
+}

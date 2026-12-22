@@ -37,8 +37,10 @@ export function Modal({
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/45" />
         <Dialog.Content
-          className={`lin-dialog fixed top-1/2 left-1/2 z-50 max-h-[88vh] w-[calc(100vw-2rem)] ${maxWidthCls} -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl p-5`}
+          data-arka-modal
+          className={`lin-dialog fixed inset-0 z-50 m-auto h-fit w-[calc(100vw-2rem)] ${maxWidthCls} rounded-xl`}
         >
+          <div className="max-h-[88dvh] overflow-y-auto p-5">
           <div className="mb-4 flex items-start justify-between gap-3">
             <div className="min-w-0">
               <Dialog.Title className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -61,6 +63,7 @@ export function Modal({
             </Dialog.Close>
           </div>
           {children}
+          </div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

@@ -1,3 +1,4 @@
+import { ErrorState } from '../components/ui/ErrorState';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
@@ -101,11 +102,13 @@ export function MigrationsPage() {
     void qc.invalidateQueries({ queryKey: ['repository', polled.targetRepoId] });
     void qc.invalidateQueries({ queryKey: ['repositories'] });
 
-    if (polled.status === 'failed' && polled.lastError) {
+    if (polled.status === 'failed') {
       toast.error(t('mig.jobCompletedToast', { status: polled.status }), {
-        description: polled.lastError,
+        description: polled.lastError || undefined,
       });
-    } else {
+    } else if (polled.status === 'completed' && polled.failedCount > 0) {
+      toast.error(t('mig.jobPartial', { count: polled.failedCount }));
+    } else if (polled.status === 'completed') {
       toast.success(t('mig.jobCompletedToast', { status: polled.status }));
     }
   }, [pollJobQuery.data, pollingJobId, qc, toast, t]);
@@ -168,7 +171,7 @@ export function MigrationsPage() {
 
   const activeStep = discovery.parityReport
     ? 4
-    : jobs.length > 0 || Boolean(discovery.provisionMut.data)
+    : jobs.some((job) => job.sourceId === selectedSourceId) || Boolean(discovery.provisionMut.data)
       ? 3
       : Boolean(selectedSourceId || sourceModel.preflightReport)
         ? 2
@@ -183,19 +186,19 @@ export function MigrationsPage() {
         subtitle={t('mig.subtitle')}
         actions={
           <>
-            <Button
+            {sources.length > 0 && <Button
               size="sm"
               variant="secondary"
-              disabled={sources.length === 0 || hostedRepos.length === 0}
+              disabled={hostedRepos.length === 0}
               onClick={() => openStartJobModal()}
             >
               <Play className="h-3.5 w-3.5" />
               {t('mig.newJobBtn')}
-            </Button>
-            <Button size="sm" variant="primary" onClick={() => setAddDialogOpen(true)}>
+            </Button>}
+            {(sources.length > 0 || sourcesQuery.isError || activeTab === 'jobs') && <Button size="sm" variant="primary" onClick={() => setAddDialogOpen(true)}>
               <Plus className="h-3.5 w-3.5" />
               {t('mig.addBtn')}
-            </Button>
+            </Button>}
           </>
         }
       />
@@ -276,22 +279,32 @@ export function MigrationsPage() {
       >
         <AppTabsList>
           <AppTabTrigger value="sources">
-            {t('mig.tabSources')} ({sources.length})
+            {t('mig.tabSources')}{sourcesQuery.isSuccess ? ' (' + sources.length + ')' : ''}
           </AppTabTrigger>
           <AppTabTrigger value="jobs">
-            {t('mig.tabJobs')} ({jobs.length})
+            {t('mig.tabJobs')}{jobsQuery.isSuccess ? ' (' + jobs.length + ')' : ''}
           </AppTabTrigger>
         </AppTabsList>
 
-        <MigrationSourcesTab sources={sources} model={sourceModel} onAddSource={() => setAddDialogOpen(true)}>
+        {sourcesQuery.isError || sourcesQuery.isPending ? (
+          <Tabs.Content value="sources">
+            {sourcesQuery.isError ? <ErrorState error={sourcesQuery.error} onRetry={() => void sourcesQuery.refetch()} />
+              : <p role="status" className="px-6 py-5 text-xs text-[var(--text-muted)]">{t('common.loading')}</p>}
+          </Tabs.Content>
+        ) : <MigrationSourcesTab sources={sources} model={sourceModel} onAddSource={() => setAddDialogOpen(true)}>
           <MigrationDiscovery
             selectedSourceId={selectedSourceId}
             hostedRepos={hostedRepos}
             openStartJobModal={openStartJobModal}
             model={discovery}
           />
-        </MigrationSourcesTab>
-        <MigrationJobsTab
+        </MigrationSourcesTab>}
+        {jobsQuery.isError || jobsQuery.isPending ? (
+          <Tabs.Content value="jobs">
+            {jobsQuery.isError ? <ErrorState error={jobsQuery.error} onRetry={() => void jobsQuery.refetch()} />
+              : <p role="status" className="px-6 py-5 text-xs text-[var(--text-muted)]">{t('common.loading')}</p>}
+          </Tabs.Content>
+        ) : <MigrationJobsTab
           jobs={jobs}
           hostedRepos={hostedRepos}
           selectedJob={selectedJob}
@@ -303,7 +316,7 @@ export function MigrationsPage() {
           setWorkbenchSourceWide={setWorkbenchSourceWide}
           selectJobForWorkbench={selectJobForWorkbench}
           handleJobAccepted={handleJobAccepted}
-        />
+        />}
       </Tabs.Root>
     </div>
   );

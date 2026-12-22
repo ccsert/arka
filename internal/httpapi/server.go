@@ -225,6 +225,7 @@ func NewServer(opts ServerOptions) *Server {
 	s.registerBrandingRoutes()
 	s.registerNexus3CompatStatus(opts.Nexus3CompatStatus)
 	s.registerDirectoryDeleteRoutes()
+	s.registerNamedReferenceDelete()
 	s.registerIdentityRoutes()
 	s.registerWorkloadOIDCRoutes()
 	s.registerRBACRoutes()

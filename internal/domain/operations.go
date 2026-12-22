@@ -66,33 +66,45 @@ func (s AsyncJobStatus) Valid() bool {
 
 // AsyncJob is a durable background unit of work claimed via PostgreSQL FOR UPDATE SKIP LOCKED.
 type AsyncJob struct {
-	ID          AsyncJobID
-	Kind        AsyncJobKind
-	Status      AsyncJobStatus
-	Payload     json.RawMessage
-	Result      json.RawMessage
-	Attempts    int
-	MaxAttempts int
-	RunAfter    time.Time
-	LockedBy    string
-	LockedAt    *time.Time
-	LeaseUntil  *time.Time
-	LastError   string
-	CreatedBy   string
-	RepoID      *RepoID
-	StartedAt   *time.Time
-	CompletedAt *time.Time
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	AcknowledgedAt        *time.Time
+	AcknowledgedBy        string
+	AcknowledgementReason string
+	ID                    AsyncJobID
+	Kind                  AsyncJobKind
+	Status                AsyncJobStatus
+	Payload               json.RawMessage
+	Result                json.RawMessage
+	Attempts              int
+	MaxAttempts           int
+	RunAfter              time.Time
+	LockedBy              string
+	LockedAt              *time.Time
+	LeaseUntil            *time.Time
+	LastError             string
+	CreatedBy             string
+	RepoID                *RepoID
+	StartedAt             *time.Time
+	CompletedAt           *time.Time
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
 }
 
 // AsyncJobFilter filters queries over the async_jobs table.
 type AsyncJobFilter struct {
-	Kind   AsyncJobKind
-	Status AsyncJobStatus
-	RepoID *RepoID
-	Limit  int
-	Offset int
+	Attention string
+	Kind      AsyncJobKind
+	Status    AsyncJobStatus
+	RepoID    *RepoID
+	Limit     int
+	Offset    int
+}
+
+type AsyncJobSummary struct {
+	Running              int64
+	Queued               int64
+	Succeeded            int64
+	OpenFailures         int64
+	AcknowledgedFailures int64
 }
 
 // StoragePoolUsage aggregates repository count and deduplicated physical blob consumption per pool.

@@ -119,37 +119,55 @@ type WebhookDeliveryList struct {
 
 // --- Retention & Blob GC DTOs ---
 
+type RetentionRule struct {
+	PathPrefix   string `json:"pathPrefix,omitempty" maxLength:"1024"`
+	IncludeRegex string `json:"includeRegex,omitempty" maxLength:"1024"`
+	MaxAgeDays   int    `json:"maxAgeDays,omitempty" minimum:"0" maximum:"3650"`
+	IdleDays     int    `json:"idleDays,omitempty" minimum:"0" maximum:"3650" doc:"Only known last-download times qualify; unsupported for grouped formats"`
+	MinSizeBytes int64  `json:"minSizeBytes,omitempty" minimum:"0"`
+}
+
 type RetentionPolicy struct {
-	IncludeRegex     string     `json:"includeRegex,omitempty"`
-	ExcludeRegex     string     `json:"excludeRegex,omitempty"`
-	MinSizeBytes     int64      `json:"minSizeBytes,omitempty"`
-	ID               string     `json:"id"`
-	RepoID           string     `json:"repoId"`
-	Enabled          bool       `json:"enabled"`
-	MaxAgeDays       int        `json:"maxAgeDays"`
-	KeepLastVersions int        `json:"keepLastVersions" doc:"Number of versions to retain using versionGrouping"`
-	VersionGrouping  string     `json:"versionGrouping" enum:"asset,maven_snapshot_build,oci_manifest_digest" doc:"Format-derived unit of retention"`
-	PathPrefix       string     `json:"pathPrefix"`
-	LastRunAt        *time.Time `json:"lastRunAt,omitempty"`
-	CreatedAt        time.Time  `json:"createdAt"`
-	UpdatedAt        time.Time  `json:"updatedAt"`
+	Rules            []RetentionRule `json:"rules,omitempty" doc:"Additional groups; conditions within each group are AND, groups are OR. Global protections win."`
+	IncludeRegex     string          `json:"includeRegex,omitempty"`
+	ExcludeRegex     string          `json:"excludeRegex,omitempty"`
+	MinSizeBytes     int64           `json:"minSizeBytes,omitempty"`
+	ID               string          `json:"id"`
+	RepoID           string          `json:"repoId"`
+	Enabled          bool            `json:"enabled"`
+	MaxAgeDays       int             `json:"maxAgeDays"`
+	KeepLastVersions int             `json:"keepLastVersions" doc:"Number of versions to retain using versionGrouping"`
+	VersionGrouping  string          `json:"versionGrouping" enum:"asset,maven_snapshot_build,oci_manifest_digest" doc:"Format-derived unit of retention"`
+	PathPrefix       string          `json:"pathPrefix"`
+	LastRunAt        *time.Time      `json:"lastRunAt,omitempty"`
+	CreatedAt        time.Time       `json:"createdAt"`
+	UpdatedAt        time.Time       `json:"updatedAt"`
 }
 
 type UpsertRetentionPolicyRequest struct {
-	IncludeRegex     string `json:"includeRegex,omitempty" doc:"Only consider asset paths matching this Go regular expression"`
-	ExcludeRegex     string `json:"excludeRegex,omitempty" doc:"Protect all asset paths matching this Go regular expression"`
-	MinSizeBytes     int64  `json:"minSizeBytes,omitempty" minimum:"0" doc:"Only consider assets at or above this size in bytes"`
-	Enabled          bool   `json:"enabled"`
-	MaxAgeDays       int    `json:"maxAgeDays" minimum:"0"`
-	KeepLastVersions int    `json:"keepLastVersions" minimum:"0" doc:"Keep the newest N assets, timestamped builds per Maven snapshot version, or unique tagged manifest digests per OCI image"`
-	PathPrefix       string `json:"pathPrefix,omitempty"`
+	Rules            *[]RetentionRule `json:"rules,omitempty" maxItems:"8" doc:"Additional cleanup groups. Send an explicit empty list to remove all additional groups."`
+	CreateOnly       bool             `json:"createOnly,omitempty" doc:"Create a new rule; return 409 rather than replacing an existing rule"`
+	IncludeRegex     string           `json:"includeRegex,omitempty" doc:"Only consider asset paths matching this Go regular expression"`
+	ExcludeRegex     string           `json:"excludeRegex,omitempty" doc:"Protect all asset paths matching this Go regular expression"`
+	MinSizeBytes     int64            `json:"minSizeBytes,omitempty" minimum:"0" doc:"Only consider assets at or above this size in bytes"`
+	Enabled          bool             `json:"enabled"`
+	MaxAgeDays       int              `json:"maxAgeDays" minimum:"0"`
+	KeepLastVersions int              `json:"keepLastVersions" minimum:"0" doc:"Keep the newest N assets, timestamped builds per Maven snapshot version, or unique tagged manifest digests per OCI image"`
+	PathPrefix       string           `json:"pathPrefix,omitempty"`
 }
 
 type RetentionRunRequest struct {
 	DryRun bool `json:"dryRun"`
 }
 
+type RetentionCandidate struct {
+	Path       string `json:"path"`
+	RuleGroups []int  `json:"ruleGroups,omitempty" doc:"1-based matching groups, with 1 being the original group"`
+	Derived    bool   `json:"derived,omitempty" doc:"Selected by the format driver, rather than matching a group directly"`
+}
+
 type RetentionRunResult struct {
+	Candidates     []RetentionCandidate      `json:"candidates,omitempty"`
 	Semantic       *RetentionSemanticSummary `json:"semantic,omitempty"`
 	RepoID         string                    `json:"repoId"`
 	DryRun         bool                      `json:"dryRun"`

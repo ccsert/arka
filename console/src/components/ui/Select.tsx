@@ -2,6 +2,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -10,6 +11,7 @@ import { createPortal } from 'react-dom';
 import * as SelectPrimitive from '@radix-ui/react-select';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
 import { useI18n } from '../../lib/i18n';
+import { selectPlacement } from './selectPlacement';
 
 export interface SelectOption {
   value: string;
@@ -100,7 +102,9 @@ export function AppSelect({
           <SelectPrimitive.Content
             position="popper"
             sideOffset={4}
-            className="lin-popover z-[60] max-h-64 min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-lg p-1"
+            align="start"
+            collisionPadding={8}
+            className="lin-popover z-[60] max-h-[min(16rem,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] max-w-[calc(100vw-1rem)] overflow-hidden rounded-lg p-1"
           >
             <SelectPrimitive.Viewport className="space-y-0.5">
               {options.map((opt) => (
@@ -161,11 +165,14 @@ function SearchableSelect({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
-  const [coords, setCoords] = useState<{ top: number; left: number; width: number }>({
-    top: 0,
-    left: 0,
-    width: 240,
-  });
+  const [coords, setCoords] = useState<ReturnType<typeof selectPlacement>>();
+  const listId = id + '-list';
+  const searchRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const positioned = open && Boolean(coords);
+  useLayoutEffect(() => {
+    if (positioned) searchInputRef.current?.focus({ preventScroll: true });
+  }, [positioned]);
 
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -184,38 +191,46 @@ function SearchableSelect({
     );
   }, [options, query]);
 
-  useEffect(() => {
-    if (!open) {
-      setQuery('');
-      return;
-    }
+  useLayoutEffect(() => {
+    if (!open) return;
     const updatePosition = () => {
       const rect = triggerRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const estimatedHeight = 290;
-      const spaceBelow = window.innerHeight - rect.bottom;
-      const top =
-        spaceBelow < estimatedHeight && rect.top > estimatedHeight
-          ? Math.max(8, rect.top - estimatedHeight - 4)
-          : rect.bottom + 4;
-      setCoords({
-        top,
-        left: Math.min(rect.left, window.innerWidth - Math.max(rect.width, 220) - 8),
-        width: Math.max(rect.width, 220),
-      });
+      const list = listRef.current;
+      if (!rect || !list) return;
+      const viewport = window.visualViewport;
+      const next = selectPlacement(rect, {
+        left: viewport?.offsetLeft ?? 0, top: viewport?.offsetTop ?? 0,
+        width: viewport?.width ?? window.innerWidth, height: viewport?.height ?? window.innerHeight,
+      }, list.scrollHeight + (searchRef.current?.offsetHeight ?? 0) + 2);
+      setCoords((old) => old && old.anchor === next.anchor && old.left === next.left && old.width === next.width &&
+        old.maxHeight === next.maxHeight && old.above === next.above ? old : next);
     };
     updatePosition();
     window.addEventListener('resize', updatePosition);
     window.addEventListener('scroll', updatePosition, true);
+    window.visualViewport?.addEventListener('resize', updatePosition);
+    window.visualViewport?.addEventListener('scroll', updatePosition);
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(updatePosition);
+    if (triggerRef.current) observer?.observe(triggerRef.current);
     return () => {
+      observer?.disconnect();
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', updatePosition, true);
+      window.visualViewport?.removeEventListener('resize', updatePosition);
+      window.visualViewport?.removeEventListener('scroll', updatePosition);
     };
+  }, [open, filtered]);
+
+  useEffect(() => {
+    if (!open) {
+      setQuery('');
+      setCoords(undefined);
+    }
   }, [open]);
 
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (e: MouseEvent) => {
+    const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (!target) return;
       if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target)) {
@@ -223,8 +238,8 @@ function SearchableSelect({
       }
       setOpen(false);
     };
-    document.addEventListener('mousedown', onPointerDown);
-    return () => document.removeEventListener('mousedown', onPointerDown);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
   }, [open]);
 
   useEffect(() => {
@@ -234,7 +249,13 @@ function SearchableSelect({
   useEffect(() => {
     if (!open) return;
     const el = listRef.current?.querySelector<HTMLElement>(`[data-opt-idx="${activeIdx}"]`);
-    el?.scrollIntoView({ block: 'nearest' });
+    const list = listRef.current;
+    if (el && list) {
+      const row = el.getBoundingClientRect();
+      const box = list.getBoundingClientRect();
+      if (row.top < box.top) list.scrollTop -= box.top - row.top;
+      if (row.bottom > box.bottom) list.scrollTop += row.bottom - box.bottom;
+    }
   }, [activeIdx, open]);
 
   const choose = (val: string) => {
@@ -262,6 +283,13 @@ function SearchableSelect({
         aria-label={ariaLabel}
         aria-expanded={open}
         aria-haspopup="listbox"
+        aria-controls={open ? listId : undefined}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            setOpen(true);
+          }
+        }}
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
         className="flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 text-left text-[13px] outline-none transition-colors focus:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-55"
@@ -286,11 +314,19 @@ function SearchableSelect({
         createPortal(
           <div
             ref={popoverRef}
-            className="lin-popover pointer-events-auto fixed z-[65] overflow-hidden rounded-lg"
-            style={{ top: coords.top, left: coords.left, width: coords.width }}
+            className="lin-popover pointer-events-auto fixed z-[65] flex flex-col overflow-hidden rounded-lg"
+            data-side={coords?.above ? 'top' : 'bottom'}
+            style={{
+              top: coords?.anchor, left: coords?.left, width: coords?.width,
+              maxHeight: coords?.maxHeight, transform: coords?.above ? 'translateY(-100%)' : undefined,
+              visibility: coords ? undefined : 'hidden',
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
                 e.preventDefault();
+                setOpen(false);
+                triggerRef.current?.focus();
+              } else if (e.key === 'Tab') {
                 setOpen(false);
                 triggerRef.current?.focus();
               } else if (e.key === 'ArrowDown') {
@@ -306,15 +342,19 @@ function SearchableSelect({
             }}
           >
             <div
-              className="flex items-center gap-1.5 border-b px-2.5 py-1.5"
+              ref={searchRef}
+              className="flex shrink-0 items-center gap-1.5 border-b px-2.5 py-1.5"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
               <Search className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
               <input
-                autoFocus
+                ref={searchInputRef}
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
+                aria-label={searchPlaceholder ?? t('select.searchPlaceholder')}
+                aria-controls={listId}
+                aria-activedescendant={filtered[activeIdx] ? listId + '-option-' + activeIdx : undefined}
                 placeholder={searchPlaceholder ?? t('select.searchPlaceholder')}
                 className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:opacity-55"
                 style={{ color: 'var(--text-primary)' }}
@@ -335,8 +375,10 @@ function SearchableSelect({
 
             <div
               ref={listRef}
+              id={listId}
               role="listbox"
-              className="max-h-60 space-y-0.5 overflow-y-auto p-1"
+              aria-label={ariaLabel ?? label ?? placeholder}
+              className="min-h-0 space-y-0.5 overflow-y-auto p-1"
             >
               {filtered.length === 0 ? (
                 <div className="py-5 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
@@ -352,6 +394,7 @@ function SearchableSelect({
                       type="button"
                       role="option"
                       aria-selected={isSelected}
+                      id={listId + '-option-' + idx}
                       data-opt-idx={idx}
                       onMouseEnter={() => setActiveIdx(idx)}
                       onClick={() => choose(opt.value)}
@@ -381,7 +424,7 @@ function SearchableSelect({
               )}
             </div>
           </div>,
-          document.body,
+          triggerRef.current?.closest('[data-arka-modal]') ?? document.body,
         )}
     </div>
   );

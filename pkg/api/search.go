@@ -3,6 +3,8 @@ package api
 import "time"
 
 type SearchAssetsInput struct {
+	Order     string   `query:"order" enum:",version" doc:"Version orders comparable numeric versions descending, then updated time descending. Requires exact or offset pagination."`
+	View      string   `query:"view" enum:",primary,all" doc:"Primary hides format-specific storage internals; all includes them. Exact digests remain searchable."`
 	Property  []string `query:"property,explode" nullable:"false" maxItems:"64" doc:"Repeatable exact key=value filters combined with AND"`
 	Query     string   `query:"q" doc:"Case-insensitive substring in the asset path, repository, or component coordinates"`
 	Format    string   `query:"format"`

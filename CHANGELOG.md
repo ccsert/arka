@@ -4,6 +4,17 @@ All notable changes to Arka are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-22
+
+- Browse OCI images and tags with server search, version ordering before pagination, pull commands, manifests, platforms and layers.
+- Group package versions/files, improve global search links and private downloads, and reduce false empty job/migration states.
+- Safely batch-delete exact OCI tags, preview directory cleanup, and change anonymous read for selected repositories.
+- Combine retention groups with explicit protection and preview explanations; gate idle cleanup on known download activity.
+- Archive and reopen failed job alerts without altering failure history.
+- Gate publication on upgrades and binary rollback using the packaged Linux amd64 artifact.
+
+See [full English and Chinese release notes](docs/releases/v1.4.0.md) for backup, rollback, and migration acceptance limits.
+
 ## [1.3.0] - 2026-12-22
 
 Improved the migration console and added bounded transfer scheduling and opt-in verified S3-side copying for OCI blobs.

@@ -252,6 +252,10 @@ export type AssetSignatureList = {
 
 export type AssetTreeDirectory = {
     /**
+     * Deepest shared directory prefix of readable descendants
+     */
+    compactPrefix?: string;
+    /**
      * Number of readable descendant assets
      */
     itemCount: number;
@@ -282,6 +286,9 @@ export type AsyncJob = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    acknowledgedAt?: string;
+    acknowledgedBy?: string;
+    acknowledgementReason?: string;
     attempts: number;
     completedAt?: string;
     createdAt: string;
@@ -309,6 +316,18 @@ export type AsyncJobList = {
     readonly $schema?: string;
     items: Array<AsyncJob> | null;
     total: number;
+};
+
+export type AsyncJobSummary = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    acknowledgedFailures: number;
+    openFailures: number;
+    queued: number;
+    running: number;
+    succeeded: number;
 };
 
 export type AttachAssetSignatureRequest = {
@@ -839,6 +858,18 @@ export type DeleteDirectoryRequest = {
     prefix: string;
 };
 
+export type DeleteRepositoryNamedReferencesRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<NamedReferenceVersion> | null;
+    /**
+     * Name of the artifact that owns the mutable references
+     */
+    subject: string;
+};
+
 export type DirectoryDeletePreviewResponse = {
     /**
      * A URL to the JSON Schema for this object.
@@ -996,6 +1027,25 @@ export type HealthResponse = {
     readonly $schema?: string;
     status: string;
     version: string;
+};
+
+export type JobAcknowledgementRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Acknowledge a failure without changing job status, or reopen its alert
+     */
+    acknowledged: boolean;
+    /**
+     * Last updatedAt observed by the caller
+     */
+    expectedUpdatedAt: string;
+    /**
+     * Required when acknowledging a failure
+     */
+    reason?: string;
 };
 
 export type LdapProvider = {
@@ -1366,6 +1416,11 @@ export type MigrationTestResponse = {
     readonly $schema?: string;
     message: string;
     ok: boolean;
+};
+
+export type NamedReferenceVersion = {
+    digest: string;
+    name: string;
 };
 
 export type Nexus3CompatRoute = {
@@ -1862,6 +1917,18 @@ export type RepositoryPublishKey = {
     userId: string;
 };
 
+export type RetentionCandidate = {
+    /**
+     * Selected by the format driver, rather than matching a group directly
+     */
+    derived?: boolean;
+    path: string;
+    /**
+     * 1-based matching groups, with 1 being the original group
+     */
+    ruleGroups?: Array<number> | null;
+};
+
 export type RetentionPolicy = {
     /**
      * A URL to the JSON Schema for this object.
@@ -1881,11 +1948,26 @@ export type RetentionPolicy = {
     minSizeBytes?: number;
     pathPrefix: string;
     repoId: string;
+    /**
+     * Additional groups; conditions within each group are AND, groups are OR. Global protections win.
+     */
+    rules?: Array<RetentionRule> | null;
     updatedAt: string;
     /**
      * Format-derived unit of retention
      */
     versionGrouping: 'asset' | 'maven_snapshot_build' | 'oci_manifest_digest';
+};
+
+export type RetentionRule = {
+    /**
+     * Only known last-download times qualify; unsupported for grouped formats
+     */
+    idleDays?: number;
+    includeRegex?: string;
+    maxAgeDays?: number;
+    minSizeBytes?: number;
+    pathPrefix?: string;
 };
 
 export type RetentionRunRequest = {
@@ -1901,6 +1983,7 @@ export type RetentionRunResult = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    candidates?: Array<RetentionCandidate> | null;
     deletedAssets: number;
     deletedPaths: Array<string> | null;
     dryRun: boolean;
@@ -2633,6 +2716,10 @@ export type UpsertRetentionPolicyRequest = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    /**
+     * Create a new rule; return 409 rather than replacing an existing rule
+     */
+    createOnly?: boolean;
     enabled: boolean;
     /**
      * Protect all asset paths matching this Go regular expression
@@ -2652,6 +2739,10 @@ export type UpsertRetentionPolicyRequest = {
      */
     minSizeBytes?: number;
     pathPrefix?: string;
+    /**
+     * Additional cleanup groups. Send an explicit empty list to remove all additional groups.
+     */
+    rules?: Array<RetentionRule>;
 };
 
 export type UpsertSbomRequest = {
@@ -3113,6 +3204,9 @@ export type AssetTreeResponseWritable = {
 };
 
 export type AsyncJobWritable = {
+    acknowledgedAt?: string;
+    acknowledgedBy?: string;
+    acknowledgementReason?: string;
     attempts: number;
     completedAt?: string;
     createdAt: string;
@@ -3136,6 +3230,14 @@ export type AsyncJobWritable = {
 export type AsyncJobListWritable = {
     items: Array<AsyncJobWritable> | null;
     total: number;
+};
+
+export type AsyncJobSummaryWritable = {
+    acknowledgedFailures: number;
+    openFailures: number;
+    queued: number;
+    running: number;
+    succeeded: number;
 };
 
 export type AttachAssetSignatureRequestWritable = {
@@ -3477,6 +3579,14 @@ export type DeleteDirectoryRequestWritable = {
     prefix: string;
 };
 
+export type DeleteRepositoryNamedReferencesRequestWritable = {
+    items: Array<NamedReferenceVersion> | null;
+    /**
+     * Name of the artifact that owns the mutable references
+     */
+    subject: string;
+};
+
 export type DirectoryDeletePreviewResponseWritable = {
     allowed: boolean;
     deniedCount: number;
@@ -3580,6 +3690,21 @@ export type GrantListWritable = {
 export type HealthResponseWritable = {
     status: string;
     version: string;
+};
+
+export type JobAcknowledgementRequestWritable = {
+    /**
+     * Acknowledge a failure without changing job status, or reopen its alert
+     */
+    acknowledged: boolean;
+    /**
+     * Last updatedAt observed by the caller
+     */
+    expectedUpdatedAt: string;
+    /**
+     * Required when acknowledging a failure
+     */
+    reason?: string;
 };
 
 export type LdapProviderWritable = {
@@ -4040,6 +4165,10 @@ export type RetentionPolicyWritable = {
     minSizeBytes?: number;
     pathPrefix: string;
     repoId: string;
+    /**
+     * Additional groups; conditions within each group are AND, groups are OR. Global protections win.
+     */
+    rules?: Array<RetentionRule> | null;
     updatedAt: string;
     /**
      * Format-derived unit of retention
@@ -4052,6 +4181,7 @@ export type RetentionRunRequestWritable = {
 };
 
 export type RetentionRunResultWritable = {
+    candidates?: Array<RetentionCandidate> | null;
     deletedAssets: number;
     deletedPaths: Array<string> | null;
     dryRun: boolean;
@@ -4575,6 +4705,10 @@ export type UpsertOidcProviderRequestWritable = {
 };
 
 export type UpsertRetentionPolicyRequestWritable = {
+    /**
+     * Create a new rule; return 409 rather than replacing an existing rule
+     */
+    createOnly?: boolean;
     enabled: boolean;
     /**
      * Protect all asset paths matching this Go regular expression
@@ -4594,6 +4728,10 @@ export type UpsertRetentionPolicyRequestWritable = {
      */
     minSizeBytes?: number;
     pathPrefix?: string;
+    /**
+     * Additional cleanup groups. Send an explicit empty list to remove all additional groups.
+     */
+    rules?: Array<RetentionRule>;
 };
 
 export type UpsertSbomRequestWritable = {
@@ -5689,6 +5827,10 @@ export type ListJobsData = {
     query?: {
         kind?: '' | 'blob_gc' | 'retention_run' | 'metadata_reindex' | 'webhook_delivery' | 'migration_sync' | 'vulnerability_scan';
         status?: '' | 'queued' | 'running' | 'succeeded' | 'failed' | 'dead_letter' | 'canceled';
+        /**
+         * Filter terminal failed jobs by acknowledgement state
+         */
+        attention?: '' | 'open' | 'acknowledged';
         repoId?: string;
         limit?: number;
         offset?: number;
@@ -5739,6 +5881,31 @@ export type EnqueueJobResponses = {
 
 export type EnqueueJobResponse = EnqueueJobResponses[keyof EnqueueJobResponses];
 
+export type GetJobSummaryData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/jobs/summary';
+};
+
+export type GetJobSummaryErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetJobSummaryError = GetJobSummaryErrors[keyof GetJobSummaryErrors];
+
+export type GetJobSummaryResponses = {
+    /**
+     * OK
+     */
+    200: AsyncJobSummary;
+};
+
+export type GetJobSummaryResponse = GetJobSummaryResponses[keyof GetJobSummaryResponses];
+
 export type GetJobData = {
     body?: never;
     path: {
@@ -5765,6 +5932,33 @@ export type GetJobResponses = {
 };
 
 export type GetJobResponse = GetJobResponses[keyof GetJobResponses];
+
+export type SetJobAcknowledgementData = {
+    body: JobAcknowledgementRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/jobs/{id}/acknowledgement';
+};
+
+export type SetJobAcknowledgementErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type SetJobAcknowledgementError = SetJobAcknowledgementErrors[keyof SetJobAcknowledgementErrors];
+
+export type SetJobAcknowledgementResponses = {
+    /**
+     * OK
+     */
+    200: AsyncJob;
+};
+
+export type SetJobAcknowledgementResponse = SetJobAcknowledgementResponses[keyof SetJobAcknowledgementResponses];
 
 export type CancelJobData = {
     body?: never;
@@ -6619,6 +6813,18 @@ export type ListRepositoryArtifactsData = {
     };
     query?: {
         q?: string;
+        /**
+         * Return one row per namespace and component name.
+         */
+        groupBy?: '' | 'component';
+        /**
+         * List versions for this exact component name.
+         */
+        componentName?: string;
+        /**
+         * Namespace for componentName, empty for unscoped names.
+         */
+        componentNamespace?: string;
         limit?: number;
         offset?: number;
     };
@@ -7004,6 +7210,33 @@ export type DeleteRepositoryGrantResponses = {
 };
 
 export type DeleteRepositoryGrantResponse = DeleteRepositoryGrantResponses[keyof DeleteRepositoryGrantResponses];
+
+export type DeleteRepositoryNamedReferencesData = {
+    body: DeleteRepositoryNamedReferencesRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/named-references/delete';
+};
+
+export type DeleteRepositoryNamedReferencesErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type DeleteRepositoryNamedReferencesError = DeleteRepositoryNamedReferencesErrors[keyof DeleteRepositoryNamedReferencesErrors];
+
+export type DeleteRepositoryNamedReferencesResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteRepositoryNamedReferencesResponse = DeleteRepositoryNamedReferencesResponses[keyof DeleteRepositoryNamedReferencesResponses];
 
 export type PromoteRepositoryData = {
     body?: never;
@@ -7727,6 +7960,14 @@ export type SearchAssetsData = {
     body?: never;
     path?: never;
     query?: {
+        /**
+         * Version orders comparable numeric versions descending, then updated time descending. Requires exact or offset pagination.
+         */
+        order?: '' | 'version';
+        /**
+         * Primary hides format-specific storage internals; all includes them. Exact digests remain searchable.
+         */
+        view?: '' | 'primary' | 'all';
         /**
          * Repeatable exact key=value filters combined with AND
          */

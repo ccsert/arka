@@ -92,20 +92,6 @@ jobs:
     name: Console smoke (Chromium + PostgreSQL 16)
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_DB: arka_console_e2e
-          POSTGRES_USER: arka_console_e2e
-          POSTGRES_PASSWORD: console-e2e-postgres
-        ports:
-          - 5432/tcp
-        options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U arka_console_e2e -d arka_console_e2e"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 20
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -137,7 +123,6 @@ jobs:
 
       - name: Run real-backend browser smoke tests
         env:
-          ARKA_CONSOLE_E2E_PG_PORT: ${{ job.services.postgres.ports['5432'] }}
           ARKA_CONSOLE_E2E_ARTIFACTS: ${{ runner.temp }}/arka-console-e2e-artifacts
         run: scripts/verify-console-e2e.sh
 

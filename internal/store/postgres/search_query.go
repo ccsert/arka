@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -196,10 +198,22 @@ func (q *assetSearchSQL) indexedPathPrefix(prefix string) string {
 	return lower
 }
 
+func (q *assetSearchSQL) primaryPathGuard() string {
+	var guards []string
+	for _, format := range slices.Sorted(maps.Keys(q.filters.PrimaryPathPrefixes)) {
+		prefix := q.filters.PrimaryPathPrefixes[format]
+		guards = append(guards, "(r.format<>"+q.arg(format)+" OR "+q.indexedPathPrefix(prefix)+")")
+	}
+	return strings.Join(guards, " AND ")
+}
+
 func (q *assetSearchSQL) direct(columns string) string {
 	f := q.filters
 	query := "SELECT " + columns + q.base() + " LEFT " + coordinateJoin
 	var clauses []string
+	if guard := q.primaryPathGuard(); guard != "" {
+		clauses = append(clauses, guard)
+	}
 	if q.pathFilter != "" {
 		clauses = append(clauses, q.pathFilter)
 	}
@@ -230,8 +244,11 @@ func (q *assetSearchSQL) keys() string {
 	keys := "SELECT " + searchKeys + q.base()
 	noPath := "lower(a.path) NOT LIKE " + p
 	pathGuard := ""
+	if guard := q.primaryPathGuard(); guard != "" {
+		pathGuard = " AND " + guard
+	}
 	if q.pathFilter != "" {
-		pathGuard = " AND " + q.pathFilter
+		pathGuard += " AND " + q.pathFilter
 	}
 	return keys + " WHERE lower(a.path) LIKE " + p + pathGuard +
 		" UNION ALL " + keys + " WHERE lower(r.name) LIKE " + p + " AND " + noPath + pathGuard +
@@ -243,7 +260,7 @@ func (q *assetSearchSQL) fullPage(limit, offset int) string {
 	pageBounds := " LIMIT " + q.arg(limit) + " OFFSET " + q.arg(offset)
 	// A selective first page can carry its own exact total. The outer row
 	// also conveys the policy decision when no assets were returned.
-	if offset == 0 && exactSearch(q.filters) {
+	if offset == 0 && exactSearch(q.filters) && !q.filters.VersionFirst {
 		body := q.direct(searchColumns + ",count(*) OVER() AS total")
 		return q.with + ", page AS (" + body + " ORDER BY r.name,a.path" + pageBounds +
 			") SELECT page.*," + q.needsScope + " FROM (VALUES(1)) anchor LEFT JOIN page ON true ORDER BY page.repo_name,page.path"
@@ -252,12 +269,18 @@ func (q *assetSearchSQL) fullPage(limit, offset int) string {
 	hits := ", hits AS MATERIALIZED (" + keys + ")"
 	total := "SELECT count(*) AS n FROM hits"
 	if f := q.filters; f.Query == "" && f.Namespace == "" && f.Name == "" && f.Version == "" &&
-		f.SHA256 == "" && f.SHA1 == "" && f.MD5 == "" && len(f.Properties) == 0 {
+		f.SHA256 == "" && f.SHA1 == "" && f.MD5 == "" && len(f.Properties) == 0 && len(f.PrimaryPathPrefixes) == 0 {
 		// Accounting triggers keep these counters on the asset snapshot.
 		hits = ", hits AS NOT MATERIALIZED (" + keys + ")"
 		total = "SELECT coalesce(sum(asset_count),0)::bigint AS n FROM visible"
 	}
-	return q.with + hits + ", page_keys AS (SELECT id FROM hits ORDER BY repo_name,path" + pageBounds +
+	pageKeys := "SELECT id FROM hits ORDER BY repo_name,path" + pageBounds
+	pageOrder := "page.repo_name,page.path"
+	if q.filters.VersionFirst {
+		pageKeys = "SELECT h.id,row_number() OVER(ORDER BY " + searchVersionOrder + ") AS position" + searchVersionSource + " ORDER BY position" + pageBounds
+		pageOrder = "(SELECT k.position FROM page_keys k WHERE k.id=page.id)"
+	}
+	return q.with + hits + ", page_keys AS MATERIALIZED (" + pageKeys +
 		"), page AS (SELECT " + searchColumns + " FROM page_keys k JOIN assets a ON a.id=k.id JOIN repositories r ON r.id=a.repo_id LEFT " + coordinateJoin +
-		") SELECT page.*,totals.n," + q.needsScope + " FROM (" + total + ") totals LEFT JOIN page ON true ORDER BY page.repo_name,page.path"
+		") SELECT page.*,totals.n," + q.needsScope + " FROM (" + total + ") totals LEFT JOIN page ON true ORDER BY " + pageOrder
 }

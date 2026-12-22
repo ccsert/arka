@@ -72,15 +72,21 @@ arkactl repo get "$REPO_ID" --json
 
 ## 3. 保留策略、Hosted 目录删除与 Blob GC
 
+在控制台进入 **制品仓库 → 留存清理 → 快捷创建**，可套用 Docker 临时标签、预发布，Maven SNAPSHOT 或 Raw 历史文件模板。第一次点击只创建停用规则，预演确认后再启用；已经有规则时，模板只填入草稿。清理天数按制品更新时间计算，不按最后下载时间。Docker 可以用排除正则保护生产标签。
+
+管理员可在 **制品仓库** 列表勾选本页仓库，批量开启或关闭匿名读取。只提交确认清单里的仓库，不改写权限或 Group 成员；遇到部分失败可只重试未确认项。
+
 清理前务必先 `--dry-run` 预演并留存输出：
 
 ```bash
-# 配置并预演保留策略
-arkactl retention set "$REPO_ID" --enabled --keep-last-versions 5 --max-age-days 30 \
+# 先保存为停用，再预演保留策略
+arkactl retention set "$REPO_ID" --enabled=false --keep-last-versions 5 --max-age-days 30 \
   --path-prefix org/example/ --exclude-regex 'keep/' --json
 arkactl retention run "$REPO_ID" --dry-run --json
 
-# 核对无误后再正式执行
+# 核对无误后启用规则；后台随后也会按服务器周期运行
+arkactl retention set "$REPO_ID" --enabled --keep-last-versions 5 --max-age-days 30 \
+  --path-prefix org/example/ --exclude-regex 'keep/' --json
 arkactl retention run "$REPO_ID" --dry-run=false --json
 
 # 预演 Blob GC（注意：job kind 为位置参数）
@@ -158,3 +164,21 @@ make test-e2e && make test-s3
 ```
 
 更多排查指南见[常见安装与排障 FAQ](troubleshooting.md)与[发行版验签与离线部署指南](release-verification.md)。
+
+### 按镜像批量删除 OCI 标签
+
+在可写的 OCI Hosted 仓库「镜像」视图选择一个镜像，点击「批量选择」。每批最多选 20 个具体 Tag；预演会列出 Tag 和当前指向的 digest。先在 CI、部署清单和定时任务中确认不再使用这些 Tag，再输入镜像名确认。每个 Tag 都需要读写权限。只要任一个 Tag 在预演后被改指或移除，整批停止，不删除任何 Tag。此操作不会删除同一 digest 的其他标签、清单或镜像层，也不会自动识别外部部署引用。
+
+自动化可先生成审核清单，再使用 `arkactl asset delete-refs <repo-id> --data @reviewed.json`。请求需要 `subject`（例如 `team/app`）及 `items`（每项含 `name`、`digest`）。删除 Tag 不等于释放存储，物理回收由独立的 GC 处理。
+
+### 组合清理规则，并预演入选原因
+
+Hosted 仓可在原有条件之外加最多 8 个清理组。组内填写了几个条件，就要同时满足几个；命中任一组即可入选。「排除正则」及「保留最新 N」跨组生效，优先于清理条件。保留单位沿用格式逻辑：文件、Maven SNAPSHOT 构建或 OCI 清单 digest。预演会展示命中的组，或标出由格式依赖或索引决定的条目。不增加清理组时，原规则语义不变。
+
+按文件评估的仓库可在附加组填写「距上次下载超过」。没有下载记录不会当成长期未使用；最近下载或更新过的制品也不会因这一条件入选。迁移前的使用情况、外部缓存命中不能由 Arka 推断。容器和 Maven 暂不支持这一条件。建议先禁用保存、运行预演，核对后再启用。真正删除提交前会检查期间的下载和规则修改。
+
+数据库迁移 0036 保留旧规则。回滚旧版程序时，含组合条件的规则会跳过，不会只拿第一组执行。要编辑或执行组合规则，需恢复到兼容版本。
+
+### 归档后台任务告警，保留原始失败记录
+
+仪表盘只把未归档的失败和死信任务计为待处理告警。管理员在「任务中心 → 待处理失败」可以填写原因并点击「归档告警」，例如相关制品已验收，或剩余问题已转人工跟踪。归档不重试任务、不把失败改成成功，也不删除错误和审计记录。「已归档失败」随时可查看或恢复告警；重试会清除旧归档标记，新一次失败会重新出现。CLI 可用 `arkactl jobs summary` 看全量计数，或用 `arkactl jobs list --attention open` 看待处理失败。

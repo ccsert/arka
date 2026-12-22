@@ -45,6 +45,9 @@ func (d *Driver) Descriptor() spi.FormatDescriptor {
 
 func (d *Driver) ValidateConfig(_ json.RawMessage) error { return nil }
 
+// PrimaryAssetPathPrefix exposes tagged images to human-facing asset search.
+func (*Driver) PrimaryAssetPathPrefix() string { return tagManifestPrefix }
+
 // ParsePath validates stored OCI asset paths (blobs/{sha256}, manifests/digests/{name}/sha256:{hex}, manifests/tags/{name}/{tag}).
 func (d *Driver) ParsePath(relPath string) (string, *spi.Coordinate, error) {
 	trimmed := strings.Trim(strings.TrimSpace(relPath), "/")

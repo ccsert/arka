@@ -111,7 +111,7 @@ export function unwrapVoid(result: { error?: unknown; response?: Response }): vo
 
 export function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
   const exp = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
   const val = bytes / Math.pow(1024, exp);
   const unit = units[exp] ?? 'B';

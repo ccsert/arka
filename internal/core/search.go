@@ -15,10 +15,10 @@ import (
 
 type SearchAssetsQuery struct {
 	spi.AssetSearchFilters
-	Format, Repository string
-	Limit, Offset      int
-	Cursor             string
-	Bounded            bool
+	Format, Repository   string
+	Limit, Offset        int
+	Cursor               string
+	Bounded, PrimaryOnly bool
 }
 
 type SearchAssetResult = spi.AssetSearchMatch
@@ -36,7 +36,21 @@ func (k *Kernel) SearchAssetPage(ctx context.Context, actor domain.Principal, q 
 		return spi.ScopedAssetSearchPage{}, domain.InvalidInput("limit must be between 1 and 200 and offset must be non-negative")
 	}
 	q.SHA256, q.SHA1, q.MD5 = strings.ToLower(q.SHA256), strings.ToLower(q.SHA1), strings.ToLower(q.MD5)
+	if q.PrimaryOnly && q.SHA256 == "" && q.SHA1 == "" && q.MD5 == "" && k.formats != nil {
+		q.PrimaryPathPrefixes = make(map[string]string)
+		for _, desc := range k.formats.Descriptors() {
+			f, _ := k.formats.Get(desc.Name)
+			if primary, ok := f.(spi.SearchPrimaryAssets); ok {
+				if prefix := primary.PrimaryAssetPathPrefix(); prefix != "" {
+					q.PrimaryPathPrefixes[desc.Name] = prefix
+				}
+			}
+		}
+	}
 	q.Bounded = q.Bounded || q.Cursor != ""
+	if q.Bounded && q.VersionFirst {
+		return spi.ScopedAssetSearchPage{}, domain.InvalidInput("version ordering requires offset pagination")
+	}
 	if q.Bounded && q.Offset != 0 {
 		return spi.ScopedAssetSearchPage{}, domain.InvalidInput("cursor search cannot be combined with offset")
 	}
@@ -111,7 +125,11 @@ func (k *Kernel) searchAssets(ctx context.Context, actor domain.Principal, q Sea
 	var total int64
 	allowed := func(id domain.RepoID, path string) bool {
 		a, ok := access[id]
-		return ok && (a.unscoped || a.check(k.AssetScope(a.repo, path, nil)))
+		if !ok || !a.unscoped && !a.check(k.AssetScope(a.repo, path, nil)) {
+			return false
+		}
+		prefix := q.PrimaryPathPrefixes[a.repo.Format]
+		return prefix == "" || strings.HasPrefix(path, prefix)
 	}
 	withRepository := func(match spi.AssetSearchMatch) spi.AssetSearchMatch {
 		repo := access[match.Asset.RepoID].repo
@@ -133,7 +151,7 @@ func (k *Kernel) searchAssets(ctx context.Context, actor domain.Principal, q Sea
 	if pager, ok := k.store.(interface {
 		SearchAssetsPage(context.Context, []domain.RepoID, spi.AssetSearchFilters, int, int, func(domain.RepoID, string) bool) ([]spi.AssetSearchMatch, int64, error)
 	}); ok {
-		if allFull {
+		if allFull && len(q.PrimaryPathPrefixes) == 0 {
 			allowed = nil
 		}
 		matches, total, err := pager.SearchAssetsPage(ctx, ids, q.AssetSearchFilters, q.Limit, q.Offset, allowed)
@@ -144,6 +162,9 @@ func (k *Kernel) searchAssets(ctx context.Context, actor domain.Principal, q Sea
 			matches[i] = withRepository(matches[i])
 		}
 		return spi.ScopedAssetSearchPage{Items: matches, Total: total}, nil
+	}
+	if q.VersionFirst {
+		return spi.ScopedAssetSearchPage{}, domain.InvalidState("version ordering is unavailable")
 	}
 	err = k.store.SearchAssets(ctx, ids, q.AssetSearchFilters, func(match spi.AssetSearchMatch) {
 		if !allowed(match.Asset.RepoID, match.Asset.Path) {

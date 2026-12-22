@@ -19,6 +19,8 @@ export interface ConfirmDialogProps {
   cancelLabel?: string;
   variant?: 'danger' | 'warning' | 'primary';
   loading?: boolean;
+  confirmDisabled?: boolean;
+  returnFocusTo?: () => HTMLElement | null;
   onConfirm: () => void;
   children?: ReactNode;
 }
@@ -36,6 +38,8 @@ export function ConfirmDialog({
   cancelLabel,
   variant = 'danger',
   loading = false,
+  confirmDisabled = false,
+  returnFocusTo,
   onConfirm,
   children,
 }: ConfirmDialogProps) {
@@ -52,7 +56,7 @@ export function ConfirmDialog({
 
   const textMatches = !confirmText || typed.trim() === confirmText;
   const checkMatches = !confirmCheckboxLabel || acknowledged;
-  const canConfirm = textMatches && checkMatches && !loading;
+  const canConfirm = textMatches && checkMatches && !loading && !confirmDisabled;
 
   const isDanger = variant === 'danger';
   const isWarning = variant === 'warning';
@@ -71,7 +75,10 @@ export function ConfirmDialog({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
-        <Dialog.Content className="lin-dialog fixed top-1/2 left-1/2 z-50 max-h-[88vh] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl p-5">
+        <Dialog.Content onCloseAutoFocus={(event) => {
+          const el = returnFocusTo?.();
+          if (el && !el.matches(':disabled')) { event.preventDefault(); el.focus(); }
+        }} className="lin-dialog fixed top-1/2 left-1/2 z-50 max-h-[88vh] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl p-5">
           <div className="mb-3 flex items-start justify-between gap-3">
             <div className="flex items-start gap-2.5">
               <span

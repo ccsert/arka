@@ -20,6 +20,7 @@ type WebhookStore interface {
 
 type RetentionStore interface {
 	UpsertRetentionPolicy(ctx context.Context, pol domain.RetentionPolicy) (domain.RetentionPolicy, error)
+	CreateRetentionPolicy(ctx context.Context, pol domain.RetentionPolicy) (domain.RetentionPolicy, error)
 	GetRetentionPolicyByRepo(ctx context.Context, repoID domain.RepoID) (domain.RetentionPolicy, error)
 	ListRetentionPolicies(ctx context.Context) ([]domain.RetentionPolicy, error)
 	TouchRetentionPolicyRun(ctx context.Context, repoID domain.RepoID, at time.Time) error
