@@ -17,6 +17,7 @@ func (s *Server) registerEnterpriseRoutes() {
 	s.registerRetentionLibrary()
 	s.registerRetentionOperations()
 	s.registerRecovery()
+	s.registerRetentionProtection()
 
 	// --- Retention & Blob GC ---
 	huma.Register(s.humaAPI, huma.Operation{
@@ -154,7 +155,7 @@ func (s *Server) registerEnterpriseRoutes() {
 		}
 		return &struct{ Body api.RetentionRunResult }{
 			Body: api.RetentionRunResult{
-				RepositoryFiles: res.RepositoryFiles, PlanID: confirmedID, ExpiresAt: res.ExpiresAt,
+				GuardedFiles: res.GuardedFiles, RepositoryFiles: res.RepositoryFiles, PlanID: confirmedID, ExpiresAt: res.ExpiresAt,
 				CompanionCount: res.CompanionCount, Semantic: semantic,
 				Candidates:     candidates,
 				RepoID:         res.RepoID.String(),
@@ -376,6 +377,7 @@ func (s *Server) retentionPolicyOutput(ctx context.Context, p domain.RetentionPo
 		bindings = append(bindings, definitionDTO(d))
 	}
 	return &struct{ Body api.RetentionPolicy }{Body: api.RetentionPolicy{
+		FileProtectionSupported: retention.SupportsFileProtection(s.kernel.Formats(), repo), BuildProtection: p.BuildProtection, ProtectedPrefix: p.ProtectedPrefix,
 		RecoverySupported: s.kernel.SupportsRetentionRecovery(repo),
 		RecoveryDays:      p.RecoveryDays,
 		Schedule:          scheduleDTO(p.Schedule),

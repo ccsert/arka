@@ -207,6 +207,7 @@ func (o *options) retention() *cobra.Command {
 	library := group("library", "Manage reusable retention policies", o.operation("list", "listRetentionDefinitions"), o.operation("publish", "publishRetentionDefinition"), o.operation("bind", "changeRetentionBindings"))
 	return group("retention", "Manage repository retention", library,
 		o.operation("recovery", "setRecoveryDays"),
+		o.operation("protection", "setRetentionProtection"), o.operation("explain", "explainRetention"),
 		o.operation("restore", "restoreRetention"),
 		o.operation("schedule", "setRetentionSchedule"),
 		o.operation("history", "listRetentionHistory"),

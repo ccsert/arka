@@ -17,7 +17,7 @@ var _ spi.RetentionPreviewStore = (*Store)(nil)
 // needed by generic rules. The sort matches selectAssetCandidates, including
 // bytewise path ordering for timestamp ties. Reserve capacity for heartbeats
 // and progress writes as these cannot run on the streaming connection.
-func (s *Store) StreamRetentionAssets(ctx context.Context, id domain.RepoID, visit func(domain.Asset) error) error {
+func (s *Store) StreamRetentionAssets(ctx context.Context, id domain.RepoID, mode string, visit func(domain.Asset, string) error) error {
 	if cap(s.advisorySlots) == 0 {
 		return domain.InvalidState("background preview requires at least two database connections")
 	}
@@ -27,18 +27,26 @@ func (s *Store) StreamRetentionAssets(ctx context.Context, id domain.RepoID, vis
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	rows, err := s.pool.Query(ctx, `SELECT path,size_bytes,created_at,updated_at,last_downloaded_at,role_override
- FROM assets WHERE repo_id=$1 ORDER BY updated_at DESC,created_at DESC,path COLLATE "C"`, id)
+	query := `SELECT path,size_bytes,created_at,updated_at,last_downloaded_at,role_override,'' FROM assets a WHERE repo_id=$1`
+	args := []any{id}
+	if mode != "" && mode != "off" {
+		query = `WITH refs AS (` + buildReferences + `)
+  SELECT a.path,a.size_bytes,a.created_at,a.updated_at,a.last_downloaded_at,a.role_override,coalesce(r.reason,'')
+  FROM assets a LEFT JOIN refs r ON r.path=a.path AND r.sha256=a.sha256 WHERE a.repo_id=$1`
+		args = append(args, mode)
+	}
+	rows, err := s.pool.Query(ctx, query+` ORDER BY updated_at DESC,created_at DESC,a.path COLLATE "C"`, args...)
 	if err != nil {
 		return domain.Internal("read retention assets", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		a := domain.Asset{RepoID: id}
-		if err := rows.Scan(&a.Path, &a.SizeBytes, &a.CreatedAt, &a.UpdatedAt, &a.LastDownloadedAt, &a.RoleOverride); err != nil {
+		var reason string
+		if err := rows.Scan(&a.Path, &a.SizeBytes, &a.CreatedAt, &a.UpdatedAt, &a.LastDownloadedAt, &a.RoleOverride, &reason); err != nil {
 			return domain.Internal("read retention asset", err)
 		}
-		if err := visit(a); err != nil {
+		if err := visit(a, reason); err != nil {
 			return err
 		}
 	}

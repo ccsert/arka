@@ -20,7 +20,7 @@ func retentionJobPreview(job domain.AsyncJob) *api.RetentionPreview {
 	if json.Unmarshal(job.Result, &p) != nil || !p.DryRun || p.Stage == "" || p.RepoID != *job.RepoID {
 		return nil
 	}
-	out := &api.RetentionPreview{Stage: p.Stage, Scanned: p.Scanned, EvaluatedCount: p.EvaluatedCount,
+	out := &api.RetentionPreview{GuardedFiles: p.GuardedFiles, Stage: p.Stage, Scanned: p.Scanned, EvaluatedCount: p.EvaluatedCount,
 		CandidateCount: p.DeletedAssets, LogicalBytes: p.ReclaimedBytes, CompanionCount: p.CompanionCount,
 		PolicyUpdatedAt: p.PolicyUpdatedAt, EvaluatedAt: p.EvaluatedAt, Versions: p.Versions}
 	if job.Status == domain.JobStatusSucceeded && job.CompletedAt != nil {

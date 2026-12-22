@@ -60,6 +60,11 @@ func (s *Service) preview(ctx context.Context, actor domain.Principal, id domain
 	if draft != nil {
 		pol = *draft
 		pol.RepoID = id
+		saved, err := s.retention.GetRetentionPolicyByRepo(ctx, id)
+		if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
+			return empty, err
+		}
+		pol.RetentionProtection = saved.RetentionProtection
 	} else {
 		pol, err = s.retention.GetRetentionPolicyByRepo(ctx, id)
 		if err != nil {
@@ -243,6 +248,19 @@ func (s *Service) commit(ctx context.Context, actor domain.Principal, id domain.
 		if !plan.ActorID.IsZero() {
 			if err := s.semantic.RecheckAdmin(tx, actor); err != nil {
 				return err
+			}
+		}
+		// Build creation and promotion lock the same repository row. Recheck
+		// under the publication lock after planning and before the first write.
+		if result.ProtectionChecked && len(e.deleted) > 0 {
+			refs, err := s.buildPaths(tx, id, pol.BuildProtection)
+			if err != nil {
+				return err
+			}
+			for _, a := range e.deleted {
+				if refs[a.Path] != "" {
+					return domain.Conflict("build protection changed; preview again")
+				}
 			}
 		}
 		if pol.RecoveryDays > 0 && len(e.deleted) > 0 {

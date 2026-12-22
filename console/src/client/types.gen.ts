@@ -2116,6 +2116,12 @@ export type RetentionCandidate = {
     ruleGroups?: Array<number> | null;
 };
 
+export type RetentionCondition = {
+    group: number;
+    outcome: 'candidate' | 'outside' | 'age' | 'unknownDownload' | 'recent';
+    policy?: string;
+};
+
 export type RetentionDefinition = {
     /**
      * A URL to the JSON Schema for this object.
@@ -2139,6 +2145,27 @@ export type RetentionDefinitionList = {
     readonly $schema?: string;
     items: Array<RetentionDefinition> | null;
     total: number;
+};
+
+export type RetentionExplanation = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    build?: 'build' | 'promoted';
+    conditions?: Array<RetentionCondition> | null;
+    evaluatedAt: string;
+    groups?: Array<number> | null;
+    keptBy?: Array<string> | null;
+    /**
+     * Cleanup policies meeting all conditions before protection
+     */
+    matches?: Array<string> | null;
+    path: string;
+    policyUpdatedAt: string;
+    protectedBy?: Array<string> | null;
+    protectedPrefix?: string;
+    reason: 'candidate' | 'excluded' | 'protected' | 'latest' | 'release' | 'build' | 'promoted' | 'age' | 'unknownDownload' | 'recent' | 'outside';
 };
 
 export type RetentionHistoryEntry = {
@@ -2193,9 +2220,11 @@ export type RetentionPolicy = {
      * Pinned policy versions in evaluation order
      */
     bindings?: Array<RetentionDefinition> | null;
+    buildProtection?: 'off' | 'promoted' | 'all';
     createdAt: string;
     enabled: boolean;
     excludeRegex?: string;
+    fileProtectionSupported?: boolean;
     id: string;
     includeRegex?: string;
     /**
@@ -2210,6 +2239,7 @@ export type RetentionPolicy = {
     maxAgeDays: number;
     minSizeBytes?: number;
     pathPrefix: string;
+    protectedPrefix?: string;
     recoveryDays?: number;
     recoverySupported?: boolean;
     repoId: string;
@@ -2235,6 +2265,10 @@ export type RetentionPreview = {
     evaluatedAt: string;
     evaluatedCount: number;
     expiresAt?: string;
+    /**
+     * Otherwise eligible files spared by build or release protection
+     */
+    guardedFiles?: number;
     logicalBytes: number;
     policyUpdatedAt: string;
     scanned: number;
@@ -2305,6 +2339,10 @@ export type RetentionRunResult = {
     dryRun: boolean;
     evaluatedCount: number;
     expiresAt?: string;
+    /**
+     * Otherwise eligible files spared by build or release protection
+     */
+    guardedFiles?: number;
     /**
      * Opaque, single-use confirmation bound to the administrator, repository and preview
      */
@@ -2572,6 +2610,19 @@ export type SetRecoveryDaysRequest = {
      */
     days: number;
     expectedUpdatedAt: string;
+};
+
+export type SetRetentionProtectionRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    buildProtection: 'off' | 'promoted' | 'all';
+    expectedUpdatedAt: string;
+    /**
+     * Repository-relative directory ending in /, or empty to clear
+     */
+    protectedPrefix: string;
 };
 
 export type SetRetentionScheduleRequest = {
@@ -4674,6 +4725,23 @@ export type RetentionDefinitionListWritable = {
     total: number;
 };
 
+export type RetentionExplanationWritable = {
+    build?: 'build' | 'promoted';
+    conditions?: Array<RetentionCondition> | null;
+    evaluatedAt: string;
+    groups?: Array<number> | null;
+    keptBy?: Array<string> | null;
+    /**
+     * Cleanup policies meeting all conditions before protection
+     */
+    matches?: Array<string> | null;
+    path: string;
+    policyUpdatedAt: string;
+    protectedBy?: Array<string> | null;
+    protectedPrefix?: string;
+    reason: 'candidate' | 'excluded' | 'protected' | 'latest' | 'release' | 'build' | 'promoted' | 'age' | 'unknownDownload' | 'recent' | 'outside';
+};
+
 export type RetentionHistoryItemListWritable = {
     items: Array<RetentionCandidate> | null;
     total: number;
@@ -4689,9 +4757,11 @@ export type RetentionPolicyWritable = {
      * Pinned policy versions in evaluation order
      */
     bindings?: Array<RetentionDefinitionWritable> | null;
+    buildProtection?: 'off' | 'promoted' | 'all';
     createdAt: string;
     enabled: boolean;
     excludeRegex?: string;
+    fileProtectionSupported?: boolean;
     id: string;
     includeRegex?: string;
     /**
@@ -4706,6 +4776,7 @@ export type RetentionPolicyWritable = {
     maxAgeDays: number;
     minSizeBytes?: number;
     pathPrefix: string;
+    protectedPrefix?: string;
     recoveryDays?: number;
     recoverySupported?: boolean;
     repoId: string;
@@ -4757,6 +4828,10 @@ export type RetentionRunResultWritable = {
     dryRun: boolean;
     evaluatedCount: number;
     expiresAt?: string;
+    /**
+     * Otherwise eligible files spared by build or release protection
+     */
+    guardedFiles?: number;
     /**
      * Opaque, single-use confirmation bound to the administrator, repository and preview
      */
@@ -4911,6 +4986,15 @@ export type SetRecoveryDaysRequestWritable = {
      */
     days: number;
     expectedUpdatedAt: string;
+};
+
+export type SetRetentionProtectionRequestWritable = {
+    buildProtection: 'off' | 'promoted' | 'all';
+    expectedUpdatedAt: string;
+    /**
+     * Repository-relative directory ending in /, or empty to clear
+     */
+    protectedPrefix: string;
 };
 
 export type SetRetentionScheduleRequestWritable = {
@@ -8027,6 +8111,38 @@ export type UpsertRepositoryRetentionResponses = {
 
 export type UpsertRepositoryRetentionResponse = UpsertRepositoryRetentionResponses[keyof UpsertRepositoryRetentionResponses];
 
+export type ExplainRetentionData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query: {
+        /**
+         * Exact stored asset path relative to the repository
+         */
+        path: string;
+    };
+    url: '/api/v1/repositories/{id}/retention/explain';
+};
+
+export type ExplainRetentionErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ExplainRetentionError = ExplainRetentionErrors[keyof ExplainRetentionErrors];
+
+export type ExplainRetentionResponses = {
+    /**
+     * OK
+     */
+    200: RetentionExplanation;
+};
+
+export type ExplainRetentionResponse = ExplainRetentionResponses[keyof ExplainRetentionResponses];
+
 export type ListRetentionHistoryData = {
     body?: never;
     path: {
@@ -8115,6 +8231,33 @@ export type RestoreRetentionResponses = {
 };
 
 export type RestoreRetentionResponse = RestoreRetentionResponses[keyof RestoreRetentionResponses];
+
+export type SetRetentionProtectionData = {
+    body: SetRetentionProtectionRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/retention/protection';
+};
+
+export type SetRetentionProtectionErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type SetRetentionProtectionError = SetRetentionProtectionErrors[keyof SetRetentionProtectionErrors];
+
+export type SetRetentionProtectionResponses = {
+    /**
+     * OK
+     */
+    200: RetentionPolicy;
+};
+
+export type SetRetentionProtectionResponse = SetRetentionProtectionResponses[keyof SetRetentionProtectionResponses];
 
 export type SetRecoveryDaysData = {
     body: SetRecoveryDaysRequestWritable;

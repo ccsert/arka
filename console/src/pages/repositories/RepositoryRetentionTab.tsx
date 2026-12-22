@@ -22,6 +22,7 @@ import { hasSemanticRetentionSummary, resolveRetentionVersionGrouping } from '..
 import type { Repository, RetentionRule, RetentionRunRequest, UpsertRetentionPolicyRequest } from '../../client/types.gen';
 import { retentionTemplates, type RetentionTemplate } from '../../lib/retentionTemplates';
 import { BackgroundPreview } from './BackgroundPreview';
+import { RetentionProtection } from './RetentionProtection';
 import { RecoverySettings } from './RetentionRecovery';
 import { DailyRetention, RetentionHistory } from './RetentionOperations';
 import { RepositoryPanel } from './RepositoryPanel';
@@ -208,6 +209,8 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
                 </Link>}
               </div>
 
+              {saved?.fileProtectionSupported && <RetentionProtection key={id + saved.updatedAt + '-guard'} policy={saved} name={repo.name}
+                busy={busy || dirty || !ready} />}
               {saved?.recoverySupported && <RecoverySettings key={id + saved.updatedAt + '-recovery'} policy={saved} name={repo.name}
                 busy={busy || dirty || !ready} />}
               {managed && saved && <DailyRetention key={id + saved.updatedAt} name={repo.name} policy={saved}
@@ -389,6 +392,9 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
                     )}
                   </div>
 
+                  {Boolean(runResult.guardedFiles) && <p className="text-xs text-[var(--status-success-text)]">
+                    {t('guard.count', { count: runResult.guardedFiles ?? 0 })}
+                  </p>}
                   {runResult.dryRun && <p role="status" className="text-xs text-[var(--text-secondary)]">
                     {dirty ? t('retention.draftPreview') : expired ? t('retention.stale') : expiresAt
                       ? t('retention.expires', { time: formatDate(expiresAt) }) : t('retention.hint.off')}

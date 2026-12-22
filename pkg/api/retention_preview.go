@@ -4,6 +4,7 @@ import "time"
 
 // RetentionPreview is informational. No field authorizes an execution.
 type RetentionPreview struct {
+	GuardedFiles    int64      `json:"guardedFiles,omitempty" doc:"Otherwise eligible files spared by build or release protection"`
 	Stage           string     `json:"stage" enum:"scanning,planning,storing,completed"`
 	Scanned         int64      `json:"scanned"`
 	EvaluatedCount  int64      `json:"evaluatedCount"`

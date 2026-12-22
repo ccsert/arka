@@ -1136,3 +1136,80 @@ test('HTML View navigates authorized group members in resolution order', async (
     await guest.close();
   }
 });
+
+test('retention protection explains build outputs, directory locks and overlapping policies', async ({ page }, testInfo) => {
+  const headers = await signIn(page);
+  const repo = await createRawRepository(page, 'smoke-guard');
+  const path = '/repositories/' + repo.id + '?tab=retention';
+  const endpoint = '/api/v1/repositories/' + repo.id + '/retention';
+  for (const file of ['ci/app.zip', 'ci/old.log', 'ci/new.log', 'release/v1.zip', 'current']) {
+    const res = await page.request.put('/repository/' + repo.name + '/' + file, { headers, data: file });
+    expect(res.status()).toBe(201);
+  }
+  const build = await page.request.post('/api/v1/builds', { headers, data: {
+    name: 'release-candidate', number: '42', status: 'success',
+    artifacts: [{ repositoryId: repo.id, path: 'ci/app.zip', sha256: sha256('ci/app.zip') }],
+  } });
+  expect(build.status()).toBe(201);
+  for (const data of [
+    { name: 'Latest release', allPaths: true, keepLatest: 1 },
+    { name: 'Latest CI', pathPrefix: 'ci/', keepLatest: 1 },
+  ]) {
+    const published = await page.request.post('/api/v1/retention-policies', { headers, data });
+    expect(published.status()).toBe(201);
+    const { id } = await published.json();
+    const binding = await page.request.post('/api/v1/retention-policies/' + id + '/bindings', {
+      headers, data: { repoIds: [repo.id], action: 'attach' },
+    });
+    expect(binding.status()).toBe(204);
+  }
+  await page.goto(path);
+  const sweep = page.getByRole('button', { name: 'Dry-Run Sweep', exact: true });
+  const result = page.getByTestId('retention-run-result');
+  await sweep.click();
+  await expect(result).toContainText('ci/app.zip');
+  await page.getByRole('button', { name: 'Protection settings', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await selectOption(page, 'Build outputs', 'Protect all build outputs and promoted copies');
+  await dialog.getByLabel('Protected directory').fill('../');
+  const save = dialog.getByRole('button', { name: 'Save', exact: true });
+  await expect(save).toBeDisabled();
+  await dialog.getByLabel('Protected directory').fill('release/');
+  await page.screenshot({ path: testInfo.outputPath('guard-settings.png') });
+  const change = responseFor(page, 'PUT', endpoint + '/protection');
+  await save.click();
+  expect(await (await change).json()).toMatchObject({ buildProtection: 'all', protectedPrefix: 'release/' });
+  await expect(result).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Execute Cleanup', exact: true })).toBeDisabled();
+  await sweep.click();
+  await expect(result).toContainText('kept 2 additional files');
+  await expect(result).toContainText('ci/old.log');
+  await expect(result).not.toContainText('ci/app.zip');
+  await expect(result).not.toContainText('release/v1.zip');
+  await page.reload();
+  await page.getByRole('button', { name: 'Explain a file' }).click();
+  const check = async (file: string) => {
+    await dialog.getByLabel('Exact file path').fill(file);
+    await dialog.getByRole('button', { name: 'Check file' }).click();
+  };
+  await check('ci/new.log');
+  await expect(dialog).toContainText('Keep latest');
+  await expect(dialog).toContainText('Latest CI · v1');
+  await expect(dialog).toContainText('Latest release · v1');
+  await page.screenshot({ path: testInfo.outputPath('guard-overlap.png') });
+  await check('ci/old.log');
+  await expect(dialog).toContainText('Cleanup candidate');
+  await check('release/v1.zip');
+  await expect(dialog).toContainText('in the protected directory');
+  await check('missing.txt');
+  await expect(dialog).toContainText('File not found');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'System Theme', exact: true }).click();
+  await page.getByRole('button', { name: 'Light Theme', exact: true }).click();
+  await page.getByRole('button', { name: '切换为简体中文' }).click();
+  await page.getByRole('button', { name: '查询文件去留' }).click();
+  await dialog.getByLabel('仓库内的完整文件路径').fill('ci/app.zip');
+  await dialog.getByRole('button', { name: '查询', exact: true }).click();
+  await expect(dialog).toContainText('文件路径和内容与构建记录一致');
+  await page.screenshot({ path: testInfo.outputPath('guard-build.png') });
+});

@@ -109,25 +109,23 @@ func (s *Service) PreviewJob(ctx context.Context, actor domain.Principal, job do
 			return p, err
 		}
 		combined := len(pol.Rules) > 0 || len(pol.Bindings) > 0
-		keep := pol.KeepLastVersions
-		protected := selection.newKeepCheck()
-		err = store.StreamRetentionAssets(ctx, repo.ID, func(a domain.Asset) error {
+		next := selection.fileSequence(pol)
+		err = store.StreamRetentionAssets(ctx, repo.ID, pol.BuildProtection, func(a domain.Asset, build string) error {
 			p.Scanned++
 			scoped := selection.inScope(a)
 			if combined && scoped || !combined && strings.HasPrefix(a.Path, pol.PathPrefix) {
 				p.EvaluatedCount++
 			}
-			if scoped {
-				if keep > 0 {
-					keep--
-				} else if !protected([]domain.Asset{a}) && len(selection.matching(a)) > 0 {
-					explanation, err := selection.explain([]domain.Asset{a})
-					if err != nil {
-						return err
-					}
-					if err := add(a, explanation[0]); err != nil {
-						return err
-					}
+			switch next(a, build, nil) {
+			case "build", "promoted", "release":
+				p.GuardedFiles++
+			case "candidate":
+				explanation, err := selection.explain([]domain.Asset{a})
+				if err != nil {
+					return err
+				}
+				if err := add(a, explanation[0]); err != nil {
+					return err
 				}
 			}
 			if p.Scanned%previewBatchSize == 0 {

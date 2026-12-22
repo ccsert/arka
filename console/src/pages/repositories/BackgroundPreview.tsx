@@ -160,6 +160,7 @@ function PreviewStatus({ id, repoId, revision }: { id: string; repoId: string; r
         </div>)}
       </div>
       <div className={muted}>
+        {Boolean(p.guardedFiles) && <p>{t('guard.count', { count: p.guardedFiles ?? 0 })}</p>}
         <p>{t('background.asOf', { time: formatDate(p.evaluatedAt) })}
           {p.expiresAt && <> · {t('background.expiry', { time: formatDate(p.expiresAt) })}</>}</p>
         {p.versions?.length ? <p className="break-all">{p.versions.join(' · ')}</p> : null}

@@ -50,13 +50,17 @@ func (s *Service) evaluate(ctx context.Context, repo domain.Repository, pol doma
 	if !semantic && !combined {
 		prefix = pol.PathPrefix
 	}
-	assets, revision, err := s.semanticSnapshot(ctx, repo.ID, prefix)
+	guarded := pol.ProtectedPrefix != "" || (pol.BuildProtection != "" && pol.BuildProtection != "off")
+	if guarded && !SupportsFileProtection(registry, repo) {
+		return out, domain.InvalidState("file protection unsupported for this repository")
+	}
+	assets, revision, builds, err := s.semanticSnapshot(ctx, repo.ID, prefix, pol.BuildProtection)
 	if err != nil {
 		return out, err
 	}
 	out.revision = revision
 	out.scanned = int64(len(assets))
-	res := domain.RetentionRunResult{RepoID: repo.ID, DryRun: true, DeletedPaths: []string{}}
+	res := domain.RetentionRunResult{ProtectionChecked: guarded, RepoID: repo.ID, DryRun: true, DeletedPaths: []string{}}
 	if len(pol.Bindings) > 0 {
 		res.RepositoryFiles = int64(len(assets))
 		for _, d := range pol.Bindings {
@@ -110,7 +114,9 @@ func (s *Service) evaluate(ctx context.Context, repo domain.Repository, pol doma
 		sort.Slice(out.replacements, func(i, j int) bool { return out.replacements[i].Path < out.replacements[j].Path })
 		unmanaged = plan.Unmanaged
 	}
-	out.deleted = append(out.deleted, selection.candidates(unmanaged, pol.KeepLastVersions)...)
+	files, count := selection.candidates(unmanaged, pol, builds)
+	res.GuardedFiles = count
+	out.deleted = append(out.deleted, files...)
 	if semantic {
 		sort.Slice(out.deleted, func(i, j int) bool { return out.deleted[i].Path < out.deleted[j].Path })
 	}
@@ -139,7 +145,7 @@ type semanticSnapshotStore interface {
 	RetentionRevision(context.Context, domain.RepoID) (int64, error)
 }
 
-func (s *Service) semanticSnapshot(ctx context.Context, repoID domain.RepoID, prefix string) (assets []domain.Asset, revision int64, err error) {
+func (s *Service) semanticSnapshot(ctx context.Context, repoID domain.RepoID, prefix, mode string) (assets []domain.Asset, revision int64, builds map[string]string, err error) {
 	store := s.artifacts
 	err = store.WithReadSnapshot(ctx, func(ctx context.Context) error {
 		var err error
@@ -147,8 +153,12 @@ func (s *Service) semanticSnapshot(ctx context.Context, repoID domain.RepoID, pr
 		if err != nil {
 			return err
 		}
+		builds, err = s.buildPaths(ctx, repoID, mode)
+		if err != nil {
+			return err
+		}
 		assets, err = s.listAllAssets(ctx, repoID, prefix)
 		return err
 	})
-	return assets, revision, err
+	return assets, revision, builds, err
 }

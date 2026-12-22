@@ -114,33 +114,56 @@ func (s retentionSelection) matching(a domain.Asset) []int {
 	if s.protected(a) {
 		return nil
 	}
-	var matched []int
-	for i, g := range s.groups {
-		if !g.scope(a) || (!g.ageCutoff.IsZero() && !assetTimestamp(a).Before(g.ageCutoff)) {
-			continue
-		}
-		if !g.idleCutoff.IsZero() {
-			// Missing telemetry is not proof of inactivity. Also protect recently
-			// updated/re-imported bytes even when an old download time remains.
-			if a.LastDownloadedAt == nil || !a.LastDownloadedAt.Before(g.idleCutoff) || !assetTimestamp(a).Before(g.idleCutoff) {
-				continue
-			}
-		}
-		matched = append(matched, i+1)
-	}
+	matched, _ := s.groupMatches(a, nil)
 	return matched
 }
 
-func (s retentionSelection) candidates(assets []domain.Asset, keep int) []domain.Asset {
-	scoped := selectAssetCandidates(assets, s.inScope, keep)
-	protected := s.newKeepCheck()
-	var out []domain.Asset
-	for _, a := range scoped {
-		if !protected([]domain.Asset{a}) && len(s.matching(a)) > 0 {
-			out = append(out, a)
+// Keep eligibility and the unmet conditions together. All groups are
+// evaluated so overlapping rules remain visible even when a veto wins.
+func (s retentionSelection) groupMatches(a domain.Asset, detail *Explanation) ([]int, string) {
+	var matched []int
+	reason := "outside"
+	for i, g := range s.groups {
+		outcome := "candidate"
+		switch {
+		case !g.scope(a):
+			outcome = "outside"
+		case !g.ageCutoff.IsZero() && !assetTimestamp(a).Before(g.ageCutoff):
+			outcome = "age"
+		case !g.idleCutoff.IsZero() && a.LastDownloadedAt == nil:
+			outcome = "unknownDownload"
+		case !g.idleCutoff.IsZero() && (!a.LastDownloadedAt.Before(g.idleCutoff) || !assetTimestamp(a).Before(g.idleCutoff)):
+			outcome = "recent"
+		default:
+			matched = append(matched, i+1)
+		}
+		if detail != nil {
+			detail.Conditions = append(detail.Conditions, Condition{Policy: g.policy, Group: i + 1, Outcome: outcome})
+		}
+		if reason == "outside" {
+			reason = outcome
 		}
 	}
-	return out
+	if len(matched) > 0 {
+		return matched, "candidate"
+	}
+	return nil, reason
+}
+
+func (s retentionSelection) candidates(assets []domain.Asset, pol domain.RetentionPolicy, builds map[string]string) ([]domain.Asset, int64) {
+	scoped := selectAssetCandidates(assets, s.inScope, 0)
+	next := s.fileSequence(pol)
+	var out []domain.Asset
+	var guarded int64
+	for _, a := range scoped {
+		switch next(a, builds[a.Path], nil) {
+		case "candidate":
+			out = append(out, a)
+		case "build", "promoted", "release":
+			guarded++
+		}
+	}
+	return out, guarded
 }
 
 func (s retentionSelection) explain(assets []domain.Asset) ([]domain.RetentionCandidate, error) {
@@ -195,11 +218,16 @@ func (s *Service) lockPolicy(ctx context.Context, p domain.RetentionPolicy) erro
 // version cannot consume another policy's floor without also counting in its
 // own scope, so every matching policy advances even if an earlier one keeps it.
 func (s retentionSelection) newKeepCheck() func([]domain.Asset) bool {
+	track := s.newKeepTracker()
+	return func(group []domain.Asset) bool { return track(group, nil) }
+}
+
+func (s retentionSelection) newKeepTracker() func([]domain.Asset, *Explanation) bool {
 	remaining := make([]int, len(s.bindings))
 	for i, d := range s.bindings {
 		remaining[i] = d.KeepLatest
 	}
-	return func(group []domain.Asset) bool {
+	return func(group []domain.Asset, detail *Explanation) bool {
 		keep := false
 		for i, d := range s.bindings {
 			if d.ProtectOnly || remaining[i] <= 0 {
@@ -208,6 +236,9 @@ func (s retentionSelection) newKeepCheck() func([]domain.Asset) bool {
 			for _, a := range group {
 				if strings.HasPrefix(a.Path, d.PathPrefix) && !s.protected(a) {
 					remaining[i]--
+					if detail != nil {
+						detail.KeptBy = append(detail.KeptBy, d.Name)
+					}
 					keep = true
 					break
 				}

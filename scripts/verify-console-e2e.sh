@@ -133,7 +133,9 @@ done
 scanner_port=$(cat "$work_dir/scanner.port")
 [[ $scanner_port =~ ^[0-9]+$ && $scanner_port != 8080 && $scanner_port != 5439 ]]
 
-env -i ARKA_ENV=development ARKA_CREDENTIAL_KEY="$credential_key" ARKA_AUTH_SIGNING_KEY="$signing_key" \
+# Each isolated browser signs in from the same loopback address. Allow the
+# full suite to fit inside one minute on fast runners. Production defaults stay unchanged.
+env -i ARKA_ENV=development ARKA_LOGIN_RATE_LIMIT_PER_MINUTE=60 ARKA_CREDENTIAL_KEY="$credential_key" ARKA_AUTH_SIGNING_KEY="$signing_key" \
     ARKA_LISTEN_ADDR="127.0.0.1:$arka_port" ARKA_BASE_URL="$arka_url" \
     ARKA_DATABASE_URL="postgres://$db_name:$db_password@127.0.0.1:$pg_port/$db_name?sslmode=disable" \
     ARKA_STORAGE_DRIVER=fs ARKA_STORAGE_FS_ROOT="$work_dir/blobs" ARKA_CONSOLE_DIST_DIR="$work_dir/console" \

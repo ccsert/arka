@@ -6725,6 +6725,33 @@
         ],
         "type": "object"
       },
+      "RetentionCondition": {
+        "additionalProperties": false,
+        "properties": {
+          "group": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "outcome": {
+            "enum": [
+              "candidate",
+              "outside",
+              "age",
+              "unknownDownload",
+              "recent"
+            ],
+            "type": "string"
+          },
+          "policy": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "group"
+        ],
+        "type": "object"
+      },
       "RetentionDefinition": {
         "additionalProperties": false,
         "properties": {
@@ -6818,6 +6845,111 @@
         "required": [
           "items",
           "total"
+        ],
+        "type": "object"
+      },
+      "RetentionExplanation": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RetentionExplanation.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "build": {
+            "enum": [
+              "build",
+              "promoted"
+            ],
+            "type": "string"
+          },
+          "conditions": {
+            "items": {
+              "$ref": "#/components/schemas/RetentionCondition"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "evaluatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "keptBy": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "matches": {
+            "description": "Cleanup policies meeting all conditions before protection",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "policyUpdatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "protectedBy": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "protectedPrefix": {
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "candidate",
+              "excluded",
+              "protected",
+              "latest",
+              "release",
+              "build",
+              "promoted",
+              "age",
+              "unknownDownload",
+              "recent",
+              "outside"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "reason",
+          "policyUpdatedAt",
+          "evaluatedAt"
         ],
         "type": "object"
       },
@@ -6981,6 +7113,14 @@
               "null"
             ]
           },
+          "buildProtection": {
+            "enum": [
+              "off",
+              "promoted",
+              "all"
+            ],
+            "type": "string"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -6990,6 +7130,9 @@
           },
           "excludeRegex": {
             "type": "string"
+          },
+          "fileProtectionSupported": {
+            "type": "boolean"
           },
           "id": {
             "type": "string"
@@ -7019,6 +7162,9 @@
             "type": "integer"
           },
           "pathPrefix": {
+            "type": "string"
+          },
+          "protectedPrefix": {
             "type": "string"
           },
           "recoveryDays": {
@@ -7098,6 +7244,11 @@
           "expiresAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "guardedFiles": {
+            "description": "Otherwise eligible files spared by build or release protection",
+            "format": "int64",
+            "type": "integer"
           },
           "logicalBytes": {
             "format": "int64",
@@ -7329,6 +7480,11 @@
           "expiresAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "guardedFiles": {
+            "description": "Otherwise eligible files spared by build or release protection",
+            "format": "int64",
+            "type": "integer"
           },
           "planId": {
             "description": "Opaque, single-use confirmation bound to the administrator, repository and preview",
@@ -8250,6 +8406,43 @@
         "required": [
           "expectedUpdatedAt",
           "days"
+        ],
+        "type": "object"
+      },
+      "SetRetentionProtectionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/SetRetentionProtectionRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "buildProtection": {
+            "enum": [
+              "off",
+              "promoted",
+              "all"
+            ],
+            "type": "string"
+          },
+          "expectedUpdatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "protectedPrefix": {
+            "description": "Repository-relative directory ending in /, or empty to clear",
+            "maxLength": 4096,
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectedUpdatedAt",
+          "buildProtection",
+          "protectedPrefix"
         ],
         "type": "object"
       },
@@ -15321,6 +15514,60 @@
         ]
       }
     },
+    "/api/v1/repositories/{id}/retention/explain": {
+      "get": {
+        "operationId": "explainRetention",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact stored asset path relative to the repository",
+            "explode": false,
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "Exact stored asset path relative to the repository",
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionExplanation"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Explain a single file under the current saved retention policy without authorizing deletion",
+        "tags": [
+          "Retention"
+        ]
+      }
+    },
     "/api/v1/repositories/{id}/retention/history": {
       "get": {
         "operationId": "listRetentionHistory",
@@ -15516,6 +15763,58 @@
           }
         },
         "summary": "Preview or confirm restoration of a protected retention batch (admin only)",
+        "tags": [
+          "Retention"
+        ]
+      }
+    },
+    "/api/v1/repositories/{id}/retention/protection": {
+      "put": {
+        "operationId": "setRetentionProtection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetRetentionProtectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionPolicy"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Protect build outputs and a release directory while automatic cleanup is paused",
         "tags": [
           "Retention"
         ]

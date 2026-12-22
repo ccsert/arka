@@ -98,7 +98,13 @@ type RetentionRule struct {
 	MinSizeBytes int64
 }
 
+type RetentionProtection struct {
+	BuildProtection string
+	ProtectedPrefix string
+}
+
 type RetentionPolicy struct {
+	RetentionProtection
 	RecoveryDays      int
 	Schedule          *RetentionSchedule
 	ScheduledJob      AsyncJobID
@@ -122,21 +128,23 @@ type RetentionPolicy struct {
 
 // RetentionRunResult summarizes a dry-run or live retention sweep.
 type RetentionRunResult struct {
-	Versions        []string
-	RepositoryFiles int64
-	BlockedBy       string
-	Limit           *RetentionSchedule
-	PlanID          RetentionPlanID
-	ExpiresAt       *time.Time
-	CompanionCount  int64
-	RepoID          RepoID
-	DryRun          bool
-	EvaluatedCount  int64
-	DeletedAssets   int64
-	ReclaimedBytes  int64
-	DeletedPaths    []string
-	Semantic        *RetentionSemanticSummary
-	Candidates      []RetentionCandidate
+	ProtectionChecked bool
+	GuardedFiles      int64
+	Versions          []string
+	RepositoryFiles   int64
+	BlockedBy         string
+	Limit             *RetentionSchedule
+	PlanID            RetentionPlanID
+	ExpiresAt         *time.Time
+	CompanionCount    int64
+	RepoID            RepoID
+	DryRun            bool
+	EvaluatedCount    int64
+	DeletedAssets     int64
+	ReclaimedBytes    int64
+	DeletedPaths      []string
+	Semantic          *RetentionSemanticSummary
+	Candidates        []RetentionCandidate
 }
 
 type RetentionCandidate struct {
