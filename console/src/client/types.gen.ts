@@ -274,6 +274,11 @@ export type AssetTreeDirectory = {
     prefix: string;
 };
 
+export type AssetTreeMember = {
+    id: string;
+    name: string;
+};
+
 export type AssetTreeResponse = {
     /**
      * A URL to the JSON Schema for this object.
@@ -289,6 +294,8 @@ export type AssetTreeResponse = {
     focusedDirectory?: AssetTreeDirectory;
     focusedFile?: Asset;
     hasMore: boolean;
+    htmlReports?: boolean;
+    members?: Array<AssetTreeMember> | null;
     nextCursor: string;
     prefix: string;
     totalEntries: number;
@@ -1016,6 +1023,7 @@ export type FormatCapabilities = {
     group: boolean;
     hosted: boolean;
     hostedDirectoryDelete: boolean;
+    hostedHTMLReports?: boolean;
     nexusPathCompat: boolean;
     proxy: boolean;
     retentionRecovery?: boolean;
@@ -1073,6 +1081,19 @@ export type GrantList = {
     readonly $schema?: string;
     items: Array<Grant> | null;
     total: number;
+};
+
+export type HtmlReport = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Static report body. Render only in a sandboxed frame.
+     */
+    fragment: string;
+    path: string;
+    sha256: string;
 };
 
 export type HealthResponse = {
@@ -3569,6 +3590,8 @@ export type AssetTreeResponseWritable = {
     focusedDirectory?: AssetTreeDirectory;
     focusedFile?: Asset;
     hasMore: boolean;
+    htmlReports?: boolean;
+    members?: Array<AssetTreeMember> | null;
     nextCursor: string;
     prefix: string;
     totalEntries: number;
@@ -4088,6 +4111,15 @@ export type GrantWritable = {
 export type GrantListWritable = {
     items: Array<GrantWritable> | null;
     total: number;
+};
+
+export type HtmlReportWritable = {
+    /**
+     * Static report body. Render only in a sandboxed frame.
+     */
+    fragment: string;
+    path: string;
+    sha256: string;
 };
 
 export type HealthResponseWritable = {
@@ -7553,12 +7585,48 @@ export type GetRepositoryAssetDetailResponses = {
 
 export type GetRepositoryAssetDetailResponse = GetRepositoryAssetDetailResponses[keyof GetRepositoryAssetDetailResponses];
 
+export type GetRepositoryHtmlReportData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query: {
+        /**
+         * Exact stored asset path relative to the repository
+         */
+        path: string;
+    };
+    url: '/api/v1/repositories/{id}/assets/html-report';
+};
+
+export type GetRepositoryHtmlReportErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetRepositoryHtmlReportError = GetRepositoryHtmlReportErrors[keyof GetRepositoryHtmlReportErrors];
+
+export type GetRepositoryHtmlReportResponses = {
+    /**
+     * OK
+     */
+    200: HtmlReport;
+};
+
+export type GetRepositoryHtmlReportResponse = GetRepositoryHtmlReportResponses[keyof GetRepositoryHtmlReportResponses];
+
 export type BrowseRepositoryTreeData = {
     body?: never;
     path: {
         id: string;
     };
     query?: {
+        /**
+         * For groups, list accessible leaf repositories in resolution order
+         */
+        includeMembers?: boolean;
         /**
          * Repository-relative directory prefix
          */

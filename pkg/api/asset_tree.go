@@ -11,6 +11,7 @@ type ListRepositoryAssetsInput struct {
 }
 
 type BrowseRepositoryTreeInput struct {
+	IncludeMembers  bool   `query:"includeMembers" doc:"For groups, list accessible leaf repositories in resolution order"`
 	ID              string `path:"id" format:"uuid"`
 	Prefix          string `query:"prefix" doc:"Repository-relative directory prefix"`
 	Order           string `query:"order" enum:"path,version" doc:"Presentation ordering of version-bearing children"`
@@ -27,7 +28,20 @@ type AssetTreeDirectory struct {
 	ItemCount     int64  `json:"itemCount" doc:"Number of readable descendant assets"`
 }
 
+type HTMLReport struct {
+	Path     string `json:"path"`
+	SHA256   string `json:"sha256"`
+	Fragment string `json:"fragment" doc:"Static report body. Render only in a sandboxed frame."`
+}
+
+type AssetTreeMember struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 type AssetTreeResponse struct {
+	Members             []AssetTreeMember        `json:"members,omitempty"`
+	HTMLReports         bool                     `json:"htmlReports,omitempty"`
 	Prefix              string                   `json:"prefix"`
 	Directories         []AssetTreeDirectory     `json:"directories"`
 	FocusedDirectory    *AssetTreeDirectory      `json:"focusedDirectory,omitempty"`

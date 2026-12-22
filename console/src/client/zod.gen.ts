@@ -169,6 +169,11 @@ export const zAssetTreeDirectory = z.object({
     prefix: z.string()
 });
 
+export const zAssetTreeMember = z.object({
+    id: z.string(),
+    name: z.string()
+});
+
 export const zAssetTreeResponse = z.object({
     $schema: z.string().url().readonly().optional(),
     directories: z.array(zAssetTreeDirectory).nullable(),
@@ -178,6 +183,8 @@ export const zAssetTreeResponse = z.object({
     focusedDirectory: zAssetTreeDirectory.optional(),
     focusedFile: zAsset.optional(),
     hasMore: z.boolean(),
+    htmlReports: z.boolean().optional(),
+    members: z.array(zAssetTreeMember).nullish(),
     nextCursor: z.string(),
     prefix: z.string(),
     totalEntries: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
@@ -569,6 +576,7 @@ export const zFormatCapabilities = z.object({
     group: z.boolean(),
     hosted: z.boolean(),
     hostedDirectoryDelete: z.boolean(),
+    hostedHTMLReports: z.boolean().optional(),
     nexusPathCompat: z.boolean(),
     proxy: z.boolean(),
     retentionRecovery: z.boolean().optional()
@@ -619,6 +627,13 @@ export const zGrantList = z.object({
     $schema: z.string().url().readonly().optional(),
     items: z.array(zGrant).nullable(),
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
+});
+
+export const zHtmlReport = z.object({
+    $schema: z.string().url().readonly().optional(),
+    fragment: z.string(),
+    path: z.string(),
+    sha256: z.string()
 });
 
 export const zHealthResponse = z.object({
@@ -2667,6 +2682,8 @@ export const zAssetTreeResponseWritable = z.object({
     focusedDirectory: zAssetTreeDirectory.optional(),
     focusedFile: zAsset.optional(),
     hasMore: z.boolean(),
+    htmlReports: z.boolean().optional(),
+    members: z.array(zAssetTreeMember).nullish(),
     nextCursor: z.string(),
     prefix: z.string(),
     totalEntries: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
@@ -3050,6 +3067,12 @@ export const zGrantWritable = z.object({
 export const zGrantListWritable = z.object({
     items: z.array(zGrantWritable).nullable(),
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
+});
+
+export const zHtmlReportWritable = z.object({
+    fragment: z.string(),
+    path: z.string(),
+    sha256: z.string()
 });
 
 export const zHealthResponseWritable = z.object({
@@ -4984,11 +5007,25 @@ export const zGetRepositoryAssetDetailQuery = z.object({
  */
 export const zGetRepositoryAssetDetailResponse = zAssetDetailResponse;
 
+export const zGetRepositoryHtmlReportPath = z.object({
+    id: z.string().uuid()
+});
+
+export const zGetRepositoryHtmlReportQuery = z.object({
+    path: z.string().min(1)
+});
+
+/**
+ * OK
+ */
+export const zGetRepositoryHtmlReportResponse = zHtmlReport;
+
 export const zBrowseRepositoryTreePath = z.object({
     id: z.string().uuid()
 });
 
 export const zBrowseRepositoryTreeQuery = z.object({
+    includeMembers: z.boolean().optional(),
     prefix: z.string().optional(),
     order: z.enum(['path', 'version']).optional(),
     limit: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(500)).optional().default(BigInt(200)),

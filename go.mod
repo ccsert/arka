@@ -16,6 +16,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/ulikunitz/xz v0.5.18
 	golang.org/x/crypto v0.62.0
+	golang.org/x/net v0.65.0
 )
 
 require (

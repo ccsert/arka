@@ -950,6 +950,22 @@
         ],
         "type": "object"
       },
+      "AssetTreeMember": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
       "AssetTreeResponse": {
         "additionalProperties": false,
         "properties": {
@@ -995,6 +1011,18 @@
           },
           "hasMore": {
             "type": "boolean"
+          },
+          "htmlReports": {
+            "type": "boolean"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/AssetTreeMember"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "nextCursor": {
             "type": "string"
@@ -3207,6 +3235,9 @@
           "hostedDirectoryDelete": {
             "type": "boolean"
           },
+          "hostedHTMLReports": {
+            "type": "boolean"
+          },
           "nexusPathCompat": {
             "type": "boolean"
           },
@@ -3403,6 +3434,36 @@
         "required": [
           "items",
           "total"
+        ],
+        "type": "object"
+      },
+      "HTMLReport": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/HTMLReport.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "fragment": {
+            "description": "Static report body. Render only in a sandboxed frame.",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "sha256",
+          "fragment"
         ],
         "type": "object"
       },
@@ -14436,10 +14497,81 @@
         ]
       }
     },
+    "/api/v1/repositories/{id}/assets/html-report": {
+      "get": {
+        "operationId": "getRepositoryHTMLReport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact stored asset path relative to the repository",
+            "explode": false,
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "Exact stored asset path relative to the repository",
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTMLReport"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Read a static HTML report with active content and external resources removed",
+        "tags": [
+          "Artifacts"
+        ]
+      }
+    },
     "/api/v1/repositories/{id}/assets/tree": {
       "get": {
         "operationId": "browseRepositoryTree",
         "parameters": [
+          {
+            "description": "For groups, list accessible leaf repositories in resolution order",
+            "explode": false,
+            "in": "query",
+            "name": "includeMembers",
+            "schema": {
+              "description": "For groups, list accessible leaf repositories in resolution order",
+              "type": "boolean"
+            }
+          },
           {
             "in": "path",
             "name": "id",

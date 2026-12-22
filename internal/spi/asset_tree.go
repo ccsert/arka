@@ -8,6 +8,7 @@ import (
 )
 
 type AssetTreeStore interface {
+	TreeCoordinates(ctx context.Context, repoID domain.RepoID, ids []domain.ArtifactID) (map[domain.ArtifactID]domain.Artifact, error)
 	BrowseRepositoryTree(ctx context.Context, repoID domain.RepoID, prefix string, limit int, cursor string, allowedPath func(string) bool) (AssetTreePage, error)
 }
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -190,4 +191,26 @@ func loadTreeFiles(ctx context.Context, tx pgx.Tx, repoID domain.RepoID, prefix 
 		fileEntries[asset.Path].Asset = asset
 	}
 	return rows.Err()
+}
+
+// TreeCoordinates reads only the route fields of an already-authorized file page.
+func (s *Store) TreeCoordinates(ctx context.Context, repoID domain.RepoID, ids []domain.ArtifactID) (map[domain.ArtifactID]domain.Artifact, error) {
+	keys := make([]uuid.UUID, len(ids))
+	for i, id := range ids {
+		keys[i] = id.UUID
+	}
+	rows, err := s.readQueries(ctx).Query(ctx, `SELECT id,namespace,name,version FROM artifacts WHERE repo_id=$1 AND id=ANY($2::uuid[])`, repoID, keys)
+	if err != nil {
+		return nil, domain.Internal("load tree coordinates", err)
+	}
+	defer rows.Close()
+	out := make(map[domain.ArtifactID]domain.Artifact, len(ids))
+	for rows.Next() {
+		a := domain.Artifact{RepoID: repoID}
+		if err := rows.Scan(&a.ID, &a.Namespace, &a.Name, &a.Version); err != nil {
+			return nil, domain.Internal("read tree coordinate", err)
+		}
+		out[a.ID] = a
+	}
+	return out, rows.Err()
 }

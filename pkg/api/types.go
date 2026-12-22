@@ -36,6 +36,7 @@ type OverviewStats struct {
 }
 
 type FormatCapabilities struct {
+	HostedHTMLReports     bool `json:"hostedHTMLReports,omitempty"`
 	RetentionRecovery     bool `json:"retentionRecovery,omitempty"`
 	Hosted                bool `json:"hosted"`
 	Proxy                 bool `json:"proxy"`

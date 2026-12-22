@@ -73,6 +73,7 @@ export default defineConfig({
     proxy: {
       '/api': 'http://localhost:8080',
       '/repository': 'http://localhost:8080',
+      '/browse/': 'http://localhost:8080',
     },
   },
 });

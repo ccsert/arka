@@ -30,6 +30,7 @@ func (d *Driver) Descriptor() spi.FormatDescriptor {
 		DisplayName: "Raw",
 		Description: "General-purpose hierarchical file and release asset repository with Nexus 3 URL compatibility.",
 		Capabilities: spi.FormatCapabilities{
+			HostedHTMLReports: true,
 			RetentionRecovery: true,
 			Hosted:            true,
 			Proxy:             true,

@@ -259,6 +259,27 @@ test('a member can browse and download only the CSEL scope and cannot write or a
     expect((await member.request.get(`/repository/${repo.name}/${restricted}`, { headers })).status()).toBe(403);
     expect((await member.request.put(`/repository/${repo.name}/allowed/new.txt`, { headers, data: 'denied' })).status()).toBe(403);
 
+    const standalone = '/browse/' + repo.name + '/';
+    expect((await member.request.get(standalone)).status()).toBe(401);
+    const index = await member.request.get(standalone, { headers });
+    expect(index.status()).toBe(200);
+    const body = await index.text();
+    expect(body).toContain('allowed/');
+    expect(body).not.toContain('restricted');
+    expect(await (await member.request.get(standalone + 'restricted/', { headers })).text()).not.toContain('hidden.txt');
+    for (const dir of ['allowed', 'restricted']) {
+      expect((await page.request.put('/repository/' + repo.name + '/' + dir + '/report.htm', {
+        headers: adminHeaders, data: '<h1>' + dir + ' results</h1>',
+      })).status()).toBe(201);
+      const endpoint = '/api/v1/repositories/' + repo.id + '/assets/html-report?path=' + dir + '/report.htm';
+      expect((await member.request.get(endpoint, { headers })).status()).toBe(dir === 'allowed' ? 200 : 403);
+      expect((await member.request.get(standalone + dir + '/?report=report.htm', { headers })).status()).toBe(dir === 'allowed' ? 200 : 403);
+    }
+    await member.goto('/repositories/' + repo.id + '?tab=html&dir=allowed%2F');
+    await member.getByRole('button', { name: 'Preview report' }).click();
+    await expect(member.frameLocator('iframe').getByRole('heading')).toHaveText('allowed results');
+    await member.keyboard.press('Escape');
+
     const promote = member.getByRole('button', { name: 'Promote build' });
     const remove = member.getByRole('button', { name: 'Delete build' });
     await member.goto('/builds');
@@ -398,6 +419,10 @@ test('OCI bulk deletion previews exact digests, rejects a moved tag, and preserv
     expect(res.status()).toBe(201);
   };
   for (const tag of ['ci-one', 'ci-two', 'stable']) await put(tag, original);
+  const index = await page.request.get('/browse/' + name + '/manifests/tags/test/service/', { headers });
+  expect(index.status()).toBe(200);
+  const listing = await index.text();
+  for (const tag of ['ci-one', 'ci-two', 'stable']) expect(listing).toContain('href="' + prefix + tag + '"');
   await page.goto('/repositories/' + repo.id + '?view=images');
   await page.getByRole('button', { name: 'test/service', exact: true }).click();
   await page.getByRole('button', { name: 'Select tags', exact: true }).click();
@@ -966,4 +991,101 @@ test('background retention preview survives reload, paginates and exports all ro
   await expect(dialog).toContainText(`候选明细（${display}）`);
   await expect(dialog).toContainText('ci/artifact-000003.log');
   await page.screenshot({ path: testInfo.outputPath('async-zh.png') });
+});
+
+test('standalone HTML index works without JavaScript and static reports keep downloads separate', async ({ page, browser }, testInfo) => {
+  const headers = await signIn(page);
+  const created = await page.request.post('/api/v1/repositories', {
+    headers, data: { name: 'smoke-reports', type: 'hosted', format: 'raw', anonymousRead: true },
+  });
+  expect(created.status()).toBe(201);
+  const repo: Repository = await created.json();
+  const dir = '构建 #42 + 100%';
+  const filename = 'summary & notes.html';
+  const raw = '<title>CI</title><h1>Build #42</h1><p>Release verification · linux/arm64</p>' +
+    '<table><thead><tr><th>Suite</th><th>Passed</th></tr></thead><tbody><tr><td>Unit</td><td>142</td></tr>' +
+    '<tr><td>Browser</td><td>18</td></tr></tbody></table><h2>Artifacts</h2><pre>dist/arka.tar.gz</pre>' +
+    '<script>document.title="unexpected"</script><img src="/unused-fixture.png"><form><input></form>';
+  const root = '/browse/' + repo.name + '/';
+  const folder = root + encodeURIComponent(dir) + '/';
+  const file = '/repository/' + repo.name + '/' + encodeURIComponent(dir) + '/' + encodeURIComponent(filename);
+  expect((await page.request.put(file, { headers: { ...headers, 'Content-Type': 'text/html' }, data: raw })).status()).toBe(201);
+  await page.goto('/repositories/' + repo.id + '?tab=html');
+  await page.getByRole('link', { name: dir + '/' }).click();
+  await expect(page.getByRole('link', { name: 'Open standalone index' })).toHaveAttribute('href', folder);
+  await page.getByRole('button', { name: 'Preview report' }).click();
+  const frame = page.frameLocator('iframe');
+  await expect(frame.getByRole('heading', { name: 'Build #42' })).toBeVisible();
+  await expect(frame.locator('script, img, form, input')).toHaveCount(0);
+  await expect(page.locator('iframe')).toHaveAttribute('sandbox', '');
+  await page.screenshot({ path: testInfo.outputPath('report-console.png') });
+  const guest = await browser.newContext({
+    baseURL: process.env.ARKA_CONSOLE_E2E_URL, javaScriptEnabled: false, locale: 'zh-CN',
+    colorScheme: 'light', viewport: { width: 1000, height: 620 },
+  });
+  try {
+    const index = await guest.newPage();
+    await index.goto(root);
+    await index.getByRole('link', { name: dir + '/' }).click();
+    const download = index.waitForEvent('download');
+    await index.getByRole('link', { name: filename }).click();
+    expect(await readFile((await (await download).path())!, 'utf8')).toBe(raw);
+    await index.screenshot({ path: testInfo.outputPath('index-light.png') });
+    await index.getByRole('link', { name: '预览' }).click();
+    await expect(index.locator('article h1')).toHaveText('Build #42');
+    await expect(index.locator('article td')).toHaveCount(4);
+    await expect(index.locator('script, img, form, input')).toHaveCount(0);
+    await index.screenshot({ path: testInfo.outputPath('report-light.png') });
+    await index.emulateMedia({ colorScheme: 'dark' });
+    await index.setViewportSize({ width: 375, height: 720 });
+    await index.reload();
+    await expect(index.locator('article h1')).toBeVisible();
+    await index.screenshot({ path: testInfo.outputPath('report-mobile.png') });
+    await index.getByRole('link', { name: repo.name + '/' }).click();
+    await expect(index).toHaveURL(new RegExp(root + '$'));
+
+    // A public listing must not turn a blocked download into readable report content.
+    const policy = await page.request.put('/api/v1/repositories/' + repo.id + '/security/license-policy', {
+      headers, data: { licensePolicyMode: 'enforce', blockUnknownLicense: true },
+    });
+    expect(policy.status()).toBe(200);
+    const apiReport = '/api/v1/repositories/' + repo.id + '/assets/html-report?path=' + encodeURIComponent(dir + '/' + filename);
+    for (const route of [file, folder + '?report=' + encodeURIComponent(filename), apiReport]) {
+      const denied = await guest.request.get(route);
+      expect(denied.status(), route).toBe(403);
+      expect(await denied.text()).not.toContain('Release verification');
+    }
+  } finally {
+    await guest.close();
+  }
+});
+
+test('HTML View navigates authorized group members in resolution order', async ({ page, browser }, testInfo) => {
+  const headers = await signIn(page);
+  const create = async (name: string, anonymousRead: boolean, memberIds?: string[]) => {
+    const resp = await page.request.post('/api/v1/repositories', {
+      headers, data: { name, anonymousRead, format: 'raw', type: memberIds ? 'group' : 'hosted', memberIds },
+    });
+    expect(resp.status()).toBe(201);
+    return await resp.json() as Repository;
+  };
+  const a = await create('index-first', true);
+  const b = await create('index-last', true);
+  const hidden = await create('index-hidden', false);
+  const group = await create('index-public', true, [b.id, hidden.id, a.id]);
+  await page.goto('/repositories/' + group.id + '?tab=html');
+  const links = 'ol a[href*="tab=html"]';
+  await expect(page.locator(links)).toHaveText(['1index-last', '2index-hidden', '3index-first']);
+  const guest = await browser.newPage({ baseURL: process.env.ARKA_CONSOLE_E2E_URL, locale: 'en-US' });
+  try {
+    await guest.goto('/public/repositories/' + group.id + '?tab=html');
+    await expect(guest.locator(links)).toHaveText(['1index-last', '2index-first']);
+    await expect(guest.locator('body')).not.toContainText(hidden.name);
+    await guest.screenshot({ path: testInfo.outputPath('group-public.png') });
+    await guest.locator(links).first().click();
+    await expect(guest).toHaveURL(new RegExp('/public/repositories/' + b.id + '[?]tab=html'));
+    await expect(guest.getByRole('heading', { name: b.name })).toBeVisible();
+  } finally {
+    await guest.close();
+  }
 });

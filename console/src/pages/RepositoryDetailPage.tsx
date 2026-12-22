@@ -349,7 +349,7 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
         </Tabs.Content>
 
         <Tabs.Content value="html" className="min-h-0 flex-1 overflow-y-auto" key={searchParams.get('dir')}>
-          <RepositoryDirectory repo={repo} />
+          <RepositoryDirectory repo={repo} publicMode={publicMode} />
         </Tabs.Content>
         <RepositorySnippetsTab id={id} active={tab === 'snippets'} />
 

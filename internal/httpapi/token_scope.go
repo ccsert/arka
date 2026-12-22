@@ -27,7 +27,7 @@ func enforceAPITokenScope(ctx huma.Context, next func(huma.Context)) {
 	case "getCurrentPrincipal", "listMyTokens", "getHealth", "getReadiness", "getOverview", "getSystemBranding",
 		"listFormats", "listRepositories", "getRepository", "getRepositorySnippets", "searchAssets",
 		"getAssetProperties", "listBuilds", "getBuild",
-		"listRepositoryArtifacts", "listRepositoryAssets", "browseRepositoryTree", "getRepositoryAssetDetail",
+		"listRepositoryArtifacts", "listRepositoryAssets", "browseRepositoryTree", "getRepositoryAssetDetail", "getRepositoryHTMLReport",
 		"getRepositoryLicenseCompliance", "getRepositorySecurityPolicy", "listRepositoryScans", "getVulnerabilityScan",
 		"listRepositorySBOMs", "getAssetSBOM", "listAssetSignatures", "listAuditEvents", "exportAuditEvents":
 		required = domain.PermRead

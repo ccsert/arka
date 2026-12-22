@@ -34,6 +34,7 @@ func (s *Server) registerRepositoryRoutes() {
 					NexusPathCompat:       d.Capabilities.NexusPathCompat,
 					HostedDirectoryDelete: d.Capabilities.HostedDirectoryDelete,
 					RetentionRecovery:     d.Capabilities.RetentionRecovery,
+					HostedHTMLReports:     d.Capabilities.HostedHTMLReports,
 				},
 			})
 		}
@@ -416,6 +417,13 @@ func (s *Server) registerRepositoryRoutes() {
 		Summary:     "Inspect an asset by repository-relative path",
 		Tags:        []string{"Artifacts"},
 	}, s.getRepositoryAssetDetail)
+
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "getRepositoryHTMLReport", Method: http.MethodGet,
+		Path:    "/api/v1/repositories/{id}/assets/html-report",
+		Summary: "Read a static HTML report with active content and external resources removed",
+		Tags:    []string{"Artifacts"},
+	}, s.getRepositoryHTMLReport)
 
 	huma.Register(s.humaAPI, huma.Operation{
 		OperationID:   "deleteRepositoryAsset",

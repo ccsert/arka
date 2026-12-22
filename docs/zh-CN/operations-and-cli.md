@@ -69,6 +69,30 @@ arkactl branding reset --json
 - 私有下载在协议请求中发送 `X-Arka-Download: stream`，使用当前身份同源读取。反向代理应转发此请求头和 `Range`。该请求头只关闭对象存储预签名跳转，不授予额外权限。未发送请求头的客户端继续沿用原有卸载策略。
 - 迁移 `0038` 为每个文件增加变体属性和内容角色字段。老文件可从路径恢复部分展示信息。迁移不会扫描历史 Blob，也不会批量改写已有坐标。升级前请在副本中核对历史 OCI 附件、RPM epoch、Terraform 模块与提供程序。旧版服务不会更新新增字段，回退期间应暂停写入并核对恢复后的文件属性。
 
+### 独立 HTML 目录和静态报告
+
+在仓库详情的 **HTML 目录** 进入一个目录，点「打开独立目录」。公开门户也有这个入口。独立页由 Arka 直接输出 HTML，关闭 JavaScript 或未部署 Console 时仍可使用。入口代理需要将 `/browse/` 转发给 Arka。文件下载使用各格式的原有协议地址，原有 `/repository/` 和 `/v2/` 路由保持不变。
+
+| 操作 | 示例 |
+| --- | --- |
+| 浏览仓库根目录 | `/browse/releases/` |
+| 进入带空格的目录 | `/browse/releases/ci/build%2042/` |
+| 打开静态报告 | `/browse/releases/ci/build%2042/?report=index.html` |
+| 限制每页条数 | `/browse/releases/?limit=25`，后续跟随 `rel="next"` 的链接 |
+
+独立目录每页默认 100 项，`limit` 可选 1 到 100。文件名链接下载原文件，「预览」读取同目录下的指定报告。路径按段编码，`report` 只接受文件名。访问者只能看到自己有权读取的目录、文件和计数。Proxy 只列已缓存的内容。Group 按解析顺序列出可访问的成员仓库，同一成员只出现一次。选择成员会进入该仓库，按成员仓库自身权限浏览和下载。这里不合并成员目录，也不预测同名文件的最终下载来源。
+
+**私有仓库**　独立链接不传递 Console 登录令牌。浏览器可用 Basic 身份验证，命令行也可使用 Bearer 请求头。只在控制台中登录的用户可直接点「预览报告」。复制报告链接后，收件人仍需有自己的读取权限。不要把凭据放入 URL。
+
+**报告限制**　Raw 托管仓库支持不超过 1 MiB 的 UTF-8 `.html` 和 `.htm` 文件。预览会保留标题、段落、列表、表格和代码块等结构，使用统一样式。脚本、原始样式、图片、表单及外部资源不加载。仅靠脚本生成内容的报告会显示提示。原文件不变。预览受下载策略约束，成功读取会计入下载记录，影响基于闲置天数的留存判断。只看目录或对独立报告发送 HEAD 不计下载。
+
+```bash
+arkactl asset tree "$GROUP_ID" --include-members --json
+arkactl asset html-report "$REPO_ID" --path 'ci/build 42/index.html' --json
+```
+
+管理接口 `GET /api/v1/repositories/{id}/assets/html-report?path=...` 返回路径、原文件 SHA-256 和静态 `fragment`。自建页面嵌入时应使用禁止脚本和同源访问的沙箱。目录客户端可以通过 `assets/tree` 返回的 `htmlReports` 判断是否提供预览。
+
 ## Artifactory 与 Harbor v2.0 迁移导入
 
 使用 `arkactl migration sources add --driver artifactory` 或 `--driver harbor` 注册迁移源：Basic 认证（含 Harbor Robot 账号）使用 `--username` / `--password`，Bearer 令牌使用 `--bearer-token`，Artifactory API Key 可只传 `--password` 并留空用户名。非回环地址上的认证请求强制使用 HTTPS，Harbor 的 `/v2/token` realm 必须与源地址同源。

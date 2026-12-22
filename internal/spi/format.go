@@ -14,6 +14,7 @@ import (
 
 // FormatCapabilities declares what repository types and features a format driver supports.
 type FormatCapabilities struct {
+	HostedHTMLReports     bool
 	RetentionRecovery     bool
 	Hosted                bool
 	Proxy                 bool

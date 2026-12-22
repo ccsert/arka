@@ -249,6 +249,7 @@ func NewServer(opts ServerOptions) *Server {
 	if opts.Kernel != nil {
 		protoRouter := protocol.NewRouter(opts.Kernel, opts.DistributionHosts)
 		mux.Handle("/repository/", protoRouter)
+		mux.HandleFunc("/browse/", protoRouter.ServeIndex)
 		mux.HandleFunc("/v2", protoRouter.ServeV2)
 		mux.HandleFunc("/v2/", protoRouter.ServeV2)
 
@@ -384,7 +385,7 @@ func (s *Server) withMiddleware(next http.Handler, protocolAuth bool) http.Handl
 			principal, err := authenticate(ctx, r)
 			if err != nil {
 				// Invalid explicit Authorization header fails closed immediately.
-				if protocolAuth || strings.HasPrefix(r.URL.Path, "/repository/") || r.URL.Path == "/v2" || strings.HasPrefix(r.URL.Path, "/v2/") {
+				if protocolAuth || strings.HasPrefix(r.URL.Path, "/browse/") || strings.HasPrefix(r.URL.Path, "/repository/") || r.URL.Path == "/v2" || strings.HasPrefix(r.URL.Path, "/v2/") {
 					sw.Header().Set("WWW-Authenticate", `Basic realm="Arka"`)
 					http.Error(sw, "unauthorized", http.StatusUnauthorized)
 					return
