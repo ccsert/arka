@@ -228,6 +228,7 @@ type ArtifactList struct {
 }
 
 type Asset struct {
+	Role             string     `json:"role,omitempty" enum:"primary,variant,metadata,index,evidence,internal"`
 	ID               string     `json:"id"`
 	RepoID           string     `json:"repoId"`
 	ArtifactID       *string    `json:"artifactId,omitempty"`
@@ -269,16 +270,20 @@ type AssetSecuritySummary struct {
 }
 
 type AssetDetailResponse struct {
-	Asset         Asset                 `json:"asset"`
-	RepoName      string                `json:"repoName"`
-	Format        string                `json:"format"`
-	RepoType      string                `json:"repoType"`
-	Filename      string                `json:"filename"`
-	DownloadPath  string                `json:"downloadPath"`
-	Artifact      *Artifact             `json:"artifact,omitempty"`
-	UsageSnippets []ClientSnippet       `json:"usageSnippets"`
-	SiblingAssets []Asset               `json:"siblingAssets"`
-	Security      *AssetSecuritySummary `json:"security"`
+	Aliases         []string              `json:"aliases,omitempty" doc:"Readable aliases currently pointing to the selected version"`
+	Withdrawn       *bool                 `json:"withdrawn,omitempty" doc:"Withdrawal status, only when confirmed by matching registry metadata"`
+	RequiredSDK     string                `json:"requiredSdk,omitempty"`
+	DependencyNames []string              `json:"dependencyNames,omitempty"`
+	Asset           Asset                 `json:"asset"`
+	RepoName        string                `json:"repoName"`
+	Format          string                `json:"format"`
+	RepoType        string                `json:"repoType"`
+	Filename        string                `json:"filename"`
+	DownloadPath    string                `json:"downloadPath"`
+	Artifact        *Artifact             `json:"artifact,omitempty"`
+	UsageSnippets   []ClientSnippet       `json:"usageSnippets"`
+	SiblingAssets   []Asset               `json:"siblingAssets"`
+	Security        *AssetSecuritySummary `json:"security"`
 }
 
 type AssetList struct {

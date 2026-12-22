@@ -52,6 +52,13 @@ arkactl branding reset --json
 
 ---
 
+## 浏览和下载制品
+
+- Console 主搜索使用 `/api/v1/search?view=primary`。主文件和可用变体都会返回，包含独立发布的 POM。打开高级搜索中的「包含配套文件和底层对象」可查看其余文件。精确摘要查询仍覆盖所有可读对象。Raw 和模型仓库不会按扩展名隐藏文件。
+- 仓库的 `assets` 和 `assets/tree` 支持 `order=version`。服务端在分页前排序，版本详情优先展示归档。跨格式搜索按格式分组，在组内使用驱动的比较规则。目录树传入精确的 `focus` 路径时，页外命中单独返回，不改变页大小和游标。使用路径授权的账号只会看到可读文件对应的组件和版本。
+- 私有下载在协议请求中发送 `X-Arka-Download: stream`，使用当前身份同源读取。反向代理应转发此请求头和 `Range`。该请求头只关闭对象存储预签名跳转，不授予额外权限。未发送请求头的客户端继续沿用原有卸载策略。
+- 迁移 `0038` 为每个文件增加变体属性和内容角色字段。老文件可从路径恢复部分展示信息。迁移不会扫描历史 Blob，也不会批量改写已有坐标。升级前请在副本中核对历史 OCI 附件、RPM epoch、Terraform 模块与提供程序。旧版服务不会更新新增字段，回退期间应暂停写入并核对恢复后的文件属性。
+
 ## Artifactory 与 Harbor v2.0 迁移导入
 
 使用 `arkactl migration sources add --driver artifactory` 或 `--driver harbor` 注册迁移源：Basic 认证（含 Harbor Robot 账号）使用 `--username` / `--password`，Bearer 令牌使用 `--bearer-token`，Artifactory API Key 可只传 `--password` 并留空用户名。非回环地址上的认证请求强制使用 HTTPS，Harbor 的 `/v2/token` realm 必须与源地址同源。

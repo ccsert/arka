@@ -48,6 +48,10 @@ type ArtifactStore interface {
 	OverviewStats(ctx context.Context) (OverviewStats, error)
 }
 
+type VersionOrderedAssetStore interface {
+	ListAssetsByVersion(context.Context, domain.RepoID, AssetBrowse) ([]domain.Asset, int64, error)
+}
+
 // ArtifactComponentStore backs the human-facing component and version hierarchy.
 type ArtifactComponentStore interface {
 	ListArtifactComponents(context.Context, domain.RepoID, string, int, int) ([]domain.Artifact, int64, error)

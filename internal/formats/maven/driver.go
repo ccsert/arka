@@ -653,3 +653,18 @@ func setHeaders(w http.ResponseWriter, asset domain.Asset) {
 	w.Header().Set("X-Checksum-Sha1", asset.SHA1)
 	w.Header().Set("X-Checksum-Md5", asset.MD5)
 }
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Classify: func(p string) spi.AssetRole {
+		if isChecksumFile(p) || strings.HasSuffix(p, ".asc") || strings.HasSuffix(p, ".sig") {
+			return spi.Evidence
+		}
+		if strings.HasSuffix(p, "maven-metadata.xml") {
+			return spi.Index
+		}
+		if strings.HasSuffix(p, ".pom") || strings.HasSuffix(p, "-sources.jar") || strings.HasSuffix(p, "-javadoc.jar") {
+			return spi.Variant
+		}
+		return spi.Primary
+	}, Compare: compareMavenVersions}
+}

@@ -25,6 +25,19 @@ func (k *Kernel) AssetScope(repo domain.Repository, path string, coordinate *spi
 	return scope
 }
 
+// A catalog namespace can include a kind or platform that is not part
+// of the original grant. Always authorize those assets in their protocol scope.
+func (k *Kernel) storedAssetScope(repo domain.Repository, path string, stored *spi.Coordinate) auth.ResourceScope {
+	if stored != nil && k.formats != nil {
+		if driver, ok := k.formats.Get(repo.Format); ok {
+			if _, c, err := driver.ParsePath(path); err == nil && c != nil && c.CatalogNamespace != "" {
+				return k.AssetScope(repo, path, c)
+			}
+		}
+	}
+	return k.AssetScope(repo, path, stored)
+}
+
 func (k *Kernel) authorizeAssetMutation(ctx context.Context, repo domain.Repository, path string, coordinate *spi.Coordinate) error {
 	actor := auth.PrincipalFrom(ctx)
 	if source, bound := spi.AssetMutationSource(ctx, repo.ID); bound {

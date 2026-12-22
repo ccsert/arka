@@ -193,3 +193,19 @@ func putSparseIndex(ctx context.Context, repo domain.Repository, path string, ra
 	})
 	return err
 }
+
+func (*Driver) AssetFacts(asset domain.Asset, art domain.Artifact, read spi.CompanionReader) spi.AssetFacts {
+	sparse, err := SparseIndexPath(art.Name)
+	if err != nil || art.Version == "" {
+		return spi.AssetFacts{}
+	}
+	entries, err := parseIndexEntries(read("index/"+sparse), art.Name)
+	if err == nil {
+		for _, e := range entries {
+			if e.Vers == art.Version && strings.EqualFold(e.Cksum, asset.SHA256) {
+				return spi.AssetFacts{Withdrawn: &e.Yanked}
+			}
+		}
+	}
+	return spi.AssetFacts{}
+}

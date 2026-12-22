@@ -141,6 +141,9 @@ func (d *Driver) handleManifestPut(w http.ResponseWriter, r *http.Request, repo 
 		// If reference is a tag, also store at manifests/tags/{name}/{tag} with Coordinate{Namespace: imageName, Name: imageName, Version: reference}.
 		if !isDigest {
 			tagCoord := buildCoord(imageName, ref)
+			if subject != "" {
+				tagCoord.RoleOverride = spi.Evidence
+			}
 			sourcePath = fmt.Sprintf("manifests/tags/%s/%s", imageName, ref)
 			if _, err := rt.PutAsset(ctx, spi.PutAssetRequest{
 				Repository:     repo,

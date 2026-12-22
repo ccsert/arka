@@ -416,6 +416,7 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
                       })}
                     </div>
                     <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      {Boolean(runResult.companionCount) && <span className="mr-1">{t('dirDelete.companions', { count: runResult.companionCount ?? 0 })}</span>}
                       {t(runResult.dryRun ? 'retention.previewNotDeleted' : 'retention.gcReclaimNote')}
                     </div>
                   </div>

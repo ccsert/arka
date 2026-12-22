@@ -3,7 +3,7 @@ package api
 import "time"
 
 type SearchAssetsInput struct {
-	Order     string   `query:"order" enum:",version" doc:"Version orders comparable numeric versions descending, then updated time descending. Requires exact or offset pagination."`
+	Order     string   `query:"order" enum:",version" doc:"Group by format, then use its release ordering before offset pagination. Exact labels are preserved."`
 	View      string   `query:"view" enum:",primary,all" doc:"Primary hides format-specific storage internals; all includes them. Exact digests remain searchable."`
 	Property  []string `query:"property,explode" nullable:"false" maxItems:"64" doc:"Repeatable exact key=value filters combined with AND"`
 	Query     string   `query:"q" doc:"Case-insensitive substring in the asset path, repository, or component coordinates"`
@@ -22,6 +22,7 @@ type SearchAssetsInput struct {
 }
 
 type SearchAssetItem struct {
+	Role         string    `json:"role,omitempty" enum:"primary,variant,metadata,index,evidence,internal"`
 	AssetID      string    `json:"assetId" format:"uuid"`
 	RepoID       string    `json:"repoId" format:"uuid"`
 	RepoName     string    `json:"repoName"`

@@ -35,8 +35,31 @@ func archiveSuffix(file string) string {
 	return ""
 }
 
+func channelParts(rel string) ([]string, error) {
+	if !strings.Contains(rel, "!") {
+		return spi.PackagePathParts(rel)
+	}
+	// An epoch separator belongs only in the version segment of the archive.
+	dir, file, ok := strings.Cut(rel, "/")
+	if ok && spi.ValidPackagePart(dir) && archiveSuffix(file) != "" {
+		if _, valid := identityFromFilename(dir, file); valid {
+			return []string{dir, file}, nil
+		}
+	}
+	return nil, domain.InvalidInput("invalid channel archive")
+}
+
+func packageCoordinate(pkg packageInfo) *spi.Coordinate {
+	attrs, _ := json.Marshal(struct {
+		Build  string `json:"build"`
+		Number int64  `json:"buildNumber"`
+		Subdir string `json:"subdir"`
+	}{pkg.Build, pkg.BuildNumber, pkg.Subdir})
+	return &spi.Coordinate{Name: pkg.Name, Version: pkg.Version, VariantAttributes: attrs}
+}
+
 func (*Driver) ParsePath(rel string) (string, *spi.Coordinate, error) {
-	parts, err := spi.PackagePathParts(rel)
+	parts, err := channelParts(rel)
 	if err != nil {
 		return "", nil, err
 	}
@@ -45,7 +68,7 @@ func (*Driver) ParsePath(rel string) (string, *spi.Coordinate, error) {
 	}
 	if len(parts) == 2 && archiveSuffix(parts[1]) != "" {
 		if pkg, ok := identityFromFilename(parts[0], parts[1]); ok {
-			return rel, &spi.Coordinate{Name: pkg.Name, Version: pkg.Version}, nil
+			return rel, packageCoordinate(pkg), nil
 		}
 	}
 	return "", nil, domain.InvalidInput("invalid Conda channel path")
@@ -53,7 +76,7 @@ func (*Driver) ParsePath(rel string) (string, *spi.Coordinate, error) {
 
 func (d *Driver) PlanMigrationAsset(remote spi.RemoteAsset) (spi.MigrationAssetPlan, error) {
 	rel := strings.TrimPrefix(remote.Path, "/")
-	if _, err := spi.PackagePathParts(rel); err != nil {
+	if _, err := channelParts(rel); err != nil {
 		return spi.MigrationAssetPlan{}, err
 	}
 	file := path.Base(rel)
@@ -77,13 +100,14 @@ func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Re
 		return domain.Asset{}, err
 	}
 	defer cleanup()
-	if _, err := readIndex(file, size, clean); err != nil {
+	pkg, err := readIndex(file, size, clean)
+	if err != nil {
 		return domain.Asset{}, err
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return domain.Asset{}, err
 	}
-	return rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: clean, Coordinate: coord, Body: file,
+	return rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: clean, Coordinate: packageCoordinate(pkg), Body: file,
 		ContentType: "application/octet-stream", ExpectedSHA256: sha})
 }
 
@@ -134,4 +158,8 @@ func (*Driver) ClientSnippets(base string, repo domain.Repository) []spi.ClientS
 		{Title: "Install a package", Language: "bash", Content: "conda install -c '" + root + "' <package>"},
 		{Title: "Upload a package", Language: "bash", Content: "curl --upload-file demo-1.0-0.conda '" + root + "/noarch/demo-1.0-0.conda'"},
 	}
+}
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Classify: spi.Archives(spi.Index, ".conda", ".tar.bz2"), Compare: compareConda, CompareVariant: compareBuild, FileAttributes: true}
 }

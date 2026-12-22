@@ -50,6 +50,14 @@ export const zAsset = z.object({
     origin: z.string(),
     path: z.string(),
     repoId: z.string(),
+    role: z.enum([
+        'primary',
+        'variant',
+        'metadata',
+        'index',
+        'evidence',
+        'internal'
+    ]).optional(),
     sha1: z.string(),
     sha256: z.string(),
     sha512: z.string(),
@@ -167,6 +175,8 @@ export const zAssetTreeResponse = z.object({
     evidence: zAssetEvidenceStatusList.optional(),
     evidenceUnavailable: z.boolean().optional(),
     files: z.array(zAsset).nullable(),
+    focusedDirectory: zAssetTreeDirectory.optional(),
+    focusedFile: zAsset.optional(),
     hasMore: z.boolean(),
     nextCursor: z.string(),
     prefix: z.string(),
@@ -542,6 +552,7 @@ export const zDeleteDirectoryRequest = z.object({
 export const zDirectoryDeletePreviewResponse = z.object({
     $schema: z.string().url().readonly().optional(),
     allowed: z.boolean(),
+    companionCount: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }).optional(),
     deniedCount: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     matchedCount: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     prefix: z.string(),
@@ -788,16 +799,20 @@ export const zAssetSecuritySummary = z.object({
 
 export const zAssetDetailResponse = z.object({
     $schema: z.string().url().readonly().optional(),
+    aliases: z.array(z.string()).nullish(),
     artifact: zArtifact.optional(),
     asset: zAsset,
+    dependencyNames: z.array(z.string()).nullish(),
     downloadPath: z.string(),
     filename: z.string(),
     format: z.string(),
     repoName: z.string(),
     repoType: z.string(),
+    requiredSdk: z.string().optional(),
     security: zAssetSecuritySummary,
     siblingAssets: z.array(zAsset).nullable(),
-    usageSnippets: z.array(zClientSnippet).nullable()
+    usageSnippets: z.array(zClientSnippet).nullable(),
+    withdrawn: z.boolean().optional()
 });
 
 export const zLicensePolicyProblem = z.object({
@@ -1452,6 +1467,7 @@ export const zRetentionSemanticSummary = z.object({
 export const zRetentionRunResult = z.object({
     $schema: z.string().url().readonly().optional(),
     candidates: z.array(zRetentionCandidate).nullish(),
+    companionCount: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }).optional(),
     deletedAssets: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     deletedPaths: z.array(z.string()).nullable(),
     dryRun: z.boolean(),
@@ -1560,6 +1576,14 @@ export const zSearchAssetItem = z.object({
     repoId: z.string().uuid(),
     repoName: z.string(),
     repoType: z.string(),
+    role: z.enum([
+        'primary',
+        'variant',
+        'metadata',
+        'index',
+        'evidence',
+        'internal'
+    ]).optional(),
     sha1: z.string(),
     sha256: z.string(),
     sizeBytes: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
@@ -2360,16 +2384,20 @@ export const zArtifactListWritable = z.object({
 });
 
 export const zAssetDetailResponseWritable = z.object({
+    aliases: z.array(z.string()).nullish(),
     artifact: zArtifact.optional(),
     asset: zAsset,
+    dependencyNames: z.array(z.string()).nullish(),
     downloadPath: z.string(),
     filename: z.string(),
     format: z.string(),
     repoName: z.string(),
     repoType: z.string(),
+    requiredSdk: z.string().optional(),
     security: zAssetSecuritySummary,
     siblingAssets: z.array(zAsset).nullable(),
-    usageSnippets: z.array(zClientSnippet).nullable()
+    usageSnippets: z.array(zClientSnippet).nullable(),
+    withdrawn: z.boolean().optional()
 });
 
 export const zAssetListWritable = z.object({
@@ -2443,6 +2471,8 @@ export const zAssetTreeResponseWritable = z.object({
     evidence: zAssetEvidenceStatusList.optional(),
     evidenceUnavailable: z.boolean().optional(),
     files: z.array(zAsset).nullable(),
+    focusedDirectory: zAssetTreeDirectory.optional(),
+    focusedFile: zAsset.optional(),
     hasMore: z.boolean(),
     nextCursor: z.string(),
     prefix: z.string(),
@@ -2741,6 +2771,7 @@ export const zDeleteRepositoryNamedReferencesRequestWritable = z.object({
 
 export const zDirectoryDeletePreviewResponseWritable = z.object({
     allowed: z.boolean(),
+    companionCount: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }).optional(),
     deniedCount: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     matchedCount: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     prefix: z.string(),
@@ -3258,6 +3289,7 @@ export const zRetentionRunRequestWritable = z.object({
 
 export const zRetentionRunResultWritable = z.object({
     candidates: z.array(zRetentionCandidate).nullish(),
+    companionCount: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }).optional(),
     deletedAssets: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     deletedPaths: z.array(z.string()).nullable(),
     dryRun: z.boolean(),
@@ -4613,6 +4645,7 @@ export const zListRepositoryAssetsPath = z.object({
 
 export const zListRepositoryAssetsQuery = z.object({
     prefix: z.string().optional(),
+    order: z.enum(['path', 'version']).optional(),
     artifactId: z.string().uuid().optional(),
     limit: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(200)).optional().default(BigInt(50)),
     offset: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }).optional().default(BigInt(0)),
@@ -4643,8 +4676,10 @@ export const zBrowseRepositoryTreePath = z.object({
 
 export const zBrowseRepositoryTreeQuery = z.object({
     prefix: z.string().optional(),
+    order: z.enum(['path', 'version']).optional(),
     limit: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(500)).optional().default(BigInt(200)),
     cursor: z.string().optional(),
+    focus: z.string().optional(),
     includeEvidence: z.boolean().optional()
 });
 

@@ -95,9 +95,14 @@ func upsertMigrationRows(ctx context.Context, tx pgx.Tx, repo domain.RepoID, bat
 	sha256, sha1, md5, sha512 := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
 	etags := make([]string, n)
 	cached := make([]*time.Time, n)
+	roles, variants := make([]string, n), make([]*string, n)
 	users, ips := make([]string, n), make([]string, n)
 	for i, w := range batch {
 		a := w.asset
+		roles[i] = a.RoleOverride
+		if len(a.VariantAttributes) > 0 {
+			variants[i] = new(string(a.VariantAttributes))
+		}
 		ids[i] = a.ID
 		if ids[i].IsZero() {
 			ids[i] = domain.NewAssetID()
@@ -106,9 +111,9 @@ func upsertMigrationRows(ctx context.Context, tx pgx.Tx, repo domain.RepoID, bat
 		sha256[i], sha1[i], md5[i], sha512[i] = a.SHA256, a.SHA1, a.MD5, a.SHA512
 		etags[i], cached[i], users[i], ips[i] = a.UpstreamETag, a.CachedAt, a.Uploader, a.UploaderIP
 	}
-	rows, err := tx.Query(ctx, `INSERT INTO assets (repo_id,id,artifact_id,blob_id,path,content_type,size_bytes,sha256,sha1,md5,sha512,upstream_etag,cached_at,uploader,uploader_ip,origin)
+	rows, err := tx.Query(ctx, `INSERT INTO assets (repo_id,id,artifact_id,blob_id,path,content_type,size_bytes,sha256,sha1,md5,sha512,upstream_etag,cached_at,uploader,uploader_ip,role_override,variant_attributes,origin)
 		SELECT $1,u.*,'migration' FROM unnest($2::uuid[],$3::uuid[],$4::uuid[],$5::text[],$6::text[],$7::bigint[],
-			$8::text[],$9::text[],$10::text[],$11::text[],$12::text[],$13::timestamptz[],$14::text[],$15::text[]) u`+assetConflictReturning, repo, ids, artifacts, blobs, paths, types, sizes, sha256, sha1, md5, sha512, etags, cached, users, ips)
+			$8::text[],$9::text[],$10::text[],$11::text[],$12::text[],$13::timestamptz[],$14::text[],$15::text[],$16::text[],$17::jsonb[]) u`+assetConflictReturning, repo, ids, artifacts, blobs, paths, types, sizes, sha256, sha1, md5, sha512, etags, cached, users, ips, roles, variants)
 	if err != nil {
 		return nil, err
 	}

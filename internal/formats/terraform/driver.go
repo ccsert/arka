@@ -76,6 +76,24 @@ func parseRoute(rel string) (route, error) {
 	if out.operation == "" {
 		return route{}, domain.InvalidInput("invalid Terraform registry path")
 	}
+	c := out.coordinate
+	if c != nil {
+		c.CatalogNamespace = out.kind + "/" + c.Namespace
+		var target platform
+		var provider string
+		if out.kind == "modules" {
+			provider = out.parts[3]
+			c.CatalogNamespace += "/" + provider
+		} else if out.operation == "asset" {
+			target, _ = providerPlatform(c.Name, c.Version, out.parts[4])
+		}
+		c.VariantAttributes, _ = json.Marshal(struct {
+			Kind     string `json:"kind"`
+			Provider string `json:"provider,omitempty"`
+			OS       string `json:"os,omitempty"`
+			Arch     string `json:"arch,omitempty"`
+		}{out.kind, provider, target.OS, target.Arch})
+	}
 	return out, nil
 }
 
@@ -181,4 +199,8 @@ func (*Driver) ClientSnippets(base string, repo domain.Repository) []spi.ClientS
 		{Title: "Module archive source", Language: "hcl", Content: "module \"example\" {\n  source = \"" + root + "/modules/example/demo/aws/1.0.0/demo.zip\"\n}"},
 		{Title: "Upload a provider", Language: "bash", Content: "curl --upload-file terraform-provider-demo_1.0.0_linux_amd64.zip '" + root + "/providers/example/demo/1.0.0/terraform-provider-demo_1.0.0_linux_amd64.zip'"},
 	}
+}
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Classify: spi.Archives(spi.Evidence, ".zip", ".tar.gz"), FileAttributes: true}
 }

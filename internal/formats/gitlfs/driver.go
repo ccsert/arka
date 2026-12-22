@@ -327,3 +327,7 @@ func (*Driver) ClientSnippets(base string, repo domain.Repository) []spi.ClientS
 		{Title: "Push or pull LFS objects", Language: "bash", Content: "git lfs push origin main\ngit lfs pull"},
 	}
 }
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Compare: spi.Unversioned}
+}

@@ -44,7 +44,14 @@ func (*Driver) ParsePath(rel string) (string, *spi.Coordinate, error) {
 		}
 	} else if strings.HasSuffix(file, ".apk") && (len(parts) == 1 || len(parts) == 2 || len(parts) == 4) {
 		if match := apkName.FindStringSubmatch(file); match != nil {
-			return rel, &spi.Coordinate{Name: match[1], Version: match[2]}, nil
+			coord := &spi.Coordinate{Name: match[1], Version: match[2]}
+			if len(parts) > 1 {
+				coord.VariantAttributes, _ = json.Marshal(struct {
+					Arch    string `json:"arch"`
+					Channel string `json:"channel"`
+				}{parts[len(parts)-2], strings.Join(parts[:len(parts)-2], "/")})
+			}
+			return rel, coord, nil
 		}
 		return rel, nil, nil
 	}
@@ -99,8 +106,12 @@ func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Re
 		return domain.Asset{}, err
 	}
 	canonical := prefix + "/" + pkg.Arch + "/" + pkg.filename()
+	_, coord, err := d.ParsePath(canonical)
+	if err != nil || coord == nil {
+		return domain.Asset{}, domain.InvalidInput("invalid APK identity")
+	}
 	return rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: canonical, Body: file,
-		ContentType: "application/vnd.alpine.apk", Coordinate: &spi.Coordinate{Name: pkg.Name, Version: pkg.Version}, ExpectedSHA256: sha})
+		ContentType: "application/vnd.alpine.apk", Coordinate: coord, ExpectedSHA256: sha})
 }
 
 func (d *Driver) Serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolRequest, rt spi.Runtime) {
@@ -175,4 +186,29 @@ func serveDownload(w http.ResponseWriter, r *http.Request, req spi.ProtocolReque
 		return spi.ServeAsset(w, r, rt, member, target, spi.ServeAssetOptions{AllowPresignRedirect: !mutable})
 	}
 	return domain.NotFound("Alpine package or index not found")
+}
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Classify: spi.Archives(spi.Index, ".apk"), FileAttributes: true, Compare: func(a, b string) int {
+		av, ar, _ := strings.Cut(a, "-r")
+		bv, br, _ := strings.Cut(b, "-r")
+		if c := spi.CompareSegments(av, bv, func(v string) int {
+			switch v {
+			case "alpha":
+				return -4
+			case "beta":
+				return -3
+			case "pre":
+				return -2
+			case "rc":
+				return -1
+			case "p":
+				return 2
+			}
+			return 1
+		}); c != 0 {
+			return c
+		}
+		return spi.CompareDigits(ar, br)
+	}}
 }

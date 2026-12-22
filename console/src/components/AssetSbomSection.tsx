@@ -70,6 +70,20 @@ export function AssetSbomSection({
     URL.revokeObjectURL(url);
   };
 
+  const emptyAssessment = !assessment || (
+    !assessment.hasEvidence && assessment.componentCount === 0 && assessment.outcome === 'unknown' &&
+    !assessment.violations?.length && !assessment.licenseExpressions?.length
+  );
+  const [expanded, setExpanded] = useState(false);
+  if (!expanded && !doc && emptyAssessment && (sbomQuery.isSuccess || isNotFound)) {
+    return (
+      <section data-testid="asset-sbom-section" className="flex flex-wrap items-center justify-between gap-2 px-6 py-2 text-xs text-[var(--text-muted)]">
+        <span>{t('sbom.emptyOrRestricted')}</span>
+        <Button size="sm" variant="ghost" onClick={() => setExpanded(true)}>{t('sbom.inspectorTitle')}</Button>
+      </section>
+    );
+  }
+
   return (
     <section
       className="px-6 py-4"

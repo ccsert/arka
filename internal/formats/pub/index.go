@@ -232,3 +232,28 @@ func archiveOptions(rt spi.Runtime, coord *spi.Coordinate) spi.ProxyCacheOptions
 		return rt.FetchUpstream(ctx, repo, rel)
 	}}
 }
+
+func (*Driver) AssetFacts(asset domain.Asset, art domain.Artifact, read spi.CompanionReader) spi.AssetFacts {
+	if !strings.HasSuffix(asset.Path, ".tar.gz") {
+		return spi.AssetFacts{}
+	}
+	var doc struct {
+		Version string `json:"version"`
+		SHA256  string `json:"archive_sha256"`
+		Spec    struct {
+			Environment struct {
+				SDK string `json:"sdk"`
+			} `json:"environment"`
+			Dependencies map[string]json.RawMessage `json:"dependencies"`
+		} `json:"pubspec"`
+	}
+	if json.Unmarshal(read(asset.Path+".json"), &doc) != nil || doc.Version != art.Version || doc.SHA256 != asset.SHA256 {
+		return spi.AssetFacts{}
+	}
+	facts := spi.AssetFacts{RequiredSDK: doc.Spec.Environment.SDK}
+	for name := range doc.Spec.Dependencies {
+		facts.DependencyNames = append(facts.DependencyNames, name)
+	}
+	slices.Sort(facts.DependencyNames)
+	return facts
+}

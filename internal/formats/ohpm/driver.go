@@ -223,3 +223,11 @@ func (*Driver) ClientSnippets(base string, repo domain.Repository) []spi.ClientS
 		{Title: "Publish a package", Language: "bash", Content: "ohpm publish demo.har --publish_registry '" + root + "'"},
 	}
 }
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Classify: spi.Archives(spi.Metadata, ".har", ".tgz")}
+}
+
+func (*Driver) AssetFacts(asset domain.Asset, art domain.Artifact, read spi.CompanionReader) spi.AssetFacts {
+	return spi.RegistryAliases(asset, art, read)
+}

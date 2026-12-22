@@ -149,7 +149,7 @@ it('loads all 201 files in the detail pane for a selected version and preserves 
     }
     return Response.json({}, { status: 404 });
   });
-  await renderView(browser);
+  await renderView(<RepositoryBrowser {...browser.props} repo={{...repo, format: 'npm'}} />);
   await click(control(container, 'button', 'Packages'));
 
   const artifact = () => container.querySelector<HTMLButtonElement>('button[aria-controls][aria-expanded]');

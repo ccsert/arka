@@ -212,3 +212,7 @@ func (*Driver) ClientSnippets(base string, repo domain.Repository) []spi.ClientS
 		{Title: "Authenticate and publish", Language: "bash", Content: "dart pub token add '" + root + "'\ndart pub publish"},
 	}
 }
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Classify: spi.Archives(spi.Metadata, ".tar.gz"), Compare: compareVersion}
+}

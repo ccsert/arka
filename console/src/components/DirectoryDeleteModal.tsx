@@ -253,6 +253,7 @@ export function DirectoryDeleteModal({
             </div>
 
             <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              {Boolean(preview.companionCount) && <span className="mr-1 font-medium text-[var(--text-primary)]">{t('dirDelete.companions', { count: preview.companionCount ?? 0 })}</span>}
               {t('dirDelete.gcFootnote')}
             </p>
 

@@ -238,3 +238,7 @@ func (*Driver) ClientSnippets(base string, repo domain.Repository) []spi.ClientS
 		{Title: "Upload a pod", Language: "bash", Content: "curl --upload-file Demo-1.0.0.tar.gz '" + root + "/pods/Demo/1.0.0/Demo-1.0.0.tar.gz'"},
 	}
 }
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Classify: spi.Archives(spi.Metadata, ".zip", ".tar.gz", ".tgz"), Compare: func(a, b string) int { return spi.CompareSegments(a, b, nil) }}
+}

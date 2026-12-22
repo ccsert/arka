@@ -76,11 +76,18 @@ func (k *Kernel) PutReindexMetadata(ctx context.Context, req spi.PutAssetRequest
 func (k *Kernel) recordAsset(ctx context.Context, req spi.PutAssetRequest, blob domain.Blob, reindexMetadata bool) (domain.Asset, error) {
 	var err error
 	var artifactID *domain.ArtifactID
+	var role string
+	var variant []byte
 	if req.Coordinate != nil && req.Coordinate.Name != "" {
+		namespace := req.Coordinate.Namespace
+		if req.Coordinate.CatalogNamespace != "" {
+			namespace = req.Coordinate.CatalogNamespace
+		}
+		role, variant = string(req.Coordinate.RoleOverride), req.Coordinate.VariantAttributes
 		art, err := k.store.UpsertArtifact(ctx, domain.Artifact{
 			ID:         domain.NewArtifactID(),
 			RepoID:     req.Repository.ID,
-			Namespace:  req.Coordinate.Namespace,
+			Namespace:  namespace,
 			Name:       req.Coordinate.Name,
 			Version:    req.Coordinate.Version,
 			Attributes: req.Coordinate.Attributes,
@@ -120,6 +127,7 @@ func (k *Kernel) recordAsset(ctx context.Context, req spi.PutAssetRequest, blob 
 	}
 
 	asset := domain.Asset{
+		RoleOverride: role, VariantAttributes: string(variant),
 		ID:           domain.NewAssetID(),
 		RepoID:       req.Repository.ID,
 		ArtifactID:   artifactID,

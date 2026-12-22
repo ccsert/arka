@@ -249,3 +249,7 @@ func (*Driver) ClientSnippets(base string, repo domain.Repository) []spi.ClientS
 		{Title: "Publish a collection", Language: "bash", Content: "ansible-galaxy collection publish example-demo-1.0.0.tar.gz --server arka"},
 	}
 }
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Classify: spi.Archives(spi.Metadata, ".tar.gz")}
+}

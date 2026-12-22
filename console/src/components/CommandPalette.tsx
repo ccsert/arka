@@ -1,4 +1,4 @@
-import { repositoryResultHref, useRepositoryDirectory } from '../lib/repositoryQueries';
+import { fileOnly, repositoryResultHref, useRepositoryDirectory } from '../lib/repositoryQueries';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -200,7 +200,7 @@ export function CommandPalette({
             ...(artifactsSearchQuery.data?.items ?? []).map((a) => ({
               id: `artifact-${a.assetId}`,
               group: gArts,
-              label: a.name ? `${a.namespace ? `${a.namespace}/` : ''}${a.name}${a.version ? `@${a.version}` : ''}` : a.path,
+              label: a.name && !fileOnly(a.format) ? `${a.namespace ? `${a.namespace}/` : ''}${a.name}${a.version ? `@${a.version}` : ''}` : a.path,
               meta: `${a.repoName} · ${a.format}`,
               icon: <FileCode2 className="h-3.5 w-3.5" />,
               run: () =>

@@ -177,3 +177,24 @@ func (*Driver) ClientSnippets(base string, repo domain.Repository) []spi.ClientS
 		{Title: "Publish a distribution", Language: "bash", Content: "curl --user '<username>:<token>' --upload-file package.zip '" + root + "/dists/vendor/package/1.0.0.zip'"},
 	}
 }
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Classify: spi.Archives(spi.Index, ".zip"), Compare: func(a, b string) int {
+		rank := func(s string) int {
+			switch s {
+			case "dev":
+				return -4
+			case "a", "alpha":
+				return -3
+			case "b", "beta":
+				return -2
+			case "rc":
+				return -1
+			case "p", "patch", "pl":
+				return 1
+			}
+			return -5
+		}
+		return spi.CompareSegments(strings.ToLower(strings.TrimPrefix(a, "v")), strings.ToLower(strings.TrimPrefix(b, "v")), rank)
+	}}
+}

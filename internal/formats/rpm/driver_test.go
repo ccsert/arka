@@ -52,13 +52,17 @@ func headerFixture(tags ...tag) []byte {
 }
 
 func rpmPackage(name, version, release, arch, summary string) []byte {
+	return epochPackage(name, version, release, arch, summary, 2)
+}
+
+func epochPackage(name, version, release, arch, summary string, epoch uint32) []byte {
 	lead := make([]byte, 96)
 	copy(lead, []byte{0xed, 0xab, 0xee, 0xdb, 3})
 	signature := headerFixture(tag{1004, 7, 3, []byte{1, 2, 3}})
 	for len(signature)%8 != 0 {
 		signature = append(signature, 0)
 	}
-	main := headerFixture(textTag(1000, name), textTag(1001, version), textTag(1002, release), intTag(1003, 2),
+	main := headerFixture(textTag(1000, name), textTag(1001, version), textTag(1002, release), intTag(1003, epoch),
 		textTag(1004, summary), textTag(1005, "A longer description."), intTag(1009, 800),
 		textTag(1014, "MIT"), textTag(1016, "Development"), textTag(1022, arch), intTag(1006, 1_600_000_000),
 		arrayTag(1049, "glibc"), intTag(1048, 12), arrayTag(1050, "2.28"), arrayTag(1117, name),
@@ -114,7 +118,7 @@ func TestRPMHostedMetadataAndDownload(t *testing.T) {
 	p := "packages/x86_64/" + upload
 	request(t, d, rt, repo, "PUT", upload, raw, nil, 201)
 	a := rt.assets[repo.ID][p]
-	if a.coord.Name != "my-demo" || a.coord.Version != "1.2-3.fc40" || !bytes.Contains(a.coord.Attributes, []byte(`"epoch":2`)) {
+	if a.coord.Name != "my-demo" || a.coord.Version != "2:1.2-3.fc40" || !bytes.Contains(a.coord.Attributes, []byte(`"epoch":2`)) {
 		t.Fatalf("coordinate %+v", a.coord)
 	}
 	_, open := verifyMetadata(t, d, rt, repo)
@@ -288,5 +292,23 @@ func TestSignedRepomdEndpoints(t *testing.T) {
 	}
 	if err := signing.VerifyDetachedASCII(key.Body.Bytes(), sig.Body.Bytes(), plain); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestEpochVariantsKeepIndependentCoordinatesAndIndexEntries(t *testing.T) {
+	d, rt := New(), newRuntime()
+	repo := repository("epochs", domain.RepoTypeHosted)
+	for _, epoch := range []uint32{1, 2} {
+		key := fmt.Sprintf("packages/x86_64/epoch-%d/demo-1.0-1.x86_64.rpm", epoch)
+		raw := epochPackage("demo", "1.0", "1", "x86_64", "fixture", epoch)
+		request(t, d, rt, repo, "PUT", key, raw, nil, 201)
+		if v := rt.assets[repo.ID][key].coord.Version; v != fmt.Sprintf("%d:1.0-1", epoch) {
+			t.Fatal(v)
+		}
+	}
+	_, open := verifyMetadata(t, d, rt, repo)
+	entries := decodeXML[primaryDoc](t, open["primary"]).Packages
+	if len(entries) != 2 || entries[0].Version.Epoch == entries[1].Version.Epoch {
+		t.Fatalf("missing epoch: %+v", entries)
 	}
 }

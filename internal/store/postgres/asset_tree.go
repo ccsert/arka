@@ -14,10 +14,10 @@ var treeLikeEscape = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
 // PostgreSQL's C collation orders entry keys the same way as Go string comparisons.
 const treeCandidates = `
 WITH candidates AS (
-	SELECT path, updated_at, substring(path FROM char_length($3::text) + 1) AS remainder
+	SELECT path, updated_at, artifact_id, substring(path FROM char_length($3::text) + 1) AS remainder
 	FROM assets WHERE repo_id = $1 AND path LIKE $2
 ), children AS (
-	SELECT path, updated_at, (CASE WHEN strpos(remainder, '/') > 0
+	SELECT path, updated_at, artifact_id, (CASE WHEN strpos(remainder, '/') > 0
 		THEN 'd:' || split_part(remainder, '/', 1)
 		ELSE 'f:' || remainder END) COLLATE "C" AS key
 	FROM candidates WHERE remainder <> '' AND left(remainder, 1) <> '/'
@@ -25,14 +25,14 @@ WITH candidates AS (
 `
 
 func (s *Store) BrowseRepositoryTree(ctx context.Context, repoID domain.RepoID, prefix string, limit int, cursor string, allowedPath func(string) bool) (spi.AssetTreePage, error) {
-	return s.browseRepositoryTree(ctx, repoID, prefix, limit, cursor, allowedPath, nil)
+	return s.browseRepositoryTree(ctx, repoID, prefix, limit, cursor, allowedPath, nil, "")
 }
 
-func (s *Store) BrowseOrderedRepositoryTree(ctx context.Context, repoID domain.RepoID, prefix string, limit int, cursor string, allowedPath func(string) bool, order spi.AssetTreeOrder) (spi.AssetTreePage, error) {
-	return s.browseRepositoryTree(ctx, repoID, prefix, limit, cursor, allowedPath, order)
+func (s *Store) BrowseOrderedRepositoryTree(ctx context.Context, repoID domain.RepoID, prefix string, limit int, cursor string, allowedPath func(string) bool, order spi.AssetTreeOrder, focus string) (spi.AssetTreePage, error) {
+	return s.browseRepositoryTree(ctx, repoID, prefix, limit, cursor, allowedPath, order, focus)
 }
 
-func (s *Store) browseRepositoryTree(ctx context.Context, repoID domain.RepoID, prefix string, limit int, cursor string, allowedPath func(string) bool, order spi.AssetTreeOrder) (spi.AssetTreePage, error) {
+func (s *Store) browseRepositoryTree(ctx context.Context, repoID domain.RepoID, prefix string, limit int, cursor string, allowedPath func(string) bool, order spi.AssetTreeOrder, focus string) (spi.AssetTreePage, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return spi.AssetTreePage{}, domain.Internal("begin asset tree read", err)
@@ -42,7 +42,7 @@ func (s *Store) browseRepositoryTree(ctx context.Context, repoID domain.RepoID, 
 	pattern := treeLikeEscape.Replace(prefix) + "%"
 	var page spi.AssetTreePage
 	if order != nil {
-		page, err = orderedTreePage(ctx, tx, repoID, pattern, prefix, limit, cursor, allowedPath, order)
+		page, err = orderedTreePage(ctx, tx, repoID, pattern, prefix, limit, cursor, allowedPath, order, focus)
 	} else if allowedPath == nil {
 		page, err = treePage(ctx, tx, repoID, pattern, prefix, limit, cursor)
 	} else {
@@ -64,6 +64,21 @@ func (s *Store) browseRepositoryTree(ctx context.Context, repoID domain.RepoID, 
 	}
 	if err := loadTreeFiles(ctx, tx, repoID, prefix, page.Entries); err != nil {
 		return spi.AssetTreePage{}, domain.Internal("load asset tree files", err)
+	}
+	if page.Focused != nil {
+		for _, e := range page.Entries {
+			if e.Key == page.Focused.Key {
+				page.Focused = nil
+				break
+			}
+		}
+		if page.Focused != nil {
+			entries := []spi.AssetTreeEntry{*page.Focused}
+			if err := loadTreeFiles(ctx, tx, repoID, prefix, entries); err != nil {
+				return spi.AssetTreePage{}, domain.Internal("load focused tree file", err)
+			}
+			page.Focused = &entries[0]
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return spi.AssetTreePage{}, domain.Internal("commit asset tree read", err)

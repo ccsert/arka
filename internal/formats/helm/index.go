@@ -17,7 +17,7 @@ import (
 	"github.com/ccsert/arka/internal/spi"
 )
 
-const helmIndexRevision = "helm-index-v2"
+const helmIndexRevision = "helm-index-v3"
 
 type indexEntry struct {
 	APIVersion  string

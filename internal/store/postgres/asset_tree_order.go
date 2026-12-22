@@ -18,25 +18,39 @@ import (
 // continue even if that row is removed between pages. The marker is distinct
 // from valid tag names and fits the existing opaque f:/d: cursor contract.
 const orderedTreeCursor = "f:@v1."
+const versionTreeCursor = "f:@v2."
 
 func encodeOrderedTreeCursor(e spi.AssetTreeEntry) string {
-	return orderedTreeCursor + strconv.FormatInt(e.UpdatedAt.UnixMicro(), 10) + "." + base64.RawURLEncoding.EncodeToString([]byte(e.Key))
+	return versionTreeCursor + strconv.FormatInt(e.UpdatedAt.UnixMicro(), 10) + "." + base64.RawURLEncoding.EncodeToString([]byte(e.Key)) + "." + base64.RawURLEncoding.EncodeToString([]byte(e.Version))
 }
 
 func decodeOrderedTreeCursor(cursor string) (spi.AssetTreeEntry, error) {
-	raw, ok := strings.CutPrefix(cursor, orderedTreeCursor)
-	if !ok {
+	raw, v2 := strings.CutPrefix(cursor, versionTreeCursor)
+	if !v2 {
+		raw, _ = strings.CutPrefix(cursor, orderedTreeCursor)
+	}
+	if !v2 && !strings.HasPrefix(cursor, orderedTreeCursor) {
 		return spi.AssetTreeEntry{Key: cursor}, nil
 	}
 	ts, key, ok := strings.Cut(raw, ".")
 	micros, err := strconv.ParseInt(ts, 10, 64)
+	var version []byte
+	if v2 {
+		var encoded string
+		key, encoded, ok = strings.Cut(key, ".")
+		var versionErr error
+		version, versionErr = base64.RawURLEncoding.DecodeString(encoded)
+		if versionErr != nil || len(version) > 256 {
+			return spi.AssetTreeEntry{}, domain.InvalidInput("invalid version-ordered tree cursor")
+		}
+	}
 	decoded, keyErr := base64.RawURLEncoding.DecodeString(key)
 	if !ok || err != nil || keyErr != nil || len(decoded) < 3 ||
 		!(strings.HasPrefix(string(decoded), "f:") || strings.HasPrefix(string(decoded), "d:")) ||
 		strings.ContainsAny(string(decoded), "/\x00") {
 		return spi.AssetTreeEntry{}, domain.InvalidInput("invalid version-ordered tree cursor")
 	}
-	return spi.AssetTreeEntry{Key: string(decoded), UpdatedAt: time.UnixMicro(micros)}, nil
+	return spi.AssetTreeEntry{Key: string(decoded), UpdatedAt: time.UnixMicro(micros), Version: string(version)}, nil
 }
 
 type treeOrderHeap struct {
@@ -55,12 +69,12 @@ func (h *treeOrderHeap) Pop() any {
 	return item
 }
 
-func orderedTreePage(ctx context.Context, tx pgx.Tx, repoID domain.RepoID, pattern, prefix string, limit int, cursor string, allowed func(string) bool, order spi.AssetTreeOrder) (spi.AssetTreePage, error) {
+func orderedTreePage(ctx context.Context, tx pgx.Tx, repoID domain.RepoID, pattern, prefix string, limit int, cursor string, allowed func(string) bool, order spi.AssetTreeOrder, focus string) (spi.AssetTreePage, error) {
 	after, err := decodeOrderedTreeCursor(cursor)
 	if err != nil {
 		return spi.AssetTreePage{}, err
 	}
-	rows, err := tx.Query(ctx, treeCandidates+`SELECT key,path,updated_at FROM children ORDER BY key,path COLLATE "C"`, repoID, pattern, prefix)
+	rows, err := tx.Query(ctx, treeCandidates+`SELECT ch.key,ch.path,ch.updated_at,COALESCE(c.version,'') FROM children ch LEFT JOIN artifacts c ON c.repo_id=$1 AND c.id=ch.artifact_id ORDER BY ch.key,ch.path COLLATE "C"`, repoID, pattern, prefix)
 	if err != nil {
 		return spi.AssetTreePage{}, err
 	}
@@ -69,15 +83,20 @@ func orderedTreePage(ctx context.Context, tx pgx.Tx, repoID domain.RepoID, patte
 	var page spi.AssetTreePage
 	var group spi.AssetTreeEntry
 	var first, last string
+	var focused bool
 	flush := func() {
 		if group.Key == "" {
 			return
 		}
 		page.TotalEntries++
+		group.CompactName = compactTreeName(group.Key, strings.TrimPrefix(first, prefix), strings.TrimPrefix(last, prefix))
+		if focused {
+			copy := group
+			page.Focused = &copy
+		}
 		if after.Key != "" && order(group, after) <= 0 {
 			return
 		}
-		group.CompactName = compactTreeName(group.Key, strings.TrimPrefix(first, prefix), strings.TrimPrefix(last, prefix))
 		// Only keep the best limit+1 entries; neither visibility filtering nor
 		// sorting is applied after a lexically truncated page.
 		if top.Len() <= limit {
@@ -88,18 +107,35 @@ func orderedTreePage(ctx context.Context, tx pgx.Tx, repoID domain.RepoID, patte
 		}
 	}
 	for rows.Next() {
-		var key, path string
+		var key, path, version string
 		var updated time.Time
-		if err := rows.Scan(&key, &path, &updated); err != nil {
+		if err := rows.Scan(&key, &path, &updated, &version); err != nil {
 			return spi.AssetTreePage{}, err
 		}
 		if allowed != nil && !allowed(path) {
 			continue
 		}
+		if len(version) > 256 {
+			version = ""
+		}
+		if name, isDir := strings.CutPrefix(key, "d:"); isDir && name != version {
+			version = ""
+		}
 		if key != group.Key {
 			flush()
-			group = spi.AssetTreeEntry{Key: key, UpdatedAt: updated}
+			group = spi.AssetTreeEntry{Key: key, UpdatedAt: updated, Version: version}
 			first = path
+			focused = false
+		} else {
+			if group.Version == "" && version != "" {
+				group.Version = version
+			}
+			if updated.After(group.UpdatedAt) {
+				group.UpdatedAt = updated
+			}
+		}
+		if focus != "" && path == focus {
+			focused = true
 		}
 		last = path
 		group.ItemCount++

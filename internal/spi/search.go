@@ -13,6 +13,7 @@ type SearchPrimaryAssets interface {
 }
 
 type AssetSearchFilters struct {
+	ExcludeEvidence                 bool              `json:"excludeEvidence,omitempty"`
 	VersionFirst                    bool              `json:"VersionFirst,omitempty"`
 	PrimaryPathPrefixes             map[string]string `json:"PrimaryPathPrefixes,omitempty"`
 	Query, Namespace, Name, Version string
@@ -81,6 +82,7 @@ type AssetSearchScope struct {
 }
 
 type ScopedAssetSearch struct {
+	Presentations map[domain.RepoID]CatalogPresentation
 	Scopes        []AssetSearchScope
 	Filters       AssetSearchFilters
 	Limit, Offset int

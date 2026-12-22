@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"net/http"
-	"net/url"
 
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/core"
@@ -43,11 +42,11 @@ func (s *Server) registerSearchRoutes() {
 		items := make([]api.SearchAssetItem, 0, len(page.Items))
 		for _, m := range page.Items {
 			a, repo := m.Asset, m.Repository
-			path := url.URL{Path: "/repository/" + repo.Name + "/" + a.Path}
+			path := s.kernel.AssetDownloadPath(domain.Repository{ID: repo.ID, Name: repo.Name, Type: repo.Type, Format: repo.Format}, a, &domain.Artifact{Namespace: m.Namespace, Name: m.Name, Version: m.Version})
 			items = append(items, api.SearchAssetItem{
-				AssetID: a.ID.String(), RepoID: repo.ID.String(), RepoName: repo.Name, Format: repo.Format, RepoType: string(repo.Type),
+				Role: string(s.presentation(repo.Format).Role(a.Path, a.RoleOverride)), AssetID: a.ID.String(), RepoID: repo.ID.String(), RepoName: repo.Name, Format: repo.Format, RepoType: string(repo.Type),
 				Path: a.Path, ContentType: a.ContentType, SizeBytes: a.SizeBytes, SHA256: a.SHA256, SHA1: a.SHA1, MD5: a.MD5,
-				Namespace: m.Namespace, Name: m.Name, Version: m.Version, DownloadPath: path.EscapedPath(),
+				Namespace: m.Namespace, Name: m.Name, Version: m.Version, DownloadPath: path,
 				CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
 			})
 		}

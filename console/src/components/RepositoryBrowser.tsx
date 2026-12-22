@@ -1,4 +1,4 @@
-import { repositoryAssetPage } from '../lib/repositoryQueries';
+import { fileOnly, repositoryAssetPage } from '../lib/repositoryQueries';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
@@ -46,7 +46,7 @@ import type {
 import { AssetDownloadLink } from './AssetDownloadLink';
 import { OciImagesBrowser } from './OciImagesBrowser';
 import { parseOciTagPath } from '../lib/ociBrowser';
-import { VersionFiles } from './VersionFiles';
+import { AssetRoleLabel, duplicateFilenames, VersionFiles } from './VersionFiles';
 import { ArtifactComponentGroup } from './ArtifactComponentGroup';
 import { AssetPropertiesSection } from './AssetPropertiesSection';
 import { AssetSbomSection } from './AssetSbomSection';
@@ -101,10 +101,11 @@ export function RepositoryBrowser({
   const [searchParams, setSearchParams] = useSearchParams();
   const initialPath = searchParams.get('path') ?? '';
   const isOCI = repo.format === 'oci';
+  const hasPackages = !isOCI && !fileOnly(repo.format);
   const initialView = searchParams.get('view');
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     if (initialUploadOpen) return 'tree';
-    if (initialView === 'packages' && !isOCI) return 'packages';
+    if (initialView === 'packages' && hasPackages) return 'packages';
     if (initialView === 'list' || initialView === 'tree') return initialView;
     return isOCI && (!initialPath || parseOciTagPath(initialPath)) ? 'images' : 'tree';
   });
@@ -139,9 +140,9 @@ export function RepositoryBrowser({
     }
   }, [queryPath]);
   useEffect(() => {
-    if (initialView === 'packages' && !isOCI) setViewMode('packages');
+    if (initialView === 'packages' && hasPackages) setViewMode('packages');
     if (initialView === 'list' || initialView === 'tree') setViewMode(initialView);
-  }, [initialView, isOCI]);
+  }, [initialView, hasPackages]);
 
 
   const selectAssetPath = (path: string) => {
@@ -186,6 +187,7 @@ export function RepositoryBrowser({
         path: { id: repo.id },
         query: {
           prefix: assetPrefix || undefined,
+          order: 'version',
           limit: LIST_PAGE_SIZE,
           offset: listOffset,
           includeEvidence: showFilteredEvidence || undefined,
@@ -218,8 +220,7 @@ export function RepositoryBrowser({
     if (viewMode === 'images' || viewMode === 'packages' || selectedPath || didAutoSelectRef.current) return;
     const firstBatch = pagedAssetsQuery.data?.items ?? [];
     if (firstBatch.length === 0) return;
-    const primary =
-      firstBatch.find((a) => !/\.(sha1|sha256|sha512|md5|asc|sig)$/i.test(a.path)) ?? firstBatch[0];
+    const primary = firstBatch[0];
     if (primary) {
       didAutoSelectRef.current = true;
       setSelectedPath(primary.path);
@@ -299,7 +300,7 @@ export function RepositoryBrowser({
             [
               ...(isOCI ? [{ id: 'images', label: t('oci.images'), icon: Layers }] as const : []),
               { id: 'tree', label: t('browser.viewTree'), icon: FolderTree },
-              ...(!isOCI ? [{ id: 'packages', label: t('browser.viewPackages'), icon: Package }] as const : []),
+              ...(hasPackages ? [{ id: 'packages', label: t(repo.format === 'huggingface' ? 'browser.revisions' : 'browser.viewPackages'), icon: Package }] as const : []),
               { id: 'list', label: t('browser.viewList'), icon: List },
             ] as const
           ).map((opt) => {
@@ -515,6 +516,7 @@ export function RepositoryBrowser({
                               {a.path}
                             </div>
                             <div className="mt-0.5 flex items-center gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              <AssetRoleLabel role={a.role} />
                               <span>{a.uploader || '—'}</span>
                               <span>·</span>
                               <span className="tabular-nums">{formatBytes(a.sizeBytes)}</span>
@@ -597,6 +599,7 @@ function LazyTreeLevel({
   showAssetEvidence: boolean;
 }) {
   const { t } = useI18n();
+  const focus = selectedPath.startsWith(prefix) ? selectedPath : '';
   const treeQuery = useInfiniteQuery({
     queryKey: ['repository', repoId, 'tree', prefix, treeGeneration, showAssetEvidence],
     initialPageParam: '',
@@ -606,6 +609,7 @@ function LazyTreeLevel({
           path: { id: repoId },
           query: {
             prefix: prefix || undefined,
+            order: 'version',
             limit: TREE_PAGE_SIZE,
             cursor: pageParam || undefined,
             includeEvidence: showAssetEvidence || undefined,
@@ -614,6 +618,21 @@ function LazyTreeLevel({
         }),
       ),
     getNextPageParam: (page: AssetTreeResponse) => (page.hasMore ? page.nextCursor || undefined : undefined),
+  });
+
+  const pages = treeQuery.data?.pages ?? [];
+  const dirs = pages.flatMap((page) => page.directories ?? []);
+  const focusVisible = dirs.some((dir) => focus.startsWith(dir.prefix)) || pages.some((page) => page.files?.some((file) => file.path === focus));
+  // Use an independent bounded locator only when a deep link lies outside
+  // the loaded pages. Clicking a normal row must not reset pagination.
+  const locateQuery = useQuery({
+    queryKey: ['repository', repoId, 'tree-focus', prefix, focus, treeGeneration, showAssetEvidence],
+    enabled: Boolean(treeQuery.data && focus && !focusVisible),
+    queryFn: async ({ signal }) => unwrap(await browseRepositoryTree({
+      path: { id: repoId },
+      query: { prefix: prefix || undefined, order: 'version', focus, limit: 1, includeEvidence: showAssetEvidence || undefined },
+      signal,
+    })),
   });
 
   if (treeQuery.isLoading) {
@@ -636,11 +655,16 @@ function LazyTreeLevel({
     );
   }
 
-  const pages = treeQuery.data?.pages ?? [];
-  const dirs = pages.flatMap((page) => page.directories ?? []);
+  const focusedFilePage = locateQuery.data;
+  const extraDir = !focusVisible ? locateQuery.data?.focusedDirectory : undefined;
+  const extraFile = !focusVisible ? focusedFilePage?.focusedFile : undefined;
 
   return (
     <div>
+      {(extraDir || extraFile) && <div className="border-b border-[var(--border-subtle)] pb-1 mb-1"><div className="text-[10px] text-[var(--text-muted)] px-4 py-1">{t("browser.locatedOutsidePage")}</div>
+        {extraDir && <LazyTreeDirNode repoId={repoId} dir={extraDir} depth={depth} treeGeneration={treeGeneration} canDirectoryDelete={canDirectoryDelete} onRequestDeleteDir={onRequestDeleteDir} selectedPath={selectedPath} onSelectPath={onSelectPath} showAssetEvidence={showAssetEvidence} />}
+        {extraFile && focusedFilePage && <TreeFileRows page={{...focusedFilePage,files:[extraFile]}} depth={depth} selectedPath={selectedPath} onSelectPath={onSelectPath} showAssetEvidence={showAssetEvidence} />}
+      </div>}
       {dirs.map((dir) => (
         <LazyTreeDirNode
           key={dir.prefix}
@@ -719,6 +743,7 @@ function TreeFileRows({
         <span className="min-w-0 flex-1 truncate font-mono" title={asset.path}>
           {shortName}
         </span>
+        <AssetRoleLabel role={asset.role} />
         {showAssetEvidence && (
           <AssetEvidenceBadges
             status={evidence.get(assetEvidenceKey(asset))}
@@ -1052,6 +1077,7 @@ function AssetInspectorPane({
 
   const activeSnippet = snippets[selectedSnippetIdx] ?? snippets[0];
   const siblings = (detail.siblingAssets ?? []).filter((s) => s.path !== detail.asset.path);
+  const duplicateNames = duplicateFilenames(siblings);
   const attrs = isRecord(detail.artifact?.attributes) ? detail.artifact.attributes : null;
   const descriptionText =
     attrs && typeof attrs.description === 'string' && attrs.description.trim() !== ''
@@ -1099,8 +1125,9 @@ function AssetInspectorPane({
             <div className="flex flex-wrap items-center gap-2">
               <FormatIcon format={detail.format} size="md" />
               <h2 className="min-w-0 font-mono text-sm font-semibold [overflow-wrap:anywhere]" style={{ color: 'var(--text-primary)' }}>
-                {detail.filename || detail.asset.path}
+                {detail.format === 'gitlfs' ? <span title={filename}>{filename.slice(0, 12)}…{filename.slice(-8)}</span> : filename}
               </h2>
+              {detail.format === 'gitlfs' && <CopyButton value={filename} />}
               <span
                 className="rounded border px-1.5 py-0.5 text-[10px] font-medium"
                 style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
@@ -1114,10 +1141,10 @@ function AssetInspectorPane({
               <CopyButton value={detail.asset.path} />
             </div>
 
-            {detail.artifact && (
+            {detail.artifact && !fileOnly(detail.format) && (
               <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs">
                 <span
-                  className="inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[11px]"
+                  className="inline-flex max-w-full flex-wrap items-center gap-1 break-all rounded border px-2 py-0.5 font-mono text-[11px]"
                   style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)' }}
                 >
                   {detail.artifact.namespace && (
@@ -1125,9 +1152,10 @@ function AssetInspectorPane({
                   )}
                   <span className="font-semibold">{detail.artifact.name}</span>
                   {detail.artifact.version && (
-                    <span style={{ color: 'var(--accent-text)' }}>@{detail.artifact.version}</span>
+                    <span style={{ color: 'var(--accent-text)' }}>{detail.format === 'huggingface' ? t(/^[0-9a-f]{40}$/i.test(detail.artifact.version) ? 'inspector.commit' : 'inspector.revision') + ' ' : '@'}{detail.artifact.version}</span>
                   )}
                 </span>
+                {detail.format === 'oci' && detail.artifact.version === 'latest' && <span className="text-[var(--text-muted)]">{t('inspector.alias')}</span>}
               </div>
             )}
           </div>
@@ -1147,6 +1175,22 @@ function AssetInspectorPane({
             )}
           </div>
         </div>
+
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-secondary)]">
+          <span className="font-medium">{formatBytes(detail.asset.sizeBytes)}</span>
+          <span>{t('inspector.updatedAt')} {formatDate(detail.asset.updatedAt)}</span>
+          {detail.asset.role && !fileOnly(detail.format) && <span>{t(`role.${detail.asset.role}`)}</span>}
+          {detail.aliases?.length ? <span className="break-all">{t('inspector.aliases')} <code>{detail.aliases.join(', ')}</code></span> : null}
+          {typeof detail.withdrawn === 'boolean' && <span className={detail.withdrawn ? 'text-[var(--status-warning-text)]' : undefined}>{t(detail.withdrawn ? 'inspector.withdrawn' : 'inspector.published')}</span>}
+          {detail.requiredSdk && <span className="break-all">{t('inspector.requiredSdk')} <code>{detail.requiredSdk}</code></span>}
+          {detail.dependencyNames?.length ? <span className="break-all">{t('inspector.dependencies')} <code>{detail.dependencyNames.join(', ')}</code></span> : null}
+          {attrs && ['kind', 'provider', 'os', 'arch', 'architecture', 'platform', 'python', 'abi', 'epoch', 'subdir', 'build', 'buildNumber', 'rrev', 'pkgId', 'prev', 'requiresPython'].map((key) => {
+            const value = attrs[key];
+            return (typeof value === 'string' && value || typeof value === 'number') ?
+              <span key={key} className="max-w-full break-all">{formatAttrLabel(key)} <code>{value}</code></span> : null;
+          })}
+        </div>
+        {!hasSecurityInfo && <p className="text-[11px] text-[var(--text-muted)]">{t('inspector.noEvidence')}</p>}
 
         {descriptionText && (
           <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
@@ -1221,56 +1265,6 @@ function AssetInspectorPane({
         )}
         {license && <LicenseTerms terms={license.licenseExpressions ?? []} />}
       </div>
-
-      <AssetSbomSection assetId={detail.asset.id} filename={detail.filename || detail.asset.path} repo={repo}
-        assessmentRepositoryId={assessmentRepositoryId} fallbackLicense={sec.license} />
-
-      <AssetPropertiesSection
-        repoId={detail.asset.repoId || repo.id}
-        assetId={detail.asset.id}
-        canEdit={canDelete}
-      />
-
-      {/* Summary & Provenance */}
-      <section className="px-6 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
-        <h3 className="mb-3 text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-          {t('inspector.summaryTitle')}
-        </h3>
-        <dl className="grid grid-cols-1 gap-x-6 gap-y-2.5 text-xs sm:grid-cols-2">
-          <MetaRow label={t('inspector.repo')} value={`${detail.repoName} (${detail.format})`} mono />
-          <MetaRow
-            label={t('inspector.uploader')}
-            value={
-              <span className="inline-flex items-center gap-1.5">
-                <UserIcon className="h-3 w-3 opacity-60" />
-                <span>{detail.asset.uploader || '—'}</span>
-              </span>
-            }
-          />
-          <MetaRow label={t('inspector.uploaderIp')} value={detail.asset.uploaderIp || '—'} mono />
-          <MetaRow
-            label={t('inspector.downloads')}
-            value={
-              <span className="tabular-nums">
-                {detail.asset.downloadCount.toLocaleString()}
-                {detail.asset.lastDownloadedAt && (
-                  <span className="ml-1.5" style={{ color: 'var(--text-muted)' }}>
-                    ({formatDate(detail.asset.lastDownloadedAt)})
-                  </span>
-                )}
-              </span>
-            }
-          />
-          <MetaRow
-            label={t('inspector.size')}
-            value={`${formatBytes(detail.asset.sizeBytes)} (${detail.asset.sizeBytes.toLocaleString()} bytes)`}
-            mono
-          />
-          <MetaRow label={t('inspector.contentType')} value={detail.asset.contentType} mono />
-          <MetaRow label={t('inspector.createdAt')} value={formatDate(detail.asset.createdAt)} />
-          <MetaRow label={t('inspector.updatedAt')} value={formatDate(detail.asset.updatedAt)} />
-        </dl>
-      </section>
 
       {/* Usage Snippets */}
       {snippets.length > 0 && activeSnippet && (
@@ -1366,6 +1360,56 @@ function AssetInspectorPane({
         </div>
       </section>
 
+      {/* Summary & Provenance */}
+      <section className="px-6 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
+        <h3 className="mb-3 text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+          {t('inspector.summaryTitle')}
+        </h3>
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-2.5 text-xs sm:grid-cols-2">
+          <MetaRow label={t('inspector.repo')} value={`${detail.repoName} (${detail.format})`} mono />
+          <MetaRow
+            label={t('inspector.uploader')}
+            value={
+              <span className="inline-flex items-center gap-1.5">
+                <UserIcon className="h-3 w-3 opacity-60" />
+                <span>{detail.asset.uploader || '—'}</span>
+              </span>
+            }
+          />
+          <MetaRow label={t('inspector.uploaderIp')} value={detail.asset.uploaderIp || '—'} mono />
+          <MetaRow
+            label={t('inspector.downloads')}
+            value={
+              <span className="tabular-nums">
+                {detail.asset.downloadCount.toLocaleString()}
+                {detail.asset.lastDownloadedAt && (
+                  <span className="ml-1.5" style={{ color: 'var(--text-muted)' }}>
+                    ({formatDate(detail.asset.lastDownloadedAt)})
+                  </span>
+                )}
+              </span>
+            }
+          />
+          <MetaRow
+            label={t('inspector.size')}
+            value={`${formatBytes(detail.asset.sizeBytes)} (${detail.asset.sizeBytes.toLocaleString()} bytes)`}
+            mono
+          />
+          <MetaRow label={t('inspector.contentType')} value={detail.asset.contentType} mono />
+          <MetaRow label={t('inspector.createdAt')} value={formatDate(detail.asset.createdAt)} />
+          <MetaRow label={t('inspector.updatedAt')} value={formatDate(detail.asset.updatedAt)} />
+        </dl>
+      </section>
+
+      <AssetSbomSection key={detail.asset.id} assetId={detail.asset.id} filename={detail.filename || detail.asset.path} repo={repo}
+        assessmentRepositoryId={assessmentRepositoryId} fallbackLicense={sec.license} />
+
+      <AssetPropertiesSection
+        repoId={detail.asset.repoId || repo.id}
+        assetId={detail.asset.id}
+        canEdit={canDelete}
+      />
+
       {/* Structured Attributes */}
       {attrs && Object.keys(attrs).length > 0 && (
         <section className="px-6 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -1397,7 +1441,8 @@ function AssetInspectorPane({
           </h3>
           <div className="flex flex-wrap gap-1.5">
             {siblings.map((sib) => {
-              const label = sib.path.split('/').pop() ?? sib.path;
+              const leaf = sib.path.split('/').pop() ?? sib.path;
+              const label = leaf === filename || duplicateNames.has(leaf) ? sib.path : leaf;
               return (
                 <button
                   key={sib.id}
@@ -1407,7 +1452,8 @@ function AssetInspectorPane({
                   style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)' }}
                 >
                   <FileCode2 className="h-3 w-3 opacity-60" />
-                  <span>{label}</span>
+                  <span className="min-w-0 break-all">{label}</span>
+                  <AssetRoleLabel role={sib.role} />
                   <span style={{ color: 'var(--text-muted)' }}>({formatBytes(sib.sizeBytes)})</span>
                 </button>
               );

@@ -65,10 +65,10 @@ func upsertAsset(ctx context.Context, db rowQuerier, asset domain.Asset) (domain
 		asset.ID = domain.NewAssetID()
 	}
 	out, err := scanAsset(db.QueryRow(ctx, `
-		INSERT INTO assets (id, repo_id, artifact_id, blob_id, path, content_type, size_bytes, sha256, sha1, md5, upstream_etag, cached_at, sha512, uploader, uploader_ip, origin, upstream_source_url_hash)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, COALESCE(NULLIF($16, ''), 'upload'), $17)`+assetConflictReturning, asset.ID, asset.RepoID, asset.ArtifactID, asset.BlobID, asset.Path, asset.ContentType,
+		INSERT INTO assets (id, repo_id, artifact_id, blob_id, path, content_type, size_bytes, sha256, sha1, md5, upstream_etag, cached_at, sha512, uploader, uploader_ip, origin, upstream_source_url_hash,role_override,variant_attributes)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, COALESCE(NULLIF($16, ''), 'upload'), $17,$18,NULLIF($19::text,'')::jsonb)`+assetConflictReturning, asset.ID, asset.RepoID, asset.ArtifactID, asset.BlobID, asset.Path, asset.ContentType,
 		asset.SizeBytes, asset.SHA256, asset.SHA1, asset.MD5, asset.UpstreamETag, asset.CachedAt,
-		asset.SHA512, asset.Uploader, asset.UploaderIP, asset.Origin, asset.UpstreamSourceURLHash))
+		asset.SHA512, asset.Uploader, asset.UploaderIP, asset.Origin, asset.UpstreamSourceURLHash, asset.RoleOverride, asset.VariantAttributes))
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "assets_blob_id_fkey" {
@@ -82,6 +82,7 @@ func upsertAsset(ctx context.Context, db rowQuerier, asset domain.Asset) (domain
 const assetConflictReturning = `
 		ON CONFLICT (repo_id, path) DO UPDATE SET
 			artifact_id = EXCLUDED.artifact_id,
+ role_override=EXCLUDED.role_override, variant_attributes=EXCLUDED.variant_attributes,
 			blob_id = EXCLUDED.blob_id,
 			content_type = EXCLUDED.content_type,
 			size_bytes = EXCLUDED.size_bytes,
@@ -99,13 +100,13 @@ const assetConflictReturning = `
 		RETURNING ` + assetColumns
 
 const assetColumns = "id, repo_id, artifact_id, blob_id, path, content_type, size_bytes, sha256, sha1, md5, upstream_etag, cached_at, created_at, updated_at" +
-	", sha512, uploader, uploader_ip, origin, download_count, last_downloaded_at, upstream_source_url_hash" +
+	", sha512, uploader, uploader_ip, origin, download_count, last_downloaded_at, upstream_source_url_hash, role_override, COALESCE(variant_attributes::text,'')" +
 	", COALESCE((SELECT storage_key FROM blobs WHERE blobs.id = assets.blob_id), '')"
 
 func scanAsset(row pgx.Row) (a domain.Asset, err error) {
 	err = row.Scan(&a.ID, &a.RepoID, &a.ArtifactID, &a.BlobID, &a.Path, &a.ContentType,
 		&a.SizeBytes, &a.SHA256, &a.SHA1, &a.MD5, &a.UpstreamETag, &a.CachedAt, &a.CreatedAt, &a.UpdatedAt,
-		&a.SHA512, &a.Uploader, &a.UploaderIP, &a.Origin, &a.DownloadCount, &a.LastDownloadedAt, &a.UpstreamSourceURLHash, &a.StorageKey)
+		&a.SHA512, &a.Uploader, &a.UploaderIP, &a.Origin, &a.DownloadCount, &a.LastDownloadedAt, &a.UpstreamSourceURLHash, &a.RoleOverride, &a.VariantAttributes, &a.StorageKey)
 	return a, err
 }
 
@@ -274,7 +275,7 @@ func (s *Store) ListAssets(ctx context.Context, repoID domain.RepoID, prefix str
 	if offset < 0 {
 		offset = 0
 	}
-	likePrefix := prefix + "%"
+	likePrefix := treeLikeEscape.Replace(prefix) + "%"
 
 	var total int64
 	if err := s.pool.QueryRow(ctx, `
@@ -401,7 +402,7 @@ func (s *Store) ListAssetsByArtifactPage(ctx context.Context, repoID domain.Repo
 	if offset < 0 {
 		offset = 0
 	}
-	likePrefix := prefix + "%"
+	likePrefix := treeLikeEscape.Replace(prefix) + "%"
 
 	var total int64
 	if err := s.pool.QueryRow(ctx, `

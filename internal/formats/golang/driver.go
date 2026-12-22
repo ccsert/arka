@@ -233,10 +233,10 @@ func buildCoord(p parsedGoPath) *spi.Coordinate {
 		File:    path.Base(p.cleanPath),
 	})
 	return &spi.Coordinate{
-		Namespace:  p.modulePath,
-		Name:       path.Base(p.modulePath),
-		Version:    p.version,
-		Attributes: attrs,
+		Namespace:         p.modulePath,
+		Name:              path.Base(p.modulePath),
+		Version:           p.version,
+		VariantAttributes: attrs,
 	}
 }
 
@@ -949,4 +949,8 @@ func setHeaders(w http.ResponseWriter, asset domain.Asset) {
 	if asset.MD5 != "" {
 		w.Header().Set("X-Checksum-Md5", asset.MD5)
 	}
+}
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{FileAttributes: true, Classify: spi.Archives(spi.Metadata, ".zip")}
 }

@@ -9,6 +9,23 @@ import { Button } from './ui/Button';
 
 const FILE_PAGE_SIZE = 200;
 
+export function duplicateFilenames(files: Asset[]) {
+  const names = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const file of files) {
+    const name = file.path.split('/').pop() ?? file.path;
+    if (names.has(name)) duplicates.add(name);
+    names.add(name);
+  }
+  return duplicates;
+}
+
+export function AssetRoleLabel({ role }: { role: Asset['role'] }) {
+  const { t } = useI18n();
+  if (!role || role === 'primary') return null;
+  return <span className="shrink-0 text-[10px] text-[var(--text-muted)]">{t(`role.${role}`)}</span>;
+}
+
 export function VersionFiles({ repoId, version, locatedAsset, selectedPath, onSelect }: {
   repoId: string;
   version: Artifact;
@@ -22,7 +39,7 @@ export function VersionFiles({ repoId, version, locatedAsset, selectedPath, onSe
     queryKey: ['repository', repoId, 'artifact-assets', version.id],
     initialPageParam: 0,
     queryFn: async ({ pageParam, signal }) => unwrap(await listRepositoryAssets({
-      path: { id: repoId }, query: { artifactId: version.id, limit: FILE_PAGE_SIZE, offset: pageParam }, signal,
+      path: { id: repoId }, query: { artifactId: version.id, order: 'version', limit: FILE_PAGE_SIZE, offset: pageParam }, signal,
     })),
     getNextPageParam: (page, _, offset) => {
       const count = page.items?.length ?? 0;
@@ -31,7 +48,8 @@ export function VersionFiles({ repoId, version, locatedAsset, selectedPath, onSe
   });
   const loaded = query.data?.pages.flatMap((page) => page.items ?? []) ?? [];
   const files = locatedAsset && !loaded.some((file) => file.path === locatedAsset.path) ? [locatedAsset, ...loaded] : loaded;
-  const first = loaded.find((file) => !/\.(sha1|sha256|sha512|md5|asc|sig)$/i.test(file.path)) ?? loaded[0];
+  const first = loaded[0];
+  const duplicates = duplicateFilenames(files);
   useEffect(() => {
     if (!selectedPath && first) onSelect(first.path);
   }, [first, selectedPath, onSelect]);
@@ -55,13 +73,15 @@ export function VersionFiles({ repoId, version, locatedAsset, selectedPath, onSe
       {!query.isLoading && !query.isError && files.length === 0 && <p className="text-xs">{t('browser.artifactNoAssets')}</p>}
       <div className="max-h-44 overflow-y-auto">
         {files.map((file) => {
+          const name = file.path.split('/').pop() ?? file.path;
           const active = selectedPath === file.path;
           return <button key={file.id} type="button" ref={active ? selectedButton : undefined} aria-current={active ? 'true' : undefined}
             onClick={() => onSelect(file.path)} title={file.path}
             className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--bg-hover)]"
             style={{ backgroundColor: active ? 'var(--bg-active)' : undefined }}>
             <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-            <span className="min-w-0 flex-1 truncate font-mono">{file.path.split('/').pop()}</span>
+            <span className="min-w-0 flex-1 truncate font-mono">{duplicates.has(name) ? file.path : name}</span>
+            <AssetRoleLabel role={file.role} />
             <span className="shrink-0 tabular-nums text-[var(--text-muted)]">{formatBytes(file.sizeBytes)}</span>
           </button>;
         })}

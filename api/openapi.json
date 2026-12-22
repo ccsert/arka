@@ -199,6 +199,17 @@
           "repoId": {
             "type": "string"
           },
+          "role": {
+            "enum": [
+              "primary",
+              "variant",
+              "metadata",
+              "index",
+              "evidence",
+              "internal"
+            ],
+            "type": "string"
+          },
           "sha1": {
             "type": "string"
           },
@@ -258,11 +269,30 @@
             "readOnly": true,
             "type": "string"
           },
+          "aliases": {
+            "description": "Readable aliases currently pointing to the selected version",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "artifact": {
             "$ref": "#/components/schemas/Artifact"
           },
           "asset": {
             "$ref": "#/components/schemas/Asset"
+          },
+          "dependencyNames": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "downloadPath": {
             "type": "string"
@@ -277,6 +307,9 @@
             "type": "string"
           },
           "repoType": {
+            "type": "string"
+          },
+          "requiredSdk": {
             "type": "string"
           },
           "security": {
@@ -299,6 +332,10 @@
               "array",
               "null"
             ]
+          },
+          "withdrawn": {
+            "description": "Withdrawal status, only when confirmed by matching registry metadata",
+            "type": "boolean"
           }
         },
         "required": [
@@ -949,6 +986,12 @@
               "array",
               "null"
             ]
+          },
+          "focusedDirectory": {
+            "$ref": "#/components/schemas/AssetTreeDirectory"
+          },
+          "focusedFile": {
+            "$ref": "#/components/schemas/Asset"
           },
           "hasMore": {
             "type": "boolean"
@@ -2837,6 +2880,11 @@
           },
           "allowed": {
             "type": "boolean"
+          },
+          "companionCount": {
+            "description": "Deletable metadata, index and evidence files in this directory",
+            "format": "int64",
+            "type": "integer"
           },
           "deniedCount": {
             "format": "int64",
@@ -6409,6 +6457,11 @@
               "null"
             ]
           },
+          "companionCount": {
+            "description": "Companion and internal paths included in the result",
+            "format": "int64",
+            "type": "integer"
+          },
           "deletedAssets": {
             "format": "int64",
             "type": "integer"
@@ -6906,6 +6959,17 @@
             "type": "string"
           },
           "repoType": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "primary",
+              "variant",
+              "metadata",
+              "index",
+              "evidence",
+              "internal"
+            ],
             "type": "string"
           },
           "sha1": {
@@ -13247,6 +13311,20 @@
             }
           },
           {
+            "description": "Presentation ordering; version sorts before pagination",
+            "explode": false,
+            "in": "query",
+            "name": "order",
+            "schema": {
+              "description": "Presentation ordering; version sorts before pagination",
+              "enum": [
+                "path",
+                "version"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "description": "Filter assets belonging to a specific logical artifact",
             "explode": false,
             "in": "query",
@@ -13397,6 +13475,20 @@
             }
           },
           {
+            "description": "Presentation ordering of version-bearing children",
+            "explode": false,
+            "in": "query",
+            "name": "order",
+            "schema": {
+              "description": "Presentation ordering of version-bearing children",
+              "enum": [
+                "path",
+                "version"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "explode": false,
             "in": "query",
             "name": "limit",
@@ -13415,6 +13507,16 @@
             "name": "cursor",
             "schema": {
               "description": "Next cursor returned by the previous page",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Locate the permitted child containing this exact asset path, independently of the page; requires order=version",
+            "explode": false,
+            "in": "query",
+            "name": "focus",
+            "schema": {
+              "description": "Locate the permitted child containing this exact asset path, independently of the page; requires order=version",
               "type": "string"
             }
           },
@@ -15168,12 +15270,12 @@
         "operationId": "searchAssets",
         "parameters": [
           {
-            "description": "Version orders comparable numeric versions descending, then updated time descending. Requires exact or offset pagination.",
+            "description": "Group by format, then use its release ordering before offset pagination. Exact labels are preserved.",
             "explode": false,
             "in": "query",
             "name": "order",
             "schema": {
-              "description": "Version orders comparable numeric versions descending, then updated time descending. Requires exact or offset pagination.",
+              "description": "Group by format, then use its release ordering before offset pagination. Exact labels are preserved.",
               "enum": [
                 "",
                 "version"

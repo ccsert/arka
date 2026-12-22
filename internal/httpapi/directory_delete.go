@@ -30,7 +30,7 @@ func (s *Server) registerDirectoryDeleteRoutes() {
 		return &struct {
 			Body api.DirectoryDeletePreviewResponse
 		}{Body: api.DirectoryDeletePreviewResponse{
-			Prefix: p.Prefix, MatchedCount: p.MatchedCount, TotalBytes: p.TotalBytes,
+			Prefix: p.Prefix, MatchedCount: p.MatchedCount, CompanionCount: p.CompanionCount, TotalBytes: p.TotalBytes,
 			SamplePaths: p.SamplePaths, DeniedCount: p.DeniedCount, Allowed: p.Allowed,
 		}}, nil
 	})

@@ -134,6 +134,8 @@ type Artifact struct {
 
 // Asset is a concrete addressable file path inside /repository/{repo}/{path}.
 type Asset struct {
+	RoleOverride          string
+	VariantAttributes     string
 	StorageKey            string
 	ID                    AssetID
 	RepoID                RepoID

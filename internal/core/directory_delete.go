@@ -12,12 +12,13 @@ import (
 const directoryDeleteSamples = 20
 
 type DirectoryDeletePreview struct {
-	Prefix       string
-	MatchedCount int64
-	TotalBytes   int64
-	SamplePaths  []string
-	DeniedCount  int64
-	Allowed      bool
+	Prefix         string
+	MatchedCount   int64
+	CompanionCount int64
+	TotalBytes     int64
+	SamplePaths    []string
+	DeniedCount    int64
+	Allowed        bool
 }
 
 type DirectoryDeleteResult struct {
@@ -101,13 +102,20 @@ func (k *Kernel) hostedDeleteAccess(ctx context.Context, actor domain.Principal,
 func (k *Kernel) previewAssetDeletion(ctx context.Context, mutations spi.AssetMutationStore, repo domain.Repository, selection spi.AssetSelection, check func(auth.ResourceScope) bool) (DirectoryDeletePreview, error) {
 	preview := DirectoryDeletePreview{Prefix: selection.Directory, SamplePaths: make([]string, 0, directoryDeleteSamples)}
 	writable := repo.CheckWrite() == nil
+	driver, _ := k.formats.Get(repo.Format)
+	presentation := spi.PresentationFor(driver)
 	err := mutations.WalkSelectedAssets(ctx, repo.ID, selection, func(a spi.SelectedAsset) {
 		preview.MatchedCount++
 		preview.TotalBytes += a.SizeBytes
-		if !writable || !check(k.AssetScope(repo, a.Path, a.Coordinate)) {
+		if !writable || !check(k.storedAssetScope(repo, a.Path, a.Coordinate)) {
 			preview.DeniedCount++
-		} else if selection.Directory != "" && len(preview.SamplePaths) < directoryDeleteSamples {
-			preview.SamplePaths = append(preview.SamplePaths, a.Path)
+		} else if selection.Directory != "" {
+			if presentation.Role(a.Path, "").IsCompanion() {
+				preview.CompanionCount++
+			}
+			if len(preview.SamplePaths) < directoryDeleteSamples {
+				preview.SamplePaths = append(preview.SamplePaths, a.Path)
+			}
 		}
 	})
 	preview.Allowed = writable && preview.DeniedCount == 0

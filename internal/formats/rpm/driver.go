@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/ccsert/arka/internal/domain"
@@ -71,7 +72,11 @@ func coordinate(m packageInfo) *spi.Coordinate {
 		License     string `json:"license"`
 		Group       string `json:"group"`
 	}{m.Name, m.Version, m.Release, m.Arch, m.Epoch, m.Summary, m.Description, m.InstalledSize, m.License, m.Group})
-	return &spi.Coordinate{Name: m.Name, Version: m.Version + "-" + m.Release, Namespace: m.Arch, Attributes: attrs}
+	version := m.Version + "-" + m.Release
+	if m.Epoch > 0 {
+		version = strconv.FormatUint(m.Epoch, 10) + ":" + version
+	}
+	return &spi.Coordinate{Name: m.Name, Version: version, Namespace: m.Arch, Attributes: attrs}
 }
 
 func (*Driver) ParsePath(p string) (string, *spi.Coordinate, error) {
@@ -252,4 +257,8 @@ func (*Driver) ClientSnippets(base string, repo domain.Repository) []spi.ClientS
 		out = append(out, spi.ClientSnippet{Title: "Upload an RPM", Language: "bash", Content: "curl -fS -u USER:TOKEN --upload-file PACKAGE.rpm " + base + "PACKAGE.rpm"})
 	}
 	return out
+}
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Classify: spi.Archives(spi.Index, ".rpm"), Compare: compareEVR}
 }

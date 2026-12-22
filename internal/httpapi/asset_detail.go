@@ -36,7 +36,7 @@ func (s *Server) getRepositoryAssetDetail(ctx context.Context, in *api.AssetDeta
 	}
 	base := s.kernel.BaseURL()
 	out := api.AssetDetailResponse{
-		Asset: mapAsset(base, repo, asset), RepoName: repo.Name, Format: repo.Format, RepoType: string(repo.Type),
+		Asset: s.mapAsset(base, repo, asset), RepoName: repo.Name, Format: repo.Format, RepoType: string(repo.Type),
 		Filename:      path.Base(asset.Path),
 		SiblingAssets: []api.Asset{}, Security: &api.AssetSecuritySummary{},
 	}
@@ -46,16 +46,34 @@ func (s *Server) getRepositoryAssetDetail(ctx context.Context, in *api.AssetDeta
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
+		if !check(auth.ResourceScope{}) {
+			a.Attributes = nil
+			a.UpdatedAt = asset.UpdatedAt
+			a.CreatedAt = asset.CreatedAt
+		}
+		if len(asset.VariantAttributes) > 0 {
+			a.Attributes = []byte(asset.VariantAttributes)
+		} else if s.presentation(repo.Format).FileAttributes {
+			a.Attributes = nil
+			if driver, ok := s.kernel.Formats().Get(repo.Format); ok {
+				if _, coord, err := driver.ParsePath(asset.Path); err == nil && coord != nil {
+					a.Attributes = coord.VariantAttributes
+				}
+			}
+		}
 		artifact = &a
 		mapped := mapArtifact(a)
 		out.Artifact = &mapped
+		facts := s.kernel.AssetFacts(ctx, repo, asset, a, check)
+		out.Aliases, out.Withdrawn = facts.Aliases, facts.Withdrawn
+		out.RequiredSDK, out.DependencyNames = facts.RequiredSDK, facts.DependencyNames
 		siblings, err := store.ListAssetsByArtifact(ctx, id, a.ID)
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
 		for _, sibling := range siblings {
 			if sibling.ID != asset.ID && check(s.kernel.AssetScope(repo, sibling.Path, nil)) {
-				view := mapAsset(base, repo, sibling)
+				view := s.mapAsset(base, repo, sibling)
 				view.DownloadURL = base + s.kernel.AssetDownloadPath(repo, sibling, artifact)
 				out.SiblingAssets = append(out.SiblingAssets, view)
 			}
@@ -91,18 +109,34 @@ func mapArtifact(a domain.Artifact) api.Artifact {
 	}
 }
 
-func mapAsset(base string, repo domain.Repository, a domain.Asset) api.Asset {
+func (s *Server) mapAsset(base string, repo domain.Repository, a domain.Asset) api.Asset {
 	var artifactID *string
 	if a.ArtifactID != nil {
 		id := a.ArtifactID.String()
 		artifactID = &id
 	}
 	return api.Asset{
-		ID: a.ID.String(), RepoID: a.RepoID.String(), ArtifactID: artifactID, Path: a.Path,
+		Role: string(s.presentation(repo.Format).Role(a.Path, a.RoleOverride)),
+		ID:   a.ID.String(), RepoID: a.RepoID.String(), ArtifactID: artifactID, Path: a.Path,
 		DownloadURL: spi.AssetDownloadURL(base, repo, a), ContentType: a.ContentType, SizeBytes: a.SizeBytes,
 		SHA256: a.SHA256, SHA512: a.SHA512, SHA1: a.SHA1, MD5: a.MD5,
 		Uploader: a.Uploader, UploaderIP: a.UploaderIP, Origin: a.Origin,
 		DownloadCount: a.DownloadCount, LastDownloadedAt: a.LastDownloadedAt,
 		UpstreamETag: a.UpstreamETag, CachedAt: a.CachedAt, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
 	}
+}
+
+func (s *Server) presentation(format string) spi.CatalogPresentation {
+	if registry := s.kernel.Formats(); registry != nil {
+		driver, _ := registry.Get(format)
+		return spi.PresentationFor(driver)
+	}
+	return spi.CatalogPresentation{}
+}
+
+func (s *Server) visiblePaths(repo domain.Repository, check func(auth.ResourceScope) bool) func(string) bool {
+	if check(auth.ResourceScope{}) {
+		return nil
+	}
+	return func(path string) bool { return check(s.kernel.AssetScope(repo, path, nil)) }
 }

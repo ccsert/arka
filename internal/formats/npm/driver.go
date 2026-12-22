@@ -787,3 +787,11 @@ func writeDomainError(w http.ResponseWriter, err error) {
 	}
 	writeJSONError(w, http.StatusInternalServerError, "internal server error")
 }
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Classify: spi.Archives(spi.Metadata, ".tgz")}
+}
+
+func (*Driver) AssetFacts(asset domain.Asset, art domain.Artifact, read spi.CompanionReader) spi.AssetFacts {
+	return spi.RegistryAliases(asset, art, read)
+}

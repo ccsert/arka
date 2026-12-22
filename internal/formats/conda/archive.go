@@ -42,7 +42,7 @@ func identityFromFilename(subdir, file string) (packageInfo, bool) {
 	buildFields := strings.Split(build, "_")
 	number, _ := strconv.ParseInt(buildFields[len(buildFields)-1], 10, 64)
 	return packageInfo{Name: name, Version: version, Build: build, BuildNumber: number, Depends: []string{}, Subdir: subdir},
-		ok && hasVersion && spi.ValidPackagePart(name) && spi.ValidPackagePart(version) && spi.ValidPackagePart(build)
+		ok && hasVersion && spi.ValidPackagePart(name) && validCondaVersion(version) && spi.ValidPackagePart(build)
 }
 
 func splitLast(value, delim string) (string, string, bool) {

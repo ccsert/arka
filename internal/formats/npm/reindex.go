@@ -136,6 +136,39 @@ func (d *Driver) reindexPackument(ctx context.Context, rt spi.Runtime, repo doma
 	return updated, err
 }
 
+// Preserve the literal labels of migrated archives. Modern publishes still
+// require strict SemVer, and reindexing cannot introduce arbitrary labels.
+func reindexableVersion(v, origin string) bool {
+	if spi.ValidPackageSemver(v) {
+		return true
+	}
+	if origin != "migration" {
+		return false
+	}
+	base, build, has := strings.Cut(v, "+")
+	core, pre, hasPre := strings.Cut(base, "-")
+	normalize := func(value string) string {
+		parts := strings.Split(value, ".")
+		for i, part := range parts {
+			if len(part) > 1 && strings.Trim(part, "0123456789") == "" {
+				parts[i] = strings.TrimLeft(part, "0")
+				if parts[i] == "" {
+					parts[i] = "0"
+				}
+			}
+		}
+		return strings.Join(parts, ".")
+	}
+	canonical := normalize(core)
+	if hasPre {
+		canonical += "-" + normalize(pre)
+	}
+	if has {
+		canonical += "+" + build
+	}
+	return spi.ValidPackageSemver(canonical)
+}
+
 func reindexVersion(ctx context.Context, rt spi.Runtime, repo domain.Repository, pkg string, asset domain.Asset) (string, map[string]json.RawMessage, error) {
 	current, body, err := rt.GetAsset(ctx, repo, asset.Path)
 	if err != nil {
@@ -154,7 +187,7 @@ func reindexVersion(ctx context.Context, rt spi.Runtime, repo domain.Repository,
 	if json.Unmarshal(raw, &manifest) != nil ||
 		json.Unmarshal(manifest["name"], &name) != nil ||
 		json.Unmarshal(manifest["version"], &version) != nil ||
-		name != pkg || len(version) > 128 || !spi.ValidPackageSemver(version) {
+		name != pkg || len(version) > 128 || !reindexableVersion(version, asset.Origin) {
 		return "", nil, domain.InvalidInput("npm tarball has an invalid package name or version")
 	}
 	dist := map[string]string{"tarball": spi.AssetDownloadURL("", repo, asset)}

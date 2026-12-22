@@ -97,7 +97,7 @@ type blobGCAuditDetail struct {
 // RunRepositoryRetention evaluates a repository's RetentionPolicy, keeping the newest
 // KeepLastVersions assets (ordered by UpdatedAt DESC) and removing eligible remaining assets
 // older than MaxAgeDays (if MaxAgeDays > 0).
-func (s *Service) RunRepositoryRetention(ctx context.Context, actor domain.Principal, repoID domain.RepoID, dryRun bool) (domain.RetentionRunResult, error) {
+func (s *Service) RunRepositoryRetention(ctx context.Context, actor domain.Principal, repoID domain.RepoID, dryRun bool) (result domain.RetentionRunResult, err error) {
 	if err := auth.RequireAdmin(actor); err != nil {
 		return domain.RetentionRunResult{}, err
 	}
@@ -122,6 +122,14 @@ func (s *Service) RunRepositoryRetention(ctx context.Context, actor domain.Princ
 	}
 	if s.semantic != nil {
 		driver, _ := s.semantic.Formats().Get(repo.Format)
+		presentation := spi.PresentationFor(driver)
+		defer func() {
+			for _, path := range result.DeletedPaths {
+				if presentation.Role(path, "").IsCompanion() {
+					result.CompanionCount++
+				}
+			}
+		}()
 		if planner, ok := driver.(spi.SemanticRetentionPlanner); ok {
 			return s.runSemanticRetention(auth.WithPrincipal(ctx, actor), actor, repo, pol, planner, dryRun)
 		}

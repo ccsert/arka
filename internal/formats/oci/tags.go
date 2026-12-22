@@ -22,6 +22,7 @@ type listingPage struct {
 	limit       int
 	search      string
 	versionDesc bool
+	imagesOnly  bool
 }
 
 func parseListingPage(r *http.Request, validLast func(string) bool, tags bool) (listingPage, error) {
@@ -29,7 +30,7 @@ func parseListingPage(r *http.Request, validLast func(string) bool, tags bool) (
 	if err != nil {
 		return listingPage{}, domain.InvalidInput("invalid pagination query")
 	}
-	page := listingPage{last: query.Get("last"), limit: -1}
+	page := listingPage{imagesOnly: query.Get("view") == "images", last: query.Get("last"), limit: -1}
 	if len(query["last"]) > 1 || query.Has("last") && !validLast(page.last) {
 		return listingPage{}, domain.InvalidInput("invalid last pagination value")
 	}
@@ -163,6 +164,9 @@ func collectListing(ctx context.Context, rt spi.Runtime, repo domain.Repository,
 			return err
 		}
 		err := walkListingAssets(ctx, rt, member.ID, prefix, func(asset domain.Asset) error {
+			if page.imagesOnly && asset.RoleOverride == string(spi.Evidence) {
+				return nil
+			}
 			key, ok := parseManifestKey(asset.Path)
 			if !ok || key.kind == deletedDigestSuffix {
 				return nil

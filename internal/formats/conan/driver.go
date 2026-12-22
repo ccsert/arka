@@ -269,10 +269,10 @@ func buildCoord(p parsedConanRoute) *spi.Coordinate {
 		FilePath: p.filePath,
 	})
 	return &spi.Coordinate{
-		Namespace:  p.user + "/" + p.channel,
-		Name:       p.name,
-		Version:    p.version,
-		Attributes: attrs,
+		Namespace:         p.user + "/" + p.channel,
+		Name:              p.name,
+		Version:           p.version,
+		VariantAttributes: attrs,
 	}
 }
 
@@ -953,4 +953,8 @@ func setHeaders(w http.ResponseWriter, asset domain.Asset) {
 	if asset.MD5 != "" {
 		w.Header().Set("X-Checksum-Md5", asset.MD5)
 	}
+}
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{FileAttributes: true}
 }

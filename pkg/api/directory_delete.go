@@ -20,12 +20,13 @@ type DeleteDirectoryInput struct {
 }
 
 type DirectoryDeletePreviewResponse struct {
-	Prefix       string   `json:"prefix" doc:"Normalized repository-relative directory prefix"`
-	MatchedCount int64    `json:"matchedCount"`
-	TotalBytes   int64    `json:"totalBytes" doc:"Logical size of all matching assets"`
-	SamplePaths  []string `json:"samplePaths" doc:"Up to 20 deletable paths in lexical order"`
-	DeniedCount  int64    `json:"deniedCount"`
-	Allowed      bool     `json:"allowed"`
+	CompanionCount int64    `json:"companionCount,omitempty" doc:"Deletable metadata, index and evidence files in this directory"`
+	Prefix         string   `json:"prefix" doc:"Normalized repository-relative directory prefix"`
+	MatchedCount   int64    `json:"matchedCount"`
+	TotalBytes     int64    `json:"totalBytes" doc:"Logical size of all matching assets"`
+	SamplePaths    []string `json:"samplePaths" doc:"Up to 20 deletable paths in lexical order"`
+	DeniedCount    int64    `json:"deniedCount"`
+	Allowed        bool     `json:"allowed"`
 }
 
 type DirectoryDeleteResponse struct {

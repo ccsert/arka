@@ -167,6 +167,7 @@ type RetentionCandidate struct {
 }
 
 type RetentionRunResult struct {
+	CompanionCount int64                     `json:"companionCount,omitempty" doc:"Companion and internal paths included in the result"`
 	Candidates     []RetentionCandidate      `json:"candidates,omitempty"`
 	Semantic       *RetentionSemanticSummary `json:"semantic,omitempty"`
 	RepoID         string                    `json:"repoId"`

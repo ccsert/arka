@@ -50,10 +50,14 @@ type AssetDownloadPathProvider interface {
 
 // Coordinate is the optional logical artifact identity extracted from an asset path.
 type Coordinate struct {
-	Namespace  string
-	Name       string
-	Version    string
-	Attributes json.RawMessage
+	// CatalogNamespace disambiguates stored components without changing authorization scopes.
+	CatalogNamespace  string
+	VariantAttributes json.RawMessage
+	RoleOverride      AssetRole
+	Namespace         string
+	Name              string
+	Version           string
+	Attributes        json.RawMessage
 }
 
 // ProtocolRequest holds normalized context for a data-plane /repository/{repo}/{relPath} call.

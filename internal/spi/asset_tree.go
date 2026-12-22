@@ -20,11 +20,12 @@ type AssetTreeOrderProvider interface {
 type AssetTreeOrder func(a, b AssetTreeEntry) int
 
 type OrderedAssetTreeStore interface {
-	BrowseOrderedRepositoryTree(ctx context.Context, repoID domain.RepoID, prefix string, limit int, cursor string, allowedPath func(string) bool, order AssetTreeOrder) (AssetTreePage, error)
+	BrowseOrderedRepositoryTree(ctx context.Context, repoID domain.RepoID, prefix string, limit int, cursor string, allowedPath func(string) bool, order AssetTreeOrder, focus string) (AssetTreePage, error)
 }
 
 type AssetTreeEntry struct {
-	UpdatedAt   time.Time // ordering metadata for a file; never needed for a directory
+	UpdatedAt   time.Time // latest permitted descendant or file timestamp
+	Version     string    // authoritative coordinate when this entry represents a version
 	Key         string
 	ItemCount   int64
 	CompactName string       // common directory chain relative to the requested prefix
@@ -33,6 +34,7 @@ type AssetTreeEntry struct {
 
 type AssetTreePage struct {
 	Entries      []AssetTreeEntry
+	Focused      *AssetTreeEntry
 	TotalEntries int64
 	HasMore      bool
 	NextCursor   string

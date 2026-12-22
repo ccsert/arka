@@ -397,3 +397,7 @@ func (*Driver) ClientSnippets(base string, repo domain.Repository) []spi.ClientS
 	}
 	return out
 }
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Classify: spi.Archives(spi.Metadata, ".nupkg", ".snupkg"), Compare: func(a, b string) int { return compareVersions(normalizeVersion(a), normalizeVersion(b)) }}
+}

@@ -193,3 +193,7 @@ func (*Driver) ClientSnippets(base string, repo domain.Repository) []spi.ClientS
 		{Title: "Upload a source package", Language: "bash", Content: "curl --upload-file demo_1.0.0.tar.gz '" + root + "/src/contrib/demo_1.0.0.tar.gz'"},
 	}
 }
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Classify: spi.Archives(spi.Metadata, ".tar.gz", ".tgz", ".zip"), Compare: func(a, b string) int { return spi.CompareSegments(a, b, nil) }}
+}

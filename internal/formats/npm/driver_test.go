@@ -753,3 +753,16 @@ func TestTarballDownloadUsesSHA1ValidatorAndAllowsPresign(t *testing.T) {
 		}
 	}
 }
+
+func TestReindexPreservesImportedNumericLabelsOnly(t *testing.T) {
+	for _, v := range []string{"1.0.0-rc.001", "01.2.3", "1.0.0-rc.000+build"} {
+		if !reindexableVersion(v, "migration") || reindexableVersion(v, "upload") {
+			t.Errorf("version scope: %s", v)
+		}
+	}
+	for _, v := range []string{"../1.0.0", "01.2.3-", "01.2.3+", "1..2", "1.0.0-.."} {
+		if reindexableVersion(v, "migration") {
+			t.Errorf("accepted invalid label %s", v)
+		}
+	}
+}

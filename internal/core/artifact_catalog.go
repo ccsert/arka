@@ -64,7 +64,7 @@ func (k *Kernel) ReadArtifactCatalog(ctx context.Context, actor domain.Principal
 			if hit.ArtifactID != nil {
 				coordinate = &spi.Coordinate{Namespace: hit.Namespace, Name: hit.Name, Version: hit.Version}
 			}
-			if s.check == nil || !s.full && !s.check(k.AssetScope(s.repo, hit.Asset.Path, coordinate)) {
+			if s.check == nil || !s.full && !s.check(k.storedAssetScope(s.repo, hit.Asset.Path, coordinate)) {
 				return true
 			}
 			n := len(items)

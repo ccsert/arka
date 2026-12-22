@@ -1,4 +1,4 @@
-import { repositoryResultHref, useRepositoryDirectory } from '../lib/repositoryQueries';
+import { fileOnly, repositoryResultHref, useRepositoryDirectory } from '../lib/repositoryQueries';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -293,7 +293,7 @@ export function SearchPage() {
             next.delete('offset');
             setOffset(0);
             setSearchParams(next, { replace: true });
-          }}>{t('oci.internals')}</Button>
+          }}>{t('search.showAllFiles')}</Button>
         )}
         {showAdvanced && (
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
@@ -519,6 +519,7 @@ export function SearchPage() {
                           title={item.path}
                         >
                           {assetLabel}
+                          {item.role && item.role !== 'primary' && <span className="ml-2 text-[11px] text-[var(--text-muted)]">{t(`role.${item.role}`)}</span>}
                         </Link>
                       </td>
                       <td className="px-3 py-2.5">
@@ -535,7 +536,7 @@ export function SearchPage() {
                         </div>
                       </td>
                       <td className="px-3 py-2.5 font-mono">
-                        {item.name && item.format !== 'raw' && coordFull !== assetLabel ? (
+                        {item.name && !fileOnly(item.format) && coordFull !== assetLabel ? (
                           <div className="truncate" title={coordFull}>
                             {item.namespace && (
                               <span style={{ color: 'var(--text-muted)' }}>{item.namespace}/</span>

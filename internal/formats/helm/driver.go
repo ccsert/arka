@@ -436,85 +436,10 @@ func findVersionDash(base string) int {
 }
 
 func compareSemver(a, b string) int {
-	pa := parseNumericSemver(strings.TrimPrefix(a, "v"))
-	pb := parseNumericSemver(strings.TrimPrefix(b, "v"))
-	if !pa.valid && !pb.valid {
-		return strings.Compare(a, b)
+	if c := spi.CompareRelease(a, b); c != 0 {
+		return c
 	}
-	if !pa.valid {
-		return -1
-	}
-	if !pb.valid {
-		return 1
-	}
-	if pa.major != pb.major {
-		return cmpInt(pa.major, pb.major)
-	}
-	if pa.minor != pb.minor {
-		return cmpInt(pa.minor, pb.minor)
-	}
-	if pa.patch != pb.patch {
-		return cmpInt(pa.patch, pb.patch)
-	}
-	if pa.pre == pb.pre {
-		return strings.Compare(a, b)
-	}
-	if pa.pre == "" {
-		return 1
-	}
-	if pb.pre == "" {
-		return -1
-	}
-	return strings.Compare(pa.pre, pb.pre)
-}
-
-type numSemver struct {
-	valid bool
-	major int
-	minor int
-	patch int
-	pre   string
-}
-
-func parseNumericSemver(s string) numSemver {
-	if idx := strings.IndexByte(s, '+'); idx >= 0 {
-		s = s[:idx]
-	}
-	var pre string
-	if idx := strings.IndexByte(s, '-'); idx >= 0 {
-		pre = s[idx+1:]
-		s = s[:idx]
-	}
-	parts := strings.Split(s, ".")
-	if len(parts) < 2 || len(parts) > 3 {
-		return numSemver{}
-	}
-	maj, err := strconv.Atoi(parts[0])
-	if err != nil {
-		return numSemver{}
-	}
-	min, err := strconv.Atoi(parts[1])
-	if err != nil {
-		return numSemver{}
-	}
-	var pat int
-	if len(parts) == 3 {
-		pat, err = strconv.Atoi(parts[2])
-		if err != nil {
-			return numSemver{}
-		}
-	}
-	return numSemver{valid: true, major: maj, minor: min, patch: pat, pre: pre}
-}
-
-func cmpInt(a, b int) int {
-	if a < b {
-		return -1
-	}
-	if a > b {
-		return 1
-	}
-	return 0
+	return strings.Compare(a, b)
 }
 
 func isValidChartName(name string) bool {
@@ -566,4 +491,16 @@ func setHeaders(w http.ResponseWriter, asset domain.Asset) {
 	if asset.MD5 != "" {
 		w.Header().Set("X-Checksum-Md5", asset.MD5)
 	}
+}
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Classify: func(path string) spi.AssetRole {
+		if strings.HasSuffix(path, ".prov") {
+			return spi.Evidence
+		}
+		if strings.HasSuffix(path, ".tgz") {
+			return spi.Primary
+		}
+		return spi.Index
+	}}
 }

@@ -606,3 +606,7 @@ func writeError(w http.ResponseWriter, err error) {
 	}
 	writeCargoError(w, http.StatusInternalServerError, "internal server error")
 }
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Classify: spi.Archives(spi.Index, ".crate", "/download")}
+}

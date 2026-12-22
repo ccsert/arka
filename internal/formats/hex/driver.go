@@ -200,3 +200,7 @@ func (*Driver) ClientSnippets(base string, repo domain.Repository) []spi.ClientS
 func configureHexRepository(base string, repo domain.Repository) string {
 	return "mix hex.repo add " + spi.ShellQuote(repo.Name) + " " + spi.ShellQuote(spi.RepositoryURL(base, repo)) + " --public-key /path/to/trusted-public-key.pem"
 }
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Classify: spi.Archives(spi.Metadata, ".tar")}
+}

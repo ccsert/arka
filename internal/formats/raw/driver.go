@@ -282,3 +282,7 @@ func setAssetHeaders(w http.ResponseWriter, asset domain.Asset) {
 	w.Header().Set("X-Checksum-Sha1", asset.SHA1)
 	w.Header().Set("X-Checksum-Md5", asset.MD5)
 }
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Compare: spi.Unversioned}
+}

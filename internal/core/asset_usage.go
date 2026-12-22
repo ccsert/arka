@@ -1,6 +1,10 @@
 package core
 
 import (
+	"context"
+	"io"
+
+	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 )
@@ -27,4 +31,36 @@ func (k *Kernel) AssetDownloadPath(repo domain.Repository, asset domain.Asset, a
 		}
 	}
 	return spi.AssetDownloadPath(repo, asset)
+}
+
+// AssetFacts resolves optional metadata without proxy fetches. The companion
+// has its own grant and download policy, independent of the selected archive.
+func (k *Kernel) AssetFacts(ctx context.Context, repo domain.Repository, asset domain.Asset, art domain.Artifact, check func(auth.ResourceScope) bool) spi.AssetFacts {
+	if k.formats == nil || check == nil {
+		return spi.AssetFacts{}
+	}
+	driver, _ := k.formats.Get(repo.Format)
+	provider, ok := driver.(spi.AssetFactsProvider)
+	if !ok {
+		return spi.AssetFacts{}
+	}
+	return provider.AssetFacts(asset, art, func(path string) []byte {
+		if !auth.ValidResourcePath(path) || !check(k.AssetScope(repo, path, nil)) {
+			return nil
+		}
+		meta, body, err := k.GetAsset(k.ProtocolAssetContext(ctx, repo, path), repo, path)
+		if err != nil {
+			return nil
+		}
+		defer body.Close()
+		const maxSize = 8 << 20
+		if meta.SizeBytes > maxSize {
+			return nil
+		}
+		raw, err := io.ReadAll(io.LimitReader(body, maxSize+1))
+		if err != nil || int64(len(raw)) != meta.SizeBytes {
+			return nil
+		}
+		return raw
+	})
 }

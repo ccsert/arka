@@ -300,27 +300,37 @@ func (s *Server) registerRepositoryRoutes() {
 		if input.GroupBy != "" && input.ComponentName != "" || input.ComponentNamespace != "" && input.ComponentName == "" {
 			return nil, toAPIError(ctx, domain.InvalidInput("component grouping and exact component selection are mutually exclusive"))
 		}
-		components, supportsComponents := s.kernel.Store().(spi.ArtifactComponentStore)
-		if (input.GroupBy != "" || input.ComponentName != "") && !supportsComponents {
-			return nil, toAPIError(ctx, domain.InvalidState("component browsing is unavailable"))
-		}
-		arts, total, err := scopedPage(input.Limit, input.Offset, check(auth.ResourceScope{}),
-			func(limit, offset int) ([]domain.Artifact, int64, error) {
-				if input.GroupBy == "component" {
-					return components.ListArtifactComponents(ctx, repo.ID, input.Query, limit, offset)
-				}
-				if input.ComponentName != "" {
-					return components.ListArtifactVersions(ctx, repo.ID, input.ComponentNamespace, input.ComponentName, limit, offset)
-				}
-				return s.kernel.Store().ListArtifacts(ctx, repo.ID, input.Query, limit, offset)
-			}, func(a domain.Artifact) bool {
-				return check(auth.ResourceScope{Namespace: a.Namespace, Name: a.Name})
+		var arts []domain.Artifact
+		var total int64
+		allow := s.visiblePaths(repo, check)
+		if allow != nil || input.ComponentName != "" {
+			store, ok := s.kernel.Store().(spi.VisibleArtifactStore)
+			if !ok {
+				return nil, toAPIError(ctx, domain.InvalidState("component browsing is unavailable"))
+			}
+			arts, total, err = store.BrowseArtifacts(ctx, id, spi.ArtifactBrowse{
+				Query: input.Query, Name: input.ComponentName, Namespace: input.ComponentNamespace,
+				Group: input.GroupBy == "component", Allow: allow, Presentation: s.presentation(repo.Format),
+				Limit: input.Limit, Offset: input.Offset,
 			})
+		} else if input.GroupBy == "component" {
+			components, ok := s.kernel.Store().(spi.ArtifactComponentStore)
+			if !ok {
+				return nil, toAPIError(ctx, domain.InvalidState("component browsing is unavailable"))
+			}
+			arts, total, err = components.ListArtifactComponents(ctx, id, input.Query, input.Limit, input.Offset)
+		} else {
+			arts, total, err = s.kernel.Store().ListArtifacts(ctx, id, input.Query, input.Limit, input.Offset)
+		}
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
 		items := make([]api.Artifact, 0, len(arts))
+		fileSpecific := s.presentation(repo.Format).FileAttributes
 		for _, a := range arts {
+			if fileSpecific {
+				a.Attributes = nil
+			}
 			items = append(items, mapArtifact(a))
 		}
 		return &struct{ Body api.ArtifactList }{Body: api.ArtifactList{Items: items, Total: total}}, nil
@@ -360,21 +370,32 @@ func (s *Server) registerRepositoryRoutes() {
 		if !check(auth.ResourceScope{RepoDiscoveryOnly: true}) {
 			return nil, toAPIError(ctx, domain.Forbidden("insufficient repository permission"))
 		}
-		assets, total, err := scopedPage(input.Limit, input.Offset, check(auth.ResourceScope{}),
-			func(limit, offset int) ([]domain.Asset, int64, error) {
-				if artifactID != nil {
-					return s.kernel.Store().ListAssetsByArtifactPage(ctx, repo.ID, *artifactID, input.Prefix, limit, offset)
-				}
-				return s.kernel.Store().ListAssets(ctx, repo.ID, input.Prefix, limit, offset)
-			}, func(a domain.Asset) bool {
-				return check(s.kernel.AssetScope(repo, a.Path, nil))
+		var assets []domain.Asset
+		var total int64
+		allow := s.visiblePaths(repo, check)
+		if input.Order == "version" {
+			store, ok := s.kernel.Store().(spi.VersionOrderedAssetStore)
+			if !ok {
+				return nil, toAPIError(ctx, domain.InvalidState("version-ordered asset list is unavailable"))
+			}
+			assets, total, err = store.ListAssetsByVersion(ctx, id, spi.AssetBrowse{
+				Prefix: input.Prefix, ArtifactID: artifactID, Allow: allow, Presentation: s.presentation(repo.Format),
+				Limit: input.Limit, Offset: input.Offset,
 			})
+		} else {
+			assets, total, err = scopedPage(input.Limit, input.Offset, allow == nil, func(limit, offset int) ([]domain.Asset, int64, error) {
+				if artifactID != nil {
+					return s.kernel.Store().ListAssetsByArtifactPage(ctx, id, *artifactID, input.Prefix, limit, offset)
+				}
+				return s.kernel.Store().ListAssets(ctx, id, input.Prefix, limit, offset)
+			}, func(a domain.Asset) bool { return allow == nil || allow(a.Path) })
+		}
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
 		items := make([]api.Asset, 0, len(assets))
 		for _, a := range assets {
-			items = append(items, mapAsset(s.kernel.BaseURL(), repo, a))
+			items = append(items, s.mapAsset(s.kernel.BaseURL(), repo, a))
 		}
 		out := api.AssetList{Items: items, Total: total}
 		if input.IncludeEvidence {

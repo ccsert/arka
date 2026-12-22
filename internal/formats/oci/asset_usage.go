@@ -9,7 +9,7 @@ import (
 )
 
 func (*Driver) AssetUsageSnippets(base string, repo domain.Repository, asset domain.Asset, artifact *domain.Artifact) []spi.ClientSnippet {
-	if artifact == nil || artifact.Name == "" || artifact.Version == "" {
+	if asset.RoleOverride == string(spi.Evidence) || artifact == nil || artifact.Name == "" || artifact.Version == "" {
 		return nil
 	}
 	host := extractRegistryHost(base)

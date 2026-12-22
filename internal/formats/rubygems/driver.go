@@ -51,7 +51,13 @@ func (*Driver) ParsePath(relPath string) (string, *spi.Coordinate, error) {
 		name, suffix := base[:i], base[i+1:]
 		version, platform, native := strings.Cut(suffix, "-")
 		if validName(name) && validVersion(version) && (!native || validPlatform(platform)) {
-			return relPath, &spi.Coordinate{Name: name, Version: version}, nil
+			if !native {
+				platform = "ruby"
+			}
+			attrs, _ := json.Marshal(struct {
+				Platform string `json:"platform"`
+			}{platform})
+			return relPath, &spi.Coordinate{Name: name, Version: version, VariantAttributes: attrs}, nil
 		}
 	}
 	return "", nil, domain.InvalidInput("invalid gem filename")
@@ -185,7 +191,7 @@ func storeGem(ctx context.Context, rt spi.Runtime, repo domain.Repository, body 
 		return domain.Asset{}, gemspec{}, err
 	}
 	asset, err := rt.PutAsset(ctx, spi.PutAssetRequest{Repository: repo, RelPath: spec.assetPath(), ContentType: "application/octet-stream",
-		Body: f, Coordinate: &spi.Coordinate{Name: spec.Name, Version: spec.Version, Attributes: attrs}, ExpectedSHA256: sha})
+		Body: f, Coordinate: &spi.Coordinate{Name: spec.Name, Version: spec.Version, VariantAttributes: attrs}, ExpectedSHA256: sha})
 	return asset, spec, err
 }
 
@@ -228,4 +234,8 @@ func (*Driver) ClientSnippets(base string, repo domain.Repository) []spi.ClientS
 		{Title: "Publish a gem", Language: "bash", Content: "GEM_HOST_API_KEY='<token>' gem push --host '" + root + "' package.gem"},
 		{Title: "Bundler credentials", Language: "bash", Content: "bundle config set --local '" + root + "' '<username>:<token>'"},
 	}
+}
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Classify: spi.Archives(spi.Index, ".gem"), Compare: compareVersion, FileAttributes: true}
 }

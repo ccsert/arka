@@ -281,3 +281,7 @@ func (*Driver) ClientSnippets(base string, repo domain.Repository) []spi.ClientS
 		{Title: "Publish model weights", Language: "bash", Content: "curl --user '<username>:<token>' --upload-file model.safetensors '" + root + "/org/model/resolve/main/model.safetensors'"},
 	}
 }
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Compare: spi.Unversioned}
+}

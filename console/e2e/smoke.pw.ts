@@ -457,3 +457,71 @@ test('archiving a failed job removes the dashboard alert without removing its er
   await page.goto('/');
   await expect(alert).toBeVisible();
 });
+
+test('Maven tree descending versions and off-page deep link stay consistent', async ({ page }) => {
+  const headers = await signIn(page);
+  const name = 'smoke-maven-tree-order';
+  const created = await page.request.post('/api/v1/repositories', { headers, data: { name, format: 'maven', type: 'hosted' } });
+  expect(created.status()).toBe(201);
+  const repo: Repository = await created.json();
+  const prefix = 'cn/team/api/';
+  const versions = ['1.0.0-rc.2', '2.9.0', '1.0.0-rc.10', '2.10.0', '1.0.0-rc.100'];
+  for (const version of versions) {
+    const path = prefix + version + '/api-' + version + '.pom';
+    const res = await page.request.put('/repository/' + name + '/' + path, {
+      headers: { ...headers, 'Content-Type': 'application/xml' },
+      data: '<project><modelVersion>4.0.0</modelVersion><groupId>cn.team</groupId><artifactId>api</artifactId><version>' + version + '</version></project>',
+    });
+    expect(res.status()).toBe(201);
+  }
+  await page.route('**/assets/tree?**', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('prefix') === prefix && !url.searchParams.has('focus')) url.searchParams.set('limit', '2');
+    await route.continue({ url: url.href });
+  });
+  const selectedPath = prefix + '1.0.0-rc.2/api-1.0.0-rc.2.pom';
+  await page.goto('/repositories/' + repo.id + '?view=tree&path=' + encodeURIComponent(selectedPath));
+  await expect(page.getByText('Selected location (outside loaded page)', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'api-1.0.0-rc.2.pom', exact: true })).toBeVisible();
+  const treeNames = page.locator('button span[title^="' + prefix + '"]').filter({ hasText: /^\d/ });
+  await expect(treeNames).toHaveText(['1.0.0-rc.2', '2.10.0', '2.9.0']);
+  const more = page.getByRole('button', { name: 'Load more...', exact: true });
+  await more.click();
+  await expect(treeNames).toHaveText(['1.0.0-rc.2', '2.10.0', '2.9.0', '1.0.0-rc.100', '1.0.0-rc.10']);
+  await more.click();
+  await expect(page.getByText('Selected location (outside loaded page)', { exact: true })).toHaveCount(0);
+  await expect(treeNames).toHaveText(['2.10.0', '2.9.0', '1.0.0-rc.100', '1.0.0-rc.10', '1.0.0-rc.2']);
+});
+
+test('npm tarball tree orders stored prerelease coordinates across pages', async ({ page }) => {
+  const headers = await signIn(page);
+  const name = 'smoke-npm-tree-order';
+  const created = await page.request.post('/api/v1/repositories', { headers, data: { name, format: 'npm', type: 'hosted' } });
+  expect(created.status()).toBe(201);
+  const repo: Repository = await created.json();
+  const prefix = '@team/api/-/';
+  const versions = ['0.1.0-rc.2.abc','0.1.0-rc.10.abc','2.9.0','0.1.0-rc.100.abc','2.10.0'];
+  for(const version of versions) {
+    const attachment = 'api-' + version + '.tgz';
+    const res = await page.request.put('/repository/' + name + '/@team%2fapi', {
+      headers, data: { name:'@team/api', versions:{[version]:{name:'@team/api',version}}, 'dist-tags':{latest:version}, _attachments:{[attachment]:{data:Buffer.from('fixture '+version).toString('base64')}} },
+    });
+    expect(res.ok()).toBe(true);
+  }
+  await page.route('**/assets/tree?**', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('prefix') === prefix && !url.searchParams.has('focus')) url.searchParams.set('limit','2');
+    await route.continue({url:url.href});
+  });
+  const ordered = ['api-2.10.0.tgz','api-2.9.0.tgz','api-0.1.0-rc.100.abc.tgz','api-0.1.0-rc.10.abc.tgz','api-0.1.0-rc.2.abc.tgz'];
+  await page.goto('/repositories/' + repo.id + '?view=tree&path=' + encodeURIComponent(prefix + ordered[0]));
+  const filenames = page.locator('button span[title^="' + prefix + '"]').filter({hasText:/^api-.*\.tgz$/});
+  await expect(filenames).toHaveText(ordered.slice(0,2));
+  const more=page.getByRole('button',{name:'Load more...',exact:true});
+  await more.click();
+  await expect(filenames).toHaveText(ordered.slice(0,4));
+  await more.click();
+  await expect(filenames).toHaveText(ordered);
+  await filenames.last().click();
+  await expect(filenames).toHaveText(ordered);
+});

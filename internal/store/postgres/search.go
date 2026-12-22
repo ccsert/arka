@@ -13,14 +13,14 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const searchColumns = `a.id,a.repo_id,a.path,a.content_type,a.size_bytes,a.sha256,a.sha1,a.md5,a.created_at,a.updated_at,
+const searchColumns = `a.id,a.repo_id,a.path,a.role_override,a.content_type,a.size_bytes,a.sha256,a.sha1,a.md5,a.created_at,a.updated_at,
 	a.sha512,a.uploader,a.uploader_ip,a.origin,a.download_count,a.last_downloaded_at,
 	coalesce(c.namespace,'') AS namespace,coalesce(c.name,'') AS name,coalesce(c.version,'') AS version,
 	r.name AS repo_name,r.format,r.repo_type`
 
 func matchDest(m *spi.AssetSearchMatch) []any {
 	a := &m.Asset
-	return []any{&a.ID, &a.RepoID, &a.Path, &a.ContentType, &a.SizeBytes, &a.SHA256, &a.SHA1, &a.MD5, &a.CreatedAt, &a.UpdatedAt,
+	return []any{&a.ID, &a.RepoID, &a.Path, &a.RoleOverride, &a.ContentType, &a.SizeBytes, &a.SHA256, &a.SHA1, &a.MD5, &a.CreatedAt, &a.UpdatedAt,
 		&a.SHA512, &a.Uploader, &a.UploaderIP, &a.Origin, &a.DownloadCount, &a.LastDownloadedAt,
 		&m.Namespace, &m.Name, &m.Version, &m.Repository.Name, &m.Repository.Format, &m.Repository.Type}
 }
@@ -136,6 +136,10 @@ func (s *Store) searchScopedAssetsPage(ctx context.Context, req spi.ScopedAssetS
 		return spi.ScopedAssetSearchPage{}, nil
 	}
 	q := searchByRepository(ids, req.Filters)
+	if req.Filters.VersionFirst && req.Presentations != nil {
+		q.restrictPaths(req.Scopes)
+		return orderedSearch(ctx, s.readQueries(ctx), q, req)
+	}
 	if req.Allow == nil {
 		page, err := s.readSearchPage(ctx, q, req.Limit, req.Offset)
 		return spi.ScopedAssetSearchPage{Items: page.Items, Total: page.Total}, err

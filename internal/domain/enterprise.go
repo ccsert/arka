@@ -116,6 +116,7 @@ type RetentionPolicy struct {
 
 // RetentionRunResult summarizes a dry-run or live retention sweep.
 type RetentionRunResult struct {
+	CompanionCount int64
 	RepoID         RepoID
 	DryRun         bool
 	EvaluatedCount int64

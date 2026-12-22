@@ -17,9 +17,16 @@ type RepositoryTree struct {
 }
 
 func (k *Kernel) BrowseRepositoryTree(ctx context.Context, actor domain.Principal, repoID domain.RepoID, prefix string, limit int, cursor string) (RepositoryTree, error) {
+	return k.BrowseRepositoryTreeOrdered(ctx, actor, repoID, prefix, limit, cursor, false, "")
+}
+
+func (k *Kernel) BrowseRepositoryTreeOrdered(ctx context.Context, actor domain.Principal, repoID domain.RepoID, prefix string, limit int, cursor string, versionOrder bool, focus string) (RepositoryTree, error) {
 	prefix, limit, err := assetTreeParameters(prefix, limit, cursor)
 	if err != nil {
 		return RepositoryTree{}, err
+	}
+	if focus != "" && (!versionOrder || !auth.ValidResourcePath(focus) || !strings.HasPrefix(focus, prefix)) {
+		return RepositoryTree{}, domain.InvalidInput("invalid tree focus")
 	}
 	repo, err := k.store.GetRepository(ctx, repoID)
 	if err != nil {
@@ -45,11 +52,18 @@ func (k *Kernel) BrowseRepositoryTree(ctx context.Context, actor domain.Principa
 	if ordering, ok := driver.(spi.AssetTreeOrderProvider); ok {
 		if order := ordering.TreeEntryOrder(prefix); order != nil {
 			if store, ok := k.store.(spi.OrderedAssetTreeStore); ok {
-				page, err := store.BrowseOrderedRepositoryTree(ctx, repoID, prefix, limit, cursor, allowedPath, order)
+				page, err := store.BrowseOrderedRepositoryTree(ctx, repoID, prefix, limit, cursor, allowedPath, order, focus)
 				return RepositoryTree{Repository: repo, Prefix: prefix, Page: page}, err
 			}
 			return RepositoryTree{}, domain.InvalidState("version-ordered asset tree is unavailable")
 		}
+	}
+	if versionOrder {
+		if store, ok := k.store.(spi.OrderedAssetTreeStore); ok {
+			page, err := store.BrowseOrderedRepositoryTree(ctx, repoID, prefix, limit, cursor, allowedPath, spi.PresentationFor(driver).TreeOrder(prefix), focus)
+			return RepositoryTree{Repository: repo, Prefix: prefix, Page: page}, err
+		}
+		return RepositoryTree{}, domain.InvalidState("version-ordered asset tree is unavailable")
 	}
 	page, err := k.store.BrowseRepositoryTree(ctx, repoID, prefix, limit, cursor, allowedPath)
 	return RepositoryTree{Repository: repo, Prefix: prefix, Page: page}, err

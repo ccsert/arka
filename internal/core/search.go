@@ -37,6 +37,7 @@ func (k *Kernel) SearchAssetPage(ctx context.Context, actor domain.Principal, q 
 	}
 	q.SHA256, q.SHA1, q.MD5 = strings.ToLower(q.SHA256), strings.ToLower(q.SHA1), strings.ToLower(q.MD5)
 	if q.PrimaryOnly && q.SHA256 == "" && q.SHA1 == "" && q.MD5 == "" && k.formats != nil {
+		q.ExcludeEvidence = true
 		q.PrimaryPathPrefixes = make(map[string]string)
 		for _, desc := range k.formats.Descriptors() {
 			f, _ := k.formats.Get(desc.Name)
@@ -54,7 +55,7 @@ func (k *Kernel) SearchAssetPage(ctx context.Context, actor domain.Principal, q 
 	if q.Bounded && q.Offset != 0 {
 		return spi.ScopedAssetSearchPage{}, domain.InvalidInput("cursor search cannot be combined with offset")
 	}
-	if catalog, ok := k.store.(spi.CatalogSearchStore); ok && !q.Bounded && actor.PublishRepoID.IsZero() {
+	if catalog, ok := k.store.(spi.CatalogSearchStore); ok && !q.Bounded && !q.ExcludeEvidence && !q.VersionFirst && actor.PublishRepoID.IsZero() {
 		grants, _ := k.store.(spi.RBACGrantStore)
 		if auth.RequireAdmin(actor) == nil || !actor.Authenticated || k.auth.UsesGrantStore(grants) {
 			page, err := catalog.SearchCatalogPage(ctx, actor, q.Format, q.Repository, q.AssetSearchFilters, q.Limit, q.Offset)
@@ -93,6 +94,7 @@ func (k *Kernel) searchAssets(ctx context.Context, actor domain.Principal, q Sea
 	ids := make([]domain.RepoID, 0, len(repos))
 	scopes := make([]spi.AssetSearchScope, 0, len(repos))
 	grants, _ := k.store.(spi.RBACGrantStore)
+	presentations := make(map[domain.RepoID]spi.CatalogPresentation)
 	allFull := true
 	for _, repo := range repos {
 		if !repo.Online || q.Format != "" && q.Format != repo.Format {
@@ -108,6 +110,10 @@ func (k *Kernel) searchAssets(ctx context.Context, actor domain.Principal, q Sea
 		if check(auth.ResourceScope{RepoDiscoveryOnly: true}) {
 			access[repo.ID] = repositoryAccess{repo, check, check(auth.ResourceScope{})}
 			ids = append(ids, repo.ID)
+			if k.formats != nil {
+				driver, _ := k.formats.Get(repo.Format)
+				presentations[repo.ID] = spi.PresentationFor(driver)
+			}
 			unscoped := access[repo.ID].unscoped
 			allFull = allFull && unscoped
 			scope := spi.AssetSearchScope{Repository: repo.ID}
@@ -128,6 +134,9 @@ func (k *Kernel) searchAssets(ctx context.Context, actor domain.Principal, q Sea
 		if !ok || !a.unscoped && !a.check(k.AssetScope(a.repo, path, nil)) {
 			return false
 		}
+		if q.ExcludeEvidence && presentations[id].Role(path, "").IsCompanion() {
+			return false
+		}
 		prefix := q.PrimaryPathPrefixes[a.repo.Format]
 		return prefix == "" || strings.HasPrefix(path, prefix)
 	}
@@ -137,11 +146,11 @@ func (k *Kernel) searchAssets(ctx context.Context, actor domain.Principal, q Sea
 		return match
 	}
 	if pager, ok := k.store.(spi.ScopedAssetSearchStore); ok {
-		if allFull {
+		if allFull && !q.ExcludeEvidence {
 			allowed = nil
 		}
 		return pager.SearchScopedAssetsPage(ctx, spi.ScopedAssetSearch{
-			Scopes: scopes, Filters: q.AssetSearchFilters, Limit: q.Limit, Offset: q.Offset, Allow: allowed,
+			Presentations: presentations, Scopes: scopes, Filters: q.AssetSearchFilters, Limit: q.Limit, Offset: q.Offset, Allow: allowed,
 			Bounded: q.Bounded, Cursor: q.Cursor, CursorScope: searchCursorScope(actor, q),
 		})
 	}
@@ -151,7 +160,7 @@ func (k *Kernel) searchAssets(ctx context.Context, actor domain.Principal, q Sea
 	if pager, ok := k.store.(interface {
 		SearchAssetsPage(context.Context, []domain.RepoID, spi.AssetSearchFilters, int, int, func(domain.RepoID, string) bool) ([]spi.AssetSearchMatch, int64, error)
 	}); ok {
-		if allFull && len(q.PrimaryPathPrefixes) == 0 {
+		if allFull && !q.ExcludeEvidence && len(q.PrimaryPathPrefixes) == 0 {
 			allowed = nil
 		}
 		matches, total, err := pager.SearchAssetsPage(ctx, ids, q.AssetSearchFilters, q.Limit, q.Offset, allowed)

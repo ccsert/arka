@@ -143,6 +143,10 @@ func (d *Driver) serve(w http.ResponseWriter, r *http.Request, req spi.ProtocolR
 	}
 	if c == nil {
 		ctx = spi.ProtocolDiscoveryContext(ctx, rt)
+	} else if c.Version != "" && strings.HasSuffix(rel, ".zip") && rel != releasePath(c) {
+		// Match the stored asset scope used by browsing, including exact path grants.
+		ctx = spi.ProtocolAssetContext(ctx, rt, req.Repository, archivePath(c))
+		r = r.WithContext(ctx)
 	}
 	if rel == "login" && !req.Principal.Authenticated {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Arka"`)
@@ -266,4 +270,8 @@ func (*Driver) ClientSnippets(base string, repo domain.Repository) []spi.ClientS
 		{Title: "Authenticate", Language: "bash", Content: "swift package-registry login '" + root + "'"},
 		{Title: "Publish", Language: "bash", Content: "swift package-registry publish example.demo 1.0.0 --url '" + root + "'"},
 	}
+}
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Classify: spi.Archives(spi.Metadata, ".zip")}
 }

@@ -61,6 +61,7 @@ export type Asset = {
     origin: string;
     path: string;
     repoId: string;
+    role?: 'primary' | 'variant' | 'metadata' | 'index' | 'evidence' | 'internal';
     sha1: string;
     sha256: string;
     sha512: string;
@@ -76,16 +77,26 @@ export type AssetDetailResponse = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    /**
+     * Readable aliases currently pointing to the selected version
+     */
+    aliases?: Array<string> | null;
     artifact?: Artifact;
     asset: Asset;
+    dependencyNames?: Array<string> | null;
     downloadPath: string;
     filename: string;
     format: string;
     repoName: string;
     repoType: string;
+    requiredSdk?: string;
     security: AssetSecuritySummary;
     siblingAssets: Array<Asset> | null;
     usageSnippets: Array<ClientSnippet> | null;
+    /**
+     * Withdrawal status, only when confirmed by matching registry metadata
+     */
+    withdrawn?: boolean;
 };
 
 export type AssetEvidenceStatus = {
@@ -275,6 +286,8 @@ export type AssetTreeResponse = {
      */
     evidenceUnavailable?: boolean;
     files: Array<Asset> | null;
+    focusedDirectory?: AssetTreeDirectory;
+    focusedFile?: Asset;
     hasMore: boolean;
     nextCursor: string;
     prefix: string;
@@ -876,6 +889,10 @@ export type DirectoryDeletePreviewResponse = {
      */
     readonly $schema?: string;
     allowed: boolean;
+    /**
+     * Deletable metadata, index and evidence files in this directory
+     */
+    companionCount?: number;
     deniedCount: number;
     matchedCount: number;
     /**
@@ -1984,6 +2001,10 @@ export type RetentionRunResult = {
      */
     readonly $schema?: string;
     candidates?: Array<RetentionCandidate> | null;
+    /**
+     * Companion and internal paths included in the result
+     */
+    companionCount?: number;
     deletedAssets: number;
     deletedPaths: Array<string> | null;
     dryRun: boolean;
@@ -2121,6 +2142,7 @@ export type SearchAssetItem = {
     repoId: string;
     repoName: string;
     repoType: string;
+    role?: 'primary' | 'variant' | 'metadata' | 'index' | 'evidence' | 'internal';
     sha1: string;
     sha256: string;
     sizeBytes: number;
@@ -3109,16 +3131,26 @@ export type ArtifactListWritable = {
 };
 
 export type AssetDetailResponseWritable = {
+    /**
+     * Readable aliases currently pointing to the selected version
+     */
+    aliases?: Array<string> | null;
     artifact?: Artifact;
     asset: Asset;
+    dependencyNames?: Array<string> | null;
     downloadPath: string;
     filename: string;
     format: string;
     repoName: string;
     repoType: string;
+    requiredSdk?: string;
     security: AssetSecuritySummary;
     siblingAssets: Array<Asset> | null;
     usageSnippets: Array<ClientSnippet> | null;
+    /**
+     * Withdrawal status, only when confirmed by matching registry metadata
+     */
+    withdrawn?: boolean;
 };
 
 export type AssetListWritable = {
@@ -3197,6 +3229,8 @@ export type AssetTreeResponseWritable = {
      */
     evidenceUnavailable?: boolean;
     files: Array<Asset> | null;
+    focusedDirectory?: AssetTreeDirectory;
+    focusedFile?: Asset;
     hasMore: boolean;
     nextCursor: string;
     prefix: string;
@@ -3589,6 +3623,10 @@ export type DeleteRepositoryNamedReferencesRequestWritable = {
 
 export type DirectoryDeletePreviewResponseWritable = {
     allowed: boolean;
+    /**
+     * Deletable metadata, index and evidence files in this directory
+     */
+    companionCount?: number;
     deniedCount: number;
     matchedCount: number;
     /**
@@ -4182,6 +4220,10 @@ export type RetentionRunRequestWritable = {
 
 export type RetentionRunResultWritable = {
     candidates?: Array<RetentionCandidate> | null;
+    /**
+     * Companion and internal paths included in the result
+     */
+    companionCount?: number;
     deletedAssets: number;
     deletedPaths: Array<string> | null;
     dryRun: boolean;
@@ -6886,6 +6928,10 @@ export type ListRepositoryAssetsData = {
     query?: {
         prefix?: string;
         /**
+         * Presentation ordering; version sorts before pagination
+         */
+        order?: 'path' | 'version';
+        /**
          * Filter assets belonging to a specific logical artifact
          */
         artifactId?: string;
@@ -6959,11 +7005,19 @@ export type BrowseRepositoryTreeData = {
          * Repository-relative directory prefix
          */
         prefix?: string;
+        /**
+         * Presentation ordering of version-bearing children
+         */
+        order?: 'path' | 'version';
         limit?: number;
         /**
          * Next cursor returned by the previous page
          */
         cursor?: string;
+        /**
+         * Locate the permitted child containing this exact asset path, independently of the page; requires order=version
+         */
+        focus?: string;
         /**
          * Include current scan and trusted signature statuses for this page. Requires authentication
          */
@@ -7961,7 +8015,7 @@ export type SearchAssetsData = {
     path?: never;
     query?: {
         /**
-         * Version orders comparable numeric versions descending, then updated time descending. Requires exact or offset pagination.
+         * Group by format, then use its release ordering before offset pagination. Exact labels are preserved.
          */
         order?: '' | 'version';
         /**

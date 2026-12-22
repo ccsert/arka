@@ -397,3 +397,17 @@ func TestDescriptorAndSnippets(t *testing.T) {
 		t.Fatalf("unexpected snippets: %+v", snippets)
 	}
 }
+
+func TestIndexNumericPrereleasePrecedence(t *testing.T) {
+	raw := renderIndexYAML(map[string][]indexEntry{"app": {
+		{Name: "app", Version: "1.0.0-rc.2"}, {Name: "app", Version: "1.0.0-rc.10"}, {Name: "app", Version: "1.0.0-rc.100"}, {Name: "app", Version: "1.0.0"},
+	}})
+	last := -1
+	for _, v := range []string{"1.0.0", "1.0.0-rc.100", "1.0.0-rc.10", "1.0.0-rc.2"} {
+		pos := strings.Index(string(raw), "version: "+yamlQuote(v)+"\n")
+		if pos <= last {
+			t.Fatalf("unexpected order at %s: %s", v, raw)
+		}
+		last = pos
+	}
+}

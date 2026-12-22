@@ -52,6 +52,13 @@ Updates apply immediately to the sidebar, login page, browser `<title>`, and fav
 
 ---
 
+## Browsing and downloading assets
+
+- Console uses `/api/v1/search?view=primary` for main files and variants, including standalone POMs. Select **Include companion files and internal objects** in advanced search for the full inventory. Exact digest searches cover all readable files. Raw and model files remain visible regardless of extension.
+- Repository `assets` and `assets/tree` accept `order=version`. Ordering runs before pagination. Version details prefer the archive. Cross-format searches group results by format and apply the driver comparator within each group. An exact tree `focus` returns an off-page match separately without changing the page size or cursor. Path-scoped readers see components and versions only for readable files.
+- Private Console downloads request `X-Arka-Download: stream` on the authenticated protocol route. Forward this header and `Range` through reverse proxies. It disables the signed storage redirect for that request and grants no access. Other clients keep the configured offload behavior.
+- Migration `0038` adds per-file variant attributes and a content role override. Path-derived details work on existing assets. The migration does not scan historical blobs or rewrite existing coordinates. Check historical OCI attachments, RPM epochs and Terraform kinds on a copy before upgrading. Older binaries do not maintain the new fields. Pause writes during rollback and verify attributes after restoration.
+
 ## Artifactory and Harbor imports
 
 Use `arkactl migration sources add --driver artifactory` or `--driver harbor` with a source name and base URL. Use `--username` and `--password` for Basic authentication, including Harbor robot accounts, or `--bearer-token` for a bearer credential. For an Artifactory API key, supply the key as `--password` with no username. Authenticated requests require HTTPS outside loopback. Harbor's OCI token realm must use the source URL's origin.

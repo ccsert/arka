@@ -128,7 +128,7 @@ func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Re
 	// Legacy global digest paths carry no image namespace. The named
 	// copies, when imported, publish their respective referrers entries.
 	if len(doc.Subject) == 0 || key.image == "" {
-		return storeMigratedManifest(ctx, rt, req, key, raw)
+		return storeMigratedManifest(ctx, rt, req, key, raw, false)
 	}
 	subject, descriptor, err := describeReferrer(raw, req.ContentType, digest)
 	if err != nil {
@@ -137,7 +137,7 @@ func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Re
 	var asset domain.Asset
 	err = domain.Publish(ctx, rt, repo.ID, func(ctx context.Context) error {
 		var err error
-		asset, err = storeMigratedManifest(ctx, rt, req, key, raw)
+		asset, err = storeMigratedManifest(ctx, rt, req, key, raw, subject != "")
 		if err != nil {
 			return err
 		}
@@ -149,7 +149,7 @@ func (d *Driver) ImportAsset(ctx context.Context, rt spi.Runtime, repo domain.Re
 	return asset, nil
 }
 
-func storeMigratedManifest(ctx context.Context, rt spi.Runtime, req spi.PutAssetRequest, key manifestKey, raw []byte) (domain.Asset, error) {
+func storeMigratedManifest(ctx context.Context, rt spi.Runtime, req spi.PutAssetRequest, key manifestKey, raw []byte, attachment bool) (domain.Asset, error) {
 	repo, digest := req.Repository, req.ExpectedSHA256
 	switch key.kind {
 	case tagManifestPrefix:
@@ -167,6 +167,9 @@ func storeMigratedManifest(ctx context.Context, rt spi.Runtime, req spi.PutAsset
 			}
 		}
 		req.Coordinate = buildCoord(key.image, key.ref)
+		if attachment {
+			req.Coordinate.RoleOverride = spi.Evidence
+		}
 	case namedManifestPrefix, publishedDigestSuffix, tagAliasSegment:
 		req.Coordinate = buildCoord(key.image, key.ref)
 	}

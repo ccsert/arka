@@ -618,24 +618,34 @@ func extractProjectFromAssetPath(assetPath string) string {
 }
 
 func buildCoord(normName, version, filename, filetype, requiresPython string) *spi.Coordinate {
+	var python, abi, platform string
+	if stem, ok := strings.CutSuffix(filename, ".whl"); ok {
+		parts := strings.Split(stem, "-")
+		if n := len(parts); n >= 5 {
+			python, abi, platform = parts[n-3], parts[n-2], parts[n-1]
+		}
+	}
 	attrs, _ := json.Marshal(struct {
+		Python         string `json:"python,omitempty"`
+		ABI            string `json:"abi,omitempty"`
+		Platform       string `json:"platform,omitempty"`
 		Name           string `json:"name"`
 		Version        string `json:"version"`
 		Filename       string `json:"filename,omitempty"`
 		Filetype       string `json:"filetype,omitempty"`
 		RequiresPython string `json:"requiresPython,omitempty"`
 	}{
-		Name:           normName,
+		Python: python, ABI: abi, Platform: platform, Name: normName,
 		Version:        version,
 		Filename:       filename,
 		Filetype:       filetype,
 		RequiresPython: requiresPython,
 	})
 	return &spi.Coordinate{
-		Namespace:  "",
-		Name:       normName,
-		Version:    version,
-		Attributes: attrs,
+		Namespace:         "",
+		Name:              normName,
+		Version:           version,
+		VariantAttributes: attrs,
 	}
 }
 
@@ -667,4 +677,16 @@ func writeError(w http.ResponseWriter, err error) {
 		return
 	}
 	http.Error(w, "internal server error", http.StatusInternalServerError)
+}
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Classify: func(path string) spi.AssetRole {
+		if strings.HasPrefix(path, "simple/") || path == "simple" {
+			return spi.Index
+		}
+		if strings.HasSuffix(path, ".whl") {
+			return spi.Variant
+		}
+		return spi.Primary
+	}, Compare: comparePython, FileAttributes: true}
 }

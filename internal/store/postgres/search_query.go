@@ -200,6 +200,9 @@ func (q *assetSearchSQL) indexedPathPrefix(prefix string) string {
 
 func (q *assetSearchSQL) primaryPathGuard() string {
 	var guards []string
+	if q.filters.ExcludeEvidence {
+		guards = append(guards, "a.role_override = ''")
+	}
 	for _, format := range slices.Sorted(maps.Keys(q.filters.PrimaryPathPrefixes)) {
 		prefix := q.filters.PrimaryPathPrefixes[format]
 		guards = append(guards, "(r.format<>"+q.arg(format)+" OR "+q.indexedPathPrefix(prefix)+")")
@@ -269,7 +272,7 @@ func (q *assetSearchSQL) fullPage(limit, offset int) string {
 	hits := ", hits AS MATERIALIZED (" + keys + ")"
 	total := "SELECT count(*) AS n FROM hits"
 	if f := q.filters; f.Query == "" && f.Namespace == "" && f.Name == "" && f.Version == "" &&
-		f.SHA256 == "" && f.SHA1 == "" && f.MD5 == "" && len(f.Properties) == 0 && len(f.PrimaryPathPrefixes) == 0 {
+		f.SHA256 == "" && f.SHA1 == "" && f.MD5 == "" && len(f.Properties) == 0 && !f.ExcludeEvidence && len(f.PrimaryPathPrefixes) == 0 {
 		// Accounting triggers keep these counters on the asset snapshot.
 		hits = ", hits AS NOT MATERIALIZED (" + keys + ")"
 		total = "SELECT coalesce(sum(asset_count),0)::bigint AS n FROM visible"

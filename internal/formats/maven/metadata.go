@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
 )
 
 const mavenLastUpdatedLayout = "20060102150405"
@@ -293,7 +294,10 @@ func sortedUniqueVersions(set map[string]struct{}) []string {
 		out = append(out, v)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		return compareMavenVersions(out[i], out[j]) < 0
+		if c := compareMavenVersions(out[i], out[j]); c != 0 {
+			return c < 0
+		}
+		return out[i] < out[j]
 	})
 	return out
 }
@@ -301,118 +305,27 @@ func sortedUniqueVersions(set map[string]struct{}) []string {
 // compareMavenVersions orders Maven versions with numeric segment comparison
 // and pre-release/SNAPSHOT qualifiers ordered before their corresponding release.
 func compareMavenVersions(a, b string) int {
-	if a == b {
-		return 0
-	}
-	aBase, aQual, aHasQual := strings.Cut(a, "-")
-	bBase, bQual, bHasQual := strings.Cut(b, "-")
-
-	aParts := strings.Split(aBase, ".")
-	bParts := strings.Split(bBase, ".")
-	maxLen := len(aParts)
-	if len(bParts) > maxLen {
-		maxLen = len(bParts)
-	}
-	for i := 0; i < maxLen; i++ {
-		ap := "0"
-		if i < len(aParts) {
-			ap = aParts[i]
-		}
-		bp := "0"
-		if i < len(bParts) {
-			bp = bParts[i]
-		}
-		if cmp := compareVersionToken(ap, bp); cmp != 0 {
-			return cmp
-		}
-	}
-
-	// Same base version: releases sort after qualified pre-releases/SNAPSHOTs.
-	if aHasQual != bHasQual {
-		if aHasQual {
-			return -1
-		}
-		return 1
-	}
-	if aHasQual {
-		if cmp := compareQualifiers(aQual, bQual); cmp != 0 {
-			return cmp
-		}
-	}
-	return strings.Compare(a, b)
-}
-
-func compareVersionToken(a, b string) int {
-	ai, aErr := strconv.Atoi(a)
-	bi, bErr := strconv.Atoi(b)
-	if aErr == nil && bErr == nil {
-		if ai < bi {
-			return -1
-		}
-		if ai > bi {
-			return 1
-		}
-		return 0
-	}
-	la, lb := strings.ToLower(a), strings.ToLower(b)
-	if la != lb {
-		return strings.Compare(la, lb)
-	}
-	return strings.Compare(a, b)
-}
-
-func compareQualifiers(a, b string) int {
-	aTokens := splitQualifierTokens(a)
-	bTokens := splitQualifierTokens(b)
-	maxLen := len(aTokens)
-	if len(bTokens) > maxLen {
-		maxLen = len(bTokens)
-	}
-	for i := 0; i < maxLen; i++ {
-		if i >= len(aTokens) {
-			return -1
-		}
-		if i >= len(bTokens) {
-			return 1
-		}
-		ra, rb := qualifierRank(aTokens[i]), qualifierRank(bTokens[i])
-		if ra != rb {
-			if ra < rb {
-				return -1
-			}
-			return 1
-		}
-		if cmp := compareVersionToken(aTokens[i], bTokens[i]); cmp != 0 {
-			return cmp
-		}
-	}
-	return 0
-}
-
-func splitQualifierTokens(q string) []string {
-	return strings.FieldsFunc(q, func(r rune) bool {
-		return r == '.' || r == '-' || r == '_'
-	})
+	return spi.CompareSegments(strings.ToLower(a), strings.ToLower(b), qualifierRank)
 }
 
 func qualifierRank(tok string) int {
-	switch strings.ToLower(tok) {
+	switch tok {
 	case "alpha", "a":
-		return 1
+		return -5
 	case "beta", "b":
-		return 2
+		return -4
 	case "milestone", "m":
-		return 3
+		return -3
 	case "rc", "cr":
-		return 4
+		return -2
 	case "snapshot":
-		return 5
+		return -1
 	case "final", "ga", "release":
-		return 6
+		return 0
 	case "sp":
-		return 7
+		return 1
 	default:
-		return 6
+		return 2
 	}
 }
 

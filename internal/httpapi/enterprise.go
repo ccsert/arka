@@ -136,7 +136,7 @@ func (s *Server) registerEnterpriseRoutes() {
 		}
 		return &struct{ Body api.RetentionRunResult }{
 			Body: api.RetentionRunResult{
-				Semantic:       semantic,
+				CompanionCount: res.CompanionCount, Semantic: semantic,
 				Candidates:     candidates,
 				RepoID:         res.RepoID.String(),
 				DryRun:         res.DryRun,

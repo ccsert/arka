@@ -52,7 +52,7 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 export async function fetchOciList(repo: string, image: string | undefined, last: string, query: string, signal: AbortSignal) {
-  const params = new URLSearchParams({ n: '50' });
+  const params = new URLSearchParams({ n: '50', view: 'images' });
   if (last) params.set('last', last);
   if (query) params.set('q', query);
   if (image) params.set('order', 'version-desc');

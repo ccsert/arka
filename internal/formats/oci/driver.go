@@ -483,3 +483,22 @@ func writeDomainOCIErrorWithChallenge(w http.ResponseWriter, err error, baseURL,
 	}
 	writeOCIError(w, http.StatusInternalServerError, "UNKNOWN", "internal server error")
 }
+
+func (*Driver) Presentation() spi.CatalogPresentation {
+	return spi.CatalogPresentation{Classify: func(p string) spi.AssetRole {
+		if strings.HasPrefix(p, tagManifestPrefix) {
+			return spi.Primary
+		}
+		if _, _, _, ok := parseReferrerKey(p); ok {
+			return spi.Evidence
+		}
+		return spi.Internal
+	}, Compare: func(a, b string) int {
+		ar, _ := sortableTag(a)
+		br, _ := sortableTag(b)
+		if ar == 2 && br == 2 {
+			return 0
+		}
+		return -compareTreeTag(spi.AssetTreeEntry{Key: "f:" + a}, spi.AssetTreeEntry{Key: "f:" + b})
+	}}
+}
