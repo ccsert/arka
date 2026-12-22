@@ -56,36 +56,19 @@ func (s *Server) registerEnterpriseRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
 		}
-		var rules []domain.RetentionRule
-		if input.Body.Rules != nil {
-			rules = make([]domain.RetentionRule, 0, len(*input.Body.Rules))
-			for _, r := range *input.Body.Rules {
-				rules = append(rules, domain.RetentionRule(r))
-			}
+		if input.Body.CreateOnly && input.Body.ExpectedUpdatedAt != nil {
+			return nil, toAPIError(ctx, domain.InvalidInput("createOnly and expectedUpdatedAt are mutually exclusive"))
 		}
-		policy := domain.RetentionPolicy{
-			Rules:            rules,
-			ID:               domain.NewRetentionPolicyID(),
-			RepoID:           repoID,
-			Enabled:          input.Body.Enabled,
-			MaxAgeDays:       input.Body.MaxAgeDays,
-			KeepLastVersions: input.Body.KeepLastVersions,
-			PathPrefix:       input.Body.PathPrefix,
-			IncludeRegex:     input.Body.IncludeRegex,
-			ExcludeRegex:     input.Body.ExcludeRegex,
-			MinSizeBytes:     input.Body.MinSizeBytes,
-		}
+		policy := retentionInput(repoID, input.Body)
 		if err := retention.ValidatePolicyPatterns(policy); err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		if len(rules) > 0 {
-			repo, err := s.kernel.Store().GetRepository(ctx, repoID)
-			if err != nil {
-				return nil, toAPIError(ctx, err)
-			}
-			if err := retention.ValidateRuleSupport(policy, repo, spi.RetentionGrouping(s.kernel.Formats(), repo)); err != nil {
-				return nil, toAPIError(ctx, err)
-			}
+		repo, err := s.kernel.Store().GetRepository(ctx, repoID)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		if err := retention.ValidateRuleSupport(policy, repo, spi.RetentionGrouping(s.kernel.Formats(), repo)); err != nil {
+			return nil, toAPIError(ctx, err)
 		}
 		savePolicy := s.enterprise.UpsertRetentionPolicy
 		if input.Body.CreateOnly {
@@ -102,7 +85,7 @@ func (s *Server) registerEnterpriseRoutes() {
 		OperationID: "runRepositoryRetention",
 		Method:      http.MethodPost,
 		Path:        "/api/v1/repositories/{id}/retention/run",
-		Summary:     "Execute or dry-run retention policy on a repository (admin only)",
+		Summary:     "Preview a draft or saved policy, or execute an unexpired saved plan (admin only)",
 		Tags:        []string{"Retention"},
 	}, func(ctx context.Context, input *struct {
 		ID   string `path:"id" format:"uuid"`
@@ -115,9 +98,41 @@ func (s *Server) registerEnterpriseRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
 		}
-		res, err := s.retention.RunRepositoryRetention(ctx, auth.PrincipalFrom(ctx), repoID, input.Body.DryRun)
+		actor := auth.PrincipalFrom(ctx)
+		if err := auth.RequireAdmin(actor); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		b := input.Body
+		var res domain.RetentionRunResult
+		if b.DryRun {
+			if b.PlanID != "" || b.Draft != nil && b.ExpectedUpdatedAt != nil {
+				return nil, toAPIError(ctx, domain.InvalidInput("invalid retention preview parameters"))
+			}
+			var draft *domain.RetentionPolicy
+			if b.Draft != nil {
+				p := retentionInput(repoID, *b.Draft)
+				draft = &p
+			}
+			res, err = s.retention.Preview(ctx, actor, repoID, draft, b.ExpectedUpdatedAt)
+		} else {
+			if b.Draft != nil || b.ExpectedUpdatedAt != nil {
+				return nil, toAPIError(ctx, domain.InvalidInput("execution accepts a saved planId only"))
+			}
+			if b.PlanID == "" {
+				return nil, toAPIError(ctx, domain.Conflict("preview the saved policy and supply planId"))
+			}
+			planID, parseErr := domain.ParseRetentionPlanID(b.PlanID)
+			if parseErr != nil {
+				return nil, toAPIError(ctx, domain.InvalidInput("invalid planId"))
+			}
+			res, err = s.retention.Execute(ctx, actor, repoID, planID)
+		}
 		if err != nil {
 			return nil, toAPIError(ctx, err)
+		}
+		var confirmedID string
+		if !res.PlanID.IsZero() {
+			confirmedID = res.PlanID.String()
 		}
 		paths := res.DeletedPaths
 		if paths == nil {
@@ -136,6 +151,7 @@ func (s *Server) registerEnterpriseRoutes() {
 		}
 		return &struct{ Body api.RetentionRunResult }{
 			Body: api.RetentionRunResult{
+				PlanID: confirmedID, ExpiresAt: res.ExpiresAt,
 				CompanionCount: res.CompanionCount, Semantic: semantic,
 				Candidates:     candidates,
 				RepoID:         res.RepoID.String(),
@@ -353,7 +369,8 @@ func (s *Server) retentionPolicyOutput(ctx context.Context, p domain.RetentionPo
 		rules = append(rules, api.RetentionRule(r))
 	}
 	return &struct{ Body api.RetentionPolicy }{Body: api.RetentionPolicy{
-		Rules:            rules,
+		Rules:      rules,
+		ManualOnly: p.ManualOnly, ScheduleIntervalSeconds: int64(s.retentionInterval.Seconds()),
 		VersionGrouping:  string(spi.RetentionGrouping(s.kernel.Formats(), repo)),
 		ID:               p.ID.String(),
 		RepoID:           p.RepoID.String(),
@@ -392,5 +409,29 @@ func mapOIDCProvider(p domain.OIDCProvider) api.OIDCProvider {
 		Enabled:         p.Enabled,
 		CreatedAt:       p.CreatedAt,
 		UpdatedAt:       p.UpdatedAt,
+	}
+}
+
+func retentionInput(repoID domain.RepoID, body api.UpsertRetentionPolicyRequest) domain.RetentionPolicy {
+	var rules []domain.RetentionRule
+	if body.Rules != nil {
+		rules = make([]domain.RetentionRule, 0, len(*body.Rules))
+		for _, r := range *body.Rules {
+			rules = append(rules, domain.RetentionRule(r))
+		}
+	}
+	return domain.RetentionPolicy{
+		ExpectedUpdatedAt: body.ExpectedUpdatedAt,
+		ManualOnly:        body.ManualOnly,
+		Rules:             rules,
+		ID:                domain.NewRetentionPolicyID(),
+		RepoID:            repoID,
+		Enabled:           body.Enabled,
+		MaxAgeDays:        body.MaxAgeDays,
+		KeepLastVersions:  body.KeepLastVersions,
+		PathPrefix:        body.PathPrefix,
+		IncludeRegex:      body.IncludeRegex,
+		ExcludeRegex:      body.ExcludeRegex,
+		MinSizeBytes:      body.MinSizeBytes,
 	}
 }

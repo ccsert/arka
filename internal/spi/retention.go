@@ -46,3 +46,9 @@ func RetentionGrouping(registry *FormatRegistry, repo domain.Repository) domain.
 	}
 	return domain.RetentionByAsset
 }
+
+type RetentionPlanStore interface {
+	SaveRetentionPlan(context.Context, domain.RetentionRunPlan) error
+	LoadRetentionPlan(context.Context, domain.RetentionPlanID, domain.RepoID, domain.UserID) (domain.RetentionRunPlan, error)
+	CompleteRetentionPlan(context.Context, domain.RetentionRunPlan, domain.RetentionRunResult) error
+}

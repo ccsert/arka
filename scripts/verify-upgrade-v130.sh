@@ -116,7 +116,7 @@ stop
 
 start new "$version"
 login
-[[ "$(psql_fixture -c "SELECT max(version) FROM schema_migrations")" = 0037_job_acknowledgement.sql ]]
+[[ "$(psql_fixture -c "SELECT max(version) FROM schema_migrations")" = 0040_manual_retention.sql ]]
 legacy=$(req "$base/$retention")
 jq -e '.enabled and .includeRegex=="[.]log$" and (.rules | length)==0' <<<"$legacy" >/dev/null
 json POST "$retention/run" '{"dryRun":true}' | jq -e '.dryRun and .deletedPaths==["old.log"]' >/dev/null

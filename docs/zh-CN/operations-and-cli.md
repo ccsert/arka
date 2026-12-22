@@ -79,22 +79,24 @@ arkactl repo get "$REPO_ID" --json
 
 ## 3. 保留策略、Hosted 目录删除与 Blob GC
 
-在控制台进入 **制品仓库 → 留存清理 → 快捷创建**，可套用 Docker 临时标签、预发布，Maven SNAPSHOT 或 Raw 历史文件模板。第一次点击只创建停用规则，预演确认后再启用；已经有规则时，模板只填入草稿。清理天数按制品更新时间计算，不按最后下载时间。Docker 可以用排除正则保护生产标签。
+在 **制品仓库 → 留存清理** 中，模板只填入草稿，替换草稿中的所有清理组。可以直接预演，不会写入策略或删除文件。年龄从最后更新算起。主组和附加组共用一个保留数量，单独填写前缀无法清理。组合仓库请到成员仓库分别配置。
+
+- **仅预演** 只查看清单。**手动确认** 允许执行已核对的清单，后台不会自动删除。**自动调度** 允许按服务器周期独立清理。切换为自动调度或修改自动策略时，控制台要求先预演草稿。保存前原配置继续生效。
+- 已保存且启用的策略预演会返回 `planId` 和 `expiresAt`。同一管理员须在 15 分钟内确认。策略、目录内容或候选文件下载记录变化会使计划失效，遇到 409 请重新预演。重复提交已完成的计划返回原回执，过期超过一天后回执可被清除。任务中心仅允许提交预演，手动删除请到仓库核对。
+- 自动调度沿用服务器间隔 `ARKA_RETENTION_SCHEDULE_INTERVAL`。入队时绑定策略版本，工作进程第一次评估时生成清单，按任务 ID 去重。超过 15 分钟尚未执行的任务不再自动重算，留待后续调度。
 
 管理员可在 **制品仓库** 列表勾选本页仓库，批量开启或关闭匿名读取。只提交确认清单里的仓库，不改写权限或 Group 成员；遇到部分失败可只重试未确认项。
 
-清理前务必先 `--dry-run` 预演并留存输出：
+**升级注意**　所有副本升级完成后再启用新模式。旧副本不理解计划确认。暂停调度并排空旧任务，检查调用 `POST /api/v1/repositories/{id}/retention/run` 的脚本。直接提交 `{"dryRun":false}` 和手动入队实际清理会返回 409。迁移后手动执行示例如下。已有策略可通过 `--data` 提交完整配置和 `expectedUpdatedAt` 防止并发覆盖，从手动模式切换到其他模式时必须携带该字段。
 
 ```bash
-# 先保存为停用，再预演保留策略
-arkactl retention set "$REPO_ID" --enabled=false --keep-last-versions 5 --max-age-days 30 \
+# 新仓库示例。手动确认模式不会让后台自动清理。
+arkactl retention set "$REPO_ID" --enabled --manual-only --keep-last-versions 5 --max-age-days 30 \
   --path-prefix org/example/ --exclude-regex 'keep/' --json
 arkactl retention run "$REPO_ID" --dry-run --json
 
-# 核对无误后启用规则；后台随后也会按服务器周期运行
-arkactl retention set "$REPO_ID" --enabled --keep-last-versions 5 --max-age-days 30 \
-  --path-prefix org/example/ --exclude-regex 'keep/' --json
-arkactl retention run "$REPO_ID" --dry-run=false --json
+# 人工核对清单后，将返回的 planId 赋给 PLAN_ID，再执行下一条命令。
+arkactl retention run "$REPO_ID" --dry-run=false --plan-id "${PLAN_ID:?}" --json
 
 # 预演 Blob GC（注意：job kind 为位置参数）
 arkactl gc run --dry-run --json

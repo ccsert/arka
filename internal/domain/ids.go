@@ -198,3 +198,14 @@ func ParseWorkloadOIDCProviderID(s string) (WorkloadOIDCProviderID, error) {
 func (id WorkloadOIDCProviderID) IsZero() bool                 { return id.UUID == uuid.Nil }
 func (id *WorkloadOIDCProviderID) Scan(src any) error          { return scanUUID(&id.UUID, src) }
 func (id WorkloadOIDCProviderID) Value() (driver.Value, error) { return id.String(), nil }
+
+type RetentionPlanID struct{ uuid.UUID }
+
+func NewRetentionPlanID() RetentionPlanID { return RetentionPlanID{uuid.New()} }
+func ParseRetentionPlanID(s string) (RetentionPlanID, error) {
+	id, err := uuid.Parse(s)
+	return RetentionPlanID{id}, err
+}
+func (id RetentionPlanID) IsZero() bool                 { return id.UUID == uuid.Nil }
+func (id *RetentionPlanID) Scan(src any) error          { return scanUUID(&id.UUID, src) }
+func (id RetentionPlanID) Value() (driver.Value, error) { return id.UUID.String(), nil }

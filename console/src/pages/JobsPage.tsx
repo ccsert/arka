@@ -162,7 +162,7 @@ export function JobsPage() {
           body: {
             kind: enqueueKind,
             repoId: enqueueKind === 'blob_gc' ? undefined : targetRepoId || undefined,
-            dryRun: enqueueKind === 'metadata_reindex' ? undefined : dryRun,
+            dryRun: enqueueKind === 'metadata_reindex' ? undefined : enqueueKind === 'retention_run' || dryRun,
             limit: enqueueKind === 'blob_gc' ? gcLimit : undefined,
           },
         }),
@@ -260,7 +260,7 @@ export function JobsPage() {
   const handleDispatch = (e: FormEvent) => {
     e.preventDefault();
     if (enqueueKind !== 'blob_gc' && !targetRepoId) return;
-    if (enqueueKind !== 'metadata_reindex' && !dryRun) {
+    if (enqueueKind === 'blob_gc' && !dryRun) {
       setConfirmLiveEnqueue(true);
       return;
     }
@@ -301,6 +301,7 @@ export function JobsPage() {
             onValueChange={(v) => {
               if (v === 'blob_gc' || v === 'metadata_reindex' || v === 'retention_run') {
                 setEnqueueKind(v);
+                if (v === 'retention_run' && repos.some((r) => r.id === targetRepoId && r.type === 'group')) setTargetRepoId('');
               }
             }}
             options={[
@@ -317,7 +318,7 @@ export function JobsPage() {
               value={targetRepoId}
               onValueChange={setTargetRepoId}
               placeholder={t('jobs.selectRepo')}
-              options={repos.map((r) => ({
+              options={repos.filter((r) => enqueueKind !== 'retention_run' || r.type !== 'group').map((r) => ({
                 value: r.id,
                 label: r.name,
                 description: `${r.format} · ${r.type}`,
@@ -337,7 +338,14 @@ export function JobsPage() {
             />
           )}
 
-          {enqueueKind !== 'metadata_reindex' && (
+          {enqueueKind === 'retention_run' && (
+            <p className="text-xs text-[var(--text-secondary)]">
+              {t('retention.jobsPreview')}{' '}
+              {targetRepoId && <Link className="text-[var(--accent)] hover:underline"
+                to={`/repositories/${targetRepoId}?tab=retention`}>{t('repoDetail.tabRetention')}</Link>}
+            </p>
+          )}
+          {enqueueKind === 'blob_gc' && (
             <div className="border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
               <AppSwitch
                 checked={dryRun}
@@ -494,7 +502,9 @@ export function JobsPage() {
                 const linkedRepo = job.repoId ? repoMap.get(job.repoId) : undefined;
                 const failed = job.status === 'failed' || job.status === 'dead_letter';
                 const archived = failed && Boolean(job.acknowledgedAt);
-                const canRetry = (failed && !archived) || job.status === 'canceled';
+                const retryAllowed = job.kind !== 'retention_run' ||
+                  (typeof job.payload === 'object' && job.payload !== null && 'dryRun' in job.payload && job.payload.dryRun === true);
+                const canRetry = retryAllowed && ((failed && !archived) || job.status === 'canceled');
                 const canCancel = job.status === 'queued' || job.status === 'running';
 
                 return (

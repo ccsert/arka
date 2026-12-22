@@ -63,7 +63,7 @@ func (o *options) jobs() *cobra.Command {
 	enqueue.Flags().StringVar(&in.RepoID, "repo-id", "", "Target repository ID")
 	enqueue.Flags().IntVar(&in.MaxAttempts, "max-attempts", 0, "Maximum job attempts")
 	enqueue.Flags().IntVar(&in.Limit, "limit", 0, "Maximum blob GC batch size")
-	enqueue.Flags().BoolVar(&in.DryRun, "dry-run", false, "Simulate retention or garbage collection")
+	enqueue.Flags().BoolVar(&in.DryRun, "dry-run", false, "Preview garbage collection or retention (required for retention_run)")
 	return group("jobs", "Manage background jobs", o.operation("list", "listJobs"), o.operation("get", "getJob"),
 		enqueue, o.operation("retry", "retryJob"), o.operation("cancel", "cancelJob"),
 		o.operation("summary", "getJobSummary"), o.operation("acknowledgement", "setJobAcknowledgement"))

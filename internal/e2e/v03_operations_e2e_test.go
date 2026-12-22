@@ -115,6 +115,7 @@ func newOperationsFixtureWithWebhookPolicy(t *testing.T, allowPrivateNetworks bo
 	t.Cleanup(func() { mustOperations(t, dispatch.Shutdown(context.Background())) })
 	retentionSvc := retention.NewService(db, db, db, kernel.ResolveBlobStore, bus)
 	retentionSvc.SetLocker(db)
+	retentionSvc.SetSemanticRuntime(kernel)
 	server.Config.Handler = httpapi.NewServer(httpapi.ServerOptions{
 		Kernel: kernel, Operations: db, Enterprise: db, Webhooks: dispatch, Retention: retentionSvc, ReplicaID: "replica-a",
 		Security: db, SigningService: signer,
@@ -426,7 +427,9 @@ func (f operationsFixture) testReadiness(t *testing.T) {
 func (f operationsFixture) testJobLifecycle(t *testing.T) {
 	repo, err := f.auth.CreateRepository(f.ctx, api.CreateRepositoryRequest{Name: "ops-retention", Type: "hosted", Format: "raw"})
 	mustOperations(t, err)
-	queued, err := f.auth.EnqueueJob(f.ctx, api.EnqueueJobRequest{Kind: "retention_run", RepoID: repo.ID, MaxAttempts: 2})
+	_, err = f.auth.EnqueueJob(f.ctx, api.EnqueueJobRequest{Kind: "retention_run", RepoID: repo.ID})
+	expectArkaStatus(t, err, http.StatusConflict)
+	queued, err := f.auth.EnqueueJob(f.ctx, api.EnqueueJobRequest{Kind: "retention_run", RepoID: repo.ID, MaxAttempts: 2, DryRun: true})
 	mustOperations(t, err)
 	retrying := f.awaitJob(t, queued.ID, func(j api.AsyncJob) bool { return j.Status == "queued" && j.Attempts == 1 })
 	if delay := retrying.RunAfter.Sub(retrying.UpdatedAt); delay < 4*time.Second || delay > 6*time.Second {

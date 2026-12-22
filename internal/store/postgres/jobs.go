@@ -160,10 +160,13 @@ func jobWriteError(affected int64, err error) error {
 }
 
 func (s *Store) RetryAsyncJob(ctx context.Context, id domain.AsyncJobID) (domain.AsyncJob, error) {
+	// Only a worker may retry its own scheduled plan. Manual retries must
+	// never turn a terminal job into a fresh unattended deletion.
 	return s.transitionJob(ctx, id, `
 		UPDATE async_jobs SET status = 'queued', attempts = 0, run_after = NOW(), last_error = '',
 			result = '{}'::jsonb, started_at = NULL, completed_at = NULL, updated_at = NOW()
-		WHERE id = $1 AND status IN ('failed', 'dead_letter', 'canceled') RETURNING `)
+		WHERE id = $1 AND status IN ('failed', 'dead_letter', 'canceled')
+		  AND (kind <> 'retention_run' OR payload->'dryRun' = 'true'::jsonb) RETURNING `)
 }
 
 func (s *Store) CancelAsyncJob(ctx context.Context, id domain.AsyncJobID) (domain.AsyncJob, error) {

@@ -83,22 +83,24 @@ Repository quotas (`quotaBytes`, `quotaWarnPercent`) count logical bytes per rep
 
 ## 3. Retention Policies, Hosted Directory Deletion & Blob GC
 
-In the Console, open **Repositories → Retention → Quick start** to choose a Docker CI-tag or prerelease, Maven SNAPSHOT, or Raw-file template. The first click creates a disabled rule, which you can dry-run before enabling it. If a rule already exists, selecting a template fills the form without replacing the saved rule. Age uses the asset update time, not the last download. Use an exclusion pattern to protect important Docker tags.
+In **Repositories → Retention**, a template replaces the groups in your draft only. Preview the draft without saving. Age is measured from the last update. All groups share one keep count. A prefix alone cannot select files for removal. Configure retention on individual group members.
+
+- **Preview only** disables deletion. **Manual confirmation** allows only reviewed plans. **Automatic schedule** authorizes independent background deletion. The Console requires a draft preview before saving a scheduled policy. Existing settings remain active until saved.
+- Previewing an enabled, saved policy returns `planId` and `expiresAt`. The same administrator must confirm within 15 minutes. Preview again on HTTP 409 if the policy, repository contents or candidate download activity changes. Retrying a completed plan returns its receipt, which can be purged one day after expiry. The Jobs page queues previews only.
+- Automatic cleanup uses `ARKA_RETENTION_SCHEDULE_INTERVAL`. Queue entries pin the policy revision. Workers bind a job ID to the first evaluation. Pending jobs older than 15 minutes cannot recalculate candidates and must wait for the next scheduling cycle.
 
 Administrators can select repositories on the current **Repositories** page to enable or disable anonymous reads together. The confirmation lists only repositories that will change. It does not change write permissions or Group members, and unconfirmed updates can be retried on their own.
 
-Always dry-run retention and GC first and archive the preview output:
+**Upgrade note**　Pause scheduling and drain old jobs. Upgrade every replica before using these modes. Older servers do not enforce plan confirmation. Update scripts that call `POST /api/v1/repositories/{id}/retention/run`. A bare `{"dryRun":false}` or a manually queued live run now returns HTTP 409. Use `--data` with the full policy and `expectedUpdatedAt` for conditional updates. This revision is required to leave manual mode.
 
 ```bash
-# Save the rule disabled, then preview it
-arkactl retention set "$REPO_ID" --enabled=false --keep-last-versions 5 --max-age-days 30 \
+# Example for a new repository. Manual confirmation keeps background deletion off.
+arkactl retention set "$REPO_ID" --enabled --manual-only --keep-last-versions 5 --max-age-days 30 \
   --path-prefix org/example/ --exclude-regex 'keep/' --json
 arkactl retention run "$REPO_ID" --dry-run --json
 
-# Enable only after checking the preview; enabling also allows scheduled runs
-arkactl retention set "$REPO_ID" --enabled --keep-last-versions 5 --max-age-days 30 \
-  --path-prefix org/example/ --exclude-regex 'keep/' --json
-arkactl retention run "$REPO_ID" --dry-run=false --json
+# Review the paths and set PLAN_ID to the returned planId before running this command.
+arkactl retention run "$REPO_ID" --dry-run=false --plan-id "${PLAN_ID:?}" --json
 
 # Preview and run Blob GC (note: job kind is a positional argument)
 arkactl gc run --dry-run --json

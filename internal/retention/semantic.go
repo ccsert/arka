@@ -1,118 +1,108 @@
 package retention
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 )
 
-func (s *Service) runSemanticRetention(ctx context.Context, actor domain.Principal, repo domain.Repository, pol domain.RetentionPolicy, planner spi.SemanticRetentionPlanner, dryRun bool) (domain.RetentionRunResult, error) {
-	match, err := policyAssetMatcher(pol)
-	if err != nil {
-		return domain.RetentionRunResult{}, err
-	}
-	now := s.now().UTC()
-	cutoff := now.AddDate(0, 0, -pol.MaxAgeDays)
-	positiveRule := pol.KeepLastVersions > 0 || pol.MaxAgeDays > 0 || pol.IncludeRegex != "" || pol.MinSizeBytes > 0
-	inScope := func(asset domain.Asset) bool { return strings.HasPrefix(asset.Path, pol.PathPrefix) }
-	eligible := func(asset domain.Asset) bool {
-		return positiveRule && inScope(asset) && match(asset) && (pol.MaxAgeDays == 0 || assetTimestamp(asset).Before(cutoff))
-	}
-	var combined retentionSelection
-	if len(pol.Rules) > 0 {
-		combined, err = compileRetentionRules(pol, now)
-		if err != nil {
-			return domain.RetentionRunResult{}, err
+type evaluation struct {
+	result       domain.RetentionRunResult
+	revision     int64
+	deleted      []domain.Asset
+	replacements []spi.RetentionReplacement
+}
+
+// Evaluate against one catalog revision. Both the generic path and format
+// planners use the same fixed clock for a preview and its subsequent replay.
+func (s *Service) evaluate(ctx context.Context, repo domain.Repository, pol domain.RetentionPolicy, now time.Time) (evaluation, error) {
+	var out evaluation
+	var registry *spi.FormatRegistry
+	var driver spi.FormatDriver
+	if s.semantic != nil {
+		registry = s.semantic.Formats()
+		if registry != nil {
+			driver, _ = registry.Get(repo.Format)
 		}
-		inScope = combined.inScope
-		eligible = func(asset domain.Asset) bool { return len(combined.matching(asset)) > 0 }
 	}
-	res := domain.RetentionRunResult{RepoID: repo.ID, DryRun: dryRun, DeletedPaths: []string{}}
-	store, versioned := s.artifacts.(semanticSnapshotStore)
-	if !versioned && !dryRun {
-		return domain.RetentionRunResult{}, domain.InvalidState("versioned retention snapshots are unavailable")
+	if err := ValidateRuleSupport(pol, repo, spi.RetentionGrouping(registry, repo)); err != nil {
+		return out, err
 	}
-	assets, revision, err := s.semanticSnapshot(ctx, store, repo.ID)
+	selection, err := compileRetentionRules(pol, now)
 	if err != nil {
-		return domain.RetentionRunResult{}, err
+		return out, err
 	}
+	planner, semantic := driver.(spi.SemanticRetentionPlanner)
+	combined := len(pol.Rules) > 0
+
+	prefix := ""
+	if !semantic && !combined {
+		prefix = pol.PathPrefix
+	}
+	assets, revision, err := s.semanticSnapshot(ctx, repo.ID, prefix)
+	if err != nil {
+		return out, err
+	}
+	out.revision = revision
+	res := domain.RetentionRunResult{RepoID: repo.ID, DryRun: true, DeletedPaths: []string{}}
 	for _, asset := range assets {
-		if inScope(asset) {
+		if combined && selection.inScope(asset) || !combined && strings.HasPrefix(asset.Path, pol.PathPrefix) {
 			res.EvaluatedCount++
 		}
 	}
-	var bs spi.BlobStore
-	plan, err := planner.PlanRetention(ctx, spi.RetentionInput{
-		Repository: repo, Assets: assets, KeepLastVersions: pol.KeepLastVersions, Now: now,
-		Eligible: eligible,
-		Open: func(ctx context.Context, asset domain.Asset) (io.ReadCloser, error) {
-			if bs == nil {
-				if s.resolveBS == nil {
-					return nil, domain.InvalidState("retention blob storage is unavailable")
+	unmanaged := assets
+	if semantic {
+		var bs spi.BlobStore
+		plan, err := planner.PlanRetention(ctx, spi.RetentionInput{
+			Repository: repo, Assets: assets, KeepLastVersions: pol.KeepLastVersions, Now: now,
+			Eligible: func(a domain.Asset) bool { return len(selection.matching(a)) > 0 },
+			Open: func(ctx context.Context, a domain.Asset) (io.ReadCloser, error) {
+				if bs == nil {
+					if s.resolveBS == nil {
+						return nil, domain.InvalidState("retention blob storage is unavailable")
+					}
+					resolved, err := s.resolveBS(ctx, repo.PoolID)
+					if err != nil {
+						return nil, err
+					}
+					bs = resolved
 				}
-				resolved, err := s.resolveBS(ctx, repo.PoolID)
-				if err != nil {
-					return nil, err
-				}
-				bs = resolved
-			}
-			return bs.Open(ctx, asset.ObjectKey())
-		},
-	})
-	if err != nil {
-		return domain.RetentionRunResult{}, err
-	}
-	res.Semantic = &plan.Summary
-	var legacy []domain.Asset
-	if len(pol.Rules) > 0 {
-		legacy = combined.candidates(plan.Unmanaged, pol.KeepLastVersions, now)
-	} else {
-		legacy = selectAssetCandidates(plan.Unmanaged, func(a domain.Asset) bool { return inScope(a) && match(a) }, pol, now)
-	}
-	deleted := append(plan.Delete, legacy...)
-	sort.Slice(deleted, func(i, j int) bool { return deleted[i].Path < deleted[j].Path })
-	if len(pol.Rules) > 0 {
-		res.Candidates, err = combined.explain(deleted)
-		if err != nil {
-			return domain.RetentionRunResult{}, err
-		}
-	}
-	if dryRun {
-		err = s.deleteCandidates(ctx, &res, deleted, true)
-	} else if len(deleted) > 0 || len(plan.Replacements) > 0 {
-		requests := make([]spi.PutAssetRequest, 0, len(plan.Replacements))
-		for _, replacement := range plan.Replacements {
-			requests = append(requests, spi.PutAssetRequest{
-				Repository: repo, RelPath: replacement.Path, ContentType: replacement.ContentType, Body: bytes.NewReader(replacement.Data),
-			})
-		}
-		err = s.semantic.WithPreparedPublication(ctx, repo.ID, requests, func(ctx context.Context) error {
-			current, err := store.RetentionRevision(ctx, repo.ID)
-			if err != nil {
-				return err
-			}
-			// New or changed assets can invalidate dependency and shared-layer
-			// decisions even when every deletion candidate is unchanged.
-			if len(pol.Rules) > 0 {
-				if err := s.lockCombinedPolicy(ctx, pol); err != nil {
-					return err
-				}
-			}
-			if current != revision {
-				return domain.Conflict("repository assets changed during semantic retention")
-			}
-			return s.deleteCandidates(ctx, &res, deleted, true)
+				return bs.Open(ctx, a.ObjectKey())
+			},
 		})
+		if err != nil {
+			return out, err
+		}
+		res.Semantic = &plan.Summary
+		out.deleted = plan.Delete
+		out.replacements = plan.Replacements
+		sort.Slice(out.replacements, func(i, j int) bool { return out.replacements[i].Path < out.replacements[j].Path })
+		unmanaged = plan.Unmanaged
 	}
+	out.deleted = append(out.deleted, selection.candidates(unmanaged, pol.KeepLastVersions)...)
+	if semantic {
+		sort.Slice(out.deleted, func(i, j int) bool { return out.deleted[i].Path < out.deleted[j].Path })
+	}
+	res.Candidates, err = selection.explain(out.deleted)
 	if err != nil {
-		return domain.RetentionRunResult{}, err
+		return out, err
 	}
-	return res, s.finishRetention(ctx, actor, repo, res, now)
+	presentation := spi.PresentationFor(driver)
+	for _, a := range out.deleted {
+		if presentation.Role(a.Path, a.RoleOverride).IsCompanion() {
+			res.CompanionCount++
+		}
+		res.DeletedPaths = append(res.DeletedPaths, a.Path)
+		res.ReclaimedBytes += a.SizeBytes
+	}
+	res.DeletedAssets = int64(len(out.deleted))
+	out.result = res
+	return out, nil
 }
 
 type semanticSnapshotStore interface {
@@ -120,18 +110,15 @@ type semanticSnapshotStore interface {
 	RetentionRevision(context.Context, domain.RepoID) (int64, error)
 }
 
-func (s *Service) semanticSnapshot(ctx context.Context, store semanticSnapshotStore, repoID domain.RepoID) (assets []domain.Asset, revision int64, err error) {
-	if store == nil {
-		assets, err = s.listAllAssets(ctx, repoID, "")
-		return assets, 0, err
-	}
+func (s *Service) semanticSnapshot(ctx context.Context, repoID domain.RepoID, prefix string) (assets []domain.Asset, revision int64, err error) {
+	store := s.artifacts
 	err = store.WithReadSnapshot(ctx, func(ctx context.Context) error {
 		var err error
 		revision, err = store.RetentionRevision(ctx, repoID)
 		if err != nil {
 			return err
 		}
-		assets, err = s.listAllAssets(ctx, repoID, "")
+		assets, err = s.listAllAssets(ctx, repoID, prefix)
 		return err
 	})
 	return assets, revision, err

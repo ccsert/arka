@@ -51,6 +51,7 @@ func TestLivePostgresRustFSV09EnterpriseParity(t *testing.T) {
 	t.Cleanup(func() { mustV10(t, kernel.Shutdown(context.Background())) })
 	ret := retention.NewService(f.store, f.store, f.store, kernel.ResolveBlobStore, nil)
 	ret.SetLocker(f.store)
+	ret.SetSemanticRuntime(kernel)
 	arka := httptest.NewServer(httpapi.NewServer(httpapi.ServerOptions{Kernel: kernel, Enterprise: f.store, Retention: ret}).Handler())
 	t.Cleanup(arka.Close)
 	adminUser, err := f.store.CreateUser(f.ctx, domain.User{ID: domain.NewUserID(), Username: "v09-admin", Role: domain.RoleAdmin})
@@ -240,8 +241,10 @@ func TestLivePostgresRustFSV09EnterpriseParity(t *testing.T) {
 		if !policy.Enabled || policy.IncludeRegex != `\.bin$` || policy.ExcludeRegex != "^keep-" || policy.MinSizeBytes != 8 {
 			t.Fatalf("retention CLI settings lost: %+v", policy)
 		}
+		var planID string
 		for _, dry := range []bool{true, false} {
-			got, err := admin.RunRepositoryRetention(f.ctx, repo.ID, api.RetentionRunRequest{DryRun: dry})
+			got, err := admin.RunRepositoryRetention(f.ctx, repo.ID, api.RetentionRunRequest{DryRun: dry, PlanID: planID})
+			planID = got.PlanID
 			mustV10(t, err)
 			if got.DryRun != dry || got.EvaluatedCount != 4 || len(got.DeletedPaths) != 1 || got.DeletedPaths[0] != "discard.bin" || got.ReclaimedBytes != int64(len(target)) {
 				t.Fatalf("retention result: %+v", got)

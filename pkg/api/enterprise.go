@@ -128,36 +128,43 @@ type RetentionRule struct {
 }
 
 type RetentionPolicy struct {
-	Rules            []RetentionRule `json:"rules,omitempty" doc:"Additional groups; conditions within each group are AND, groups are OR. Global protections win."`
-	IncludeRegex     string          `json:"includeRegex,omitempty"`
-	ExcludeRegex     string          `json:"excludeRegex,omitempty"`
-	MinSizeBytes     int64           `json:"minSizeBytes,omitempty"`
-	ID               string          `json:"id"`
-	RepoID           string          `json:"repoId"`
-	Enabled          bool            `json:"enabled"`
-	MaxAgeDays       int             `json:"maxAgeDays"`
-	KeepLastVersions int             `json:"keepLastVersions" doc:"Number of versions to retain using versionGrouping"`
-	VersionGrouping  string          `json:"versionGrouping" enum:"asset,maven_snapshot_build,oci_manifest_digest" doc:"Format-derived unit of retention"`
-	PathPrefix       string          `json:"pathPrefix"`
-	LastRunAt        *time.Time      `json:"lastRunAt,omitempty"`
-	CreatedAt        time.Time       `json:"createdAt"`
-	UpdatedAt        time.Time       `json:"updatedAt"`
+	ManualOnly              bool            `json:"manualOnly,omitempty" doc:"Only administrator-confirmed plans may execute"`
+	ScheduleIntervalSeconds int64           `json:"scheduleIntervalSeconds,omitempty" doc:"Server scheduler interval; omitted if disabled"`
+	Rules                   []RetentionRule `json:"rules,omitempty" doc:"Additional groups; conditions within each group are AND, groups are OR. Global protections win."`
+	IncludeRegex            string          `json:"includeRegex,omitempty"`
+	ExcludeRegex            string          `json:"excludeRegex,omitempty"`
+	MinSizeBytes            int64           `json:"minSizeBytes,omitempty"`
+	ID                      string          `json:"id"`
+	RepoID                  string          `json:"repoId"`
+	Enabled                 bool            `json:"enabled"`
+	MaxAgeDays              int             `json:"maxAgeDays"`
+	KeepLastVersions        int             `json:"keepLastVersions" doc:"Number of versions to retain using versionGrouping"`
+	VersionGrouping         string          `json:"versionGrouping" enum:"asset,maven_snapshot_build,oci_manifest_digest" doc:"Format-derived unit of retention"`
+	PathPrefix              string          `json:"pathPrefix"`
+	LastRunAt               *time.Time      `json:"lastRunAt,omitempty"`
+	CreatedAt               time.Time       `json:"createdAt"`
+	UpdatedAt               time.Time       `json:"updatedAt"`
 }
 
 type UpsertRetentionPolicyRequest struct {
-	Rules            *[]RetentionRule `json:"rules,omitempty" maxItems:"8" doc:"Additional cleanup groups. Send an explicit empty list to remove all additional groups."`
-	CreateOnly       bool             `json:"createOnly,omitempty" doc:"Create a new rule; return 409 rather than replacing an existing rule"`
-	IncludeRegex     string           `json:"includeRegex,omitempty" doc:"Only consider asset paths matching this Go regular expression"`
-	ExcludeRegex     string           `json:"excludeRegex,omitempty" doc:"Protect all asset paths matching this Go regular expression"`
-	MinSizeBytes     int64            `json:"minSizeBytes,omitempty" minimum:"0" doc:"Only consider assets at or above this size in bytes"`
-	Enabled          bool             `json:"enabled"`
-	MaxAgeDays       int              `json:"maxAgeDays" minimum:"0"`
-	KeepLastVersions int              `json:"keepLastVersions" minimum:"0" doc:"Keep the newest N assets, timestamped builds per Maven snapshot version, or unique tagged manifest digests per OCI image"`
-	PathPrefix       string           `json:"pathPrefix,omitempty"`
+	ManualOnly        bool             `json:"manualOnly,omitempty" doc:"Enable confirmed runs without scheduling unattended deletion"`
+	ExpectedUpdatedAt *time.Time       `json:"expectedUpdatedAt,omitempty" doc:"Reject a concurrent policy change with 409"`
+	Rules             *[]RetentionRule `json:"rules,omitempty" maxItems:"8" doc:"Additional cleanup groups. Send an explicit empty list to remove all additional groups."`
+	CreateOnly        bool             `json:"createOnly,omitempty" doc:"Create a new rule; return 409 rather than replacing an existing rule"`
+	IncludeRegex      string           `json:"includeRegex,omitempty" doc:"Only consider asset paths matching this Go regular expression"`
+	ExcludeRegex      string           `json:"excludeRegex,omitempty" doc:"Protect all asset paths matching this Go regular expression"`
+	MinSizeBytes      int64            `json:"minSizeBytes,omitempty" minimum:"0" doc:"Only consider assets at or above this size in bytes"`
+	Enabled           bool             `json:"enabled"`
+	MaxAgeDays        int              `json:"maxAgeDays" minimum:"0"`
+	KeepLastVersions  int              `json:"keepLastVersions" minimum:"0" doc:"Keep the newest N assets, timestamped builds per Maven snapshot version, or unique tagged manifest digests per OCI image"`
+	PathPrefix        string           `json:"pathPrefix,omitempty"`
 }
 
 type RetentionRunRequest struct {
-	DryRun bool `json:"dryRun"`
+	PlanID            string                        `json:"planId,omitempty" doc:"Required for execution. Use the ID returned by a saved policy preview"`
+	Draft             *UpsertRetentionPolicyRequest `json:"draft,omitempty" doc:"Preview only. Does not change the stored policy or issue an executable plan"`
+	ExpectedUpdatedAt *time.Time                    `json:"expectedUpdatedAt,omitempty" doc:"Version expected when previewing the saved policy"`
+	DryRun            bool                          `json:"dryRun"`
 }
 
 type RetentionCandidate struct {
@@ -167,6 +174,8 @@ type RetentionCandidate struct {
 }
 
 type RetentionRunResult struct {
+	PlanID         string                    `json:"planId,omitempty" doc:"Opaque, single-use confirmation bound to the administrator, repository and preview"`
+	ExpiresAt      *time.Time                `json:"expiresAt,omitempty"`
 	CompanionCount int64                     `json:"companionCount,omitempty" doc:"Companion and internal paths included in the result"`
 	Candidates     []RetentionCandidate      `json:"candidates,omitempty"`
 	Semantic       *RetentionSemanticSummary `json:"semantic,omitempty"`

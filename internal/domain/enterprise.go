@@ -99,23 +99,27 @@ type RetentionRule struct {
 }
 
 type RetentionPolicy struct {
-	Rules            []RetentionRule
-	IncludeRegex     string
-	ExcludeRegex     string
-	MinSizeBytes     int64
-	ID               RetentionPolicyID
-	RepoID           RepoID
-	Enabled          bool
-	MaxAgeDays       int
-	KeepLastVersions int
-	PathPrefix       string
-	LastRunAt        *time.Time
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	ManualOnly        bool
+	ExpectedUpdatedAt *time.Time
+	Rules             []RetentionRule
+	IncludeRegex      string
+	ExcludeRegex      string
+	MinSizeBytes      int64
+	ID                RetentionPolicyID
+	RepoID            RepoID
+	Enabled           bool
+	MaxAgeDays        int
+	KeepLastVersions  int
+	PathPrefix        string
+	LastRunAt         *time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 }
 
 // RetentionRunResult summarizes a dry-run or live retention sweep.
 type RetentionRunResult struct {
+	PlanID         RetentionPlanID
+	ExpiresAt      *time.Time
 	CompanionCount int64
 	RepoID         RepoID
 	DryRun         bool
@@ -170,4 +174,17 @@ type OIDCProvider struct {
 	Enabled      bool
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+}
+
+// RetentionRunPlan binds a preview to the exact snapshot and its derived changes.
+type RetentionRunPlan struct {
+	ID                     RetentionPlanID
+	RepoID                 RepoID
+	ActorID                UserID
+	PolicyID               RetentionPolicyID
+	PolicyUpdatedAt        time.Time
+	Revision               int64
+	Fingerprint            []byte
+	EvaluatedAt, ExpiresAt time.Time
+	Result                 *RetentionRunResult
 }

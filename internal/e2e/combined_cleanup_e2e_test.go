@@ -138,9 +138,15 @@ func TestLiveCombinedCleanup(t *testing.T) {
 		if legacyEnabled {
 			t.Fatal("old binaries must not run the combined policy")
 		}
-		// A download after the forecast protects the asset at execution.
+		plan, err = cli.RunRepositoryRetention(f.ctx, repo.ID, api.RetentionRunRequest{DryRun: true})
+		mustV10(t, err)
+		// A download after the forecast invalidates the entire confirmation.
 		mustV10(t, cli.DownloadAsset(f.ctx, repo.Name, "b/idle.txt", io.Discard))
-		live, err := cli.RunRepositoryRetention(f.ctx, repo.ID, api.RetentionRunRequest{})
+		_, err = cli.RunRepositoryRetention(f.ctx, repo.ID, api.RetentionRunRequest{PlanID: plan.PlanID})
+		expectArkaStatus(t, err, http.StatusConflict)
+		fresh, err := cli.RunRepositoryRetention(f.ctx, repo.ID, api.RetentionRunRequest{DryRun: true})
+		mustV10(t, err)
+		live, err := cli.RunRepositoryRetention(f.ctx, repo.ID, api.RetentionRunRequest{PlanID: fresh.PlanID})
 		mustV10(t, err)
 		if strings.Join(live.DeletedPaths, ",") != "a/expired.log" {
 			t.Fatalf("live run ignored new activity: %+v", live)

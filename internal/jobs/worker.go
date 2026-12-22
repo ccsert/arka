@@ -16,7 +16,8 @@ import (
 )
 
 type Maintenance interface {
-	RunRepositoryRetention(context.Context, domain.Principal, domain.RepoID, bool) (domain.RetentionRunResult, error)
+	Preview(context.Context, domain.Principal, domain.RepoID, *domain.RetentionPolicy, *time.Time) (domain.RetentionRunResult, error)
+	RunScheduled(context.Context, domain.Principal, domain.AsyncJob, time.Time) (domain.RetentionRunResult, error)
 	RunBlobGC(context.Context, domain.Principal, bool, int) (domain.BlobGCResult, error)
 }
 
@@ -335,7 +336,16 @@ func (w *Worker) executeMaintenance(ctx context.Context, job domain.AsyncJob, ac
 		return nil, domain.InvalidInput("repository ID required")
 	}
 	if job.Kind == domain.JobKindRetentionRun {
-		got, err := w.opts.Maintenance.RunRepositoryRetention(ctx, actor, *job.RepoID, input.DryRun)
+		var got domain.RetentionRunResult
+		var err error
+		switch {
+		case input.DryRun:
+			got, err = w.opts.Maintenance.Preview(ctx, actor, *job.RepoID, nil, nil)
+		case input.ScheduledPolicyVersion != nil:
+			got, err = w.opts.Maintenance.RunScheduled(ctx, actor, job, *input.ScheduledPolicyVersion)
+		default:
+			return nil, domain.Conflict("unconfirmed retention job; preview again")
+		}
 		return encodeResult(struct {
 			RepoID         string   `json:"repoId"`
 			DryRun         bool     `json:"dryRun"`

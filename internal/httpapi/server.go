@@ -125,26 +125,27 @@ const (
 
 // Server wraps the standard net/http handler and the Huma OpenAPI 3.1 API registry.
 type Server struct {
-	version          string
-	kernel           *core.Kernel
-	enterprise       spi.EnterpriseStore
-	operations       spi.OperationsStore
-	security         spi.SecurityStore
-	securityService  *security.Service
-	signingService   *signing.Service
-	replicaID        string
-	webhooks         *webhooks.Dispatcher
-	retention        *retention.Service
-	oidc             *auth.OIDCService
-	workloadOIDC     spi.WorkloadOIDCStore
-	ldap             *auth.LDAPService
-	metricsMode      string
-	metricsAuthToken string
-	dedicatedMetrics http.Handler
-	mux              *http.ServeMux
-	humaAPI          huma.API
-	handler          http.Handler
-	deniedAudits     deniedAuditLimiter
+	version           string
+	kernel            *core.Kernel
+	enterprise        spi.EnterpriseStore
+	operations        spi.OperationsStore
+	security          spi.SecurityStore
+	securityService   *security.Service
+	signingService    *signing.Service
+	replicaID         string
+	webhooks          *webhooks.Dispatcher
+	retention         *retention.Service
+	retentionInterval time.Duration
+	oidc              *auth.OIDCService
+	workloadOIDC      spi.WorkloadOIDCStore
+	ldap              *auth.LDAPService
+	metricsMode       string
+	metricsAuthToken  string
+	dedicatedMetrics  http.Handler
+	mux               *http.ServeMux
+	humaAPI           huma.API
+	handler           http.Handler
+	deniedAudits      deniedAuditLimiter
 }
 
 type ServerOptions struct {
@@ -162,6 +163,7 @@ type ServerOptions struct {
 	ReplicaID            string
 	Webhooks             *webhooks.Dispatcher
 	Retention            *retention.Service
+	RetentionInterval    time.Duration
 	OIDC                 *auth.OIDCService
 	WorkloadOIDC         spi.WorkloadOIDCStore
 	LDAP                 *auth.LDAPService
@@ -209,16 +211,17 @@ func NewServer(opts ServerOptions) *Server {
 		enterprise: opts.Enterprise,
 		operations: opts.Operations,
 		security:   opts.Security, securityService: opts.SecurityService, signingService: opts.SigningService,
-		replicaID:        opts.ReplicaID,
-		webhooks:         opts.Webhooks,
-		retention:        opts.Retention,
-		oidc:             opts.OIDC,
-		workloadOIDC:     opts.WorkloadOIDC,
-		ldap:             opts.LDAP,
-		metricsMode:      metricsModeDisabled,
-		metricsAuthToken: strings.TrimSpace(opts.MetricsAuthToken),
-		mux:              mux,
-		humaAPI:          humaAPI,
+		replicaID:         opts.ReplicaID,
+		webhooks:          opts.Webhooks,
+		retention:         opts.Retention,
+		retentionInterval: opts.RetentionInterval,
+		oidc:              opts.OIDC,
+		workloadOIDC:      opts.WorkloadOIDC,
+		ldap:              opts.LDAP,
+		metricsMode:       metricsModeDisabled,
+		metricsAuthToken:  strings.TrimSpace(opts.MetricsAuthToken),
+		mux:               mux,
+		humaAPI:           humaAPI,
 	}
 
 	s.registerSystemRoutes()

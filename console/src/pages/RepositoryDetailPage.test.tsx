@@ -265,7 +265,7 @@ it('announces a saved retention age above the input default within its spinbutto
   expect(savedAge()?.getAttribute('aria-valuemax')).toBe('5000');
 });
 
-it('creates a disabled template in one click and previews without executing', async () => {
+it('previews a fresh template without persisting or executing it', async () => {
   let writes = 0;
   let previews = 0;
   let policy: RetentionPolicy | null = null;
@@ -282,7 +282,7 @@ it('creates a disabled template in one click and previews without executing', as
       return policy ? Response.json(policy) : Response.json({ detail: 'Not found' }, { status: 404 });
     }
     if (url.pathname.endsWith('/retention/run')) {
-      expect(await req.json()).toEqual({ dryRun: true });
+      expect(await req.json()).toMatchObject({ dryRun: true, draft: { enabled: false, maxAgeDays: 90, keepLastVersions: 20 } });
       previews++;
       return Response.json({ dryRun: true, deletedPaths: [], evaluatedCount: 2, reclaimedBytes: 0, deletedAssets: 0 });
     }
@@ -292,11 +292,14 @@ it('creates a disabled template in one click and previews without executing', as
   const template = () => [...container.querySelectorAll('button')].find((el) => el.textContent?.startsWith('Clean up old Raw files'));
   await waitForUI(() => expect(template()?.disabled).toBe(false));
   await click(template());
-  await waitForUI(() => expect(container.querySelector('[role=switch]')?.getAttribute('aria-checked')).toBe('false'));
+  await waitForUI(() => expect(container.querySelector('[role=combobox]')?.textContent).toContain('Preview only'));
   await waitForUI(() => expect(button('Dry-Run Sweep')?.disabled).toBe(false));
   await click(button('Dry-Run Sweep'));
   await waitForUI(() => expect(previews).toBe(1));
-  expect(writes).toBe(1);
+  expect(writes).toBe(0);
+  expect(button('Execute Cleanup')?.disabled).toBe(true);
+  await click(button('Save'));
+  await waitForUI(() => expect(writes).toBe(1));
 });
 
 it('edits a template as a draft when a saved policy already exists', async () => {
@@ -305,9 +308,9 @@ it('edits a template as a draft when a saved policy already exists', async () =>
   const template = [...container.querySelectorAll('button')].find((el) => el.textContent?.startsWith('Clean up old Raw files'));
   await click(template);
   expect(container.querySelector('[role=spinbutton][aria-valuenow="90"]')).not.toBeNull();
-  expect(container.querySelector('[role=switch]')?.getAttribute('aria-checked')).toBe('false');
+  expect(container.querySelector('[role=combobox]')?.textContent).toContain('Preview only');
   expect(button('Save')?.disabled).toBe(false);
-  expect(button('Dry-Run Sweep')?.disabled).toBe(true);
+  expect(button('Dry-Run Sweep')?.disabled).toBe(false);
   expect(queryClient.getQueryData<RetentionPolicy>(['repository', 'a', 'retention'])?.maxAgeDays).toBe(5000);
 });
 

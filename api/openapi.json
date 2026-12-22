@@ -2969,7 +2969,7 @@
             "type": "string"
           },
           "dryRun": {
-            "description": "Simulate execution without deleting assets or blobs",
+            "description": "Simulate execution without deleting assets or blobs. Required for manually queued retention_run jobs",
             "type": "boolean"
           },
           "kind": {
@@ -6332,6 +6332,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "manualOnly": {
+            "description": "Only administrator-confirmed plans may execute",
+            "type": "boolean"
+          },
           "maxAgeDays": {
             "format": "int64",
             "type": "integer"
@@ -6355,6 +6359,11 @@
               "array",
               "null"
             ]
+          },
+          "scheduleIntervalSeconds": {
+            "description": "Server scheduler interval; omitted if disabled",
+            "format": "int64",
+            "type": "integer"
           },
           "updatedAt": {
             "format": "date-time",
@@ -6427,8 +6436,21 @@
             "readOnly": true,
             "type": "string"
           },
+          "draft": {
+            "$ref": "#/components/schemas/UpsertRetentionPolicyRequest",
+            "description": "Preview only. Does not change the stored policy or issue an executable plan"
+          },
           "dryRun": {
             "type": "boolean"
+          },
+          "expectedUpdatedAt": {
+            "description": "Version expected when previewing the saved policy",
+            "format": "date-time",
+            "type": "string"
+          },
+          "planId": {
+            "description": "Required for execution. Use the ID returned by a saved policy preview",
+            "type": "string"
           }
         },
         "required": [
@@ -6481,6 +6503,14 @@
           "evaluatedCount": {
             "format": "int64",
             "type": "integer"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "planId": {
+            "description": "Opaque, single-use confirmation bound to the administrator, repository and preview",
+            "type": "string"
           },
           "reclaimedBytes": {
             "format": "int64",
@@ -8866,6 +8896,11 @@
             "description": "Protect all asset paths matching this Go regular expression",
             "type": "string"
           },
+          "expectedUpdatedAt": {
+            "description": "Reject a concurrent policy change with 409",
+            "format": "date-time",
+            "type": "string"
+          },
           "includeRegex": {
             "description": "Only consider asset paths matching this Go regular expression",
             "type": "string"
@@ -8875,6 +8910,10 @@
             "format": "int64",
             "minimum": 0,
             "type": "integer"
+          },
+          "manualOnly": {
+            "description": "Enable confirmed runs without scheduling unattended deletion",
+            "type": "boolean"
           },
           "maxAgeDays": {
             "format": "int64",
@@ -14187,7 +14226,7 @@
             "description": "Error"
           }
         },
-        "summary": "Execute or dry-run retention policy on a repository (admin only)",
+        "summary": "Preview a draft or saved policy, or execute an unexpired saved plan (admin only)",
         "tags": [
           "Retention"
         ]

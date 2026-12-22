@@ -239,6 +239,9 @@ func (p *pausedRetentionPlanner) PlanRetention(ctx context.Context, input spi.Re
 		return spi.RetentionPlan{}, err
 	}
 	defer r.Close()
+	if p.entered == nil {
+		return spi.RetentionPlan{Delete: []domain.Asset{asset}}, nil
+	}
 	close(p.entered)
 	select {
 	case <-ctx.Done():
@@ -256,7 +259,7 @@ func TestLiveSemanticRetentionRejectsAssetReplacedDuringPlanning(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	planner := &pausedRetentionPlanner{Driver: pub.New(), entered: make(chan struct{}), resume: make(chan struct{})}
+	planner := &pausedRetentionPlanner{Driver: pub.New(), resume: make(chan struct{})}
 	k := publicationKernel(t, s, repo, bs, planner)
 	svc := retention.NewService(s, s, s, func(context.Context, domain.PoolID) (spi.BlobStore, error) { return bs, nil }, nil)
 	svc.SetSemanticRuntime(k)
@@ -270,10 +273,17 @@ func TestLiveSemanticRetentionRejectsAssetReplacedDuringPlanning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	actor := domain.Principal{Role: domain.RoleAdmin, Authenticated: true, UserID: domain.NewUserID()}
+	plan, err := svc.Preview(ctx, actor, repo.ID, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Pause the second evaluation after reading storage, before the write lock.
+	planner.entered = make(chan struct{})
 	finished := make(chan error, 1)
 	go func() {
 		defer close(finished)
-		_, err := svc.RunRepositoryRetention(ctx, domain.Principal{Role: domain.RoleAdmin, Authenticated: true}, repo.ID, false)
+		_, err := svc.Execute(ctx, actor, repo.ID, plan.PlanID)
 		finished <- err
 	}()
 	defer func() {

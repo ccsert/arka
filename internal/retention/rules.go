@@ -20,6 +20,9 @@ type selectionGroup struct {
 
 func compileRetentionRules(pol domain.RetentionPolicy, now time.Time) (retentionSelection, error) {
 	var out retentionSelection
+	if pol.KeepLastVersions < 0 {
+		return out, domain.InvalidInput("negative retention count")
+	}
 	if pol.ExcludeRegex != "" {
 		p, err := regexp.Compile(pol.ExcludeRegex)
 		if err != nil {
@@ -42,6 +45,9 @@ func compileRetentionRules(pol domain.RetentionPolicy, now time.Time) (retention
 		positive := r.IncludeRegex != "" || r.MinSizeBytes > 0 || r.MaxAgeDays > 0 || r.IdleDays > 0
 		if i > 0 && !positive && r.PathPrefix == "" {
 			return out, domain.InvalidInput("an additional cleanup group needs at least one condition")
+		}
+		if !positive && pol.KeepLastVersions == 0 && r.PathPrefix != "" {
+			return out, domain.InvalidInput("a path prefix alone is not a cleanup condition")
 		}
 		if i == 0 && !positive && pol.KeepLastVersions == 0 {
 			out.groups = append(out.groups, selectionGroup{scope: func(domain.Asset) bool { return false }})
@@ -98,8 +104,8 @@ func (s retentionSelection) matching(a domain.Asset) []int {
 	return matched
 }
 
-func (s retentionSelection) candidates(assets []domain.Asset, keep int, now time.Time) []domain.Asset {
-	scoped := selectAssetCandidates(assets, s.inScope, domain.RetentionPolicy{KeepLastVersions: keep, IncludeRegex: "."}, now)
+func (s retentionSelection) candidates(assets []domain.Asset, keep int) []domain.Asset {
+	scoped := selectAssetCandidates(assets, s.inScope, keep)
 	var out []domain.Asset
 	for _, a := range scoped {
 		if len(s.matching(a)) > 0 {
@@ -123,6 +129,9 @@ func (s retentionSelection) explain(assets []domain.Asset) ([]domain.RetentionCa
 }
 
 func ValidateRuleSupport(pol domain.RetentionPolicy, repo domain.Repository, grouping domain.RetentionGrouping) error {
+	if repo.Type == domain.RepoTypeGroup {
+		return domain.InvalidInput("configure retention on individual repositories, not a group")
+	}
 	if len(pol.Rules) == 0 {
 		return nil
 	}
@@ -137,55 +146,7 @@ func ValidateRuleSupport(pol domain.RetentionPolicy, repo domain.Repository, gro
 	return nil
 }
 
-func (s *Service) runCombinedAssetRetention(ctx context.Context, actor domain.Principal, repo domain.Repository, pol domain.RetentionPolicy, dryRun bool) (domain.RetentionRunResult, error) {
-	res := domain.RetentionRunResult{RepoID: repo.ID, DryRun: dryRun, DeletedPaths: []string{}}
-	now := s.now().UTC()
-	selection, err := compileRetentionRules(pol, now)
-	if err != nil {
-		return res, err
-	}
-	store, versioned := s.artifacts.(semanticSnapshotStore)
-	if !dryRun && (!versioned || s.semantic == nil) {
-		return res, domain.InvalidState("versioned cleanup snapshots are unavailable")
-	}
-	assets, rev, err := s.semanticSnapshot(ctx, store, repo.ID)
-	if err != nil {
-		return res, err
-	}
-	for _, a := range assets {
-		if selection.inScope(a) {
-			res.EvaluatedCount++
-		}
-	}
-	matched := selection.candidates(assets, pol.KeepLastVersions, now)
-	res.Candidates, err = selection.explain(matched)
-	if err != nil {
-		return res, err
-	}
-	if dryRun {
-		err = s.deleteCandidates(ctx, &res, matched, true)
-	} else if len(matched) > 0 {
-		err = s.semantic.WithPreparedPublication(ctx, repo.ID, nil, func(ctx context.Context) error {
-			current, err := store.RetentionRevision(ctx, repo.ID)
-			if err != nil {
-				return err
-			}
-			if err := s.lockCombinedPolicy(ctx, pol); err != nil {
-				return err
-			}
-			if current != rev {
-				return domain.Conflict("repository assets changed during retention")
-			}
-			return s.deleteCandidates(ctx, &res, matched, true)
-		})
-	}
-	if err != nil {
-		return domain.RetentionRunResult{}, err
-	}
-	return res, s.finishRetention(ctx, actor, repo, res, now)
-}
-
-func (s *Service) lockCombinedPolicy(ctx context.Context, p domain.RetentionPolicy) error {
+func (s *Service) lockPolicy(ctx context.Context, p domain.RetentionPolicy) error {
 	store, ok := s.retention.(interface {
 		LockRetentionPolicyRevision(context.Context, domain.RepoID, time.Time) error
 	})

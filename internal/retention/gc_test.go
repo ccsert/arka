@@ -74,6 +74,7 @@ func (f *fakeArtifactStore) DeleteAssetIfUnchanged(_ context.Context, asset doma
 }
 
 type fakeRetentionStore struct {
+	plan domain.RetentionRunPlan
 	spi.RetentionStore
 	mu            sync.Mutex
 	policies      map[domain.RepoID]domain.RetentionPolicy
@@ -243,12 +244,14 @@ func TestRunRepositoryRetentionDryRunAndLive(t *testing.T) {
 	ctx := context.Background()
 
 	// Non-admin must be rejected.
-	if _, err := svc.RunRepositoryRetention(ctx, domain.AnonymousPrincipal(), repoID, true); !domain.IsCode(err, domain.ErrCodeUnauthorized) {
+	if _, err := svc.Preview(ctx, domain.AnonymousPrincipal(), repoID, nil, nil); !domain.IsCode(err, domain.ErrCodeUnauthorized) {
 		t.Fatalf("expected unauthorized error for anonymous principal, got %v", err)
 	}
 
 	// 1) Dry-run: computes exact candidates without deleting assets or touching LastRunAt.
-	dryRes, err := svc.RunRepositoryRetention(ctx, adminPrincipal(), repoID, true)
+	svc.SetSemanticRuntime(artifacts)
+	actor := adminPrincipal()
+	dryRes, err := svc.Preview(ctx, actor, repoID, nil, nil)
 	if err != nil {
 		t.Fatalf("dry-run retention: %v", err)
 	}
@@ -263,7 +266,7 @@ func TestRunRepositoryRetentionDryRunAndLive(t *testing.T) {
 	}
 
 	// 2) Live run: deletes matched assets and updates LastRunAt.
-	liveRes, err := svc.RunRepositoryRetention(ctx, adminPrincipal(), repoID, false)
+	liveRes, err := svc.Execute(ctx, actor, repoID, dryRes.PlanID)
 	if err != nil {
 		t.Fatalf("live retention: %v", err)
 	}
@@ -425,7 +428,13 @@ func TestRetentionKeepsNewestEligibleAssetAndProtectsExcludedPaths(t *testing.T)
 		policies: map[domain.RepoID]domain.RetentionPolicy{repoID: policy}, touchedAt: make(map[domain.RepoID]time.Time),
 	}
 	svc := NewService(repos, assets, policies, nil, nil)
-	res, err := svc.RunRepositoryRetention(context.Background(), adminPrincipal(), repoID, false)
+	svc.SetSemanticRuntime(assets)
+	actor := adminPrincipal()
+	plan, err := svc.Preview(t.Context(), actor, repoID, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.Execute(t.Context(), actor, repoID, plan.PlanID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -453,3 +462,46 @@ func TestBlobGCContinuesAfterFailedDelete(t *testing.T) {
 		t.Fatalf("batch did not isolate the failed object: %+v, pending=%+v, err=%v", got, store.pending, err)
 	}
 }
+
+func (f *fakeArtifactStore) WithReadSnapshot(ctx context.Context, fn func(context.Context) error) error {
+	return fn(ctx)
+}
+func (f *fakeArtifactStore) RetentionRevision(context.Context, domain.RepoID) (int64, error) {
+	return 1, nil
+}
+func (f *fakeArtifactStore) Formats() *spi.FormatRegistry { return nil }
+func (f *fakeArtifactStore) WithPreparedPublication(ctx context.Context, _ domain.RepoID, _ []spi.PutAssetRequest, fn func(context.Context) error) error {
+	return fn(ctx)
+}
+func (f *fakeArtifactStore) DeleteAssetsIfUnchanged(ctx context.Context, _ domain.RepoID, assets []domain.Asset) ([]domain.AssetID, error) {
+	var ids []domain.AssetID
+	for _, a := range assets {
+		ok, err := f.DeleteAssetIfUnchanged(ctx, a)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			ids = append(ids, a.ID)
+		}
+	}
+	return ids, nil
+}
+func (f *fakeRetentionStore) SaveRetentionPlan(_ context.Context, p domain.RetentionRunPlan) error {
+	f.plan = p
+	return nil
+}
+func (f *fakeRetentionStore) LoadRetentionPlan(_ context.Context, id domain.RetentionPlanID, repo domain.RepoID, actor domain.UserID) (domain.RetentionRunPlan, error) {
+	if f.plan.ID != id || f.plan.RepoID != repo || f.plan.ActorID != actor {
+		return domain.RetentionRunPlan{}, domain.NotFound("plan")
+	}
+	return f.plan, nil
+}
+func (f *fakeRetentionStore) LockRetentionPolicyRevision(_ context.Context, _ domain.RepoID, _ time.Time) error {
+	return nil
+}
+func (f *fakeRetentionStore) CompleteRetentionPlan(ctx context.Context, p domain.RetentionRunPlan, r domain.RetentionRunResult) error {
+	f.plan.Result = &r
+	return f.TouchRetentionPolicyRun(ctx, p.RepoID, p.EvaluatedAt)
+}
+
+func (f *fakeArtifactStore) RecheckAdmin(context.Context, domain.Principal) error { return nil }

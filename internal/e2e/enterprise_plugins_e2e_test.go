@@ -109,6 +109,7 @@ func TestLivePostgresEnterpriseAndPluginsE2E(t *testing.T) {
 		DefaultBlobStore: bs,
 	})
 	retSvc := retention.NewService(pgStore, pgStore, pgStore, kernel.ResolveBlobStore, bus)
+	retSvc.SetSemanticRuntime(kernel)
 	defer func() {
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -344,7 +345,9 @@ func TestLivePostgresEnterpriseAndPluginsE2E(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("upsert retention policy: %v", err)
 	}
-	retRes, err := cli.RunRepositoryRetention(ctx, rawRepo.ID, api.RetentionRunRequest{DryRun: false})
+	preview, err := cli.RunRepositoryRetention(ctx, rawRepo.ID, api.RetentionRunRequest{DryRun: true})
+	mustV10(t, err)
+	retRes, err := cli.RunRepositoryRetention(ctx, rawRepo.ID, api.RetentionRunRequest{PlanID: preview.PlanID})
 	if err != nil || retRes.DeletedAssets != 1 {
 		t.Fatalf("expected retention to delete 1 old asset, got %+v (%v)", retRes, err)
 	}

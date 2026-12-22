@@ -112,6 +112,9 @@ func (s *Server) registerOperationsRoutes() {
 			default:
 				return nil, toAPIError(ctx, domain.InvalidInput("job kind cannot be queued manually"))
 			}
+			if kind == domain.JobKindRetentionRun && !b.DryRun {
+				return nil, toAPIError(ctx, domain.Conflict("manual retention jobs are preview-only; execute a confirmed plan from the repository"))
+			}
 			if kind == domain.JobKindMetadataReindex && b.DryRun {
 				return nil, toAPIError(ctx, domain.InvalidInput("metadata reindex does not support dry run"))
 			}

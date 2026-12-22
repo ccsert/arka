@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Layers, ShieldCheck } from 'lucide-react';
@@ -13,12 +13,12 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { TextInput } from '../../components/ui/Input';
 import { NumberInput } from '../../components/ui/NumberInput';
 import { StatusBadge } from '../../components/ui/StatusBadge';
-import { AppSwitch } from '../../components/ui/Switch';
+import { AppSelect } from '../../components/ui/Select';
 import { useToast } from '../../components/ui/Toast';
 import { ApiError, formatBytes, formatDate, unwrap } from '../../lib/api';
 import { useI18n } from '../../lib/i18n';
 import { hasSemanticRetentionSummary, resolveRetentionVersionGrouping } from '../../lib/m4Payloads';
-import type { Repository, RetentionRule, UpsertRetentionPolicyRequest } from '../../client/types.gen';
+import type { Repository, RetentionRule, RetentionRunRequest, UpsertRetentionPolicyRequest } from '../../client/types.gen';
 import { retentionTemplates, type RetentionTemplate } from '../../lib/retentionTemplates';
 import { RepositoryPanel } from './RepositoryPanel';
 import { RetentionRuleGroups, emptyRetentionRule } from './RetentionRuleGroups';
@@ -29,89 +29,117 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
   const qc = useQueryClient();
   const { id } = repo;
   const [confirmExecRetentionOpen, setConfirmExecRetentionOpen] = useState(false);
-  const [resultRevision, setResultRevision] = useState('');
+  const [edits, setEdits] = useState<{ rule: UpsertRetentionPolicyRequest; version?: string }>();
+  const resultPanel = useRef<HTMLDivElement>(null);
+  const [expiredPlan, setExpiredPlan] = useState('');
   const [visibleCandidates, setVisibleCandidates] = useState(20);
-  const [maxAgeDays, setMaxAgeDays] = useState(30);
-  const [keepLastVersions, setKeepLastVersions] = useState(5);
-  const [pathPrefix, setPathPrefix] = useState('');
-  const [includeRegex, setIncludeRegex] = useState('');
-  const [excludeRegex, setExcludeRegex] = useState('');
-  const [minSizeBytes, setMinSizeBytes] = useState(0);
-  const [rules, setRules] = useState<RetentionRule[]>([]);
-  const [retentionEnabled, setRetentionEnabled] = useState(false);
 
   const retentionQuery = useQuery({
     queryKey: ['repository', id, 'retention'],
-    enabled: active && Boolean(id),
+    enabled: active && Boolean(id) && repo.type !== 'group',
     retry: false,
     queryFn: async () => unwrap(await getRepositoryRetention({ path: { id } })),
   });
 
-  function fillRule(rule: UpsertRetentionPolicyRequest, preserveExtras = false) {
-    if (!preserveExtras) setRules(rule.rules ?? []);
-    setMaxAgeDays(rule.maxAgeDays);
-    setKeepLastVersions(rule.keepLastVersions);
-    setPathPrefix(rule.pathPrefix ?? '');
-    setIncludeRegex(rule.includeRegex ?? '');
-    setExcludeRegex(rule.excludeRegex ?? '');
-    setMinSizeBytes(rule.minSizeBytes ?? 0);
-    setRetentionEnabled(rule.enabled);
-  }
-
-  useEffect(() => {
-    if (retentionQuery.data) fillRule({ ...retentionQuery.data, rules: retentionQuery.data.rules ?? undefined });
-  }, [retentionQuery.data]);
-
   const saved = retentionQuery.data;
   const notConfigured = retentionQuery.error instanceof ApiError && retentionQuery.error.status === 404;
-  const dirty = !saved || saved.enabled !== retentionEnabled || saved.maxAgeDays !== maxAgeDays ||
-    saved.keepLastVersions !== keepLastVersions || (saved.pathPrefix ?? '') !== pathPrefix ||
-    (saved.includeRegex ?? '') !== includeRegex.trim() || (saved.excludeRegex ?? '') !== excludeRegex.trim() ||
-    (saved.minSizeBytes ?? 0) !== minSizeBytes || JSON.stringify(saved.rules ?? []) !== JSON.stringify(rules);
+  const ready = retentionQuery.isSuccess || notConfigured;
+  const baseline: UpsertRetentionPolicyRequest = {
+    enabled: saved?.enabled ?? false, manualOnly: saved?.manualOnly ?? false,
+    maxAgeDays: saved?.maxAgeDays ?? 30, keepLastVersions: saved?.keepLastVersions ?? 5,
+    pathPrefix: saved?.pathPrefix ?? '', includeRegex: saved?.includeRegex ?? '',
+    excludeRegex: saved?.excludeRegex ?? '', minSizeBytes: saved?.minSizeBytes ?? 0,
+    rules: saved?.rules ?? [],
+  };
+  const rule = edits?.rule ?? baseline;
+  const { enabled, manualOnly, maxAgeDays, keepLastVersions, pathPrefix = '', includeRegex = '',
+    excludeRegex = '', minSizeBytes = 0, rules = [] } = rule;
+  const changedElsewhere = Boolean(edits && edits.version !== saved?.updatedAt);
+  const dirty = !saved || changedElsewhere || JSON.stringify(rule) !== JSON.stringify(baseline);
+  const mode = !enabled ? 'off' : manualOnly ? 'manual' : 'scheduled';
+  const savedMode = !saved?.enabled ? 'off' : saved.manualOnly ? 'manual' : 'scheduled';
+  const previewKey = JSON.stringify([saved?.updatedAt, rule]);
+  const body: UpsertRetentionPolicyRequest = {
+    ...rule, includeRegex: includeRegex.trim(), excludeRegex: excludeRegex.trim(),
+    rules: repo.type === 'hosted' ? rules.map((group) => ({
+      ...group, pathPrefix: group.pathPrefix?.trim(), includeRegex: group.includeRegex?.trim(),
+    })) : undefined,
+  };
 
   const saveRetentionMut = useMutation({
-    mutationFn: async (body: UpsertRetentionPolicyRequest) =>
-      unwrap(await upsertRepositoryRetention({ path: { id }, body })),
-    onSuccess: (policy, rule) => {
+    mutationFn: async (input: UpsertRetentionPolicyRequest) =>
+      unwrap(await upsertRepositoryRetention({ path: { id }, body: input })),
+    onSuccess: (policy) => {
       runRetentionMut.reset();
       qc.setQueryData(['repository', id, 'retention'], policy);
-      toast.success(t(rule.createOnly && !rule.enabled ? 'retention.templateCreated' : 'toast.saved'));
+      setEdits(undefined);
+      toast.success(t('toast.saved'));
     },
-    onError: (err, rule) => {
+    onError: (err) => {
       toast.apiError(err);
-      if (rule.createOnly && err instanceof ApiError && err.status === 409) void retentionQuery.refetch();
+      if (err instanceof ApiError && err.status === 409) void retentionQuery.refetch();
     },
   });
 
   const runRetentionMut = useMutation({
-    mutationFn: async (dryRun: boolean) =>
-      unwrap(await runRepositoryRetention({ path: { id }, body: { dryRun } })),
+    mutationFn: async ({ input }: { input: RetentionRunRequest; key: string }) =>
+      unwrap(await runRepositoryRetention({ path: { id }, body: input })),
     onSuccess: (res) => {
-      setResultRevision(saved?.updatedAt ?? '');
       setVisibleCandidates(20);
       setConfirmExecRetentionOpen(false);
-      toast.success(res.dryRun ? t('repoDetail.dryRun') : t('toast.retentionDone'));
-      void qc.invalidateQueries({ queryKey: ['repository', id] });
+      if (!res.dryRun) {
+        toast.success(t('toast.retentionDone'));
+        void qc.invalidateQueries({ queryKey: ['repository', id] });
+        void qc.invalidateQueries({ queryKey: ['repositories'] });
+        void qc.invalidateQueries({ queryKey: ['search'] });
+      }
     },
-    onError: (err) => toast.apiError(err),
+    onError: (err) => {
+      setConfirmExecRetentionOpen(false);
+      if (err instanceof ApiError && err.status === 409) {
+        toast.error(t('retention.stale'));
+        void retentionQuery.refetch();
+      } else toast.apiError(err);
+    },
   });
 
-
-  const runResult = !dirty && saved?.updatedAt === resultRevision ? runRetentionMut.data : undefined;
-  const canExecute = Boolean(saved?.enabled && runResult?.dryRun && runResult.deletedAssets > 0);
+  const runResult = runRetentionMut.variables?.key === previewKey ? runRetentionMut.data : undefined;
+  const { planId, expiresAt } = runResult ?? {};
+  useEffect(() => {
+    if (runResult && active) resultPanel.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [runResult, active]);
+  useEffect(() => {
+    if (!planId || !expiresAt) return;
+    const timer = window.setTimeout(() => setExpiredPlan(planId), Math.max(0, Date.parse(expiresAt) - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [planId, expiresAt]);
+  const expired = Boolean(planId && planId === expiredPlan);
+  const canExecute = Boolean(ready && !dirty && saved?.enabled && runResult?.dryRun &&
+    runResult.deletedAssets > 0 && planId && expiresAt && !expired);
+  const busy = saveRetentionMut.isPending || runRetentionMut.isPending;
   const templates = retentionTemplates(repo);
-  const canUseTemplates = (Boolean(saved) || notConfigured) && !saveRetentionMut.isPending && !runRetentionMut.isPending;
-  const applyTemplate = (template: RetentionTemplate) => {
-    if (!canUseTemplates) return;
-    if (notConfigured) {
-      saveRetentionMut.mutate({ ...template.rule, createOnly: true });
-    } else {
-      fillRule(template.rule, true);
-      runRetentionMut.reset();
-      toast.success(t('retention.templateDraft'));
-    }
-  };
+  const canUseTemplates = ready && !busy;
+  function change(patch: Partial<UpsertRetentionPolicyRequest>) {
+    if (busy) return;
+    setEdits({ rule: { ...rule, ...patch }, version: edits ? edits.version : saved?.updatedAt });
+    runRetentionMut.reset();
+    setConfirmExecRetentionOpen(false);
+  }
+  function applyTemplate(template: RetentionTemplate) {
+    change({ ...template.rule, manualOnly: false, rules: [] });
+    toast.success(t('retention.templateDraft'));
+  }
+  function preview() {
+    runRetentionMut.mutate({ key: previewKey, input: dirty
+      ? { dryRun: true, draft: body }
+      : { dryRun: true, expectedUpdatedAt: saved?.updatedAt } });
+  }
 
+  if (repo.type === 'group') return (
+    <Tabs.Content value="retention" className="px-6 py-5 text-sm text-[var(--text-secondary)]">
+      {t('retention.groupOnly')}
+    </Tabs.Content>
+  );
 
   return (
     <>
@@ -136,7 +164,10 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
           const reasonFor = (p: string) => reasons.get(p)?.derived ? t('retention.derivedReason')
             : t('retention.matchingGroups', { groups: reasons.get(p)?.ruleGroups?.join(', ') ?? '' });
           const idleSupported = grouping === 'asset';
-          const badRule = rules.some((rule) => emptyRetentionRule(rule) || (!idleSupported && Boolean(rule.idleDays)));
+          const prefixOnly = (group: RetentionRule) => Boolean(!keepLastVersions && group.pathPrefix?.trim() &&
+            !group.includeRegex?.trim() && !group.minSizeBytes && !group.maxAgeDays && !group.idleDays);
+          const invalidPrefix = prefixOnly(rule) || rules.some(prefixOnly);
+          const badRule = invalidPrefix || rules.some((rule) => emptyRetentionRule(rule) || (!idleSupported && Boolean(rule.idleDays)));
 
           return (
             <RepositoryPanel>
@@ -147,12 +178,12 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
                       {t('repoDetail.retentionTitle')}
                     </span>
                     <StatusBadge
-                      tone={grouping === 'asset' ? 'neutral' : 'info'}
+                      tone={savedMode === 'scheduled' ? 'warning' : 'neutral'}
                       dot={false}
                       className="font-mono text-[10px]"
                     >
                       <Layers className="h-3 w-3" />
-                      {grouping}
+                      {t(`retention.mode.${savedMode}`)}
                     </StatusBadge>
                   </div>
                   {retentionQuery.data && (
@@ -163,110 +194,119 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
                 </div>
               </div>
 
-              {templates.length > 0 && <section aria-labelledby="retention-template-heading" className="space-y-2.5">
-                <header className="flex flex-wrap items-baseline justify-between gap-1">
-                  <h2 id="retention-template-heading" className="text-[13px] font-semibold">{t('retention.templatesTitle')}</h2>
-                  <span className="text-xs text-[var(--text-muted)]">
-                    {t(saved ? 'retention.templateExistingHint' : 'retention.templateNewHint')}
-                  </span>
-                </header>
-                <div className="grid gap-2.5 sm:grid-cols-2">
-                  {templates.map((template) => (
-                    <button key={template.id} type="button" disabled={!canUseTemplates}
-                      onClick={() => applyTemplate(template)}
-                      className="group flex min-w-0 items-center justify-between gap-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-left hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] disabled:opacity-55">
-                      <span className="min-w-0">
-                        <span className="block text-[13px] font-medium">{t(`retention.template.${template.id}`)}</span>
-                        <span className="mt-0.5 block text-xs text-[var(--text-muted)]">{t(`retention.templateDesc.${template.id}`)}</span>
-                      </span>
-                      <ArrowRight className="h-4 w-4 shrink-0 text-[var(--text-muted)] group-hover:text-[var(--accent)]" aria-hidden="true" />
-                    </button>
-                  ))}
-                </div>
-              </section>}
-
-              {/* Dynamic Version Grouping & Keep-Last Unit Explanation */}
-              <div
-                className="flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs"
-                style={{
-                  backgroundColor: grouping === 'asset' ? 'var(--bg-subtle)' : 'var(--status-info-bg)',
-                  borderColor: grouping === 'asset' ? 'var(--border-subtle)' : 'var(--status-info-border)',
-                  color: grouping === 'asset' ? 'var(--text-secondary)' : 'var(--status-info-text)',
-                }}
-              >
-                <Layers className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                <div className="space-y-0.5">
-                  <div className="font-semibold">
-                    {t('retention.groupingLabel')}: {groupingLabel}
+              <fieldset className="min-w-0 space-y-5" disabled={busy || !ready}>
+                {templates.length > 0 && <section aria-labelledby="retention-template-heading" className="space-y-2.5">
+                  <header className="flex flex-wrap items-baseline justify-between gap-1">
+                    <h2 id="retention-template-heading" className="text-[13px] font-semibold">{t('retention.templatesTitle')}</h2>
+                    <span className="text-xs text-[var(--text-muted)]">
+                      {t(saved ? 'retention.templateExistingHint' : 'retention.templateNewHint')}
+                    </span>
+                  </header>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {templates.map((template) => (
+                      <button key={template.id} type="button" disabled={!canUseTemplates}
+                        onClick={() => applyTemplate(template)}
+                        className="group flex min-w-0 items-center justify-between gap-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-left hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] disabled:opacity-55">
+                        <span className="min-w-0">
+                          <span className="block text-[13px] font-medium">{t(`retention.template.${template.id}`)}</span>
+                          <span className="mt-0.5 block text-xs text-[var(--text-muted)]">{t(`retention.templateDesc.${template.id}`)}</span>
+                        </span>
+                        <ArrowRight className="h-4 w-4 shrink-0 text-[var(--text-muted)] group-hover:text-[var(--accent)]" aria-hidden="true" />
+                      </button>
+                    ))}
                   </div>
-                  <p className="text-[11px] leading-relaxed opacity-90">{keepUnitHint}</p>
+                </section>}
+
+                {/* Dynamic Version Grouping & Keep-Last Unit Explanation */}
+                <div
+                  className="flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs"
+                  style={{
+                    backgroundColor: grouping === 'asset' ? 'var(--bg-subtle)' : 'var(--status-info-bg)',
+                    borderColor: grouping === 'asset' ? 'var(--border-subtle)' : 'var(--status-info-border)',
+                    color: grouping === 'asset' ? 'var(--text-secondary)' : 'var(--status-info-text)',
+                  }}
+                >
+                  <Layers className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <div className="space-y-0.5">
+                    <div className="font-semibold">
+                      {t('retention.groupingLabel')}: {groupingLabel}
+                    </div>
+                    <p className="text-[11px] leading-relaxed opacity-90">{keepUnitHint}</p>
+                  </div>
                 </div>
-              </div>
 
-              {rules.length > 0 && <header className="space-y-0.5">
-                <h3 className="text-xs font-semibold">{t('retention.ruleGroupNumber', { n: 1 })}</h3>
-                <p className="text-xs text-[var(--text-muted)]">{t('retention.groupOneGlobal')}</p>
-              </header>}
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <NumberInput
-                  label={t('repoDetail.keepLast')}
-                  value={keepLastVersions}
-                  onChange={setKeepLastVersions}
-                  min={0}
-                  max={10000}
-                />
-                <NumberInput
-                  label={t('repoDetail.maxAge')}
-                  value={maxAgeDays}
-                  onChange={setMaxAgeDays}
-                  min={0}
-                  max={3650}
-                  unit="d"
-                />
-                <TextInput
-                  label={t('repoDetail.pathPrefix')}
-                  value={pathPrefix}
-                  onChange={setPathPrefix}
-                  placeholder="snapshots/"
-                />
-              </div>
+                {rules.length > 0 && <header className="space-y-0.5">
+                  <h3 className="text-xs font-semibold">{t('retention.ruleGroupNumber', { n: 1 })}</h3>
+                  <p className="text-xs text-[var(--text-muted)]">{t('retention.groupOneGlobal')}</p>
+                </header>}
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <NumberInput
+                    label={t(grouping === 'asset' ? 'repoDetail.keepLast' : grouping === 'maven_snapshot_build' ? 'retention.keepBuilds' : 'retention.keepDigests')}
+                    value={keepLastVersions}
+                    onChange={(keepLastVersions) => change({ keepLastVersions })}
+                    min={0}
+                    max={10000}
+                  />
+                  <NumberInput
+                    label={t('repoDetail.maxAge')}
+                    value={maxAgeDays}
+                    onChange={(maxAgeDays) => change({ maxAgeDays })}
+                    min={0}
+                    max={3650}
+                    unit="d"
+                  />
+                  <TextInput
+                    label={t('repoDetail.pathPrefix')}
+                    value={pathPrefix}
+                    onChange={(pathPrefix) => change({ pathPrefix })}
+                    placeholder={grouping === 'oci_manifest_digest' ? 'manifests/tags/' : 'ci/'}
+                  />
+                </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <TextInput
-                  label={t('repoDetail.includeRegex')}
-                  value={includeRegex}
-                  onChange={setIncludeRegex}
-                  placeholder=".*-SNAPSHOT\\..*"
-                />
-                <TextInput
-                  label={t('repoDetail.excludeRegex')}
-                  value={excludeRegex}
-                  onChange={setExcludeRegex}
-                  placeholder="^releases/.*"
-                />
-                <NumberInput
-                  label={t('repoDetail.minSizeBytes')}
-                  value={minSizeBytes}
-                  onChange={setMinSizeBytes}
-                  min={0}
-                  max={10737418240}
-                  step={1048576}
-                  unit="B"
-                />
-              </div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <TextInput
+                    label={t('repoDetail.includeRegex')}
+                    value={includeRegex}
+                    onChange={(includeRegex) => change({ includeRegex })}
+                    placeholder="^ci/.*"
+                  />
+                  <TextInput
+                    label={t('repoDetail.excludeRegex')}
+                    value={excludeRegex}
+                    onChange={(excludeRegex) => change({ excludeRegex })}
+                    placeholder="^releases/.*"
+                  />
+                  <NumberInput
+                    label={t('repoDetail.minSizeBytes')}
+                    value={minSizeBytes}
+                    onChange={(minSizeBytes) => change({ minSizeBytes })}
+                    min={0}
+                    max={10737418240}
+                    step={1}
+                    unit="B"
+                  />
+                </div>
 
-              {repo.type === 'hosted' && <RetentionRuleGroups rules={rules} onChange={setRules} idleSupported={idleSupported} />}
+                {repo.type === 'hosted' && <RetentionRuleGroups rules={rules} onChange={(rules) => change({ rules })} idleSupported={idleSupported} />}
 
-              <AppSwitch
-                checked={retentionEnabled}
-                onCheckedChange={setRetentionEnabled}
-                label={t('repoDetail.enablePolicy')}
-                description={t('retention.enableSchedules')}
-              />
+                <div className="grid items-end gap-3 sm:grid-cols-3">
+                  <AppSelect ariaLabel={t('retention.mode')} label={t('retention.mode')} value={mode} disabled={busy || !ready}
+                    options={(['off', 'manual', 'scheduled'] as const).map((value) => ({ value, label: t(`retention.mode.${value}`) }))}
+                    onValueChange={(value) => change({ enabled: value !== 'off', manualOnly: value === 'manual' })} />
+                  <p className="pb-1 text-xs text-[var(--text-secondary)] sm:col-span-2">
+                    {t(`retention.hint.${mode}`)}
+                    {mode === 'scheduled' && saved && (' ' + (saved.scheduleIntervalSeconds
+                      ? t('retention.interval', { seconds: saved.scheduleIntervalSeconds }) : t('retention.schedulerOff')))}
+                  </p>
+                </div>
+              </fieldset>
 
               <div className="space-y-1 text-xs text-[var(--text-muted)]">
                 <p>{t('retention.ageBasis')}</p>
                 {grouping === 'oci_manifest_digest' && <p>{t('retention.tagExample')} <code className="break-all">^manifests/tags/.*/(latest|stable|prod)$</code></p>}
+                {invalidPrefix && <p role="alert">{t('retention.prefixOnly')}</p>}
+                {changedElsewhere && <p role="alert">{t('retention.changedElsewhere')}</p>}
+                {dirty && savedMode === 'scheduled' && <p className="text-[var(--status-warning-text)]">{t('retention.stillActive')}</p>}
                 {dirty && <p role="status">{t('retention.saveBeforePreview')}</p>}
                 {!dirty && saved?.enabled && !canExecute && <p>{t('retention.previewBeforeExecute')}</p>}
                 {retentionQuery.isError && !notConfigured && <div role="alert">
@@ -275,20 +315,19 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
                 </div>}
               </div>
               <div className="flex flex-wrap gap-2">
-                <Button variant="primary" disabled={!dirty || badRule || (!saved && !notConfigured) || saveRetentionMut.isPending || runRetentionMut.isPending} onClick={() => saveRetentionMut.mutate({
-                  enabled: retentionEnabled, maxAgeDays, keepLastVersions, pathPrefix,
-                  includeRegex: includeRegex.trim(), excludeRegex: excludeRegex.trim(), minSizeBytes,
-                  rules: repo.type === 'hosted' ? rules.map((rule) => ({
-                    ...rule, pathPrefix: rule.pathPrefix?.trim(), includeRegex: rule.includeRegex?.trim(),
-                  })) : undefined,
-                  createOnly: notConfigured || undefined,
-                })}>
-                  {saveRetentionMut.isPending ? t('common.saving') : t('common.save')}
-                </Button>
-                <Button variant="secondary" disabled={dirty || saveRetentionMut.isPending || runRetentionMut.isPending} onClick={() => runRetentionMut.mutate(true)}>
+                <Button variant="primary" disabled={!ready || badRule || busy} onClick={preview}>
                   {t('repoDetail.dryRun')}
                 </Button>
-                <Button variant="danger" disabled={!canExecute || saveRetentionMut.isPending || runRetentionMut.isPending} onClick={() => setConfirmExecRetentionOpen(true)}>
+                <Button variant="secondary" disabled={!ready || !dirty || changedElsewhere || badRule || busy ||
+                  (mode === 'scheduled' && !runResult?.dryRun)}
+                  onClick={() => saveRetentionMut.mutate({ ...body, createOnly: notConfigured || undefined, expectedUpdatedAt: saved?.updatedAt })}>
+                  {saveRetentionMut.isPending ? t('common.saving') : t('common.save')}
+                </Button>
+                {edits && <Button variant="ghost" disabled={busy} onClick={() => {
+                  setEdits(undefined);
+                  runRetentionMut.reset();
+                }}>{t('retention.discard')}</Button>}
+                <Button variant="danger" disabled={!canExecute || busy} onClick={() => setConfirmExecRetentionOpen(true)}>
                   {t('repoDetail.execCleanup')}
                 </Button>
               </div>
@@ -300,6 +339,7 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
                     backgroundColor: 'var(--bg-surface)',
                     borderColor: 'var(--border-strong)',
                   }}
+                  ref={resultPanel}
                   data-testid="retention-run-result"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -321,7 +361,10 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
                     )}
                   </div>
 
-                  {/* Prominent 3-Column Semantic Summary */}
+                  {runResult.dryRun && <p role="status" className="text-xs text-[var(--text-secondary)]">
+                    {dirty ? t('retention.draftPreview') : expired ? t('retention.stale') : expiresAt
+                      ? t('retention.expires', { time: formatDate(expiresAt) }) : t('retention.hint.off')}
+                  </p>}
                   {semantic && (
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                       <div
@@ -464,13 +507,13 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
         open={confirmExecRetentionOpen && canExecute}
         onOpenChange={setConfirmExecRetentionOpen}
         title={t('confirm.execRetentionTitle')}
-        description={t('confirm.execRetentionDesc')}
+        description={t('confirm.execRetentionDesc', { count: runResult?.deletedAssets ?? 0, bytes: formatBytes(runResult?.reclaimedBytes ?? 0), time: formatDate(expiresAt) })}
         impact={t('confirm.execRetentionImpact')}
         targetName={repo.name}
         confirmCheckboxLabel={t('confirm.irreversibleAck')}
         confirmLabel={t('repoDetail.execCleanup')}
         loading={runRetentionMut.isPending}
-        onConfirm={() => { if (canExecute) runRetentionMut.mutate(false); }}
+        onConfirm={() => { if (canExecute && planId) runRetentionMut.mutate({ key: previewKey, input: { dryRun: false, planId } }); }}
       />
     </>
   );

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -22,7 +21,8 @@ type BlobStoreResolver func(ctx context.Context, poolID domain.PoolID) (spi.Blob
 // Service executes repository retention policies and race-safe unreferenced blob garbage collection.
 type retentionAssets interface {
 	ListAssets(context.Context, domain.RepoID, string, int, int) ([]domain.Asset, int64, error)
-	DeleteAssetIfUnchanged(context.Context, domain.Asset) (bool, error)
+	semanticSnapshotStore
+	DeleteAssetsIfUnchanged(context.Context, domain.RepoID, []domain.Asset) ([]domain.AssetID, error)
 }
 
 type Service struct {
@@ -57,6 +57,7 @@ func NewService(
 func (s *Service) SetLocker(locker spi.LeaseStore) { s.locker = locker }
 
 type semanticRuntime interface {
+	RecheckAdmin(context.Context, domain.Principal) error
 	Formats() *spi.FormatRegistry
 	WithPreparedPublication(context.Context, domain.RepoID, []spi.PutAssetRequest, func(context.Context) error) error
 }
@@ -80,6 +81,7 @@ func withMaintenanceLock[T any](ctx context.Context, locker spi.LeaseStore, key 
 }
 
 type retentionAuditDetail struct {
+	PlanID         string `json:"planId,omitempty"`
 	RepoName       string `json:"repoName"`
 	DryRun         bool   `json:"dryRun"`
 	EvaluatedCount int64  `json:"evaluatedCount"`
@@ -94,76 +96,7 @@ type blobGCAuditDetail struct {
 	ReclaimedBytes int64 `json:"reclaimedBytes"`
 }
 
-// RunRepositoryRetention evaluates a repository's RetentionPolicy, keeping the newest
-// KeepLastVersions assets (ordered by UpdatedAt DESC) and removing eligible remaining assets
-// older than MaxAgeDays (if MaxAgeDays > 0).
-func (s *Service) RunRepositoryRetention(ctx context.Context, actor domain.Principal, repoID domain.RepoID, dryRun bool) (result domain.RetentionRunResult, err error) {
-	if err := auth.RequireAdmin(actor); err != nil {
-		return domain.RetentionRunResult{}, err
-	}
-
-	repo, err := s.repos.GetRepository(ctx, repoID)
-	if err != nil {
-		return domain.RetentionRunResult{}, err
-	}
-	pol, err := s.retention.GetRetentionPolicyByRepo(ctx, repo.ID)
-	if err != nil {
-		return domain.RetentionRunResult{}, err
-	}
-	if !pol.Enabled && !dryRun {
-		return domain.RetentionRunResult{}, domain.InvalidState("retention policy is disabled")
-	}
-	grouping := domain.RetentionByAsset
-	if s.semantic != nil {
-		grouping = spi.RetentionGrouping(s.semantic.Formats(), repo)
-	}
-	if err := ValidateRuleSupport(pol, repo, grouping); err != nil {
-		return domain.RetentionRunResult{}, err
-	}
-	if s.semantic != nil {
-		driver, _ := s.semantic.Formats().Get(repo.Format)
-		presentation := spi.PresentationFor(driver)
-		defer func() {
-			for _, path := range result.DeletedPaths {
-				if presentation.Role(path, "").IsCompanion() {
-					result.CompanionCount++
-				}
-			}
-		}()
-		if planner, ok := driver.(spi.SemanticRetentionPlanner); ok {
-			return s.runSemanticRetention(auth.WithPrincipal(ctx, actor), actor, repo, pol, planner, dryRun)
-		}
-	}
-	return withMaintenanceLock(ctx, s.locker, "retention:"+repoID.String(), func(ctx context.Context) (domain.RetentionRunResult, error) {
-		if len(pol.Rules) > 0 {
-			return s.runCombinedAssetRetention(ctx, actor, repo, pol, dryRun)
-		}
-		return s.runRepositoryRetention(ctx, actor, repo, pol, dryRun)
-	})
-}
-
-func (s *Service) runRepositoryRetention(ctx context.Context, actor domain.Principal, repo domain.Repository, pol domain.RetentionPolicy, dryRun bool) (domain.RetentionRunResult, error) {
-	match, err := policyAssetMatcher(pol)
-	if err != nil {
-		return domain.RetentionRunResult{}, err
-	}
-
-	assets, err := s.listAllAssets(ctx, repo.ID, pol.PathPrefix)
-	if err != nil {
-		return domain.RetentionRunResult{}, err
-	}
-
-	now := s.now().UTC()
-	res := domain.RetentionRunResult{RepoID: repo.ID, DryRun: dryRun, EvaluatedCount: int64(len(assets))}
-	matched := selectAssetCandidates(assets, match, pol, now)
-	res.DeletedPaths = make([]string, 0, len(matched))
-	if err := s.deleteCandidates(ctx, &res, matched, false); err != nil {
-		return res, err
-	}
-	return res, s.finishRetention(ctx, actor, repo, res, now)
-}
-
-func selectAssetCandidates(assets []domain.Asset, match func(domain.Asset) bool, pol domain.RetentionPolicy, now time.Time) []domain.Asset {
+func selectAssetCandidates(assets []domain.Asset, match func(domain.Asset) bool, keep int) []domain.Asset {
 	assets = slices.DeleteFunc(assets, func(a domain.Asset) bool { return !match(a) })
 
 	// Order newest first by UpdatedAt DESC (tie-break CreatedAt DESC, Path ASC).
@@ -178,95 +111,22 @@ func selectAssetCandidates(assets []domain.Asset, match func(domain.Asset) bool,
 		return assets[i].Path < assets[j].Path
 	})
 
-	var candidates []domain.Asset
-	if pol.KeepLastVersions > 0 {
-		if len(assets) > pol.KeepLastVersions {
-			candidates = assets[pol.KeepLastVersions:]
-		}
-	} else {
-		candidates = assets
-	}
-
-	var matched []domain.Asset
-	switch {
-	case pol.MaxAgeDays > 0:
-		cutoff := now.AddDate(0, 0, -pol.MaxAgeDays)
-		for _, a := range candidates {
-			if assetTimestamp(a).Before(cutoff) {
-				matched = append(matched, a)
-			}
-		}
-	case pol.KeepLastVersions > 0 || pol.IncludeRegex != "" || pol.MinSizeBytes > 0:
-		matched = candidates
-	default:
-		// A policy without a positive selection rule leaves assets in place.
-	}
-
-	return matched
+	return assets[min(keep, len(assets)):]
 }
 
-func (s *Service) deleteCandidates(ctx context.Context, res *domain.RetentionRunResult, matched []domain.Asset, atomic bool) error {
-	batch, canBatch := s.artifacts.(interface {
-		DeleteAssetsIfUnchanged(context.Context, domain.RepoID, []domain.Asset) ([]domain.AssetID, error)
-	})
-	if atomic && !res.DryRun && !canBatch {
-		return domain.InvalidState("atomic retention asset deletion is unavailable")
+func (s *Service) auditRetention(ctx context.Context, actor domain.Principal, repo domain.Repository, res domain.RetentionRunResult) {
+	var planID string
+	if !res.PlanID.IsZero() {
+		planID = res.PlanID.String()
 	}
-	for group := range slices.Chunk(matched, 256) {
-		var removed map[domain.AssetID]bool
-		if !res.DryRun && canBatch {
-			ids, err := batch.DeleteAssetsIfUnchanged(ctx, res.RepoID, group)
-			if err != nil {
-				return err
-			}
-			if atomic && len(ids) != len(group) {
-				return domain.Conflict("repository assets changed during semantic retention")
-			}
-			removed = make(map[domain.AssetID]bool, len(ids))
-			for _, id := range ids {
-				removed[id] = true
-			}
-		}
-		for _, a := range group {
-			if !res.DryRun {
-				if canBatch {
-					if !removed[a.ID] {
-						continue
-					}
-				} else {
-					ok, err := s.artifacts.DeleteAssetIfUnchanged(ctx, a)
-					if err != nil {
-						return err
-					}
-					if !ok {
-						continue
-					}
-				}
-			}
-			res.DeletedAssets++
-			res.ReclaimedBytes += a.SizeBytes
-			res.DeletedPaths = append(res.DeletedPaths, a.Path)
-		}
-	}
-	return nil
-}
-
-func (s *Service) finishRetention(ctx context.Context, actor domain.Principal, repo domain.Repository, res domain.RetentionRunResult, now time.Time) error {
-	if !res.DryRun {
-		if err := s.retention.TouchRetentionPolicyRun(ctx, repo.ID, now); err != nil {
-			return err
-		}
-	}
-
 	s.emit(ctx, actor, repo, "retention.run", "repository", repo.ID.String(), "success", retentionAuditDetail{
+		PlanID:         planID,
 		RepoName:       repo.Name,
 		DryRun:         res.DryRun,
 		EvaluatedCount: res.EvaluatedCount,
 		DeletedAssets:  res.DeletedAssets,
 		ReclaimedBytes: res.ReclaimedBytes,
 	})
-
-	return nil
 }
 
 // RunBlobGC reclaims unreferenced blobs and resumes durable pending deletions.
@@ -377,31 +237,8 @@ func (s *Service) listAllAssets(ctx context.Context, repoID domain.RepoID, prefi
 }
 
 func ValidatePolicyPatterns(pol domain.RetentionPolicy) error {
-	if len(pol.Rules) > 0 {
-		_, err := compileRetentionRules(pol, time.Time{})
-		return err
-	}
-	_, err := policyAssetMatcher(pol)
+	_, err := compileRetentionRules(pol, time.Time{})
 	return err
-}
-
-func policyAssetMatcher(pol domain.RetentionPolicy) (func(domain.Asset) bool, error) {
-	if pol.MinSizeBytes < 0 {
-		return nil, domain.InvalidInput("minSizeBytes must be non-negative")
-	}
-	include, err := regexp.Compile(pol.IncludeRegex)
-	if err != nil {
-		return nil, domain.InvalidInput("includeRegex is invalid: " + err.Error())
-	}
-	exclude, err := regexp.Compile(pol.ExcludeRegex)
-	if err != nil {
-		return nil, domain.InvalidInput("excludeRegex is invalid: " + err.Error())
-	}
-	return func(a domain.Asset) bool {
-		return a.SizeBytes >= pol.MinSizeBytes &&
-			(pol.IncludeRegex == "" || include.MatchString(a.Path)) &&
-			(pol.ExcludeRegex == "" || !exclude.MatchString(a.Path))
-	}, nil
 }
 
 func assetTimestamp(a domain.Asset) time.Time {

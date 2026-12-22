@@ -380,6 +380,60 @@ test('retention groups show preview reasons and never execute a disabled policy'
   expect((await page.request.get('/repository/' + repo.name + '/logs/one.log', { headers })).status()).toBe(200);
 });
 
+test('manual retention requires the reviewed saved plan and invalidates it when the repository changes', async ({ page }, testInfo) => {
+  const headers = await signIn(page);
+  const repo = await createRawRepository(page, 'smoke-cleanup-manual');
+  const endpoint = '/api/v1/repositories/' + repo.id + '/retention';
+  const files = '/repository/' + repo.name + '/';
+  const put = async (path: string) => {
+    expect((await page.request.put(files + path, { headers, data: path })).status()).toBe(201);
+  };
+  await put('ci/log.txt');
+  await page.goto('/repositories/' + repo.id + '?tab=retention');
+  await page.getByRole('button', { name: /^Clean up old Raw files/ }).click();
+  const preview = page.getByRole('button', { name: 'Dry-Run Sweep', exact: true });
+  await preview.click();
+  const result = page.getByTestId('retention-run-result');
+  await expect(result).toContainText('unsaved draft');
+  expect((await page.request.get(endpoint, { headers })).status()).toBe(404);
+  const config = await page.request.put(endpoint, { headers, data: {
+    enabled: false, maxAgeDays: 0, keepLastVersions: 0, pathPrefix: 'ci/', minSizeBytes: 1,
+  } });
+  expect(config.status()).toBe(200);
+  await page.reload();
+  await page.getByRole('combobox', { name: 'Execution mode' }).click();
+  await page.getByRole('option', { name: 'Manual confirmation' }).click();
+  const save = responseFor(page, 'PUT', endpoint);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  expect(await (await save).json()).toMatchObject({ enabled: true, manualOnly: true });
+  const execute = page.getByRole('button', { name: 'Execute Cleanup', exact: true });
+  await expect(execute).toBeDisabled();
+  for (const status of [409, 200]) {
+    const forecast = responseFor(page, 'POST', endpoint + '/run');
+    await preview.click();
+    const plan = await (await forecast).json();
+    expect(plan.planId).toBeTruthy();
+    await expect(result).toContainText('ci/log.txt');
+    await expect(result).toContainText('Valid until');
+    if (status === 409) {
+      await page.screenshot({ path: testInfo.outputPath('manual-preview.png') });
+      await put('other.txt');
+    }
+    await execute.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText(repo.name);
+    await dialog.getByRole('switch').click();
+    const run = responseFor(page, 'POST', endpoint + '/run');
+    await dialog.getByRole('button', { name: 'Execute Cleanup', exact: true }).click();
+    const response = await run;
+    expect(response.request().postDataJSON()).toEqual({ dryRun: false, planId: plan.planId });
+    expect(response.status()).toBe(status);
+    await expect(execute).toBeDisabled();
+    expect((await page.request.get(files + 'ci/log.txt', { headers })).status()).toBe(status === 409 ? 200 : 404);
+    expect((await page.request.get(files + 'other.txt', { headers })).status()).toBe(200);
+  }
+});
+
 test('an authenticated 64 MiB Raw download keeps the bytes and filename', async ({ page }) => {
   test.setTimeout(90_000);
   const headers = await signIn(page);

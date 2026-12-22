@@ -26,6 +26,8 @@ func TestLivePostgresOCIReferrers(t *testing.T) {
 	f.kernel.Formats().MustRegister(oci.New())
 	f.kernel.ConfigureStoredEgress(f.db)
 	adminToken := f.auth.Token
+	retentionAdmin, lookupErr := f.db.GetUserByUsername(f.ctx, "admin")
+	mustOperations(t, lookupErr)
 	const (
 		image             = "team/app"
 		manifestCT        = "application/vnd.oci.image.manifest.v1+json"
@@ -337,7 +339,10 @@ func TestLivePostgresOCIReferrers(t *testing.T) {
 		mustOperations(t, err)
 		repoID, err := domain.ParseRepoID(public.ID)
 		mustOperations(t, err)
-		run, err := service.RunRepositoryRetention(f.ctx, domain.Principal{Authenticated: true, Role: domain.RoleAdmin}, repoID, false)
+		actor := domain.Principal{Authenticated: true, Role: domain.RoleAdmin, UserID: retentionAdmin.ID}
+		plan, err := service.Preview(f.ctx, actor, repoID, nil, nil)
+		mustOperations(t, err)
+		run, err := service.Execute(f.ctx, actor, repoID, plan.PlanID)
 		mustOperations(t, err)
 		if run.Semantic == nil || !slices.Contains(run.DeletedPaths, "manifests/tags/"+image+"/sbom") {
 			t.Fatalf("expected the old SBOM tag to be pruned: %+v", run)
@@ -378,9 +383,12 @@ func TestLivePostgresOCIReferrers(t *testing.T) {
 			Enabled: true, PathPrefix: "manifests/", KeepLastVersions: 1,
 		})
 		mustOperations(t, err)
-		admin := domain.Principal{Authenticated: true, Role: domain.RoleAdmin}
+		admin := domain.Principal{Authenticated: true, Role: domain.RoleAdmin, UserID: retentionAdmin.ID}
+		result, err := service.Preview(f.ctx, admin, repoID, nil, nil)
 		for _, dryRun := range []bool{true, false} {
-			result, err := service.RunRepositoryRetention(f.ctx, admin, repoID, dryRun)
+			if !dryRun {
+				result, err = service.Execute(f.ctx, admin, repoID, result.PlanID)
+			}
 			mustOperations(t, err)
 			if !slices.Contains(result.DeletedPaths, obsolete.Path) || !slices.Contains(result.DeletedPaths, orphan.Path) {
 				t.Fatalf("derived entries missing from dryRun=%t plan: %+v", dryRun, result)

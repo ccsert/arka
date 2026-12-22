@@ -66,7 +66,13 @@ func TestLiveM4SemanticRetention(t *testing.T) {
 			t.Fatalf("preview: %+v", preview)
 		}
 		verify(t, preview)
-		live, err := cli.RunRepositoryRetention(f.ctx, repo.ID, api.RetentionRunRequest{})
+		// The checks above download a candidate. A confirmation made before
+		// that activity must not remove it, even for grouped formats.
+		_, err = cli.RunRepositoryRetention(f.ctx, repo.ID, api.RetentionRunRequest{PlanID: preview.PlanID})
+		expectArkaStatus(t, err, http.StatusConflict)
+		fresh, err := cli.RunRepositoryRetention(f.ctx, repo.ID, api.RetentionRunRequest{DryRun: true})
+		mustV10(t, err)
+		live, err := cli.RunRepositoryRetention(f.ctx, repo.ID, api.RetentionRunRequest{PlanID: fresh.PlanID})
 		mustV10(t, err)
 		if live.DryRun || !reflect.DeepEqual(preview.Semantic, live.Semantic) || !slices.Equal(preview.DeletedPaths, live.DeletedPaths) {
 			t.Fatalf("preview/live mismatch: %+v / %+v", preview, live)

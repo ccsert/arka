@@ -2,11 +2,13 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"time"
 
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
 	"github.com/google/uuid"
 )
 
@@ -44,10 +46,14 @@ func (w *Worker) enqueueRetention(ctx context.Context) error {
 	}
 	var failures error
 	for _, policy := range policies {
-		if !policy.Enabled {
+		if !policy.Enabled || policy.ManualOnly {
 			continue
 		}
-		_, err := w.opts.Store.EnqueueAsyncJob(ctx, domain.AsyncJob{Kind: domain.JobKindRetentionRun, RepoID: &policy.RepoID})
+		payload, err := json.Marshal(spi.MaintenanceJobPayload{ScheduledPolicyVersion: &policy.UpdatedAt})
+		if err != nil {
+			return err
+		}
+		_, err = w.opts.Store.EnqueueAsyncJob(ctx, domain.AsyncJob{Kind: domain.JobKindRetentionRun, RepoID: &policy.RepoID, Payload: payload})
 		failures = errors.Join(failures, err)
 	}
 	return failures

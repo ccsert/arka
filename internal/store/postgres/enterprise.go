@@ -124,8 +124,9 @@ func (s *Store) saveRetentionPolicy(ctx context.Context, pol domain.RetentionPol
 		}
 	}
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO retention_policies (id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, combined_rules)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $11::jsonb)
+		INSERT INTO retention_policies (id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, combined_rules, manual_only)
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $11::jsonb, $14
+		WHERE $13::timestamptz IS NULL OR EXISTS (SELECT 1 FROM retention_policies WHERE repo_id=$2 AND updated_at=$13)
 		ON CONFLICT (repo_id) DO UPDATE SET
 			enabled = EXCLUDED.enabled,
 			max_age_days = EXCLUDED.max_age_days,
@@ -135,17 +136,23 @@ func (s *Store) saveRetentionPolicy(ctx context.Context, pol domain.RetentionPol
 			exclude_regex = EXCLUDED.exclude_regex,
 			min_size_bytes = EXCLUDED.min_size_bytes,
 			combined_rules = EXCLUDED.combined_rules,
-			updated_at = NOW()
-		WHERE NOT $10::boolean AND (retention_policies.combined_rules IS NULL OR $12::boolean)
-		RETURNING id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at, combined_rules
-	`, pol.ID, pol.RepoID, pol.Enabled && len(pol.Rules) == 0, pol.MaxAgeDays, pol.KeepLastVersions, pol.PathPrefix, pol.IncludeRegex, pol.ExcludeRegex, pol.MinSizeBytes, createOnly, config, pol.Rules != nil).Scan(
-		&out.ID, &out.RepoID, &out.Enabled, &out.MaxAgeDays, &out.KeepLastVersions, &out.PathPrefix, &out.IncludeRegex, &out.ExcludeRegex, &out.MinSizeBytes, &out.LastRunAt, &out.CreatedAt, &out.UpdatedAt, &raw,
+			manual_only = EXCLUDED.manual_only,
+			updated_at = GREATEST(clock_timestamp(), retention_policies.updated_at + interval '1 microsecond')
+		WHERE ($13::timestamptz IS NULL OR retention_policies.updated_at=$13)
+		  AND NOT $10::boolean AND (retention_policies.combined_rules IS NULL OR $12::boolean)
+		  AND (NOT retention_policies.manual_only OR $13 IS NOT NULL OR $14)
+		RETURNING id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at, combined_rules, manual_only
+	`, pol.ID, pol.RepoID, pol.Enabled && !pol.ManualOnly && len(pol.Rules) == 0, pol.MaxAgeDays, pol.KeepLastVersions, pol.PathPrefix, pol.IncludeRegex, pol.ExcludeRegex, pol.MinSizeBytes, createOnly, config, pol.Rules != nil, pol.ExpectedUpdatedAt, pol.Enabled && pol.ManualOnly).Scan(
+		&out.ID, &out.RepoID, &out.Enabled, &out.MaxAgeDays, &out.KeepLastVersions, &out.PathPrefix, &out.IncludeRegex, &out.ExcludeRegex, &out.MinSizeBytes, &out.LastRunAt, &out.CreatedAt, &out.UpdatedAt, &raw, &out.ManualOnly,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if createOnly {
 			return domain.RetentionPolicy{}, domain.Conflict("retention policy already exists")
 		}
-		return domain.RetentionPolicy{}, domain.Conflict("explicit rules are required to change a combined retention policy")
+		if pol.ExpectedUpdatedAt != nil {
+			return domain.RetentionPolicy{}, domain.Conflict("retention policy changed; reload before saving")
+		}
+		return domain.RetentionPolicy{}, domain.Conflict("send explicit groups and the current expectedUpdatedAt to change this retention policy")
 	}
 	if isForeignKeyViolation(err) {
 		return domain.RetentionPolicy{}, domain.NotFound("repository not found")
@@ -161,10 +168,10 @@ func (s *Store) GetRetentionPolicyByRepo(ctx context.Context, repoID domain.Repo
 	var out domain.RetentionPolicy
 	var raw []byte
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at, combined_rules
+		SELECT id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at, combined_rules, manual_only
 		FROM retention_policies WHERE repo_id = $1
 	`, repoID).Scan(
-		&out.ID, &out.RepoID, &out.Enabled, &out.MaxAgeDays, &out.KeepLastVersions, &out.PathPrefix, &out.IncludeRegex, &out.ExcludeRegex, &out.MinSizeBytes, &out.LastRunAt, &out.CreatedAt, &out.UpdatedAt, &raw,
+		&out.ID, &out.RepoID, &out.Enabled, &out.MaxAgeDays, &out.KeepLastVersions, &out.PathPrefix, &out.IncludeRegex, &out.ExcludeRegex, &out.MinSizeBytes, &out.LastRunAt, &out.CreatedAt, &out.UpdatedAt, &raw, &out.ManualOnly,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.RetentionPolicy{}, domain.NotFound("retention policy not found")
@@ -178,7 +185,7 @@ func (s *Store) GetRetentionPolicyByRepo(ctx context.Context, repoID domain.Repo
 
 func (s *Store) ListRetentionPolicies(ctx context.Context) ([]domain.RetentionPolicy, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at, combined_rules
+		SELECT id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at, combined_rules, manual_only
 		FROM retention_policies ORDER BY created_at ASC
 	`)
 	if err != nil {
@@ -190,7 +197,7 @@ func (s *Store) ListRetentionPolicies(ctx context.Context) ([]domain.RetentionPo
 	for rows.Next() {
 		var p domain.RetentionPolicy
 		var raw []byte
-		if err := rows.Scan(&p.ID, &p.RepoID, &p.Enabled, &p.MaxAgeDays, &p.KeepLastVersions, &p.PathPrefix, &p.IncludeRegex, &p.ExcludeRegex, &p.MinSizeBytes, &p.LastRunAt, &p.CreatedAt, &p.UpdatedAt, &raw); err != nil {
+		if err := rows.Scan(&p.ID, &p.RepoID, &p.Enabled, &p.MaxAgeDays, &p.KeepLastVersions, &p.PathPrefix, &p.IncludeRegex, &p.ExcludeRegex, &p.MinSizeBytes, &p.LastRunAt, &p.CreatedAt, &p.UpdatedAt, &raw, &p.ManualOnly); err != nil {
 			return nil, domain.Internal("scan retention policy", err)
 		}
 		if err := decodeRetentionRules(&p, raw); err != nil {

@@ -97,9 +97,10 @@ func JobLeaseFromContext(ctx context.Context) (string, int) {
 }
 
 type MaintenanceJobPayload struct {
-	DryRun           bool `json:"dryRun,omitempty"`
-	Limit            int  `json:"limit,omitempty"`
-	PendingBlobsOnly bool `json:"pendingBlobsOnly,omitempty"`
+	ScheduledPolicyVersion *time.Time `json:"scheduledPolicyVersion,omitempty"`
+	DryRun                 bool       `json:"dryRun,omitempty"`
+	Limit                  int        `json:"limit,omitempty"`
+	PendingBlobsOnly       bool       `json:"pendingBlobsOnly,omitempty"`
 }
 
 type pendingBlobGCKey struct{}

@@ -615,7 +615,7 @@ export const upsertRepositoryRetention = <ThrowOnError extends boolean = false>(
 });
 
 /**
- * Execute or dry-run retention policy on a repository (admin only)
+ * Preview a draft or saved policy, or execute an unexpired saved plan (admin only)
  */
 export const runRepositoryRetention = <ThrowOnError extends boolean = false>(options: Options<RunRepositoryRetentionData, ThrowOnError>): RequestResult<RunRepositoryRetentionResponses, RunRepositoryRetentionErrors, ThrowOnError> => (options.client ?? client).post<RunRepositoryRetentionResponses, RunRepositoryRetentionErrors, ThrowOnError>({
     url: '/api/v1/repositories/{id}/retention/run',

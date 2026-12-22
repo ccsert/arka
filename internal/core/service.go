@@ -237,6 +237,22 @@ func (k *Kernel) Metrics() *observability.Metrics                { return k.metr
 func (k *Kernel) Tracer() *observability.Tracer                  { return k.tracer }
 func (k *Kernel) PresignConfig() PresignConfig                   { return k.presign }
 
+// RecheckAdmin resolves the current user, team roles and credential scope in
+// the caller's transaction before an administrator-only mutation commits.
+func (k *Kernel) RecheckAdmin(ctx context.Context, actor domain.Principal) error {
+	if k.auth == nil {
+		return domain.InvalidState("authentication unavailable")
+	}
+	if err := k.auth.RecheckAPIToken(ctx, actor); err != nil {
+		return err
+	}
+	current, err := k.auth.RefreshPrincipal(ctx, actor)
+	if err != nil {
+		return err
+	}
+	return auth.RequireAdmin(current)
+}
+
 // ResolveBlobStore exposes pooled BlobStore lookup for retention/GC services.
 func (k *Kernel) ResolveBlobStore(ctx context.Context, poolID domain.PoolID) (spi.BlobStore, error) {
 	return k.blobStoreForPool(ctx, poolID)

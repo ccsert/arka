@@ -928,7 +928,7 @@ export type EnqueueJobRequest = {
      */
     readonly $schema?: string;
     /**
-     * Simulate execution without deleting assets or blobs
+     * Simulate execution without deleting assets or blobs. Required for manually queued retention_run jobs
      */
     dryRun?: boolean;
     kind: 'blob_gc' | 'retention_run' | 'metadata_reindex';
@@ -1961,6 +1961,10 @@ export type RetentionPolicy = {
      */
     keepLastVersions: number;
     lastRunAt?: string;
+    /**
+     * Only administrator-confirmed plans may execute
+     */
+    manualOnly?: boolean;
     maxAgeDays: number;
     minSizeBytes?: number;
     pathPrefix: string;
@@ -1969,6 +1973,10 @@ export type RetentionPolicy = {
      * Additional groups; conditions within each group are AND, groups are OR. Global protections win.
      */
     rules?: Array<RetentionRule> | null;
+    /**
+     * Server scheduler interval; omitted if disabled
+     */
+    scheduleIntervalSeconds?: number;
     updatedAt: string;
     /**
      * Format-derived unit of retention
@@ -1992,7 +2000,19 @@ export type RetentionRunRequest = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    /**
+     * Preview only. Does not change the stored policy or issue an executable plan
+     */
+    draft?: UpsertRetentionPolicyRequest;
     dryRun: boolean;
+    /**
+     * Version expected when previewing the saved policy
+     */
+    expectedUpdatedAt?: string;
+    /**
+     * Required for execution. Use the ID returned by a saved policy preview
+     */
+    planId?: string;
 };
 
 export type RetentionRunResult = {
@@ -2009,6 +2029,11 @@ export type RetentionRunResult = {
     deletedPaths: Array<string> | null;
     dryRun: boolean;
     evaluatedCount: number;
+    expiresAt?: string;
+    /**
+     * Opaque, single-use confirmation bound to the administrator, repository and preview
+     */
+    planId?: string;
     reclaimedBytes: number;
     repoId: string;
     semantic?: RetentionSemanticSummary;
@@ -2748,6 +2773,10 @@ export type UpsertRetentionPolicyRequest = {
      */
     excludeRegex?: string;
     /**
+     * Reject a concurrent policy change with 409
+     */
+    expectedUpdatedAt?: string;
+    /**
      * Only consider asset paths matching this Go regular expression
      */
     includeRegex?: string;
@@ -2755,6 +2784,10 @@ export type UpsertRetentionPolicyRequest = {
      * Keep the newest N assets, timestamped builds per Maven snapshot version, or unique tagged manifest digests per OCI image
      */
     keepLastVersions: number;
+    /**
+     * Enable confirmed runs without scheduling unattended deletion
+     */
+    manualOnly?: boolean;
     maxAgeDays: number;
     /**
      * Only consider assets at or above this size in bytes
@@ -3654,7 +3687,7 @@ export type DirectoryDeleteResponseWritable = {
 
 export type EnqueueJobRequestWritable = {
     /**
-     * Simulate execution without deleting assets or blobs
+     * Simulate execution without deleting assets or blobs. Required for manually queued retention_run jobs
      */
     dryRun?: boolean;
     kind: 'blob_gc' | 'retention_run' | 'metadata_reindex';
@@ -4199,6 +4232,10 @@ export type RetentionPolicyWritable = {
      */
     keepLastVersions: number;
     lastRunAt?: string;
+    /**
+     * Only administrator-confirmed plans may execute
+     */
+    manualOnly?: boolean;
     maxAgeDays: number;
     minSizeBytes?: number;
     pathPrefix: string;
@@ -4207,6 +4244,10 @@ export type RetentionPolicyWritable = {
      * Additional groups; conditions within each group are AND, groups are OR. Global protections win.
      */
     rules?: Array<RetentionRule> | null;
+    /**
+     * Server scheduler interval; omitted if disabled
+     */
+    scheduleIntervalSeconds?: number;
     updatedAt: string;
     /**
      * Format-derived unit of retention
@@ -4215,7 +4256,19 @@ export type RetentionPolicyWritable = {
 };
 
 export type RetentionRunRequestWritable = {
+    /**
+     * Preview only. Does not change the stored policy or issue an executable plan
+     */
+    draft?: UpsertRetentionPolicyRequestWritable;
     dryRun: boolean;
+    /**
+     * Version expected when previewing the saved policy
+     */
+    expectedUpdatedAt?: string;
+    /**
+     * Required for execution. Use the ID returned by a saved policy preview
+     */
+    planId?: string;
 };
 
 export type RetentionRunResultWritable = {
@@ -4228,6 +4281,11 @@ export type RetentionRunResultWritable = {
     deletedPaths: Array<string> | null;
     dryRun: boolean;
     evaluatedCount: number;
+    expiresAt?: string;
+    /**
+     * Opaque, single-use confirmation bound to the administrator, repository and preview
+     */
+    planId?: string;
     reclaimedBytes: number;
     repoId: string;
     semantic?: RetentionSemanticSummary;
@@ -4757,6 +4815,10 @@ export type UpsertRetentionPolicyRequestWritable = {
      */
     excludeRegex?: string;
     /**
+     * Reject a concurrent policy change with 409
+     */
+    expectedUpdatedAt?: string;
+    /**
      * Only consider asset paths matching this Go regular expression
      */
     includeRegex?: string;
@@ -4764,6 +4826,10 @@ export type UpsertRetentionPolicyRequestWritable = {
      * Keep the newest N assets, timestamped builds per Maven snapshot version, or unique tagged manifest digests per OCI image
      */
     keepLastVersions: number;
+    /**
+     * Enable confirmed runs without scheduling unattended deletion
+     */
+    manualOnly?: boolean;
     maxAgeDays: number;
     /**
      * Only consider assets at or above this size in bytes

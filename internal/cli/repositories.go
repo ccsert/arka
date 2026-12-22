@@ -177,18 +177,26 @@ func (o *options) assets() *cobra.Command {
 func (o *options) retention() *cobra.Command {
 	var in api.RetentionRunRequest
 	run := o.operationWithBody("run", "runRepositoryRetention", "", func(_ *cobra.Command, _ []string) (any, error) {
+		if !in.DryRun && in.PlanID == "" {
+			return nil, fmt.Errorf("run a preview first, then supply --plan-id with --dry-run=false")
+		}
+		if in.DryRun && in.PlanID != "" {
+			return nil, fmt.Errorf("--plan-id requires --dry-run=false")
+		}
 		return in, nil
 	})
+	run.Flags().StringVar(&in.PlanID, "plan-id", "", "Confirm the exact saved preview with --dry-run=false")
 	run.Flags().BoolVar(&in.DryRun, "dry-run", true, "Preview retention without deleting")
 	var policy api.UpsertRetentionPolicyRequest
 	set := o.operationWithBody("set", "upsertRepositoryRetention", "", func(cmd *cobra.Command, _ []string) (any, error) {
-		for _, name := range []string{"enabled", "max-age-days", "keep-last-versions", "path-prefix", "include-regex", "exclude-regex", "min-size-bytes"} {
+		for _, name := range []string{"enabled", "manual-only", "max-age-days", "keep-last-versions", "path-prefix", "include-regex", "exclude-regex", "min-size-bytes"} {
 			if cmd.Flags().Changed(name) {
 				return policy, nil
 			}
 		}
 		return nil, fmt.Errorf("provide retention policy flags or a JSON body")
 	})
+	set.Flags().BoolVar(&policy.ManualOnly, "manual-only", false, "Allow confirmed runs without automatic scheduling")
 	set.Flags().BoolVar(&policy.Enabled, "enabled", true, "Enable the policy")
 	set.Flags().IntVar(&policy.MaxAgeDays, "max-age-days", 0, "Maximum age in days")
 	set.Flags().IntVar(&policy.KeepLastVersions, "keep-last-versions", 0, "Keep the newest N assets, Maven snapshot builds, or distinct OCI manifest digests")

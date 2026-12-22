@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/jackc/pgx/v5"
 	"time"
 
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/jackc/pgx/v5"
 )
 
 type retentionRuleConfig struct {
@@ -16,7 +16,7 @@ type retentionRuleConfig struct {
 }
 
 func encodeRetentionRules(p domain.RetentionPolicy) ([]byte, error) {
-	raw, err := json.Marshal(retentionRuleConfig{Enabled: p.Enabled, Rules: p.Rules})
+	raw, err := json.Marshal(retentionRuleConfig{Enabled: p.Enabled && !p.ManualOnly, Rules: p.Rules})
 	if err != nil {
 		return nil, domain.Internal("encode retention rules", err)
 	}
@@ -25,6 +25,7 @@ func encodeRetentionRules(p domain.RetentionPolicy) ([]byte, error) {
 
 func decodeRetentionRules(p *domain.RetentionPolicy, raw []byte) error {
 	if raw == nil {
+		p.Enabled = p.Enabled || p.ManualOnly
 		return nil
 	}
 	var config retentionRuleConfig
@@ -34,7 +35,7 @@ func decodeRetentionRules(p *domain.RetentionPolicy, raw []byte) error {
 	if len(config.Rules) == 0 {
 		return domain.InvalidState("combined retention rules are missing")
 	}
-	p.Rules, p.Enabled = config.Rules, config.Enabled
+	p.Rules, p.Enabled = config.Rules, config.Enabled || p.ManualOnly
 	return nil
 }
 

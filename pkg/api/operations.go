@@ -136,7 +136,7 @@ type AsyncJobList struct {
 type EnqueueJobRequest struct {
 	Kind        string `json:"kind" required:"true" enum:"blob_gc,retention_run,metadata_reindex"`
 	RepoID      string `json:"repoId,omitempty" doc:"Target repository UUID (required for retention_run and metadata_reindex)"`
-	DryRun      bool   `json:"dryRun,omitempty" doc:"Simulate execution without deleting assets or blobs"`
+	DryRun      bool   `json:"dryRun,omitempty" doc:"Simulate execution without deleting assets or blobs. Required for manually queued retention_run jobs"`
 	Limit       int    `json:"limit,omitempty" minimum:"0" maximum:"5000" doc:"Optional batch size for blob_gc"`
 	MaxAttempts int    `json:"maxAttempts,omitempty" minimum:"1" maximum:"10"`
 }
