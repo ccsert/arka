@@ -13,14 +13,25 @@ import (
 var _ spi.RetentionPlanStore = (*Store)(nil)
 
 func (s *Store) SaveRetentionPlan(ctx context.Context, plan domain.RetentionRunPlan) error {
-	// Keep completed receipts available for one day to make lost responses retryable.
+	// Blocked plans are terminal. A retry can never turn them into a delete.
+	var blocked []byte
+	if plan.Result != nil {
+		if !plan.ActorID.IsZero() || !plan.Result.DryRun || plan.Result.BlockedBy == "" {
+			return domain.InvalidState("invalid terminal retention plan")
+		}
+		var err error
+		blocked, err = json.Marshal(plan.Result)
+		if err != nil {
+			return domain.Internal("encode blocked plan", err)
+		}
+	}
 	tag, err := s.pool.Exec(ctx, `WITH expired AS (
  DELETE FROM retention_run_plans WHERE id IN (
- SELECT id FROM retention_run_plans WHERE expires_at < now()-interval '1 day'
+ SELECT id FROM retention_run_plans WHERE (recorded_at IS NULL AND expires_at < now()-interval '1 day') OR recorded_at < now()-interval '30 days'
  ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED))
- INSERT INTO retention_run_plans (id,repo_id,actor_id,policy_id,policy_updated_at,revision,fingerprint,evaluated_at,expires_at)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO NOTHING`,
-		plan.ID, plan.RepoID, plan.ActorID, plan.PolicyID, plan.PolicyUpdatedAt, plan.Revision, plan.Fingerprint, plan.EvaluatedAt, plan.ExpiresAt)
+ INSERT INTO retention_run_plans (id,repo_id,actor_id,policy_id,policy_updated_at,revision,fingerprint,evaluated_at,expires_at,result,recorded_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CASE WHEN $10::jsonb IS NOT NULL THEN clock_timestamp() END) ON CONFLICT (id) DO NOTHING`,
+		plan.ID, plan.RepoID, plan.ActorID, plan.PolicyID, plan.PolicyUpdatedAt, plan.Revision, plan.Fingerprint, plan.EvaluatedAt, plan.ExpiresAt, blocked)
 	if err != nil {
 		return domain.Internal("save retention plan", err)
 	}
@@ -61,7 +72,7 @@ func (s *Store) CompleteRetentionPlan(ctx context.Context, plan domain.Retention
 	if err != nil {
 		return domain.Internal("encode retention receipt", err)
 	}
-	tag, err := p.tx.Exec(ctx, `UPDATE retention_run_plans SET result=$4
+	tag, err := p.tx.Exec(ctx, `UPDATE retention_run_plans SET result=$4,recorded_at=clock_timestamp()
  WHERE id=$1 AND repo_id=$2 AND actor_id=$3 AND result IS NULL AND expires_at>clock_timestamp()
  AND policy_id=$5 AND fingerprint=$6`, plan.ID, plan.RepoID, plan.ActorID, raw, plan.PolicyID, plan.Fingerprint)
 	if err != nil {

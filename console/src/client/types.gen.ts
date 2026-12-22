@@ -2035,13 +2035,54 @@ export type RetentionDefinitionList = {
     total: number;
 };
 
+export type RetentionHistoryEntry = {
+    actorId?: string;
+    /**
+     * No changes were made when present
+     */
+    blockedBy?: 'files' | 'bytes' | 'percent';
+    /**
+     * Candidate count when blocked, actual file count otherwise
+     */
+    files: number;
+    limits?: RetentionSchedule;
+    logicalBytes: number;
+    planId: string;
+    policyUpdatedAt: string;
+    recordedAt: string;
+    repositoryFiles?: number;
+    scheduled: boolean;
+    /**
+     * Shared policy versions pinned at evaluation
+     */
+    versions?: Array<string> | null;
+};
+
+export type RetentionHistoryItemList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<RetentionCandidate> | null;
+    total: number;
+};
+
+export type RetentionHistoryList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<RetentionHistoryEntry> | null;
+    total: number;
+};
+
 export type RetentionPolicy = {
     /**
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
     /**
-     * Pinned manual policy versions in evaluation order
+     * Pinned policy versions in evaluation order
      */
     bindings?: Array<RetentionDefinition> | null;
     createdAt: string;
@@ -2066,6 +2107,7 @@ export type RetentionPolicy = {
      * Additional groups; conditions within each group are AND, groups are OR. Global protections win.
      */
     rules?: Array<RetentionRule> | null;
+    schedule?: RetentionSchedule;
     /**
      * Server scheduler interval; omitted if disabled
      */
@@ -2129,7 +2171,31 @@ export type RetentionRunResult = {
     planId?: string;
     reclaimedBytes: number;
     repoId: string;
+    /**
+     * All files in the shared policy repository snapshot
+     */
+    repositoryFiles?: number;
     semantic?: RetentionSemanticSummary;
+};
+
+export type RetentionSchedule = {
+    /**
+     * Daily one-hour local window starting at this hour
+     */
+    hour: number;
+    /**
+     * Logical bytes in the full deletion plan
+     */
+    maxBytes: number;
+    maxFiles: number;
+    /**
+     * Percentage of all repository files before deletion
+     */
+    maxPercent: number;
+    /**
+     * IANA time zone
+     */
+    zone: string;
 };
 
 export type RetentionSemanticSummary = {
@@ -2354,6 +2420,20 @@ export type SetAssetPropertiesRequest = {
     readonly $schema?: string;
     mode?: 'merge' | 'replace';
     properties: Array<PropertyEntry> | null;
+};
+
+export type SetRetentionScheduleRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    expectedUpdatedAt: string;
+    mode: 'manual' | 'daily';
+    /**
+     * An unused preview by this administrator, required for daily mode
+     */
+    planId?: string;
+    schedule?: RetentionSchedule;
 };
 
 export type ShadowReadFailure = {
@@ -4378,9 +4458,19 @@ export type RetentionDefinitionListWritable = {
     total: number;
 };
 
+export type RetentionHistoryItemListWritable = {
+    items: Array<RetentionCandidate> | null;
+    total: number;
+};
+
+export type RetentionHistoryListWritable = {
+    items: Array<RetentionHistoryEntry> | null;
+    total: number;
+};
+
 export type RetentionPolicyWritable = {
     /**
-     * Pinned manual policy versions in evaluation order
+     * Pinned policy versions in evaluation order
      */
     bindings?: Array<RetentionDefinitionWritable> | null;
     createdAt: string;
@@ -4405,6 +4495,7 @@ export type RetentionPolicyWritable = {
      * Additional groups; conditions within each group are AND, groups are OR. Global protections win.
      */
     rules?: Array<RetentionRule> | null;
+    schedule?: RetentionSchedule;
     /**
      * Server scheduler interval; omitted if disabled
      */
@@ -4449,6 +4540,10 @@ export type RetentionRunResultWritable = {
     planId?: string;
     reclaimedBytes: number;
     repoId: string;
+    /**
+     * All files in the shared policy repository snapshot
+     */
+    repositoryFiles?: number;
     semantic?: RetentionSemanticSummary;
 };
 
@@ -4585,6 +4680,16 @@ export type SelectorPreviewRequestWritable = {
 export type SetAssetPropertiesRequestWritable = {
     mode?: 'merge' | 'replace';
     properties: Array<PropertyEntry> | null;
+};
+
+export type SetRetentionScheduleRequestWritable = {
+    expectedUpdatedAt: string;
+    mode: 'manual' | 'daily';
+    /**
+     * An unused preview by this administrator, required for daily mode
+     */
+    planId?: string;
+    schedule?: RetentionSchedule;
 };
 
 export type SigningKeyWritable = {
@@ -7600,6 +7705,67 @@ export type UpsertRepositoryRetentionResponses = {
 
 export type UpsertRepositoryRetentionResponse = UpsertRepositoryRetentionResponses[keyof UpsertRepositoryRetentionResponses];
 
+export type ListRetentionHistoryData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        limit?: number;
+        offset?: number;
+    };
+    url: '/api/v1/repositories/{id}/retention/history';
+};
+
+export type ListRetentionHistoryErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListRetentionHistoryError = ListRetentionHistoryErrors[keyof ListRetentionHistoryErrors];
+
+export type ListRetentionHistoryResponses = {
+    /**
+     * OK
+     */
+    200: RetentionHistoryList;
+};
+
+export type ListRetentionHistoryResponse = ListRetentionHistoryResponses[keyof ListRetentionHistoryResponses];
+
+export type ListRetentionHistoryItemsData = {
+    body?: never;
+    path: {
+        id: string;
+        planId: string;
+    };
+    query?: {
+        limit?: number;
+        offset?: number;
+    };
+    url: '/api/v1/repositories/{id}/retention/history/{planId}/items';
+};
+
+export type ListRetentionHistoryItemsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListRetentionHistoryItemsError = ListRetentionHistoryItemsErrors[keyof ListRetentionHistoryItemsErrors];
+
+export type ListRetentionHistoryItemsResponses = {
+    /**
+     * OK
+     */
+    200: RetentionHistoryItemList;
+};
+
+export type ListRetentionHistoryItemsResponse = ListRetentionHistoryItemsResponses[keyof ListRetentionHistoryItemsResponses];
+
 export type RunRepositoryRetentionData = {
     body: RetentionRunRequestWritable;
     path: {
@@ -7626,6 +7792,33 @@ export type RunRepositoryRetentionResponses = {
 };
 
 export type RunRepositoryRetentionResponse = RunRepositoryRetentionResponses[keyof RunRepositoryRetentionResponses];
+
+export type SetRetentionScheduleData = {
+    body: SetRetentionScheduleRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/retention/schedule';
+};
+
+export type SetRetentionScheduleErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type SetRetentionScheduleError = SetRetentionScheduleErrors[keyof SetRetentionScheduleErrors];
+
+export type SetRetentionScheduleResponses = {
+    /**
+     * OK
+     */
+    200: RetentionPolicy;
+};
+
+export type SetRetentionScheduleResponse = SetRetentionScheduleResponses[keyof SetRetentionScheduleResponses];
 
 export type ListQuarantineAllowlistsData = {
     body?: never;

@@ -175,13 +175,14 @@ func (s *Store) GetRetentionPolicyByRepo(ctx context.Context, repoID domain.Repo
 
 func (s *Store) readRetentionPolicy(ctx context.Context, repoID domain.RepoID) (domain.RetentionPolicy, error) {
 	var managed bool
+	var schedule []byte
 	var out domain.RetentionPolicy
 	var raw []byte
 	err := s.readQueries(ctx).QueryRow(ctx, `
-		SELECT id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at, combined_rules, manual_only, library_managed
+		SELECT id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at, combined_rules, manual_only, library_managed, shared_schedule, COALESCE(shared_job,'00000000-0000-0000-0000-000000000000'::uuid)
 		FROM retention_policies WHERE repo_id = $1
 	`, repoID).Scan(
-		&out.ID, &out.RepoID, &out.Enabled, &out.MaxAgeDays, &out.KeepLastVersions, &out.PathPrefix, &out.IncludeRegex, &out.ExcludeRegex, &out.MinSizeBytes, &out.LastRunAt, &out.CreatedAt, &out.UpdatedAt, &raw, &out.ManualOnly, &managed,
+		&out.ID, &out.RepoID, &out.Enabled, &out.MaxAgeDays, &out.KeepLastVersions, &out.PathPrefix, &out.IncludeRegex, &out.ExcludeRegex, &out.MinSizeBytes, &out.LastRunAt, &out.CreatedAt, &out.UpdatedAt, &raw, &out.ManualOnly, &managed, &schedule, &out.ScheduledJob,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.RetentionPolicy{}, domain.NotFound("retention policy not found")
@@ -197,7 +198,12 @@ func (s *Store) readRetentionPolicy(ctx context.Context, repoID domain.RepoID) (
 		if len(defs) == 0 {
 			return domain.RetentionPolicy{}, domain.InvalidState("shared retention policy is missing")
 		}
-		return domain.RetentionPolicy{ID: out.ID, RepoID: repoID, Enabled: true, ManualOnly: true, Bindings: defs, CreatedAt: out.CreatedAt, UpdatedAt: out.UpdatedAt, LastRunAt: out.LastRunAt}, nil
+		if schedule != nil {
+			if err := decodeSchedule(schedule, &out.Schedule); err != nil {
+				return domain.RetentionPolicy{}, err
+			}
+		}
+		return domain.RetentionPolicy{ID: out.ID, RepoID: repoID, Enabled: true, Schedule: out.Schedule, ScheduledJob: out.ScheduledJob, ManualOnly: out.Schedule == nil, Bindings: defs, CreatedAt: out.CreatedAt, UpdatedAt: out.UpdatedAt, LastRunAt: out.LastRunAt}, nil
 	}
 	err = decodeRetentionRules(&out, raw)
 	return out, err

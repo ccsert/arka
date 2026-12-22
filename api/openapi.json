@@ -6542,6 +6542,136 @@
         ],
         "type": "object"
       },
+      "RetentionHistoryEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "actorId": {
+            "type": "string"
+          },
+          "blockedBy": {
+            "description": "No changes were made when present",
+            "enum": [
+              "files",
+              "bytes",
+              "percent"
+            ],
+            "type": "string"
+          },
+          "files": {
+            "description": "Candidate count when blocked, actual file count otherwise",
+            "format": "int64",
+            "type": "integer"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/RetentionSchedule"
+          },
+          "logicalBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "planId": {
+            "type": "string"
+          },
+          "policyUpdatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "recordedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "repositoryFiles": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "scheduled": {
+            "type": "boolean"
+          },
+          "versions": {
+            "description": "Shared policy versions pinned at evaluation",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "planId",
+          "scheduled",
+          "recordedAt",
+          "policyUpdatedAt",
+          "files",
+          "logicalBytes"
+        ],
+        "type": "object"
+      },
+      "RetentionHistoryItemList": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RetentionHistoryItemList.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RetentionCandidate"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "RetentionHistoryList": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RetentionHistoryList.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RetentionHistoryEntry"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
       "RetentionPolicy": {
         "additionalProperties": false,
         "properties": {
@@ -6555,7 +6685,7 @@
             "type": "string"
           },
           "bindings": {
-            "description": "Pinned manual policy versions in evaluation order",
+            "description": "Pinned policy versions in evaluation order",
             "items": {
               "$ref": "#/components/schemas/RetentionDefinition"
             },
@@ -6616,6 +6746,9 @@
               "array",
               "null"
             ]
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/RetentionSchedule"
           },
           "scheduleIntervalSeconds": {
             "description": "Server scheduler interval; omitted if disabled",
@@ -6776,6 +6909,11 @@
           "repoId": {
             "type": "string"
           },
+          "repositoryFiles": {
+            "description": "All files in the shared policy repository snapshot",
+            "format": "int64",
+            "type": "integer"
+          },
           "semantic": {
             "$ref": "#/components/schemas/RetentionSemanticSummary"
           }
@@ -6787,6 +6925,52 @@
           "deletedAssets",
           "reclaimedBytes",
           "deletedPaths"
+        ],
+        "type": "object"
+      },
+      "RetentionSchedule": {
+        "additionalProperties": false,
+        "properties": {
+          "hour": {
+            "description": "Daily one-hour local window starting at this hour",
+            "format": "int64",
+            "maximum": 23,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxBytes": {
+            "description": "Logical bytes in the full deletion plan",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxFiles": {
+            "format": "int64",
+            "maximum": 1000000000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxPercent": {
+            "description": "Percentage of all repository files before deletion",
+            "format": "int64",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "zone": {
+            "description": "IANA time zone",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "zone",
+          "hour",
+          "maxFiles",
+          "maxBytes",
+          "maxPercent"
         ],
         "type": "object"
       },
@@ -7604,6 +7788,44 @@
         },
         "required": [
           "properties"
+        ],
+        "type": "object"
+      },
+      "SetRetentionScheduleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/SetRetentionScheduleRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "expectedUpdatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "manual",
+              "daily"
+            ],
+            "type": "string"
+          },
+          "planId": {
+            "description": "An unused preview by this administrator, required for daily mode",
+            "format": "uuid",
+            "type": "string"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/RetentionSchedule"
+          }
+        },
+        "required": [
+          "mode",
+          "expectedUpdatedAt"
         ],
         "type": "object"
       },
@@ -14437,6 +14659,145 @@
         ]
       }
     },
+    "/api/v1/repositories/{id}/retention/history": {
+      "get": {
+        "operationId": "listRetentionHistory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 20,
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionHistoryList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List completed and budget-blocked retention plans from the last 30 days (admin only)",
+        "tags": [
+          "Retention"
+        ]
+      }
+    },
+    "/api/v1/repositories/{id}/retention/history/{planId}/items": {
+      "get": {
+        "operationId": "listRetentionHistoryItems",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 20,
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "planId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionHistoryItemList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List recorded candidate paths and selection reasons for a retention plan (admin only)",
+        "tags": [
+          "Retention"
+        ]
+      }
+    },
     "/api/v1/repositories/{id}/retention/run": {
       "post": {
         "operationId": "runRepositoryRetention",
@@ -14484,6 +14845,58 @@
           }
         },
         "summary": "Preview a draft or saved policy, or execute an unexpired saved plan (admin only)",
+        "tags": [
+          "Retention"
+        ]
+      }
+    },
+    "/api/v1/repositories/{id}/retention/schedule": {
+      "put": {
+        "operationId": "setRetentionSchedule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetRetentionScheduleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionPolicy"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Set the combined daily window and deletion ceilings or pause shared automation (admin only)",
         "tags": [
           "Retention"
         ]

@@ -90,6 +90,28 @@ func (s *Service) preview(ctx context.Context, actor domain.Principal, id domain
 		}
 		plan := domain.RetentionRunPlan{ID: scheduledID, ActorID: actor.UserID, RepoID: id, PolicyID: pol.ID, PolicyUpdatedAt: pol.UpdatedAt,
 			Revision: e.revision, EvaluatedAt: now, ExpiresAt: now.Add(planLifetime), Fingerprint: fingerprint}
+		if !scheduledID.IsZero() && len(pol.Bindings) > 0 {
+			if !repo.Online || pol.Schedule == nil || pol.ScheduledJob.UUID != scheduledID.UUID {
+				return empty, domain.Conflict("shared retention job is no longer active")
+			}
+			loc, err := pol.Schedule.Location()
+			if err != nil {
+				return empty, err
+			}
+			local := now.In(loc)
+			if local.Hour() != pol.Schedule.Hour {
+				return empty, domain.Conflict("outside the shared retention window")
+			}
+			end := now.Truncate(time.Second).Add(time.Hour - time.Duration(local.Minute())*time.Minute - time.Duration(local.Second())*time.Second)
+			if end.Before(plan.ExpiresAt) {
+				plan.ExpiresAt = end
+			}
+			if reason := pol.Schedule.Excess(e.result); reason != "" {
+				e.result.Limit = pol.Schedule
+				e.result.BlockedBy = reason
+				plan.Result = &e.result
+			}
+		}
 		if plan.ID.IsZero() {
 			plan.ID = domain.NewRetentionPlanID()
 		}
@@ -161,6 +183,9 @@ func (s *Service) commit(ctx context.Context, actor domain.Principal, id domain.
 		return empty, err
 	}
 	if plan.Result != nil {
+		if plan.Result.BlockedBy != "" {
+			return empty, domain.Conflict("automatic retention exceeded " + plan.Result.BlockedBy + " limit; nothing deleted, review manually")
+		}
 		return *plan.Result, nil
 	}
 	if !s.now().Before(plan.ExpiresAt) {
@@ -189,6 +214,12 @@ func (s *Service) commit(ctx context.Context, actor domain.Principal, id domain.
 		return empty, domain.Conflict("retention candidates changed; preview again")
 	}
 	result := e.result
+	if actor.UserID.IsZero() && len(pol.Bindings) > 0 {
+		if !repo.Online || pol.Schedule == nil || pol.ScheduledJob.UUID != plan.ID.UUID || pol.Schedule.Excess(result) != "" {
+			return empty, domain.Conflict("shared retention authorization or budget changed")
+		}
+		result.Limit = pol.Schedule
+	}
 	result.DryRun = false
 	result.PlanID = plan.ID
 	result.ExpiresAt = &plan.ExpiresAt

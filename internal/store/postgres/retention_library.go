@@ -136,7 +136,7 @@ func changeRetentionBinding(ctx context.Context, tx pgx.Tx, id domain.RepoID, na
 		}
 	}
 	_, err = tx.Exec(ctx, `UPDATE retention_policies SET updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 microsecond'),
-    library_managed=EXISTS(SELECT 1 FROM retention_bindings WHERE repo_id=$1) WHERE repo_id=$1`, id)
+    shared_schedule=NULL,shared_job=NULL,library_managed=EXISTS(SELECT 1 FROM retention_bindings WHERE repo_id=$1) WHERE repo_id=$1`, id)
 	if err != nil {
 		return domain.Internal("advance retention binding version", err)
 	}

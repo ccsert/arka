@@ -491,6 +491,8 @@ test('publish and bind two independent retention policies then inspect their com
   await page.screenshot({ path: testInfo.outputPath('library.png') });
   await page.getByRole('button', { name: 'Switch to English' }).click();
   await page.getByRole('link', { name: repo.name, exact: true }).first().click();
+  const configure = page.getByRole('button', { name: 'Configure daily cleanup' });
+  await expect(configure).toBeDisabled();
   await page.getByRole('button', { name: 'Dry-Run Sweep' }).click();
   const result = page.getByTestId('retention-run-result');
   for (const dir of ['ci', 'release']) {
@@ -504,6 +506,47 @@ test('publish and bind two independent retention policies then inspect their com
   await page.getByRole('button', { name: '切换为简体中文' }).click();
   await expect(result).toContainText('命中策略 ci builds');
   await page.screenshot({ path: testInfo.outputPath('merged-preview.png') });
+  await page.getByRole('button', { name: '设置每日清理' }).click();
+  await expect(dialog).toContainText('当前清单超限');
+  const enable = dialog.getByRole('button', { name: '启用每日清理' });
+  await expect(enable).toBeDisabled();
+  await dialog.getByRole('spinbutton').last().fill('50');
+  await expect(dialog).toContainText('当前清单未超限');
+  await dialog.getByRole('spinbutton').last().fill('10');
+  const live = process.env.ARKA_CONSOLE_E2E_DAILY === '1';
+  const zone = new Date().getUTCMinutes() < 40 ? 'UTC' : 'Asia/Colombo';
+  const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: 'numeric', hourCycle: 'h23' }).format(new Date()));
+  const start = (hour + (live ? 0 : 2)) % 24;
+  const hh = (n: number) => String(n % 24).padStart(2, '0') + ':00';
+  await selectOption(page, '时区', zone);
+  await selectOption(page, '每日执行窗口', hh(start) + ' – ' + hh(start + 1));
+  await dialog.getByRole('switch').click();
+  await expect(enable).toBeEnabled();
+  await page.screenshot({ path: testInfo.outputPath('daily.png'), animations: 'disabled' });
+  const endpoint = '/api/v1/repositories/' + repo.id + '/retention';
+  const saved = responseFor(page, 'PUT', endpoint + '/schedule');
+  await enable.click();
+  expect(await (await saved).json()).toMatchObject({ schedule: { zone, hour: start, maxPercent: 10 } });
+  await page.reload();
+  await expect(page.getByRole('button', { name: '暂停自动清理' })).toBeVisible();
+  if (live) {
+    test.setTimeout(120_000);
+    await expect.poll(async () => (await (await page.request.get(endpoint + '/history', { headers })).json()).total,
+      { timeout: 85_000, intervals: [2000] }).toBe(1);
+    await page.getByRole('button', { name: '清理记录' }).click();
+    await expect(dialog).toContainText('实际删除 0 个');
+    await expect(dialog).toContainText('超出全仓文件占比上限');
+    await dialog.getByRole('button', { name: '查看文件与原因' }).click();
+    await expect(dialog).toContainText('ci/old');
+    await expect(dialog).toContainText('release/old');
+    await page.screenshot({ path: testInfo.outputPath('blocked.png') });
+    await page.keyboard.press('Escape');
+  }
+  const paused = responseFor(page, 'PUT', endpoint + '/schedule');
+  await page.getByRole('button', { name: '暂停自动清理' }).click();
+  expect(await (await paused).json()).toMatchObject({ manualOnly: true });
+  await expect(page.getByRole('button', { name: '设置每日清理' })).toBeDisabled();
+  expect((await page.request.get('/repository/' + repo.name + '/ci/old', { headers })).status()).toBe(200);
 });
 
 test('manual retention requires the reviewed saved plan and invalidates it when the repository changes', async ({ page }, testInfo) => {
@@ -558,6 +601,12 @@ test('manual retention requires the reviewed saved plan and invalidates it when 
     expect((await page.request.get(files + 'ci/log.txt', { headers })).status()).toBe(status === 409 ? 200 : 404);
     expect((await page.request.get(files + 'other.txt', { headers })).status()).toBe(200);
   }
+  await page.getByRole('button', { name: 'Cleanup history' }).click();
+  const history = page.getByRole('dialog', { name: 'Cleanup history' });
+  await history.getByRole('button', { name: 'Show files and reasons' }).click();
+  await expect(history).toContainText('ci/log.txt');
+  await expect(history).not.toContainText('other.txt');
+  await page.screenshot({ path: testInfo.outputPath('history.png') });
 });
 
 test('an authenticated 64 MiB Raw download keeps the bytes and filename', async ({ page }) => {

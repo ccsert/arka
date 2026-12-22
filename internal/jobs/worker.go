@@ -100,6 +100,9 @@ func (w *Worker) Start() {
 		w.wg.Go(func() { w.listen(wakes) })
 	}
 	if w.opts.RetentionInterval > 0 {
+		if daily, ok := w.opts.Policies.(interface{ EnqueueDailyRetention(context.Context) error }); ok {
+			w.wg.Go(func() { w.schedule("schedule:shared-retention", time.Minute, daily.EnqueueDailyRetention) })
+		}
 		w.wg.Go(func() { w.schedule("schedule:retention", w.opts.RetentionInterval, w.enqueueRetention) })
 	}
 	if w.opts.GCInterval > 0 {

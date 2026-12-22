@@ -99,6 +99,8 @@ type RetentionRule struct {
 }
 
 type RetentionPolicy struct {
+	Schedule          *RetentionSchedule
+	ScheduledJob      AsyncJobID
 	Bindings          []RetentionDefinition
 	ManualOnly        bool
 	ExpectedUpdatedAt *time.Time
@@ -119,17 +121,21 @@ type RetentionPolicy struct {
 
 // RetentionRunResult summarizes a dry-run or live retention sweep.
 type RetentionRunResult struct {
-	PlanID         RetentionPlanID
-	ExpiresAt      *time.Time
-	CompanionCount int64
-	RepoID         RepoID
-	DryRun         bool
-	EvaluatedCount int64
-	DeletedAssets  int64
-	ReclaimedBytes int64
-	DeletedPaths   []string
-	Semantic       *RetentionSemanticSummary
-	Candidates     []RetentionCandidate
+	Versions        []string
+	RepositoryFiles int64
+	BlockedBy       string
+	Limit           *RetentionSchedule
+	PlanID          RetentionPlanID
+	ExpiresAt       *time.Time
+	CompanionCount  int64
+	RepoID          RepoID
+	DryRun          bool
+	EvaluatedCount  int64
+	DeletedAssets   int64
+	ReclaimedBytes  int64
+	DeletedPaths    []string
+	Semantic        *RetentionSemanticSummary
+	Candidates      []RetentionCandidate
 }
 
 type RetentionCandidate struct {

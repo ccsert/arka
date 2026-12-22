@@ -128,7 +128,8 @@ type RetentionRule struct {
 }
 
 type RetentionPolicy struct {
-	Bindings                []RetentionDefinition `json:"bindings,omitempty" doc:"Pinned manual policy versions in evaluation order"`
+	Schedule                *RetentionSchedule    `json:"schedule,omitempty"`
+	Bindings                []RetentionDefinition `json:"bindings,omitempty" doc:"Pinned policy versions in evaluation order"`
 	ManualOnly              bool                  `json:"manualOnly,omitempty" doc:"Only administrator-confirmed plans may execute"`
 	ScheduleIntervalSeconds int64                 `json:"scheduleIntervalSeconds,omitempty" doc:"Server scheduler interval; omitted if disabled"`
 	Rules                   []RetentionRule       `json:"rules,omitempty" doc:"Additional groups; conditions within each group are AND, groups are OR. Global protections win."`
@@ -176,17 +177,18 @@ type RetentionCandidate struct {
 }
 
 type RetentionRunResult struct {
-	PlanID         string                    `json:"planId,omitempty" doc:"Opaque, single-use confirmation bound to the administrator, repository and preview"`
-	ExpiresAt      *time.Time                `json:"expiresAt,omitempty"`
-	CompanionCount int64                     `json:"companionCount,omitempty" doc:"Companion and internal paths included in the result"`
-	Candidates     []RetentionCandidate      `json:"candidates,omitempty"`
-	Semantic       *RetentionSemanticSummary `json:"semantic,omitempty"`
-	RepoID         string                    `json:"repoId"`
-	DryRun         bool                      `json:"dryRun"`
-	EvaluatedCount int64                     `json:"evaluatedCount"`
-	DeletedAssets  int64                     `json:"deletedAssets"`
-	ReclaimedBytes int64                     `json:"reclaimedBytes"`
-	DeletedPaths   []string                  `json:"deletedPaths"`
+	RepositoryFiles int64                     `json:"repositoryFiles,omitempty" doc:"All files in the shared policy repository snapshot"`
+	PlanID          string                    `json:"planId,omitempty" doc:"Opaque, single-use confirmation bound to the administrator, repository and preview"`
+	ExpiresAt       *time.Time                `json:"expiresAt,omitempty"`
+	CompanionCount  int64                     `json:"companionCount,omitempty" doc:"Companion and internal paths included in the result"`
+	Candidates      []RetentionCandidate      `json:"candidates,omitempty"`
+	Semantic        *RetentionSemanticSummary `json:"semantic,omitempty"`
+	RepoID          string                    `json:"repoId"`
+	DryRun          bool                      `json:"dryRun"`
+	EvaluatedCount  int64                     `json:"evaluatedCount"`
+	DeletedAssets   int64                     `json:"deletedAssets"`
+	ReclaimedBytes  int64                     `json:"reclaimedBytes"`
+	DeletedPaths    []string                  `json:"deletedPaths"`
 }
 
 type RetentionSemanticSummary struct {

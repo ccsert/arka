@@ -3,7 +3,9 @@ package retention
 import (
 	"context"
 	"io"
+	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,6 +55,12 @@ func (s *Service) evaluate(ctx context.Context, repo domain.Repository, pol doma
 	}
 	out.revision = revision
 	res := domain.RetentionRunResult{RepoID: repo.ID, DryRun: true, DeletedPaths: []string{}}
+	if len(pol.Bindings) > 0 {
+		res.RepositoryFiles = int64(len(assets))
+		for _, d := range pol.Bindings {
+			res.Versions = append(res.Versions, d.Name+" v"+strconv.Itoa(d.Version))
+		}
+	}
 	if len(pol.Bindings) > 0 && len(selection.groups) == 0 {
 		out.result = res
 		return out, nil
@@ -114,6 +122,9 @@ func (s *Service) evaluate(ctx context.Context, repo domain.Repository, pol doma
 			res.CompanionCount++
 		}
 		res.DeletedPaths = append(res.DeletedPaths, a.Path)
+		if a.SizeBytes < 0 || a.SizeBytes > math.MaxInt64-res.ReclaimedBytes {
+			return out, domain.InvalidState("invalid retention plan size")
+		}
 		res.ReclaimedBytes += a.SizeBytes
 	}
 	res.DeletedAssets = int64(len(out.deleted))

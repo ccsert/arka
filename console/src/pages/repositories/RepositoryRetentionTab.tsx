@@ -21,6 +21,7 @@ import { useI18n } from '../../lib/i18n';
 import { hasSemanticRetentionSummary, resolveRetentionVersionGrouping } from '../../lib/m4Payloads';
 import type { Repository, RetentionRule, RetentionRunRequest, UpsertRetentionPolicyRequest } from '../../client/types.gen';
 import { retentionTemplates, type RetentionTemplate } from '../../lib/retentionTemplates';
+import { DailyRetention, RetentionHistory } from './RetentionOperations';
 import { RepositoryPanel } from './RepositoryPanel';
 import { RetentionRuleGroups, emptyRetentionRule } from './RetentionRuleGroups';
 
@@ -199,11 +200,14 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
                     </div>
                   )}
                 </div>
+                <RetentionHistory key={id} id={id} name={repo.name} />
                 {repo.type === 'hosted' && <Link to={`/retention?repo=${id}`} className="inline-flex items-center gap-1 text-xs text-[var(--accent)] hover:underline">
                   {t('nav.retention')} <ArrowRight className="size-3" />
                 </Link>}
               </div>
 
+              {managed && saved && <DailyRetention key={id + saved.updatedAt} name={repo.name} policy={saved}
+                preview={expired ? undefined : runResult} busy={busy || !ready} />}
               {managed ? <div className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)] text-xs">
                 <p className="py-3 text-[var(--text-secondary)]">{t('library.merged')} {groupingLabel}</p>
                 {bindings.map((item) => <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3">

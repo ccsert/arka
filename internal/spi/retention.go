@@ -56,6 +56,12 @@ type RetentionPlanStore interface {
 	CompleteRetentionPlan(context.Context, domain.RetentionRunPlan, domain.RetentionRunResult) error
 }
 
+type RetentionOperations interface {
+	SetRetentionSchedule(context.Context, domain.RetentionScheduleChange) error
+	RetentionHistory(context.Context, domain.RepoID, int, int) ([]domain.RetentionHistoryEntry, int64, error)
+	RetentionHistoryItems(context.Context, domain.RepoID, domain.RetentionPlanID, int, int) ([]domain.RetentionCandidate, int64, error)
+}
+
 type RetentionLibrary interface {
 	ListRetentionDefinitions(context.Context) ([]domain.RetentionDefinition, error)
 	PublishRetentionDefinition(context.Context, domain.RetentionDefinition) (domain.RetentionDefinition, error)

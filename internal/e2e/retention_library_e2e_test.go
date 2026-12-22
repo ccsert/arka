@@ -2,14 +2,17 @@ package e2e
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/formats/raw"
 	"github.com/ccsert/arka/internal/httpapi"
 	"github.com/ccsert/arka/internal/retention"
+	"github.com/ccsert/arka/internal/spi"
 	"github.com/ccsert/arka/pkg/api"
 	"github.com/ccsert/arka/pkg/client"
 )
@@ -18,7 +21,7 @@ func TestLiveRetentionLibrary(t *testing.T) {
 	f := newV10Fixture(t, "arka-retention-library", raw.New())
 	svc := retention.NewService(f.store, f.store, f.store, f.kernel.ResolveBlobStore, nil)
 	svc.SetSemanticRuntime(f.kernel)
-	srv := httptest.NewServer(httpapi.NewServer(httpapi.ServerOptions{Kernel: f.kernel, Retention: svc, Enterprise: f.store}).Handler())
+	srv := httptest.NewServer(httpapi.NewServer(httpapi.ServerOptions{Kernel: f.kernel, Retention: svc, Enterprise: f.store, RetentionInterval: time.Hour}).Handler())
 	t.Cleanup(srv.Close)
 	actor := func(name string, role domain.Role) *client.Client {
 		user, err := f.store.CreateUser(f.ctx, domain.User{ID: domain.NewUserID(), Username: name, Role: role})
@@ -132,5 +135,135 @@ func TestLiveRetentionLibrary(t *testing.T) {
 	mustV10(t, err)
 	if pol.Enabled || len(pol.Bindings) > 0 {
 		t.Fatal("last detach must not enable an old policy")
+	}
+
+	history, err := cli.ListRetentionHistory(f.ctx, b, nil)
+	mustV10(t, err)
+	if history.Total != 1 || !slices.Contains(history.Items[0].Versions, "CI v1") || history.Items[0].Scheduled || history.Items[0].PlanID != res.PlanID || history.Items[0].Files != 2 {
+		t.Fatal(history)
+	}
+	page, err := cli.ListRetentionHistoryItems(f.ctx, b, res.PlanID, &client.ListRetentionHistoryItemsParams{Limit: new(1), Offset: new(1)})
+	mustV10(t, err)
+	if page.Total != 2 || len(page.Items) != 1 || !slices.Equal(page.Items[0].Policies, done.Candidates[1].Policies) || page.Items[0].Path != done.Candidates[1].Path {
+		t.Fatal(page)
+	}
+	_, err = cli.ListRetentionHistoryItems(f.ctx, a, res.PlanID, nil)
+	expectArkaStatus(t, err, 404)
+	_, err = member.ListRetentionHistory(f.ctx, b, nil)
+	expectArkaStatus(t, err, 403)
+	_, err = member.ListRetentionHistoryItems(f.ctx, b, res.PlanID, nil)
+	expectArkaStatus(t, err, 403)
+
+	// Avoid racing an hour boundary on a slow CI worker.
+	zone := "UTC"
+	if time.Now().UTC().Minute() >= 40 {
+		zone = "Asia/Kolkata"
+	}
+	loc, err := time.LoadLocation(zone)
+	mustV10(t, err)
+	limits := api.RetentionSchedule{Hour: time.Now().In(loc).Hour(), Zone: zone, MaxFiles: 1, MaxBytes: 100000, MaxPercent: 10}
+	daily := func(repo string) api.SetRetentionScheduleRequest {
+		policy, err := cli.GetRepositoryRetention(f.ctx, repo)
+		mustV10(t, err)
+		return api.SetRetentionScheduleRequest{ExpectedUpdatedAt: policy.UpdatedAt, PlanID: preview(repo).PlanID, Schedule: &limits, Mode: "daily"}
+	}
+	settings := daily(a)
+	_, err = member.SetRetentionSchedule(f.ctx, a, settings)
+	expectArkaStatus(t, err, 403)
+	_, err = actor("another-admin", domain.RoleAdmin).SetRetentionSchedule(f.ctx, a, settings)
+	expectArkaStatus(t, err, 409)
+	limits.Zone = "Local"
+	_, err = cli.SetRetentionSchedule(f.ctx, a, settings)
+	expectArkaStatus(t, err, 400)
+	limits.Zone = zone
+	enabled, err := cli.SetRetentionSchedule(f.ctx, a, settings)
+	mustV10(t, err)
+	if enabled.ManualOnly || enabled.Schedule == nil || *enabled.Schedule != limits {
+		t.Fatal(enabled)
+	}
+	_, err = cli.SetRetentionSchedule(f.ctx, a, settings)
+	expectArkaStatus(t, err, 409)
+	_, err = cli.RunRepositoryRetention(f.ctx, a, api.RetentionRunRequest{PlanID: settings.PlanID})
+	expectArkaStatus(t, err, 409)
+	system := domain.Principal{Authenticated: true, Role: domain.RoleAdmin, Username: "system"}
+	jobFor := func(repo string) domain.AsyncJob {
+		mustV10(t, f.store.EnqueueDailyRetention(f.ctx))
+		mustV10(t, f.store.EnqueueDailyRetention(f.ctx))
+		id, err := domain.ParseRepoID(repo)
+		mustV10(t, err)
+		jobs, total, err := f.store.ListAsyncJobs(f.ctx, domain.AsyncJobFilter{Kind: domain.JobKindRetentionRun, RepoID: &id})
+		mustV10(t, err)
+		if total != 1 {
+			t.Fatalf("daily job count=%d", total)
+		}
+		return jobs[0]
+	}
+	run := func(job domain.AsyncJob) (domain.RetentionRunResult, error) {
+		var payload spi.MaintenanceJobPayload
+		mustV10(t, json.Unmarshal(job.Payload, &payload))
+		return svc.RunScheduled(f.ctx, system, job, *payload.ScheduledPolicyVersion)
+	}
+	blocked := jobFor(a)
+	for range 2 {
+		if _, err = run(blocked); !domain.IsCode(err, domain.ErrCodeConflict) {
+			t.Fatalf("expected blocked schedule: %v", err)
+		}
+	}
+	if preview(a).DeletedAssets != 1 {
+		t.Fatal("blocked plan changed assets")
+	}
+	history, err = cli.ListRetentionHistory(f.ctx, a, nil)
+	mustV10(t, err)
+	if history.Total != 1 || !history.Items[0].Scheduled || history.Items[0].BlockedBy != "percent" || history.Items[0].Limits == nil || history.Items[0].RepositoryFiles != 6 {
+		t.Fatal(history)
+	}
+	paused, err := cli.SetRetentionSchedule(f.ctx, a, api.SetRetentionScheduleRequest{Mode: "manual", ExpectedUpdatedAt: enabled.UpdatedAt})
+	mustV10(t, err)
+	if !paused.ManualOnly || paused.Schedule != nil {
+		t.Fatal(paused)
+	}
+	limits.MaxPercent = 100
+	_, err = cli.SetRetentionSchedule(f.ctx, a, daily(a))
+	mustV10(t, err)
+	if jobFor(a).ID != blocked.ID {
+		t.Fatal("resuming must not bypass the daily claim")
+	}
+	mustV10(t, attach(publish("new-protection", "ci/", 0, 0), a))
+	paused, err = cli.GetRepositoryRetention(f.ctx, a)
+	mustV10(t, err)
+	if !paused.ManualOnly || paused.Schedule != nil {
+		t.Fatal("rebinding must disarm automatic deletion")
+	}
+	mustV10(t, attach(ci, b))
+	payload := []byte(f.namespace + "library-b")
+	mustV10(t, cli.UploadAsset(f.ctx, "library-b", "ci/later", bytes.NewReader(payload), ""))
+	_, err = cli.SetRetentionSchedule(f.ctx, b, daily(b))
+	mustV10(t, err)
+	job := jobFor(b)
+	for range 2 {
+		result, err := run(job)
+		mustV10(t, err)
+		if result.DeletedAssets != 1 || result.DryRun {
+			t.Fatal(result)
+		}
+	}
+	history, err = cli.ListRetentionHistory(f.ctx, b, nil)
+	mustV10(t, err)
+	if history.Total != 2 || !history.Items[0].Scheduled || history.Items[0].BlockedBy != "" || history.Items[0].Files != 1 || preview(b).DeletedAssets != 0 {
+		t.Fatal(history)
+	}
+
+	local, err := cli.GetRepositoryRetention(f.ctx, c)
+	mustV10(t, err)
+	_, err = cli.UpsertRepositoryRetention(f.ctx, c, api.UpsertRetentionPolicyRequest{ExpectedUpdatedAt: &local.UpdatedAt, MaxAgeDays: 30})
+	mustV10(t, err)
+	mustV10(t, attach(ci, c))
+	armed, err := cli.SetRetentionSchedule(f.ctx, c, daily(c))
+	mustV10(t, err)
+	pending := jobFor(c)
+	_, err = cli.SetRetentionSchedule(f.ctx, c, api.SetRetentionScheduleRequest{Mode: "manual", ExpectedUpdatedAt: armed.UpdatedAt})
+	mustV10(t, err)
+	if _, err = run(pending); !domain.IsCode(err, domain.ErrCodeConflict) || preview(c).DeletedAssets != 1 {
+		t.Fatalf("paused job was not rejected: %v", err)
 	}
 }
