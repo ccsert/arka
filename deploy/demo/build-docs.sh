@@ -6,7 +6,7 @@ if [[ $# != 1 ]]; then
   exit 2
 fi
 
-root=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(cd "$(dirname "$0")/../.." && pwd -P)
 site="$root/docs-site"
 mkdir -p "$1"
 out=$(cd "$1" && pwd -P)
