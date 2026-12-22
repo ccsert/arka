@@ -6,6 +6,7 @@ import type {
   AssetDetailResponse, AssetList, CurrentPrincipal, Grant, HealthResponse, LoginResponse, MigrationCutoverReadinessResponse,
   MigrationJob, MigrationPreflightResponse, Repository, User,
 } from '../src/client/types.gen';
+import consolePackage from '../package.json' with { type: 'json' };
 import nexusAssets from './nexus-assets.json' with { type: 'json' };
 
 const adminPassword = process.env.ARKA_CONSOLE_E2E_ADMIN_PASSWORD!;
@@ -104,7 +105,7 @@ test('Raw Hosted upload persists after reload and the downloaded bytes match SHA
   const expectedRuntimeVersion = process.env.ARKA_CONSOLE_E2E_EXPECT_VERSION;
   if (expectedRuntimeVersion) expect(version).toBe(expectedRuntimeVersion);
   await expect(page.getByTestId('registry-version')).toHaveText(
-    version === 'dev' ? 'v1.0.0' : `v${version.replace(/^v/, '')}`,
+    version === 'dev' ? `v${consolePackage.version}` : `v${version.replace(/^v/, '')}`,
   );
   const repo = await createRawRepository(page, 'smoke-raw');
   const filename = 'console-smoke.txt';
