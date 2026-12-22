@@ -283,21 +283,41 @@ func (s *Store) PoolUsageDetail(ctx context.Context, id domain.PoolID) (domain.P
 		if err != nil {
 			return err
 		}
-		// Count each registered blob once. GC uses the same absence-of-asset
-		// predicate even when many repositories reference the same digest.
-		err = q.QueryRow(ctx, `SELECT count(*),coalesce(sum(size_bytes),0),
-		count(*) FILTER(WHERE orphan),coalesce(sum(size_bytes) FILTER(WHERE orphan),0)
-		FROM (SELECT b.size_bytes,NOT EXISTS(SELECT FROM assets a WHERE a.blob_id=b.id) AS orphan
-		FROM blobs b WHERE b.pool_id=$1) inventory`, id).Scan(&out.BlobCount, &out.PhysicalBytes, &out.ReclaimableBlobCount, &out.ReclaimableBytes)
+		// Active references take precedence over holds. An expired hold is
+		// still protected until live GC releases the reference.
+		err = q.QueryRow(ctx, `WITH inventory AS MATERIALIZED (
+  SELECT b.size_bytes,CASE
+   WHEN EXISTS(SELECT FROM assets a WHERE a.blob_id=b.id) THEN 'active'
+   WHEN EXISTS(SELECT FROM retention_recovery_files h WHERE h.blob_id=b.id) THEN 'held'
+   ELSE 'orphan' END AS state
+  FROM blobs b WHERE b.pool_id=$1
+  )
+  SELECT count(*),coalesce(sum(size_bytes),0),
+   count(*) FILTER(WHERE state='active'),coalesce(sum(size_bytes) FILTER(WHERE state='active'),0),
+   count(*) FILTER(WHERE state='held'),coalesce(sum(size_bytes) FILTER(WHERE state='held'),0),
+   count(*) FILTER(WHERE state='orphan'),coalesce(sum(size_bytes) FILTER(WHERE state='orphan'),0)
+  FROM inventory`, id).Scan(&out.BlobCount, &out.PhysicalBytes, &out.ActiveBlobs, &out.ActiveBytes,
+			&out.HeldBlobs, &out.HeldBytes, &out.ReclaimableBlobCount, &out.ReclaimableBytes)
+		if err != nil {
+			return domain.Internal("read registered pool usage", err)
+		}
+		err = q.QueryRow(ctx, `SELECT count(*),coalesce(sum(size_bytes),0),count(*) FILTER(WHERE attempt_count>0)
+   FROM pending_blob_deletes WHERE pool_id=$1 AND was_registered`, id).Scan(&out.PendingBlobs, &out.PendingBytes, &out.RetryBlobs)
 		if err != nil {
 			return err
 		}
-		rows, err := q.Query(ctx, "SELECT id,name,asset_count,used_bytes,quota_bytes FROM repositories WHERE pool_id=$1 ORDER BY name,id", id)
+		rows, err := q.Query(ctx, "SELECT id,name,asset_count,used_bytes,quota_bytes,quota_warn_percent FROM repositories WHERE pool_id=$1 ORDER BY name,id", id)
 		if err != nil {
 			return err
 		}
 		out.Repositories, err = pgx.CollectRows(rows, pgx.RowToStructByPos[domain.PoolRepositoryUsage])
-		return err
+		if err != nil {
+			return domain.Internal("read repository usage", err)
+		}
+		for _, r := range out.Repositories {
+			out.LogicalBytes += r.UsedBytes
+		}
+		return s.readPoolHistory(ctx, &out)
 	})
 	return out, err
 }

@@ -142,10 +142,19 @@ type PoolRepositoryUsage struct {
 	ID                                RepoID
 	Name                              string
 	AssetCount, UsedBytes, QuotaBytes int64
+	QuotaWarnPercent                  int
+}
+type PoolUsageDay struct {
+	Day                                                                                      string
+	SampledAt                                                                                *time.Time
+	RegisteredBytes, LogicalBytes                                                            int64
+	RemovedFiles, RemovedBytes, RestoredFiles, RestoredBytes, CollectedBlobs, CollectedBytes int64
 }
 type PoolUsageDetail struct {
-	PoolID                                                           PoolID
-	MeasuredAt                                                       time.Time
-	BlobCount, PhysicalBytes, ReclaimableBlobCount, ReclaimableBytes int64
-	Repositories                                                     []PoolRepositoryUsage
+	LogicalBytes, ActiveBytes, ActiveBlobs, HeldBytes, HeldBlobs, PendingBytes, PendingBlobs, RetryBlobs int64
+	History                                                                                              []PoolUsageDay
+	PoolID                                                                                               PoolID
+	MeasuredAt                                                                                           time.Time
+	BlobCount, PhysicalBytes, ReclaimableBlobCount, ReclaimableBytes                                     int64
+	Repositories                                                                                         []PoolRepositoryUsage
 }

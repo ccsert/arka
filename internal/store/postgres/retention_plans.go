@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -73,16 +74,17 @@ func (s *Store) CompleteRetentionPlan(ctx context.Context, plan domain.Retention
 	if err != nil {
 		return domain.Internal("encode retention receipt", err)
 	}
-	tag, err := p.tx.Exec(ctx, `UPDATE retention_run_plans SET result=$4,recorded_at=clock_timestamp()
+	var recorded time.Time
+	err = p.tx.QueryRow(ctx, `UPDATE retention_run_plans SET result=$4,recorded_at=clock_timestamp()
  WHERE id=$1 AND repo_id=$2 AND actor_id=$3 AND result IS NULL AND expires_at>clock_timestamp()
- AND policy_id=$5 AND fingerprint=$6`, plan.ID, plan.RepoID, plan.ActorID, raw, plan.PolicyID, plan.Fingerprint)
+ AND policy_id=$5 AND fingerprint=$6 RETURNING recorded_at`, plan.ID, plan.RepoID, plan.ActorID, raw, plan.PolicyID, plan.Fingerprint).Scan(&recorded)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Conflict("retention plan expired or already executed")
+	}
 	if err != nil {
 		return domain.Internal("complete retention plan", err)
 	}
-	if tag.RowsAffected() != 1 {
-		return domain.Conflict("retention plan expired or already executed")
-	}
-	tag, err = p.tx.Exec(ctx, `UPDATE retention_policies SET last_run_at=clock_timestamp()
+	tag, err := p.tx.Exec(ctx, `UPDATE retention_policies SET last_run_at=clock_timestamp()
  WHERE id=$1 AND repo_id=$2 AND updated_at=$3`, plan.PolicyID, plan.RepoID, plan.PolicyUpdatedAt)
 	if err != nil {
 		return domain.Internal("record retention run", err)
@@ -90,5 +92,5 @@ func (s *Store) CompleteRetentionPlan(ctx context.Context, plan domain.Retention
 	if tag.RowsAffected() != 1 {
 		return domain.Conflict("retention policy changed; preview again")
 	}
-	return nil
+	return recordRetentionUsage(ctx, p.tx, plan.RepoID, recorded, result.DeletedAssets, result.ReclaimedBytes, 0, 0)
 }

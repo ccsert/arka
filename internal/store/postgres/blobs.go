@@ -190,8 +190,8 @@ func queueOrphanForDeletion(ctx context.Context, tx pgx.Tx, blob domain.Blob) (s
  AND NOT EXISTS (SELECT 1 FROM retention_recovery_files WHERE blob_id=$1)
 			RETURNING id, pool_id, sha256, size_bytes, created_at, storage_key
 		)
-		INSERT INTO pending_blob_deletes (id, pool_id, sha256, size_bytes, created_at, storage_key)
-		SELECT * FROM orphan RETURNING COALESCE(storage_key, '')`, id).Scan(&storageKey)
+		INSERT INTO pending_blob_deletes (id, pool_id, sha256, size_bytes, created_at, storage_key,was_registered)
+ SELECT *,TRUE FROM orphan RETURNING COALESCE(storage_key, '')`, id).Scan(&storageKey)
 	return storageKey, err
 }
 
@@ -321,10 +321,20 @@ func (s *Store) CollectBlob(ctx context.Context, blob domain.Blob, remove func(c
 
 func finishBlobDeletion(ctx context.Context, conn *pgx.Conn, id domain.BlobID, removeErr error) (bool, error) {
 	if removeErr == nil {
-		tag, err := conn.Exec(ctx, `DELETE FROM pending_blob_deletes
-			WHERE id = $1 AND owner_pid = pg_backend_pid() AND NOT needs_recheck`, id)
-		if err != nil || tag.RowsAffected() != 0 {
-			return tag.RowsAffected() != 0, err
+		// Only the owner finalizing a successful storage operation records
+		// bytes. Shared legacy aliases are retired earlier without storage I/O.
+		var done bool
+		err := conn.QueryRow(ctx, `WITH finished AS (
+    DELETE FROM pending_blob_deletes WHERE id=$1 AND owner_pid=pg_backend_pid() AND NOT needs_recheck
+    RETURNING pool_id,size_bytes,was_registered
+  ), accounted AS (
+    INSERT INTO storage_pool_daily(pool_id,day,collected_blobs,collected_bytes)
+    SELECT pool_id,(statement_timestamp() AT TIME ZONE 'UTC')::date,1,size_bytes FROM finished WHERE was_registered
+    ON CONFLICT(pool_id,day) DO UPDATE SET collected_blobs=storage_pool_daily.collected_blobs+1,
+       collected_bytes=storage_pool_daily.collected_bytes+excluded.collected_bytes
+  ) SELECT EXISTS(SELECT 1 FROM finished)`, id).Scan(&done)
+		if err != nil || done {
+			return done, err
 		}
 	}
 	failure := ""

@@ -804,6 +804,13 @@ test('protected Raw cleanup survives GC, rejects a path collision and restores t
     expect(gc.ok()).toBe(true);
   }
   expect((await page.request.get(files + 'one.txt', { headers })).status()).toBe(404);
+  await page.goto('/storage-pools');
+  await page.getByRole('button', { name: 'Usage Details' }).first().click();
+  const holds = dialog.locator('dl > div').filter({ hasText: 'Recovery holds only' });
+  await expect(holds).toContainText(Buffer.byteLength(data) + ' B');
+  await expect(holds).toContainText('Objects · 1');
+  await page.screenshot({ path: testInfo.outputPath('capacity-holds.png') });
+  await page.goto('/repositories/' + repo.id + '?tab=retention');
   expect((await page.request.put(files + 'two.txt', { headers, data: 'new' })).status()).toBe(201);
   await page.reload();
   await page.getByRole('button', { name: 'Cleanup history' }).click();
@@ -840,4 +847,49 @@ test('protected Raw cleanup survives GC, rejects a path collision and restores t
     expect(downloaded.ok()).toBe(true);
     expect(sha256(await downloaded.body())).toBe(sha256(data));
   }
+});
+
+test('pool usage shows deduplicated references, repository ranking and daily changes with gaps', async ({ page }, testInfo) => {
+  const container = process.env.ARKA_CONSOLE_E2E_FIXTURE_DB_CONTAINER ?? '';
+  test.skip(!/^arka-console-e2e\.[a-zA-Z0-9]+$/.test(container), 'requires a disposable DB owned by the harness');
+  const label = execFileSync('docker', ['inspect', '--format', '{{index .Config.Labels "arka.console-e2e"}}', container], { encoding: 'utf8' }).trim();
+  expect(label).toBe('true');
+  const headers = await signIn(page);
+  const repo = await createRawRepository(page, 'smoke-capacity');
+  const bytes = Buffer.alloc(6 * 1024 * 1024, 17);
+  for (const path of ['a.bin', 'b.bin']) {
+    expect((await page.request.put('/repository/' + repo.name + '/' + path, { headers, data: bytes })).ok()).toBe(true);
+  }
+  const usage = await page.request.get('/api/v1/storage-pools/' + repo.poolId + '/usage', { headers });
+  expect(usage.ok()).toBe(true);
+  const inventory = await usage.json();
+  expect(inventory.logicalBytes - inventory.activeBytes).toBeGreaterThanOrEqual(bytes.length);
+  expect(inventory.physicalBytes).toBe(inventory.activeBytes + inventory.heldBytes + inventory.reclaimableBytes);
+  // Only previous days are simulated. Today is always the live catalog.
+  execFileSync('docker', ['exec', container, 'psql', '-XAt', '-v', 'ON_ERROR_STOP=1', '-U', 'arka_console_e2e', '-d', 'arka_console_e2e', '-c',
+    `INSERT INTO storage_pool_daily(pool_id,day,sampled_at,registered_bytes,logical_bytes,removed_bytes,removed_files,collected_blobs,collected_bytes)
+     SELECT id,(now() AT TIME ZONE 'UTC')::date-n,now()-n*interval '1 day',
+       (32-n)*2097152,(33-n)*3145728,524288,2,1,262144 FROM storage_pools CROSS JOIN generate_series(1,29) n
+     WHERE is_default AND n NOT IN (9,10)`]);
+  await page.goto('/storage-pools');
+  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Usage Details' }).first().click();
+  await dialog.getByRole('tab', { name: /^Repositories/ }).click();
+  await dialog.getByRole('textbox', { name: 'Filter by repository name' }).fill(repo.name);
+  const item = dialog.getByRole('row').filter({ hasText: repo.name });
+  await expect(item).toContainText('12 MiB');
+  await expect(item.getByRole('link')).toHaveAttribute('href', '/repositories/' + repo.id);
+  await dialog.getByRole('tab', { name: 'Trends & cleanup' }).click();
+  await expect(dialog.getByRole('table').getByRole('row')).toHaveCount(29);
+  await selectOption(page, 'Time range', 'Last 7 days');
+  await expect(dialog.getByRole('table').getByRole('row')).toHaveCount(8);
+  await page.screenshot({ path: testInfo.outputPath('capacity-week.png') });
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'System Theme', exact: true }).click();
+  await page.getByRole('button', { name: 'Light Theme', exact: true }).click();
+  await page.getByRole('button', { name: '切换为简体中文' }).click();
+  await page.getByRole('button', { name: '用量明细' }).first().click();
+  await dialog.getByRole('tab', { name: '趋势与清理' }).click();
+  await expect(dialog.getByRole('table').getByRole('row')).toHaveCount(29);
+  await page.screenshot({ path: testInfo.outputPath('capacity-month.png') });
 });

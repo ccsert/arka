@@ -1608,10 +1608,36 @@ export type PoolRepositoryUsage = {
      * Omitted for unlimited quota.
      */
     quotaUsagePercent?: number;
+    quotaWarnPercent?: number;
     /**
      * Logical asset bytes including duplicate references.
      */
     usedBytes: number;
+};
+
+export type PoolUsageDay = {
+    collectedBlobs: number;
+    /**
+     * Registered blob sizes after finalized backend deletes, not a measure of provider billing
+     */
+    collectedBytes: number;
+    /**
+     * UTC calendar day
+     */
+    day: string;
+    logicalBytes: number;
+    registeredBytes: number;
+    /**
+     * Logical file bytes removed by committed retention plans
+     */
+    removedBytes: number;
+    removedFiles: number;
+    restoredBytes: number;
+    restoredFiles: number;
+    /**
+     * Last sample. When omitted no capacity observation is available.
+     */
+    sampledAt?: string;
 };
 
 export type PreviewDirectoryDeleteRequest = {
@@ -2631,9 +2657,29 @@ export type StoragePoolUsage = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    activeBlobs: number;
+    /**
+     * Registered bytes with at least one asset reference
+     */
+    activeBytes: number;
     blobCount: number;
+    heldBlobs: number;
+    /**
+     * Registered bytes referenced only by retention recovery holds
+     */
+    heldBytes: number;
+    /**
+     * Up to 30 UTC days with samples or events. The current day's observation is live.
+     */
+    history: Array<PoolUsageDay> | null;
     items: Array<PoolRepositoryUsage> | null;
+    logicalBytes: number;
     measuredAt: string;
+    pendingBlobs: number;
+    /**
+     * Retired registered bytes waiting for GC finalization, outside physicalBytes
+     */
+    pendingBytes: number;
     /**
      * Physical size of registered blobs, counted once per pool.
      */
@@ -2641,9 +2687,10 @@ export type StoragePoolUsage = {
     poolId: string;
     reclaimableBlobCount: number;
     /**
-     * Bytes of registered blobs currently unreferenced by any asset.
+     * Unreferenced registered bytes excluding recovery holds. GC rechecks storage aliases and references.
      */
     reclaimableBytes: number;
+    retryBlobs: number;
     total: number;
 };
 
@@ -4865,9 +4912,29 @@ export type StoragePoolTestResponseWritable = {
 };
 
 export type StoragePoolUsageWritable = {
+    activeBlobs: number;
+    /**
+     * Registered bytes with at least one asset reference
+     */
+    activeBytes: number;
     blobCount: number;
+    heldBlobs: number;
+    /**
+     * Registered bytes referenced only by retention recovery holds
+     */
+    heldBytes: number;
+    /**
+     * Up to 30 UTC days with samples or events. The current day's observation is live.
+     */
+    history: Array<PoolUsageDay> | null;
     items: Array<PoolRepositoryUsage> | null;
+    logicalBytes: number;
     measuredAt: string;
+    pendingBlobs: number;
+    /**
+     * Retired registered bytes waiting for GC finalization, outside physicalBytes
+     */
+    pendingBytes: number;
     /**
      * Physical size of registered blobs, counted once per pool.
      */
@@ -4875,9 +4942,10 @@ export type StoragePoolUsageWritable = {
     poolId: string;
     reclaimableBlobCount: number;
     /**
-     * Bytes of registered blobs currently unreferenced by any asset.
+     * Unreferenced registered bytes excluding recovery holds. GC rechecks storage aliases and references.
      */
     reclaimableBytes: number;
+    retryBlobs: number;
     total: number;
 };
 

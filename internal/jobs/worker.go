@@ -99,6 +99,9 @@ func (w *Worker) Start() {
 	if w.notifications != nil {
 		w.wg.Go(func() { w.listen(wakes) })
 	}
+	if sampler, ok := w.opts.Store.(interface{ SampleStorageUsage(context.Context) error }); ok {
+		w.wg.Go(func() { w.schedule("schedule:pool-usage", time.Hour, sampler.SampleStorageUsage) })
+	}
 	if w.opts.RetentionInterval > 0 {
 		if daily, ok := w.opts.Policies.(interface{ EnqueueDailyRetention(context.Context) error }); ok {
 			w.wg.Go(func() { w.schedule("schedule:shared-retention", time.Minute, daily.EnqueueDailyRetention) })

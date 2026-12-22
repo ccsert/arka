@@ -261,14 +261,15 @@ func (s *Store) CompleteRestore(ctx context.Context, r domain.RestoreRequest, co
 	if err != nil {
 		return now, domain.Internal("release restored holds", err)
 	}
+	var restoredBytes int64
 	err = p.tx.QueryRow(ctx, `UPDATE retention_run_plans SET restored_at=clock_timestamp()
  WHERE id=$1 AND repo_id=$2 AND restore_token=$3 AND restore_actor=$4 AND restored_at IS NULL
- AND restore_expiry>clock_timestamp() AND recover_until>clock_timestamp() RETURNING restored_at`, r.PlanID, r.RepoID, r.Token, r.ActorID).Scan(&now)
+ AND restore_expiry>clock_timestamp() AND recover_until>clock_timestamp() RETURNING restored_at,(result->>'ReclaimedBytes')::bigint`, r.PlanID, r.RepoID, r.Token, r.ActorID).Scan(&now, &restoredBytes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return now, domain.Conflict("restore preview expired")
 	}
 	if err != nil {
 		return now, domain.Internal("record restoration", err)
 	}
-	return now, nil
+	return now, recordRetentionUsage(ctx, p.tx, r.RepoID, now, 0, 0, count, restoredBytes)
 }

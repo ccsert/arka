@@ -94,6 +94,30 @@ func TestLiveRetentionRecovery(t *testing.T) {
 	expectArkaStatus(t, admin.DeleteRepository(ctx, repo.ID), 409)
 	storeRepo, err := f.store.GetRepository(ctx, id)
 	mustV10(t, err)
+	_, err = reader.GetStoragePoolUsage(ctx, storeRepo.PoolID.String())
+	expectArkaStatus(t, err, 403)
+	usage := func() api.StoragePoolUsage {
+		t.Helper()
+		v, err := admin.GetStoragePoolUsage(ctx, storeRepo.PoolID.String())
+		mustV10(t, err)
+		if v.ActiveBytes+v.HeldBytes+v.ReclaimableBytes != v.PhysicalBytes || v.ActiveBlobs+v.HeldBlobs+v.ReclaimableBlobCount != v.BlobCount || len(v.History) == 0 {
+			t.Fatal(v)
+		}
+		return v
+	}
+	totals := func(v api.StoragePoolUsage) api.PoolUsageDay {
+		var total api.PoolUsageDay
+		for _, d := range v.History {
+			total.RemovedBytes += d.RemovedBytes
+			total.RestoredBytes += d.RestoredBytes
+			total.CollectedBytes += d.CollectedBytes
+		}
+		return total
+	}
+	held := usage()
+	if held.HeldBytes != a.SizeBytes || held.HeldBlobs != 1 || held.ReclaimableBytes != 0 || held.LogicalBytes != 0 || totals(held).RemovedBytes != a.SizeBytes*2 || totals(held).CollectedBytes != 0 {
+		t.Fatal(held)
+	}
 	pool, err := f.store.GetPool(ctx, storeRepo.PoolID)
 	mustV10(t, err)
 	pool.Config = []byte(`{"bucket":"another"}`)
@@ -178,6 +202,10 @@ func TestLiveRetentionRecovery(t *testing.T) {
 	if again.RestoredAt == nil || !again.RestoredAt.Equal(*result.RestoredAt) {
 		t.Fatal(again)
 	}
+	v := usage()
+	if v.ActiveBytes != a.SizeBytes || v.HeldBytes != 0 || v.LogicalBytes != 2*a.SizeBytes || totals(v).RestoredBytes != 2*a.SizeBytes {
+		t.Fatal(v)
+	}
 	policy, err := admin.GetRepositoryRetention(ctx, repo.ID)
 	mustV10(t, err)
 	if !policy.ManualOnly || policy.RecoveryDays != 7 {
@@ -204,6 +232,7 @@ func TestLiveRetentionRecovery(t *testing.T) {
 		t.Fatal("wrong bytes")
 	}
 	gc(false)
+	before := totals(usage())
 	plan = clean()
 	_, err = admin.SetRecoveryDays(ctx, repo.ID, api.SetRecoveryDaysRequest{ExpectedUpdatedAt: policy.UpdatedAt, Days: 0})
 	mustV10(t, err)
@@ -224,6 +253,9 @@ func TestLiveRetentionRecovery(t *testing.T) {
 	}
 	data.Reset()
 	mustV10(t, admin.DownloadAsset(ctx, shared.Name, "kept", &data))
+	if v := usage(); v.HeldBytes != 0 || v.ActiveBytes != a.SizeBytes || totals(v).CollectedBytes != before.CollectedBytes {
+		t.Fatal(v)
+	}
 	if data.String() != f.namespace+"same" {
 		t.Fatal("shared bytes changed")
 	}
@@ -233,5 +265,10 @@ func TestLiveRetentionRecovery(t *testing.T) {
 	}
 	if res := gc(false); res.DeletedBlobs != 0 {
 		t.Fatal(res)
+	}
+
+	after := totals(usage())
+	if after.CollectedBytes-before.CollectedBytes != a.SizeBytes || after.RemovedBytes-before.RemovedBytes != 2*a.SizeBytes {
+		t.Fatal(before, after)
 	}
 }

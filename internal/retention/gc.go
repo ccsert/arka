@@ -189,18 +189,21 @@ func (s *Service) collectTrackedBlobs(ctx context.Context, orphans []domain.Blob
 		if err := ctx.Err(); err != nil {
 			return errors.Join(failures, err)
 		}
+		removed := false
 		deleted, err := s.retention.CollectBlob(ctx, b, func(ctx context.Context, key string) error {
 			bs, err := s.resolveBS(ctx, b.PoolID)
 			if err != nil {
 				return err
 			}
-			return deleteBlobObject(ctx, bs, key)
+			err = deleteBlobObject(ctx, bs, key)
+			removed = err == nil
+			return err
 		})
 		if err != nil {
 			failures = errors.Join(failures, fmt.Errorf("blob %s in pool %s: %w", b.ID, b.PoolID, err))
 			continue
 		}
-		if deleted {
+		if deleted && removed {
 			res.DeletedBlobs++
 			res.ReclaimedBytes += b.SizeBytes
 		}

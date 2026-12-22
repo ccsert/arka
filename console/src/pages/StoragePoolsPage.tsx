@@ -411,7 +411,7 @@ export function StoragePoolsPage() {
                         </div>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-xs">
+                    <td className="min-w-36 max-w-xs px-4 py-3 text-xs [overflow-wrap:anywhere]">
                       {isS3 ? (
                         <div className="space-y-0.5">
                           <div className="font-mono" style={{ color: 'var(--text-primary)' }}>

@@ -83,7 +83,24 @@ arkactl pools usage "$POOL_ID" --json
 arkactl repo get "$REPO_ID" --json
 ```
 
-仓库配额（`quotaBytes`、`quotaWarnPercent`）按逻辑字节计算，超额上传会原子返回 `HTTP 507 quota_exceeded`；存储池按已登记 Blob 去重统计物理占用，无引用对象由世代隔离的 Blob GC 回收。`arkactl pools list --json` 还会返回每个存储池的 `capabilities`（`uploadStaging`、`generationCleanup`、`presignedDownload`），便于核对分块暂存、孤儿清扫与预签名直下能力。
+管理员在 **存储池 → 用量明细** 查看容量构成、趋势与清理、仓库排名。`GET /api/v1/storage-pools/{id}/usage` 和 `arkactl pools usage` 使用相同口径。查询读取一致性快照，不触发扫描对象存储或清理。
+
+| 指标 | 计算范围 |
+| --- | --- |
+| 登记容量 `physicalBytes` | 池内当前登记对象按 Blob ID 去重，等于以下三项之和。 |
+| 文件正在引用 `activeBytes` | 至少一个文件仍引用的对象。同一对象也在回收站时只计在本项。 |
+| 仅回收站保留 `heldBytes` | 文件引用已清空，仍有恢复引用。已到期但尚未被 GC 解除的引用也算在这里。 |
+| 无引用候选 `reclaimableBytes` | 同时没有文件引用和恢复引用。GC 提交时仍需检查并发写入和跨池共享后端。 |
+| 等待 GC 确认 `pendingBytes` | 已移出登记清单但还没有完成删除确认的原登记对象，单独展示。`retryBlobs` 为其中尝试失败的对象数。 |
+| 仓库逻辑占用 `logicalBytes` | 各仓库的文件大小之和。减去 `activeBytes` 得到池内重复引用节省量，不能减去回收站及无引用对象的容量。 |
+
+**如何读趋势**　迁移 `0044` 后开始记录。集群租约持有者每小时采样一次，每个 UTC 日保留最新样本，最多展示近 30 天。今天显示查询时的实时容量。界面可切换 7 天和 30 天，变化量取区间首尾有效样本的差。`history` 缺少某天或记录没有 `sampledAt` 表示没有容量观测，不能填成 0。该日若有清理记录，仍计入操作总数。升级前的历史数据不会回填。
+
+**如何核对清理收益**　`removedBytes`、`restoredBytes` 与留存清理、恢复的提交事务一起记账，不含预演、超限拦截或失败回滚。`collectedBytes` 只在本池已登记对象完成存储删除确认时累计。失败重试只在最终确认时记一次，移除一条跨池共享别名不计入。未登记的暂存对象、旧代次清扫和升级前已排队的对象不计入这一项。删除确认可能包括后端已不存在的对象，也可能源于本池其他操作。不能据此推算某批留存策略节约的账单金额。
+
+例如两个 10 MiB 文件共用一个对象，清理并保护这批文件时，留存移除量为 20 MiB，仅回收站保留 10 MiB，GC 确认删除为 0。恢复后逻辑占用增加 20 MiB，登记容量保持不变。若等到保护到期且没有其他引用，GC 成功回收该对象时才记录 10 MiB。
+
+仓库配额（`quotaBytes`、`quotaWarnPercent`）按逻辑字节计算，超额上传会原子返回 `HTTP 507 quota_exceeded`。仓库排名支持按名称筛选，按照各仓库实际配置的阈值提示预警。`arkactl pools list --json` 还会返回每个存储池的 `capabilities`（`uploadStaging`、`generationCleanup`、`presignedDownload`），便于核对分块暂存、孤儿清扫与预签名直下能力。
 
 ---
 

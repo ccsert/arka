@@ -505,3 +505,22 @@ func (f *fakeRetentionStore) CompleteRetentionPlan(ctx context.Context, p domain
 }
 
 func (f *fakeArtifactStore) RecheckAdmin(context.Context, domain.Principal) error { return nil }
+
+// Another pool owns the same legacy object. Only the obsolete row disappears.
+type sharedAliasStore struct{ *fakeRetentionStore }
+
+func (s sharedAliasStore) CollectBlob(context.Context, domain.Blob, func(context.Context, string) error) (bool, error) {
+	return true, nil
+}
+
+func TestSharedAliasRetirementDoesNotReportPhysicalSavings(t *testing.T) {
+	store := sharedAliasStore{&fakeRetentionStore{orphans: []domain.Blob{{ID: domain.NewBlobID(), PoolID: domain.NewPoolID(), SizeBytes: 4096}}}}
+	svc := NewService(nil, nil, store, func(context.Context, domain.PoolID) (spi.BlobStore, error) {
+		t.Fatal("shared alias must not touch storage")
+		return nil, nil
+	}, nil)
+	got, err := svc.RunBlobGC(t.Context(), adminPrincipal(), false, 100)
+	if err != nil || got.OrphanedBlobs != 1 || got.DeletedBlobs != 0 || got.ReclaimedBytes != 0 {
+		t.Fatal(got, err)
+	}
+}

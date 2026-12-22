@@ -42,14 +42,21 @@ func (s *Server) registerStoragePoolRoutes() {
 				return nil, toAPIError(ctx, err)
 			}
 			items := mapSecurityItems(v.Repositories, func(r domain.PoolRepositoryUsage) api.PoolRepositoryUsage {
-				item := api.PoolRepositoryUsage{ID: r.ID.String(), Name: r.Name, AssetCount: r.AssetCount, UsedBytes: r.UsedBytes, QuotaBytes: r.QuotaBytes}
+				item := api.PoolRepositoryUsage{QuotaWarnPercent: r.QuotaWarnPercent, ID: r.ID.String(), Name: r.Name, AssetCount: r.AssetCount, UsedBytes: r.UsedBytes, QuotaBytes: r.QuotaBytes}
 				if r.QuotaBytes > 0 {
 					percent := 100 * float64(r.UsedBytes) / float64(r.QuotaBytes)
 					item.QuotaUsagePercent = &percent
 				}
 				return item
 			})
-			return &securityBody[api.StoragePoolUsage]{Body: api.StoragePoolUsage{PoolID: id.String(), MeasuredAt: v.MeasuredAt, BlobCount: v.BlobCount, PhysicalBytes: v.PhysicalBytes, ReclaimableBytes: v.ReclaimableBytes, ReclaimableBlobCount: v.ReclaimableBlobCount, Items: items, Total: len(items)}}, nil
+			history := mapSecurityItems(v.History, func(day domain.PoolUsageDay) api.PoolUsageDay { return api.PoolUsageDay(day) })
+			return &securityBody[api.StoragePoolUsage]{Body: api.StoragePoolUsage{
+				PoolID: id.String(), MeasuredAt: v.MeasuredAt, BlobCount: v.BlobCount, PhysicalBytes: v.PhysicalBytes,
+				LogicalBytes: v.LogicalBytes, ActiveBytes: v.ActiveBytes, ActiveBlobs: v.ActiveBlobs,
+				HeldBytes: v.HeldBytes, HeldBlobs: v.HeldBlobs, PendingBytes: v.PendingBytes, PendingBlobs: v.PendingBlobs, RetryBlobs: v.RetryBlobs,
+				ReclaimableBytes: v.ReclaimableBytes, ReclaimableBlobCount: v.ReclaimableBlobCount,
+				History: history, Items: items, Total: len(items),
+			}}, nil
 		})
 	huma.Register(s.humaAPI, op("listStoragePools", http.MethodGet, "", "List configured blob storage pools", http.StatusOK),
 		func(ctx context.Context, _ *struct{}) (*struct{ Body api.StoragePoolList }, error) {

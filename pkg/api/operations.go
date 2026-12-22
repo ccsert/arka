@@ -142,6 +142,7 @@ type EnqueueJobRequest struct {
 }
 
 type PoolRepositoryUsage struct {
+	QuotaWarnPercent  int      `json:"quotaWarnPercent,omitempty"`
 	ID                string   `json:"id" format:"uuid"`
 	Name              string   `json:"name"`
 	AssetCount        int64    `json:"assetCount"`
@@ -149,12 +150,33 @@ type PoolRepositoryUsage struct {
 	QuotaBytes        int64    `json:"quotaBytes"`
 	QuotaUsagePercent *float64 `json:"quotaUsagePercent,omitempty" doc:"Omitted for unlimited quota."`
 }
+type PoolUsageDay struct {
+	Day             string     `json:"day" doc:"UTC calendar day"`
+	SampledAt       *time.Time `json:"sampledAt,omitempty" doc:"Last sample. When omitted no capacity observation is available."`
+	RegisteredBytes int64      `json:"registeredBytes"`
+	LogicalBytes    int64      `json:"logicalBytes"`
+	RemovedFiles    int64      `json:"removedFiles"`
+	RemovedBytes    int64      `json:"removedBytes" doc:"Logical file bytes removed by committed retention plans"`
+	RestoredFiles   int64      `json:"restoredFiles"`
+	RestoredBytes   int64      `json:"restoredBytes"`
+	CollectedBlobs  int64      `json:"collectedBlobs"`
+	CollectedBytes  int64      `json:"collectedBytes" doc:"Registered blob sizes after finalized backend deletes, not a measure of provider billing"`
+}
 type StoragePoolUsage struct {
+	LogicalBytes         int64                 `json:"logicalBytes"`
+	ActiveBytes          int64                 `json:"activeBytes" doc:"Registered bytes with at least one asset reference"`
+	ActiveBlobs          int64                 `json:"activeBlobs"`
+	HeldBytes            int64                 `json:"heldBytes" doc:"Registered bytes referenced only by retention recovery holds"`
+	HeldBlobs            int64                 `json:"heldBlobs"`
+	PendingBytes         int64                 `json:"pendingBytes" doc:"Retired registered bytes waiting for GC finalization, outside physicalBytes"`
+	PendingBlobs         int64                 `json:"pendingBlobs"`
+	RetryBlobs           int64                 `json:"retryBlobs"`
+	History              []PoolUsageDay        `json:"history" doc:"Up to 30 UTC days with samples or events. The current day's observation is live."`
 	PoolID               string                `json:"poolId" format:"uuid"`
 	MeasuredAt           time.Time             `json:"measuredAt"`
 	PhysicalBytes        int64                 `json:"physicalBytes" doc:"Physical size of registered blobs, counted once per pool."`
 	BlobCount            int64                 `json:"blobCount"`
-	ReclaimableBytes     int64                 `json:"reclaimableBytes" doc:"Bytes of registered blobs currently unreferenced by any asset."`
+	ReclaimableBytes     int64                 `json:"reclaimableBytes" doc:"Unreferenced registered bytes excluding recovery holds. GC rechecks storage aliases and references."`
 	ReclaimableBlobCount int64                 `json:"reclaimableBlobCount"`
 	Items                []PoolRepositoryUsage `json:"items"`
 	Total                int                   `json:"total"`

@@ -5199,6 +5199,10 @@
             "format": "double",
             "type": "number"
           },
+          "quotaWarnPercent": {
+            "format": "int64",
+            "type": "integer"
+          },
           "usedBytes": {
             "description": "Logical asset bytes including duplicate references.",
             "format": "int64",
@@ -5211,6 +5215,66 @@
           "assetCount",
           "usedBytes",
           "quotaBytes"
+        ],
+        "type": "object"
+      },
+      "PoolUsageDay": {
+        "additionalProperties": false,
+        "properties": {
+          "collectedBlobs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "collectedBytes": {
+            "description": "Registered blob sizes after finalized backend deletes, not a measure of provider billing",
+            "format": "int64",
+            "type": "integer"
+          },
+          "day": {
+            "description": "UTC calendar day",
+            "type": "string"
+          },
+          "logicalBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "registeredBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "removedBytes": {
+            "description": "Logical file bytes removed by committed retention plans",
+            "format": "int64",
+            "type": "integer"
+          },
+          "removedFiles": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "restoredBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "restoredFiles": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sampledAt": {
+            "description": "Last sample. When omitted no capacity observation is available.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "day",
+          "registeredBytes",
+          "logicalBytes",
+          "removedFiles",
+          "removedBytes",
+          "restoredFiles",
+          "restoredBytes",
+          "collectedBlobs",
+          "collectedBytes"
         ],
         "type": "object"
       },
@@ -8419,9 +8483,37 @@
             "readOnly": true,
             "type": "string"
           },
+          "activeBlobs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "activeBytes": {
+            "description": "Registered bytes with at least one asset reference",
+            "format": "int64",
+            "type": "integer"
+          },
           "blobCount": {
             "format": "int64",
             "type": "integer"
+          },
+          "heldBlobs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "heldBytes": {
+            "description": "Registered bytes referenced only by retention recovery holds",
+            "format": "int64",
+            "type": "integer"
+          },
+          "history": {
+            "description": "Up to 30 UTC days with samples or events. The current day's observation is live.",
+            "items": {
+              "$ref": "#/components/schemas/PoolUsageDay"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "items": {
             "items": {
@@ -8432,9 +8524,22 @@
               "null"
             ]
           },
+          "logicalBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
           "measuredAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "pendingBlobs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pendingBytes": {
+            "description": "Retired registered bytes waiting for GC finalization, outside physicalBytes",
+            "format": "int64",
+            "type": "integer"
           },
           "physicalBytes": {
             "description": "Physical size of registered blobs, counted once per pool.",
@@ -8450,7 +8555,11 @@
             "type": "integer"
           },
           "reclaimableBytes": {
-            "description": "Bytes of registered blobs currently unreferenced by any asset.",
+            "description": "Unreferenced registered bytes excluding recovery holds. GC rechecks storage aliases and references.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "retryBlobs": {
             "format": "int64",
             "type": "integer"
           },
@@ -8460,6 +8569,15 @@
           }
         },
         "required": [
+          "logicalBytes",
+          "activeBytes",
+          "activeBlobs",
+          "heldBytes",
+          "heldBlobs",
+          "pendingBytes",
+          "pendingBlobs",
+          "retryBlobs",
+          "history",
           "poolId",
           "measuredAt",
           "physicalBytes",
