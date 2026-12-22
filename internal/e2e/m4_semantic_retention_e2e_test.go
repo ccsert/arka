@@ -222,3 +222,47 @@ func TestLiveM4SemanticRetention(t *testing.T) {
 		t.Logf("OCI retained=%d deleted=%d protected shared layers=%d exact bytes=%d", live.Semantic.RetainedGroups, live.Semantic.DeletedGroups, live.Semantic.ProtectedSharedLayers, len(payload))
 	})
 }
+
+func TestLiveRetentionTemplateCreateDoesNotOverwrite(t *testing.T) {
+	f := newV10Fixture(t, "arka-v10-test")
+	ret := retention.NewService(f.store, f.store, f.store, f.kernel.ResolveBlobStore, nil)
+	ret.SetLocker(f.store)
+	server := httptest.NewServer(httpapi.NewServer(httpapi.ServerOptions{Kernel: f.kernel, Enterprise: f.store, Retention: ret}).Handler())
+	t.Cleanup(server.Close)
+	user, err := f.store.CreateUser(f.ctx, domain.User{ID: domain.NewUserID(), Username: "template-admin", Role: domain.RoleAdmin})
+	mustV10(t, err)
+	token, _, err := f.auth.IssueSessionToken(user)
+	mustV10(t, err)
+	admin := client.New(server.URL, token)
+	repo, err := admin.CreateRepository(f.ctx, api.CreateRepositoryRequest{Name: "template-test", Format: "raw", Type: "hosted"})
+	mustV10(t, err)
+	data := []byte("template fixture " + f.namespace)
+	f.cleanupBlobs(t, data)
+	mustV10(t, admin.UploadAsset(f.ctx, repo.Name, "archive/example.log", bytes.NewReader(data), "application/octet-stream"))
+
+	ui := api.UpsertRetentionPolicyRequest{CreateOnly: true, Enabled: false, IncludeRegex: "^archive/.*[.]log$"}
+	rule, err := admin.UpsertRepositoryRetention(f.ctx, repo.ID, ui)
+	mustV10(t, err)
+	if rule.Enabled || rule.IncludeRegex != ui.IncludeRegex {
+		t.Fatalf("expected new disabled rule: %+v", rule)
+	}
+	_, err = admin.UpsertRepositoryRetention(f.ctx, repo.ID, api.UpsertRetentionPolicyRequest{
+		CreateOnly: true, Enabled: true, IncludeRegex: ".*",
+	})
+	expectArkaStatus(t, err, http.StatusConflict)
+	current, err := admin.GetRepositoryRetention(f.ctx, repo.ID)
+	mustV10(t, err)
+	if current.ID != rule.ID || current.Enabled || current.IncludeRegex != rule.IncludeRegex {
+		t.Fatalf("existing rule has changed: %+v", current)
+	}
+	preview, err := admin.RunRepositoryRetention(f.ctx, repo.ID, api.RetentionRunRequest{DryRun: true})
+	mustV10(t, err)
+	if !preview.DryRun || preview.DeletedAssets != 1 {
+		t.Fatalf("expected exactly one candidate in dry run: %+v", preview)
+	}
+	_, err = admin.RunRepositoryRetention(f.ctx, repo.ID, api.RetentionRunRequest{DryRun: false})
+	if err == nil {
+		t.Fatal("disabled policy unexpectedly executed")
+	}
+	mustV10(t, admin.DownloadAsset(f.ctx, repo.Name, "archive/example.log", io.Discard))
+}

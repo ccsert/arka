@@ -90,6 +90,7 @@ export function DirectoryDeleteModal({
       );
       void qc.invalidateQueries({ queryKey: ['repository', repoId] });
       void qc.invalidateQueries({ queryKey: ['repositories'] });
+      void qc.invalidateQueries({ queryKey: ['search'] });
       onDeleted(res);
       onOpenChange(false);
     },

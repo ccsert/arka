@@ -890,6 +890,10 @@
       "AssetTreeDirectory": {
         "additionalProperties": false,
         "properties": {
+          "compactPrefix": {
+            "description": "Deepest shared directory prefix of readable descendants",
+            "type": "string"
+          },
           "itemCount": {
             "description": "Number of readable descendant assets",
             "format": "int64",
@@ -980,6 +984,16 @@
             ],
             "format": "uri",
             "readOnly": true,
+            "type": "string"
+          },
+          "acknowledgedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "acknowledgedBy": {
+            "type": "string"
+          },
+          "acknowledgementReason": {
             "type": "string"
           },
           "attempts": {
@@ -1100,6 +1114,48 @@
         "required": [
           "items",
           "total"
+        ],
+        "type": "object"
+      },
+      "AsyncJobSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/AsyncJobSummary.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "acknowledgedFailures": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "openFailures": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "queued": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "running": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "succeeded": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "running",
+          "queued",
+          "succeeded",
+          "openFailures",
+          "acknowledgedFailures"
         ],
         "type": "object"
       },
@@ -2731,6 +2787,42 @@
         ],
         "type": "object"
       },
+      "DeleteRepositoryNamedReferencesRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/DeleteRepositoryNamedReferencesRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NamedReferenceVersion"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "subject": {
+            "description": "Name of the artifact that owns the mutable references",
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "items"
+        ],
+        "type": "object"
+      },
       "DirectoryDeletePreviewResponse": {
         "additionalProperties": false,
         "properties": {
@@ -3203,6 +3295,39 @@
         "required": [
           "status",
           "version"
+        ],
+        "type": "object"
+      },
+      "JobAcknowledgementRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/JobAcknowledgementRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "acknowledged": {
+            "description": "Acknowledge a failure without changing job status, or reopen its alert",
+            "type": "boolean"
+          },
+          "expectedUpdatedAt": {
+            "description": "Last updatedAt observed by the caller",
+            "format": "date-time",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Required when acknowledging a failure",
+            "maxLength": 500,
+            "type": "string"
+          }
+        },
+        "required": [
+          "acknowledged",
+          "expectedUpdatedAt"
         ],
         "type": "object"
       },
@@ -4462,6 +4587,25 @@
         "required": [
           "ok",
           "message"
+        ],
+        "type": "object"
+      },
+      "NamedReferenceVersion": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "pattern": "^sha256:[a-f0-9]{64}$",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "digest"
         ],
         "type": "object"
       },
@@ -6076,6 +6220,33 @@
         ],
         "type": "object"
       },
+      "RetentionCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "derived": {
+            "description": "Selected by the format driver, rather than matching a group directly",
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "ruleGroups": {
+            "description": "1-based matching groups, with 1 being the original group",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
       "RetentionPolicy": {
         "additionalProperties": false,
         "properties": {
@@ -6127,6 +6298,16 @@
           "repoId": {
             "type": "string"
           },
+          "rules": {
+            "description": "Additional groups; conditions within each group are AND, groups are OR. Global protections win.",
+            "items": {
+              "$ref": "#/components/schemas/RetentionRule"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "updatedAt": {
             "format": "date-time",
             "type": "string"
@@ -6152,6 +6333,38 @@
           "createdAt",
           "updatedAt"
         ],
+        "type": "object"
+      },
+      "RetentionRule": {
+        "additionalProperties": false,
+        "properties": {
+          "idleDays": {
+            "description": "Only known last-download times qualify; unsupported for grouped formats",
+            "format": "int64",
+            "maximum": 3650,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "includeRegex": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "maxAgeDays": {
+            "format": "int64",
+            "maximum": 3650,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "minSizeBytes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pathPrefix": {
+            "maxLength": 1024,
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "RetentionRunRequest": {
@@ -6186,6 +6399,15 @@
             "format": "uri",
             "readOnly": true,
             "type": "string"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/RetentionCandidate"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "deletedAssets": {
             "format": "int64",
@@ -8569,6 +8791,10 @@
             "readOnly": true,
             "type": "string"
           },
+          "createOnly": {
+            "description": "Create a new rule; return 409 rather than replacing an existing rule",
+            "type": "boolean"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -8599,6 +8825,14 @@
           },
           "pathPrefix": {
             "type": "string"
+          },
+          "rules": {
+            "description": "Additional cleanup groups. Send an explicit empty list to remove all additional groups.",
+            "items": {
+              "$ref": "#/components/schemas/RetentionRule"
+            },
+            "maxItems": 8,
+            "type": "array"
           }
         },
         "required": [
@@ -11178,6 +11412,21 @@
             }
           },
           {
+            "description": "Filter terminal failed jobs by acknowledgement state",
+            "explode": false,
+            "in": "query",
+            "name": "attention",
+            "schema": {
+              "description": "Filter terminal failed jobs by acknowledgement state",
+              "enum": [
+                "",
+                "open",
+                "acknowledged"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "explode": false,
             "in": "query",
             "name": "repoId",
@@ -11277,6 +11526,37 @@
         ]
       }
     },
+    "/api/v1/jobs/summary": {
+      "get": {
+        "operationId": "getJobSummary",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncJobSummary"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Count durable jobs and separate open failures from acknowledged ones",
+        "tags": [
+          "Operations"
+        ]
+      }
+    },
     "/api/v1/jobs/{id}": {
       "get": {
         "operationId": "getJob",
@@ -11314,6 +11594,58 @@
           }
         },
         "summary": "Get a durable job",
+        "tags": [
+          "Operations"
+        ]
+      }
+    },
+    "/api/v1/jobs/{id}/acknowledgement": {
+      "put": {
+        "operationId": "setJobAcknowledgement",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobAcknowledgementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncJob"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Acknowledge or reopen a failed job alert, preserving its original failed status and error",
         "tags": [
           "Operations"
         ]
@@ -12765,6 +13097,40 @@
             }
           },
           {
+            "description": "Return one row per namespace and component name.",
+            "explode": false,
+            "in": "query",
+            "name": "groupBy",
+            "schema": {
+              "description": "Return one row per namespace and component name.",
+              "enum": [
+                "",
+                "component"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "List versions for this exact component name.",
+            "explode": false,
+            "in": "query",
+            "name": "componentName",
+            "schema": {
+              "description": "List versions for this exact component name.",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Namespace for componentName, empty for unscoped names.",
+            "explode": false,
+            "in": "query",
+            "name": "componentNamespace",
+            "schema": {
+              "description": "Namespace for componentName, empty for unscoped names.",
+              "type": "string"
+            }
+          },
+          {
             "explode": false,
             "in": "query",
             "name": "limit",
@@ -13491,6 +13857,51 @@
         "summary": "Remove a repository grant",
         "tags": [
           "Identity"
+        ]
+      }
+    },
+    "/api/v1/repositories/{id}/named-references/delete": {
+      "post": {
+        "operationId": "deleteRepositoryNamedReferences",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteRepositoryNamedReferencesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Atomically delete exact mutable references if their reviewed digests are unchanged",
+        "tags": [
+          "Artifacts"
         ]
       }
     },
@@ -14756,6 +15167,35 @@
       "get": {
         "operationId": "searchAssets",
         "parameters": [
+          {
+            "description": "Version orders comparable numeric versions descending, then updated time descending. Requires exact or offset pagination.",
+            "explode": false,
+            "in": "query",
+            "name": "order",
+            "schema": {
+              "description": "Version orders comparable numeric versions descending, then updated time descending. Requires exact or offset pagination.",
+              "enum": [
+                "",
+                "version"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Primary hides format-specific storage internals; all includes them. Exact digests remain searchable.",
+            "explode": false,
+            "in": "query",
+            "name": "view",
+            "schema": {
+              "description": "Primary hides format-specific storage internals; all includes them. Exact digests remain searchable.",
+              "enum": [
+                "",
+                "primary",
+                "all"
+              ],
+              "type": "string"
+            }
+          },
           {
             "description": "Repeatable exact key=value filters combined with AND",
             "explode": true,

@@ -30,8 +30,12 @@ func (s *Server) browseRepositoryTree(ctx context.Context, input *api.BrowseRepo
 	}
 	for _, entry := range tree.Page.Entries {
 		if name, ok := strings.CutPrefix(entry.Key, "d:"); ok {
+			var compact string
+			if entry.CompactName != "" {
+				compact = tree.Prefix + entry.CompactName + "/"
+			}
 			response.Directories = append(response.Directories, api.AssetTreeDirectory{
-				Name: name, Prefix: tree.Prefix + name + "/", ItemCount: entry.ItemCount,
+				Name: name, CompactPrefix: compact, Prefix: tree.Prefix + name + "/", ItemCount: entry.ItemCount,
 			})
 		} else {
 			response.Files = append(response.Files, mapAsset(s.kernel.BaseURL(), tree.Repository, entry.Asset))

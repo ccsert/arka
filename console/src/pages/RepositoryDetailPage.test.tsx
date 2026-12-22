@@ -264,3 +264,49 @@ it('announces a saved retention age above the input default within its spinbutto
   expect(savedAge()?.getAttribute('aria-valuemin')).toBe('0');
   expect(savedAge()?.getAttribute('aria-valuemax')).toBe('5000');
 });
+
+it('creates a disabled template in one click and previews without executing', async () => {
+  let writes = 0;
+  let previews = 0;
+  let policy: RetentionPolicy | null = null;
+  client.setConfig({ fetch: async (request) => {
+    const req = request instanceof Request ? request : new Request(request);
+    const url = new URL(req.url);
+    if (url.pathname.endsWith('/retention')) {
+      if (req.method === 'PUT') {
+        writes++;
+        expect(await req.json()).toMatchObject({ enabled: false, createOnly: true, maxAgeDays: 90, keepLastVersions: 20 });
+        policy = { id: 'policy', repoId: 'a', enabled: false, createdAt: now, updatedAt: now,
+          maxAgeDays: 90, keepLastVersions: 20, versionGrouping: 'asset', pathPrefix: '' };
+      }
+      return policy ? Response.json(policy) : Response.json({ detail: 'Not found' }, { status: 404 });
+    }
+    if (url.pathname.endsWith('/retention/run')) {
+      expect(await req.json()).toEqual({ dryRun: true });
+      previews++;
+      return Response.json({ dryRun: true, deletedPaths: [], evaluatedCount: 2, reclaimedBytes: 0, deletedAssets: 0 });
+    }
+    return fixtureAPI(req);
+  } });
+  await renderPage('/repositories/a?tab=retention');
+  const template = () => [...container.querySelectorAll('button')].find((el) => el.textContent?.startsWith('Clean up old Raw files'));
+  await waitForUI(() => expect(template()?.disabled).toBe(false));
+  await click(template());
+  await waitForUI(() => expect(container.querySelector('[role=switch]')?.getAttribute('aria-checked')).toBe('false'));
+  await waitForUI(() => expect(button('Dry-Run Sweep')?.disabled).toBe(false));
+  await click(button('Dry-Run Sweep'));
+  await waitForUI(() => expect(previews).toBe(1));
+  expect(writes).toBe(1);
+});
+
+it('edits a template as a draft when a saved policy already exists', async () => {
+  await renderPage('/repositories/a?tab=retention');
+  await waitForUI(() => expect(container.querySelector('[role=spinbutton][aria-valuenow="5000"]')).not.toBeNull());
+  const template = [...container.querySelectorAll('button')].find((el) => el.textContent?.startsWith('Clean up old Raw files'));
+  await click(template);
+  expect(container.querySelector('[role=spinbutton][aria-valuenow="90"]')).not.toBeNull();
+  expect(container.querySelector('[role=switch]')?.getAttribute('aria-checked')).toBe('false');
+  expect(button('Save')?.disabled).toBe(false);
+  expect(button('Dry-Run Sweep')?.disabled).toBe(true);
+  expect(queryClient.getQueryData<RetentionPolicy>(['repository', 'a', 'retention'])?.maxAgeDays).toBe(5000);
+});

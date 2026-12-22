@@ -339,3 +339,83 @@ func upstreamTagsFixture(tags, link string) func() (*spi.UpstreamResponse, error
 		}, nil
 	}
 }
+
+func TestOCISearchBeforePaginationAndKeepsAuthorization(t *testing.T) {
+	repo := domain.Repository{ID: domain.NewRepoID(), Name: "hosted", Type: domain.RepoTypeHosted}
+	rt := &listingRuntime{
+		mockRuntime: newMockRuntime(),
+		assets:      make(map[domain.RepoID][]domain.Asset),
+		denied:      make(map[string]bool),
+	}
+	add := func(path string, denied bool) {
+		rt.assets[repo.ID] = append(rt.assets[repo.ID], domain.Asset{Path: path, RepoID: repo.ID})
+		rt.denied[path] = denied
+	}
+	for n := 0; n < 220; n++ {
+		add(fmt.Sprintf("manifests/tags/a/tool-%03d/10-%03d", n, n), false)
+	}
+	add("manifests/tags/team/late/service/latest", false)
+	add("manifests/tags/team/late/service/latest-edge", false)
+	add("manifests/tags/team/late/service/prelatest", false)
+	add("manifests/tags/team/late/service/latest-secret", true)
+	add("manifests/tags/team/late/worker/one", false)
+	add("manifests/tags/team/late/admin/private", true)
+
+	d := New()
+	catalog := serveTestV2(d, rt, repo, http.MethodGet, "_catalog?q=TEAM%2Flate&n=1", nil)
+	if catalog.Code != http.StatusOK || catalog.Body.String() != `{"repositories":["team/late/service"]}` ||
+		!strings.Contains(catalog.Header().Get("Link"), "q=TEAM%2Flate") ||
+		!strings.Contains(catalog.Header().Get("Link"), "last=team%2Flate%2Fservice") {
+		t.Fatalf("filtered catalog/cursor: %d %s %s", catalog.Code, catalog.Body.String(), catalog.Header().Get("Link"))
+	}
+	next := serveTestV2(d, rt, repo, http.MethodGet, "_catalog?q=TEAM%2Flate&n=1&last=team%2Flate%2Fservice", nil)
+	if next.Code != http.StatusOK || next.Body.String() != `{"repositories":["team/late/worker"]}` || next.Header().Get("Link") != "" {
+		t.Fatalf("catalog second page: %d %s", next.Code, next.Body.String())
+	}
+	tags := serveTestV2(d, rt, repo, http.MethodGet, "team/late/service/tags/list?q=latest", nil)
+	if tags.Code != http.StatusOK || tags.Body.String() != `{"name":"team/late/service","tags":["latest","latest-edge"]}` {
+		t.Fatalf("filtered tags: %d %s", tags.Code, tags.Body.String())
+	}
+	for _, path := range []string{"_catalog?q=a&q=b", "_catalog?q=" + strings.Repeat("a", 256), "_catalog?q=late&n=1001"} {
+		if w := serveTestV2(d, rt, repo, http.MethodGet, path, nil); w.Code != http.StatusBadRequest {
+			t.Errorf("expected invalid search request, got %d", w.Code)
+		}
+	}
+}
+
+func TestOCIVersionOrderedTagsShareCursorWithSearch(t *testing.T) {
+	repo := domain.Repository{ID: domain.NewRepoID(), Name: "hosted", Type: domain.RepoTypeHosted}
+	rt := &listingRuntime{mockRuntime: newMockRuntime(), assets: make(map[domain.RepoID][]domain.Asset), denied: make(map[string]bool)}
+	for _, label := range []string{"2.19.9", "2.19.10", "2.19.10-rc.10", "2.19.10-rc.2", "2.19.9-rc.99", "latest", "develop", "v2.19.10", "2.20", "9.0.0"} {
+		path := "manifests/tags/team/app/" + label
+		rt.assets[repo.ID] = append(rt.assets[repo.ID], domain.Asset{Path: path, RepoID: repo.ID})
+		rt.denied[path] = label == "9.0.0"
+	}
+	d := New()
+	fetch := func(path string) ([]string, string) {
+		t.Helper()
+		w := serveTestV2(d, rt, repo, http.MethodGet, path, nil)
+		var page struct{ Tags []string }
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &page) != nil {
+			t.Fatalf("tag listing: %d %s", w.Code, w.Body.String())
+		}
+		return page.Tags, w.Header().Get("Link")
+	}
+	first, link := fetch("team/app/tags/list?order=version-desc&n=4")
+	if !reflect.DeepEqual(first, []string{"latest", "2.20", "2.19.10", "v2.19.10"}) ||
+		!strings.Contains(link, "order=version-desc") || !strings.Contains(link, "last=v2.19.10") {
+		t.Fatalf("first ordered page: %v; link: %s", first, link)
+	}
+	second, _ := fetch("team/app/tags/list?order=version-desc&n=4&last=v2.19.10")
+	if !reflect.DeepEqual(second, []string{"2.19.10-rc.10", "2.19.10-rc.2", "2.19.9", "2.19.9-rc.99"}) {
+		t.Fatalf("later ordered page: %v", second)
+	}
+	filtered, link := fetch("team/app/tags/list?order=version-desc&q=2.19&n=1")
+	if !reflect.DeepEqual(filtered, []string{"2.19.10"}) || !strings.Contains(link, "q=2.19") {
+		t.Fatalf("ordered search: %v; link: %s", filtered, link)
+	}
+	ascending, _ := fetch("team/app/tags/list?n=1")
+	if !reflect.DeepEqual(ascending, []string{"2.19.10"}) {
+		t.Fatalf("conventional client ordering changed: %v", ascending)
+	}
+}

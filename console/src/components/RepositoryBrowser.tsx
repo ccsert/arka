@@ -1,5 +1,5 @@
 import { repositoryAssetPage } from '../lib/repositoryQueries';
-import { useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
@@ -7,7 +7,6 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
-  Download,
   FileCode2,
   Folder,
   FolderOpen,
@@ -34,6 +33,7 @@ import {
   listRepositoryAssets,
 } from '../client/sdk.gen';
 import type {
+  Artifact,
   Asset,
   AssetDetailResponse,
   AssetEvidenceStatus,
@@ -43,6 +43,11 @@ import type {
   DirectoryDeleteResponse,
   Repository,
 } from '../client/types.gen';
+import { AssetDownloadLink } from './AssetDownloadLink';
+import { OciImagesBrowser } from './OciImagesBrowser';
+import { parseOciTagPath } from '../lib/ociBrowser';
+import { VersionFiles } from './VersionFiles';
+import { ArtifactComponentGroup } from './ArtifactComponentGroup';
 import { AssetPropertiesSection } from './AssetPropertiesSection';
 import { AssetSbomSection } from './AssetSbomSection';
 import { LicenseOutcomeBadge, LicenseTerms } from './licenses/LicenseControls';
@@ -55,15 +60,14 @@ import { FormatIcon } from './ui/FormatIcon';
 import { TextInput } from './ui/Input';
 import { AppSelect } from './ui/Select';
 import { copyToClipboard } from '../lib/clipboard';
-import { formatBytes, formatDate, getStoredToken, unwrap } from '../lib/api';
+import { formatBytes, formatDate, unwrap } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { isPathWithinDirectoryPrefix } from '../lib/m3Payloads';
 import { useToast } from './ui/Toast';
 
-type ViewMode = 'tree' | 'packages' | 'list';
+type ViewMode = 'images' | 'tree' | 'packages' | 'list';
 
 const TREE_PAGE_SIZE = 100;
-const ARTIFACT_FILES_PAGE_SIZE = 200;
 const LIST_PAGE_SIZE = 50;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -95,7 +99,16 @@ export function RepositoryBrowser({
 }) {
   const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [viewMode, setViewMode] = useState<ViewMode>('tree');
+  const initialPath = searchParams.get('path') ?? '';
+  const isOCI = repo.format === 'oci';
+  const initialView = searchParams.get('view');
+  const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    if (initialUploadOpen) return 'tree';
+    if (initialView === 'packages' && !isOCI) return 'packages';
+    if (initialView === 'list' || initialView === 'tree') return initialView;
+    return isOCI && (!initialPath || parseOciTagPath(initialPath)) ? 'images' : 'tree';
+  });
+  const [showRawOCI, setShowRawOCI] = useState(() => Boolean(isOCI && initialPath && !parseOciTagPath(initialPath)));
   const [filter, setFilter] = useState('');
   const [uploadModalOpen, setUploadModalOpen] = useState(initialUploadOpen);
   const [listOffset, setListOffset] = useState(0);
@@ -116,12 +129,20 @@ export function RepositoryBrowser({
 
   const queryPath = searchParams.get('path') ?? '';
   const [selectedPath, setSelectedPath] = useState(queryPath);
+  const [openedVersion, setOpenedVersion] = useState<Artifact>();
 
   useEffect(() => {
-    if (queryPath && queryPath !== selectedPath) {
+    if (queryPath !== selectedPath) {
+      if (!queryPath) didAutoSelectRef.current = true;
+      setOpenedVersion(undefined);
       setSelectedPath(queryPath);
     }
   }, [queryPath]);
+  useEffect(() => {
+    if (initialView === 'packages' && !isOCI) setViewMode('packages');
+    if (initialView === 'list' || initialView === 'tree') setViewMode(initialView);
+  }, [initialView, isOCI]);
+
 
   const selectAssetPath = (path: string) => {
     setSelectedPath(path);
@@ -154,27 +175,29 @@ export function RepositoryBrowser({
   // Server-side paginated assets query (used in List mode AND when prefix filter is typed in Tree mode).
   const isFiltered = filter.trim().length > 0;
   const showFilteredEvidence = showAssetEvidence && viewMode === 'tree' && isFiltered;
-  const { queryKey: assetPageKey, staleTime } = repositoryAssetPage(repo.id, filter.trim(), listOffset);
+  const treeRoot = isOCI && !showRawOCI ? 'manifests/tags/' : '';
+  const assetPrefix = treeRoot && !filter.trim().startsWith(treeRoot) ? treeRoot + filter.trim() : filter.trim();
+  const { queryKey: assetPageKey, staleTime } = repositoryAssetPage(repo.id, assetPrefix, listOffset);
   const pagedAssetsQuery = useQuery({
-    queryKey: showFilteredEvidence ? ['repository', repo.id, 'assets-paged-evidence', filter.trim(), listOffset] : assetPageKey,
+    queryKey: showFilteredEvidence ? ['repository', repo.id, 'assets-paged-evidence', assetPrefix, listOffset] : assetPageKey,
     staleTime,
     queryFn: async ({ signal }) =>
       unwrap(await listRepositoryAssets({
         path: { id: repo.id },
         query: {
-          prefix: filter.trim() || undefined,
+          prefix: assetPrefix || undefined,
           limit: LIST_PAGE_SIZE,
           offset: listOffset,
           includeEvidence: showFilteredEvidence || undefined,
         },
         signal,
       })),
-    enabled: Boolean(repo.id) && (viewMode === 'list' || isFiltered || !selectedPath),
+    enabled: Boolean(repo.id) && viewMode !== 'images' && (viewMode === 'list' || isFiltered || !selectedPath),
   });
 
   // Server-side paginated logical artifacts query (used in Packages mode).
   const pagedArtifactsQuery = useQuery({
-    queryKey: ['repository', repo.id, 'artifacts-paged', filter.trim(), pkgOffset],
+    queryKey: ['repository', repo.id, 'artifact-components', filter.trim(), pkgOffset],
     enabled: Boolean(repo.id) && viewMode === 'packages',
     queryFn: async () =>
       unwrap(
@@ -182,6 +205,7 @@ export function RepositoryBrowser({
           path: { id: repo.id },
           query: {
             q: filter.trim() || undefined,
+            groupBy: 'component',
             limit: LIST_PAGE_SIZE,
             offset: pkgOffset,
           },
@@ -191,7 +215,7 @@ export function RepositoryBrowser({
 
   // Auto-select first primary asset once on initial open when no ?path= is provided.
   useEffect(() => {
-    if (selectedPath || didAutoSelectRef.current) return;
+    if (viewMode === 'images' || viewMode === 'packages' || selectedPath || didAutoSelectRef.current) return;
     const firstBatch = pagedAssetsQuery.data?.items ?? [];
     if (firstBatch.length === 0) return;
     const primary =
@@ -200,7 +224,7 @@ export function RepositoryBrowser({
       didAutoSelectRef.current = true;
       setSelectedPath(primary.path);
     }
-  }, [selectedPath, pagedAssetsQuery.data]);
+  }, [selectedPath, pagedAssetsQuery.data, viewMode]);
 
   const detailQuery = useQuery({
     queryKey: ['repository', repo.id, 'asset-detail', selectedPath],
@@ -209,12 +233,56 @@ export function RepositoryBrowser({
       unwrap(await getRepositoryAssetDetail({ path: { id: repo.id }, query: { path: selectedPath } })),
   });
 
-  const pagedAssets = pagedAssetsQuery.data?.items ?? [];
+  const locatedDetail = detailQuery.data?.asset.path === selectedPath ? detailQuery.data : undefined;
+  const loadedAssets = pagedAssetsQuery.data?.items ?? [];
+  const pagedAssets = viewMode === 'list' && locatedDetail && !loadedAssets.some((a) => a.path === selectedPath)
+    ? [locatedDetail.asset, ...loadedAssets] : loadedAssets;
+  const selectedListButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (viewMode === 'list') selectedListButton.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [selectedPath, viewMode, pagedAssets.length]);
   const filteredEvidence = useAssetEvidenceByKey(pagedAssetsQuery.data?.evidence);
   const pagedAssetsTotal = pagedAssetsQuery.data?.total ?? 0;
   const pagedArtifacts = pagedArtifactsQuery.data?.items ?? [];
+  const locatedArtifact = locatedDetail?.artifact;
+  const activeVersion = locatedArtifact ?? openedVersion;
+  const openVersion = (version: Artifact) => {
+    if (activeVersion?.id === version.id) return;
+    didAutoSelectRef.current = true;
+    clearSelectedPath();
+    setOpenedVersion(version);
+  };
+  const sameComponent = (a: Artifact) => Boolean(activeVersion && a.namespace === activeVersion.namespace && a.name === activeVersion.name);
+  const components = activeVersion && !pagedArtifacts.some(sameComponent) ? [activeVersion, ...pagedArtifacts] : pagedArtifacts;
   const pagedArtifactsTotal = pagedArtifactsQuery.data?.total ?? 0;
   const isReadOnlyHosted = repo.type === 'hosted' && repo.writePolicy === 'deny';
+
+  const pullSnippet = detailQuery.data?.usageSnippets?.find((snippet) => snippet.title === 'docker pull');
+  const inspector = !selectedPath ? (
+              <div className="flex h-full min-h-64 items-center justify-center px-6 py-12 text-xs" style={{ color: 'var(--text-muted)' }}>
+                {t('browser.selectHint')}
+              </div>
+            ) : detailQuery.isLoading ? (
+              <div className="px-6 py-12 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                {t('common.loading')}
+              </div>
+            ) : detailQuery.isError ? (
+              <div className="px-6 py-8 text-xs" style={{ color: 'var(--status-danger-text)' }}>
+                {detailQuery.error.message}
+              </div>
+            ) : detailQuery.data ? (
+              <AssetInspectorPane
+                repo={repo}
+                detail={detailQuery.data}
+                assessmentRepositoryId={searchParams.get('licenseRepo') || undefined}
+                canDelete={canWrite && repo.type === 'hosted' && !isReadOnlyHosted}
+                deleting={deletingAsset}
+                onDelete={() => onDeleteAsset(detailQuery.data.asset.path)}
+                onSelectSibling={selectAssetPath}
+                hideSiblings={viewMode === 'packages' && Boolean(activeVersion)}
+                hideUsage={viewMode === 'images' && Boolean(pullSnippet)}
+              />
+            ) : null;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -229,8 +297,9 @@ export function RepositoryBrowser({
         >
           {(
             [
+              ...(isOCI ? [{ id: 'images', label: t('oci.images'), icon: Layers }] as const : []),
               { id: 'tree', label: t('browser.viewTree'), icon: FolderTree },
-              { id: 'packages', label: t('browser.viewPackages'), icon: Package },
+              ...(!isOCI ? [{ id: 'packages', label: t('browser.viewPackages'), icon: Package }] as const : []),
               { id: 'list', label: t('browser.viewList'), icon: List },
             ] as const
           ).map((opt) => {
@@ -240,8 +309,14 @@ export function RepositoryBrowser({
               <button
                 key={opt.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() => {
                   setViewMode(opt.id);
+                  setFilter('');
+                  if (opt.id !== 'packages') setOpenedVersion(undefined);
+                  const next = new URLSearchParams(searchParams);
+                  if (opt.id === 'images') next.delete('view'); else next.set('view', opt.id);
+                  setSearchParams(next, { replace: true });
                   setListOffset(0);
                   setPkgOffset(0);
                 }}
@@ -259,7 +334,15 @@ export function RepositoryBrowser({
         </div>
 
         <div className="flex items-center gap-2">
-          <TextInput
+          {isOCI && viewMode !== 'images' && (
+            <Button type="button" size="sm" variant="secondary" aria-pressed={showRawOCI} onClick={() => {
+              if (showRawOCI && !parseOciTagPath(selectedPath)) clearSelectedPath();
+              setShowRawOCI(!showRawOCI);
+              setListOffset(0);
+              didAutoSelectRef.current = false;
+            }}>{t('oci.internals')}</Button>
+          )}
+          {viewMode !== 'images' && <TextInput
             value={filter}
             onChange={(val) => {
               setFilter(val);
@@ -274,7 +357,7 @@ export function RepositoryBrowser({
             }
             leftIcon={<Search className="h-3.5 w-3.5" />}
             className="w-56 sm:w-64"
-          />
+          />}
           {canWrite && repo.type === 'hosted' && (
             <span
               className="inline-flex"
@@ -338,12 +421,25 @@ export function RepositoryBrowser({
         />
       )}
 
-      {totalAssetCount === 0 ? (
+      {viewMode === 'images' ? (
+        <div className="min-h-0 flex-1">
+          <OciImagesBrowser
+            key={repo.id}
+            name={repo.name}
+            repoId={repo.id}
+            selectedPath={selectedPath}
+            onChooseTag={(path) => path ? selectAssetPath(path) : clearSelectedPath()}
+            canDeleteTags={canWrite && repo.type === 'hosted' && !isReadOnlyHosted}
+            pullCommand={pullSnippet?.content}
+            inspector={inspector}
+          />
+        </div>
+      ) : totalAssetCount === 0 ? (
         <div className="px-6 py-16 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
           {t('repoDetail.noAssets')}
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-12">
+        <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(9rem,36%)_minmax(0,1fr)] overflow-hidden lg:grid-cols-12 lg:grid-rows-1">
           {/* Left Lazy-Loading / Paginated Navigator Pane */}
           <div
             className="flex min-h-0 flex-col border-b lg:col-span-5 lg:border-r lg:border-b-0"
@@ -354,10 +450,10 @@ export function RepositoryBrowser({
                 <div className="p-2">
                   <LazyTreeLevel
                     repoId={repo.id}
-                    prefix=""
+                    prefix={treeRoot}
                     depth={0}
                     treeGeneration={treeGeneration}
-                    canDirectoryDelete={canDirectoryDelete}
+                    canDirectoryDelete={canDirectoryDelete && !isReadOnlyHosted}
                     onRequestDeleteDir={setPendingDeleteDir}
                     selectedPath={selectedPath}
                     onSelectPath={selectAssetPath}
@@ -366,33 +462,31 @@ export function RepositoryBrowser({
                 </div>
               ) : viewMode === 'packages' ? (
                 <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                  {pagedArtifactsQuery.isLoading ? (
+                  {pagedArtifactsQuery.isLoading && components.length === 0 ? (
                     <div className="px-6 py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                       {t('common.loading')}
                     </div>
-                  ) : pagedArtifacts.length === 0 ? (
+                  ) : components.length === 0 ? (
                     <div className="px-6 py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                       {t('browser.noMatches')}
                     </div>
                   ) : (
-                    pagedArtifacts.map((art) => (
-                      <LazyArtifactRow
-                        key={art.id}
-                        repoId={repo.id}
-                        namespace={art.namespace}
-                        name={art.name}
-                        version={art.version}
-                        updatedAt={art.updatedAt}
-                        artifactId={art.id}
-                        selectedPath={selectedPath}
-                        onSelectPath={selectAssetPath}
+                    components.map((art) => (
+                      <ArtifactComponentGroup
+                        key={JSON.stringify([art.namespace, art.name])}
+                        component={art}
+                        locatedVersion={sameComponent(art) ? activeVersion : undefined}
+                        renderVersion={(v) => (
+                          <VersionRow key={v.id} version={v} selected={activeVersion?.id === v.id}
+                            onSelect={() => openVersion(v)} />
+                        )}
                       />
                     ))
                   )}
                 </div>
               ) : (
                 <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                  {pagedAssetsQuery.isLoading ? (
+                  {pagedAssetsQuery.isLoading && pagedAssets.length === 0 ? (
                     <div className="px-6 py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                       {t('common.loading')}
                     </div>
@@ -408,6 +502,8 @@ export function RepositoryBrowser({
                           key={a.id}
                           type="button"
                           onClick={() => selectAssetPath(a.path)}
+                          ref={active ? selectedListButton : undefined}
+                          aria-current={active ? 'true' : undefined}
                           className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
                           style={{
                             borderColor: 'var(--border-subtle)',
@@ -462,29 +558,12 @@ export function RepositoryBrowser({
 
           {/* Right Rich Asset Inspector Pane */}
           <div className="min-h-0 overflow-y-auto lg:col-span-7">
-            {!selectedPath ? (
-              <div className="flex h-full min-h-64 items-center justify-center px-6 py-12 text-xs" style={{ color: 'var(--text-muted)' }}>
-                {t('browser.selectHint')}
-              </div>
-            ) : detailQuery.isLoading ? (
-              <div className="px-6 py-12 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                {t('common.loading')}
-              </div>
-            ) : detailQuery.isError ? (
-              <div className="px-6 py-8 text-xs" style={{ color: 'var(--status-danger-text)' }}>
-                {detailQuery.error.message}
-              </div>
-            ) : detailQuery.data ? (
-              <AssetInspectorPane
-                repo={repo}
-                detail={detailQuery.data}
-                assessmentRepositoryId={searchParams.get('licenseRepo') || undefined}
-                canDelete={canWrite && repo.type === 'hosted'}
-                deleting={deletingAsset}
-                onDelete={() => onDeleteAsset(detailQuery.data.asset.path)}
-                onSelectSibling={selectAssetPath}
-              />
-            ) : null}
+            {viewMode === 'packages' && activeVersion && (
+              <VersionFiles key={activeVersion.id} repoId={repo.id} version={activeVersion}
+                locatedAsset={locatedArtifact?.id === activeVersion.id ? locatedDetail?.asset : undefined}
+                selectedPath={selectedPath} onSelect={selectAssetPath} />
+            )}
+            {(!activeVersion || viewMode !== 'packages' || selectedPath) && inspector}
           </div>
         </div>
       )}
@@ -742,7 +821,9 @@ function LazyTreeDirNode({
   const { t } = useI18n();
   const toast = useToast();
   // Auto-expand the branch leading to the currently selected path (e.g. deep-link from Global Search).
-  const isAncestor = selectedPath.startsWith(dir.prefix);
+  const compactPrefix = dir.compactPrefix ?? dir.prefix;
+  const compactSuffix = compactPrefix.slice(dir.prefix.length).replace(/\/$/, '');
+  const isAncestor = selectedPath.startsWith(compactPrefix);
   const [expanded, setExpanded] = useState(isAncestor);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -771,7 +852,7 @@ function LazyTreeDirNode({
 
   const handleCopyPrefix = async () => {
     setMenuOpen(false);
-    const ok = await copyToClipboard(dir.prefix);
+    const ok = await copyToClipboard(compactPrefix);
     if (ok) {
       toast.success(t('common.copied'), { durationMs: 2000 });
     } else {
@@ -785,6 +866,7 @@ function LazyTreeDirNode({
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 py-1.5 pr-1.5 text-left text-xs"
           style={{ paddingLeft: `${depth * 14 + 8}px`, color: 'var(--text-secondary)' }}
         >
@@ -798,16 +880,22 @@ function LazyTreeDirNode({
           ) : (
             <Folder className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
           )}
-          <span className="min-w-0 flex-1 truncate font-mono font-medium" title={dir.prefix}>
-            {dir.name}
+          <span className="min-w-0 flex-1 truncate font-mono font-medium" title={compactPrefix}>
+            {compactSuffix ? dir.name + '/' + compactSuffix : dir.name}
           </span>
           <span className="tabular-nums text-[10px]" style={{ color: 'var(--text-muted)' }}>
             {dir.itemCount}
           </span>
         </button>
 
-        {canDirectoryDelete && (
-          <div ref={menuRef} className="relative mr-1 shrink-0">
+        {canDirectoryDelete && <button type="button"
+          aria-label={t('dirDelete.deleteNamed', { path: compactPrefix })}
+          title={t('dirDelete.actionDelete')}
+          onClick={() => onRequestDeleteDir({ ...dir, prefix: compactPrefix })}
+          className="shrink-0 rounded p-1 text-[var(--text-muted)] transition-opacity hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-text)] focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0">
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>}
+        <div ref={menuRef} className="relative mr-1 shrink-0">
             <button
               type="button"
               aria-label={t('dirDelete.menuLabel')}
@@ -841,28 +929,27 @@ function LazyTreeDirNode({
                   <Copy className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
                   <span>{t('dirDelete.actionCopyPrefix')}</span>
                 </button>
-                <button
+                {canDirectoryDelete && <button
                   type="button"
                   role="menuitem"
                   onClick={() => {
                     setMenuOpen(false);
-                    onRequestDeleteDir(dir);
+                    onRequestDeleteDir({ ...dir, prefix: compactPrefix });
                   }}
                   className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-medium transition-colors hover:bg-[var(--status-danger-bg)]"
                   style={{ color: 'var(--status-danger-text)' }}
                 >
                   <Trash2 className="h-3.5 w-3.5 shrink-0" />
                   <span>{t('dirDelete.actionDelete')}</span>
-                </button>
+                </button>}
               </div>
             )}
           </div>
-        )}
       </div>
       {expanded && (
         <LazyTreeLevel
           repoId={repoId}
-          prefix={dir.prefix}
+          prefix={compactPrefix}
           depth={depth + 1}
           treeGeneration={treeGeneration}
           canDirectoryDelete={canDirectoryDelete}
@@ -876,149 +963,20 @@ function LazyTreeDirNode({
   );
 }
 
-function LazyArtifactRow({
-  repoId,
-  artifactId,
-  namespace,
-  name,
-  version,
-  updatedAt,
-  selectedPath,
-  onSelectPath,
-}: {
-  repoId: string;
-  artifactId: string;
-  namespace: string;
-  name: string;
-  version: string;
-  updatedAt?: string;
-  selectedPath: string;
-  onSelectPath: (path: string) => void;
-}) {
-  const { t } = useI18n();
-  const [expanded, setExpanded] = useState(false);
-  const filesId = useId();
-
-  const assetsQuery = useInfiniteQuery({
-    queryKey: ['repository', repoId, 'artifact-assets', artifactId],
-    enabled: expanded,
-    initialPageParam: 0,
-    queryFn: async ({ pageParam, signal }) =>
-      unwrap(await listRepositoryAssets({
-        path: { id: repoId },
-        query: { artifactId, limit: ARTIFACT_FILES_PAGE_SIZE, offset: pageParam },
-        signal,
-      })),
-    getNextPageParam: (page, _pages, offset) => {
-      const pageSize = page.items?.length ?? 0;
-      const nextOffset = offset + pageSize;
-      return pageSize > 0 && nextOffset < page.total ? nextOffset : undefined;
-    },
-  });
-
-  const matchingFiles = assetsQuery.data?.pages.flatMap((page) => page.items ?? []) ?? [];
-  const totalFiles = assetsQuery.data?.pages.at(-1)?.total ?? 0;
-
+function VersionRow({ version, selected, onSelect }: { version: Artifact; selected: boolean; onSelect: () => void }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (selected) ref.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [selected]);
   return (
-    <div style={{ borderColor: 'var(--border-subtle)' }}>
-      <button
-        type="button"
-        aria-expanded={expanded}
-        aria-controls={filesId}
-        onClick={() => setExpanded((v) => !v)}
-        className="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          {expanded ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60" />
-          )}
-          <Layers className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
-          <div className="min-w-0">
-            <div className="truncate font-mono">
-              {namespace && <span style={{ color: 'var(--text-muted)' }}>{namespace}/</span>}
-              <span className="font-medium" style={{ color: 'var(--text-primary)' }}>{name}</span>
-            </div>
-            {updatedAt && (
-              <div className="tabular-nums text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                {formatDate(updatedAt)}
-              </div>
-            )}
-          </div>
-        </div>
-        {version && (
-          <span className="shrink-0 font-mono text-[11px] font-medium" style={{ color: 'var(--accent-text)' }}>
-            @{version}
-          </span>
-        )}
-      </button>
-      <div id={filesId} hidden={!expanded} className="pb-2">
-        {expanded && (
-          <>
-            {assetsQuery.isLoading ? (
-              <div className="py-1.5 pl-9 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                {t('common.loading')}
-              </div>
-            ) : assetsQuery.isError && !assetsQuery.data ? (
-              <div className="py-1.5 pl-9 text-[11px]" style={{ color: 'var(--status-danger-text)' }}>
-                {assetsQuery.error.message}
-              </div>
-            ) : matchingFiles.length === 0 ? (
-              <div className="py-1.5 pl-9 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                {t('browser.artifactNoAssets')}
-              </div>
-            ) : (
-              matchingFiles.map((a) => {
-                const active = selectedPath === a.path;
-                const shortName = a.path.split('/').pop() ?? a.path;
-                return (
-                  <button
-                    key={a.id}
-                    type="button"
-                    onClick={() => onSelectPath(a.path)}
-                    className="flex w-full cursor-pointer items-center gap-2 py-1.5 pr-4 pl-9 text-left text-xs hover:bg-[var(--bg-hover)]"
-                    style={{
-                      backgroundColor: active ? 'var(--bg-active)' : 'transparent',
-                      color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-                    }}
-                  >
-                    <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: active ? 'var(--accent)' : 'var(--text-muted)' }} />
-                    <span className="min-w-0 flex-1 truncate font-mono" title={a.path}>{shortName}</span>
-                    <span className="tabular-nums text-[10px]" style={{ color: 'var(--text-muted)' }}>{formatBytes(a.sizeBytes)}</span>
-                  </button>
-                );
-              })
-            )}
-            {matchingFiles.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 py-1.5 pr-4 pl-9 text-[11px]"
-                style={{ color: 'var(--text-muted)' }}>
-                <span role="status" className="tabular-nums">
-                  {t('browser.artifactFileCount', { loaded: matchingFiles.length, total: totalFiles })}
-                </span>
-                {assetsQuery.hasNextPage && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    disabled={assetsQuery.isFetching}
-                    onClick={() => void assetsQuery.fetchNextPage()}
-                  >
-                    {assetsQuery.isFetchingNextPage ? t('common.loading')
-                      : assetsQuery.isFetchNextPageError ? t('common.retry') : t('browser.loadMore')}
-                  </Button>
-                )}
-                {assetsQuery.isFetchNextPageError && (
-                  <span role="alert" style={{ color: 'var(--status-danger-text)' }}>
-                    {assetsQuery.error.message}
-                  </span>
-                )}
-              </div>
-            )}
-          </>
-        )}
-      </div>
-    </div>
+    <button type="button" ref={ref} aria-current={selected ? 'true' : undefined}
+      onClick={onSelect} title={version.version}
+      className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs hover:bg-[var(--bg-hover)]"
+      style={{ backgroundColor: selected ? 'var(--bg-active)' : undefined }}>
+      <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+      <span className="min-w-0 flex-1 truncate font-mono font-medium">{version.version || '—'}</span>
+      {version.updatedAt && <span className="shrink-0 text-[10px] tabular-nums text-[var(--text-muted)]">{formatDate(version.updatedAt)}</span>}
+    </button>
   );
 }
 
@@ -1062,20 +1020,23 @@ function AssetInspectorPane({
   deleting,
   onDelete,
   onSelectSibling,
+  hideSiblings = false,
+  hideUsage = false,
 }: {
-  repo: Pick<Repository, 'id' | 'type' | 'anonymousRead'>;
+  repo: Pick<Repository, 'id' | 'type' | 'anonymousRead' | 'format'>;
   detail: AssetDetailResponse;
   assessmentRepositoryId?: string;
   canDelete: boolean;
   deleting: boolean;
   onDelete: () => void;
   onSelectSibling: (path: string) => void;
+  hideSiblings?: boolean;
+  hideUsage?: boolean;
 }) {
   const { t } = useI18n();
   const toast = useToast();
   const [copiedUsage, setCopiedUsage] = useState(false);
-  const [downloading, setDownloading] = useState(false);
-  const snippets = detail.usageSnippets ?? [];
+  const snippets = (detail.usageSnippets ?? []).filter((snippet) => !hideUsage || snippet.title !== 'docker pull');
   const [selectedSnippetIdx, setSelectedSnippetIdx] = useState(0);
   const assessmentQuery = useQuery({
     queryKey: buildAssetSbomQueryKey(detail.asset.id, assessmentRepositoryId, 'cyclonedx'),
@@ -1109,35 +1070,6 @@ function AssetInspectorPane({
   };
 
   const filename = detail.filename || detail.asset.path.split('/').at(-1) || detail.asset.path;
-
-  const downloadPrivateAsset = async (event: ReactMouseEvent<HTMLAnchorElement>) => {
-    if (repo.anonymousRead) return;
-    event.preventDefault();
-    if (downloading) return;
-
-    setDownloading(true);
-    try {
-      const token = getStoredToken();
-      const url = new URL(detail.downloadPath, window.location.origin);
-      if (!token || url.origin !== window.location.origin) throw new Error('Invalid asset download session or URL');
-      if (/^\/api(?:\/|$)/i.test(decodeURIComponent(url.pathname).replace(/\/+/g, '/'))) throw new Error('Invalid protocol download URL');
-      // Navigation links cannot send the Console's Bearer session on protocol routes.
-      const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-      if (!response.ok) throw new Error(`Asset download returned HTTP ${response.status}`);
-      const objectUrl = URL.createObjectURL(await response.blob());
-      const link = document.createElement('a');
-      link.href = objectUrl;
-      link.download = filename;
-      document.body.append(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(objectUrl);
-    } catch {
-      toast.error(t('inspector.downloadFailed'));
-    } finally {
-      setDownloading(false);
-    }
-  };
 
   const originLabel =
     detail.asset.origin === 'proxy_cache'
@@ -1201,25 +1133,16 @@ function AssetInspectorPane({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            <CopyButton
-              value={`${window.location.origin}${detail.downloadPath}`}
+            {detail.downloadPath && <CopyButton
+              value={new URL(detail.downloadPath, window.location.origin).href}
               label={t('search.copyUrl')}
-            />
-            <a
-              href={detail.downloadPath}
-              download={filename}
-              aria-disabled={downloading || undefined}
-              onClick={(event) => void downloadPrivateAsset(event)}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
-              style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)', color: 'var(--text-primary)' }}
-            >
-              <Download className="h-3.5 w-3.5" />
-              {t('common.download')}
-            </a>
+            />}
+            <AssetDownloadLink path={detail.downloadPath} filename={filename} authenticated={!repo.anonymousRead}
+              manifest={repo.format === 'oci' && Boolean(parseOciTagPath(detail.asset.path))} />
             {canDelete && (
               <Button size="sm" variant="danger" disabled={deleting} onClick={onDelete}>
                 <Trash2 className="h-3.5 w-3.5" />
-                {t('common.delete')}
+                {t(repo.format === 'oci' && parseOciTagPath(detail.asset.path) ? 'oci.deleteTag' : 'common.delete')}
               </Button>
             )}
           </div>
@@ -1467,7 +1390,7 @@ function AssetInspectorPane({
       )}
 
       {/* Sibling Files */}
-      {siblings.length > 0 && (
+      {!hideSiblings && siblings.length > 0 && (
         <section className="px-6 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
           <h3 className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
             {t('inspector.siblingsTitle')} ({siblings.length})

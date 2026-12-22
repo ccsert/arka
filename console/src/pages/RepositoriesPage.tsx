@@ -5,6 +5,8 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Check,
+  Minus,
   Database,
   Globe,
   Plus,
@@ -20,10 +22,12 @@ import {
   listFormats,
   listRepositories,
   listStoragePools,
+  updateRepository,
 } from '../client/sdk.gen';
+import type { Repository } from '../client/types.gen';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
-import { CopyButton } from '../components/ui/CopyButton';
+import { RepositoryClientEndpoint } from '../components/RepositoryClientEndpoint';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ErrorState } from '../components/ui/ErrorState';
 import { AccessBadge, FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
@@ -159,6 +163,55 @@ export function RepositoriesPage() {
     }
   }, [repos.data, repos.isPlaceholderData, page, lastPage, paginationKey]);
 
+  const selectionKey = JSON.stringify([paginationKey, page]);
+  const [selection, setSelection] = useState<{ key: string; ids: Set<string> }>({ key: '', ids: new Set() });
+  const selectedIds = selection.key === selectionKey ? selection.ids : new Set<string>();
+  if (selection.key !== selectionKey) setSelection({ key: selectionKey, ids: new Set() });
+  const selected = repoList.filter((repo) => selectedIds.has(repo.id));
+  const [accessChange, setAccessChange] = useState<{ anonymousRead: boolean; targets: Repository[] } | null>(null);
+  const [failedAccess, setFailedAccess] = useState<{ repo: Repository; message: string }[]>([]);
+  const [appliedAccess, setAppliedAccess] = useState(0);
+
+  const bulkAccess = useMutation({
+    mutationFn: async ({ anonymousRead, targets }: NonNullable<typeof accessChange>) => {
+      const failed: typeof failedAccess = [];
+      for (const repo of targets) {
+        try {
+          const result = unwrap(await updateRepository({ path: { id: repo.id }, body: { anonymousRead } }));
+          if (result.anonymousRead !== anonymousRead) throw new Error(t('repos.bulkUnconfirmed'));
+          void qc.invalidateQueries({ queryKey: ['repository', repo.id] });
+        } catch (error) {
+          failed.push({ repo, message: error instanceof Error ? error.message : t('repos.bulkUnconfirmed') });
+        }
+      }
+      return { failed, changed: targets.length - failed.length };
+    },
+    onSuccess: async ({ failed, changed }) => {
+      await qc.invalidateQueries({ queryKey: ['repositories'] });
+      setAppliedAccess((count) => count + changed);
+      setFailedAccess(failed);
+      if (failed.length === 0) {
+        toast.success(t('repos.bulkDone', { count: appliedAccess + changed }));
+        setAccessChange(null);
+        setSelection({ key: selectionKey, ids: new Set() });
+      }
+    },
+  });
+
+  const toggleSelection = (id: string) => {
+    const ids = new Set(selectedIds);
+    if (ids.has(id)) ids.delete(id); else ids.add(id);
+    setSelection({ key: selectionKey, ids });
+  };
+
+  const openAccessChange = (anonymousRead: boolean) => {
+    const targets = selected.filter((repo) => repo.anonymousRead !== anonymousRead);
+    if (!isAdmin || !targets.length) return;
+    setAppliedAccess(0);
+    setFailedAccess([]);
+    setAccessChange({ anonymousRead, targets });
+  };
+
   const deleteMut = useMutation({
     mutationFn: async (id: string) => unwrapVoid(await deleteRepository({ path: { id } })),
     onSuccess: () => {
@@ -265,6 +318,17 @@ export function RepositoriesPage() {
         </div>
       </div>
 
+      {isAdmin && selected.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-6 py-2 text-xs">
+          <span className="mr-1 font-medium tabular-nums" role="status">{t('repos.bulkSelected', { count: selected.length })}</span>
+          <Button size="sm" variant="secondary" disabled={selected.every((repo) => repo.anonymousRead)}
+            onClick={() => openAccessChange(true)}>{t('repos.bulkEnable')}</Button>
+          <Button size="sm" variant="secondary" disabled={selected.every((repo) => !repo.anonymousRead)}
+            onClick={() => openAccessChange(false)}>{t('repos.bulkDisable')}</Button>
+          <Button size="sm" variant="ghost" onClick={() => setSelection({ key: selectionKey, ids: new Set() })}>{t('repos.bulkClear')}</Button>
+        </div>
+      )}
+
       {/* Full-bleed Linear Table */}
       {repos.isError ? (
         <ErrorState error={repos.error} onRetry={() => void repos.refetch()} />
@@ -279,7 +343,16 @@ export function RepositoriesPage() {
               }}
             >
               <tr>
-                <th className="whitespace-nowrap px-6 py-2.5">
+                {isAdmin && <th className="w-10 pl-5">
+                  <RepositorySelection checked={repoList.length > 0 && selected.length === repoList.length}
+                    mixed={selected.length > 0 && selected.length < repoList.length}
+                    disabled={repoList.length === 0}
+                    label={t('repos.bulkSelectPage')}
+                    onChange={() => setSelection({ key: selectionKey, ids: new Set(
+                      selected.length === repoList.length ? [] : repoList.map((repo) => repo.id),
+                    ) })} />
+                </th>}
+                <th className={isAdmin ? 'whitespace-nowrap px-2 py-2.5' : 'whitespace-nowrap px-6 py-2.5'}>
                   <SortHeader
                     label={t('repos.colName')}
                     active={sortField === 'name'}
@@ -321,10 +394,10 @@ export function RepositoriesPage() {
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
               {(repos.isPending || repos.isPlaceholderData) ? (
-                <TableSkeleton rows={6} columns={7} />
+                <TableSkeleton rows={6} columns={isAdmin ? 8 : 7} />
               ) : repoList.length === 0 ? (
                 <tr>
-                  <td colSpan={7}>
+                  <td colSpan={isAdmin ? 8 : 7}>
                     <EmptyState
                       icon={<Database className="h-4 w-4" />}
                       title={t('repos.empty')}
@@ -345,10 +418,13 @@ export function RepositoriesPage() {
                 </tr>
               ) : (
                 repoList.map((repo) => {
-                  const fullEndpoint = `${window.location.origin}/repository/${repo.name}/`;
                   return (
                     <tr key={repo.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
-                      <td className="px-6 py-2.5">
+                      {isAdmin && <td className="w-10 pl-5">
+                        <RepositorySelection checked={selectedIds.has(repo.id)} label={t('repos.bulkSelectRepo', { name: repo.name })}
+                          onChange={() => toggleSelection(repo.id)} />
+                      </td>}
+                      <td className={isAdmin ? 'px-2 py-2.5' : 'px-6 py-2.5'}>
                         <div className="flex min-w-0 items-center gap-2.5">
                           <FormatIcon format={repo.format} size="sm" framed />
                           <Link
@@ -426,15 +502,12 @@ export function RepositoriesPage() {
                         )}
                       </td>
                       <td className="hidden whitespace-nowrap px-4 py-2.5 font-mono text-xs xl:table-cell" style={{ color: 'var(--text-muted)' }}>
-                        <span className="inline-flex items-center gap-1">
-                          <span>/repository/{repo.name}/</span>
-                          <CopyButton value={fullEndpoint} />
-                        </span>
+                        <RepositoryClientEndpoint repo={repo} />
                       </td>
                       <td className="whitespace-nowrap px-6 py-2.5 text-right">
                         <div className="inline-flex items-center gap-1">
                           <span className="xl:hidden">
-                            <CopyButton value={fullEndpoint} title={t('repos.colEndpoint')} />
+                            <RepositoryClientEndpoint repo={repo} compact />
                           </span>
                           {repo.type === 'hosted' &&
                             hasRepoAction(repo, 'write') &&
@@ -510,6 +583,40 @@ export function RepositoriesPage() {
         />
       )}
 
+      {isAdmin && accessChange && <Modal open onOpenChange={(open) => {
+        if (!open && !bulkAccess.isPending) setAccessChange(null);
+      }} title={t(accessChange.anonymousRead ? 'repos.bulkEnable' : 'repos.bulkDisable')}
+        description={t(accessChange.anonymousRead ? 'repos.bulkEnableImpact' : 'repos.bulkDisableImpact')}>
+        {failedAccess.length ? (
+          <div role="alert" className="text-xs">
+            <p className="mb-2 font-medium">{t('repos.bulkPartial', { changed: appliedAccess, failed: failedAccess.length })}</p>
+            <ul className="max-h-52 divide-y divide-[var(--border-subtle)] overflow-auto">
+              {failedAccess.map(({ repo, message }) => <li key={repo.id} className="break-words py-1.5">
+                <span className="font-mono font-medium">{repo.name}</span>: {message}
+              </li>)}
+            </ul>
+          </div>
+        ) : (
+          <ul className="max-h-52 divide-y divide-[var(--border-subtle)] overflow-auto text-xs">
+            {accessChange.targets.map((repo) => <li key={repo.id} className="flex items-center justify-between gap-2 py-1.5">
+              <span className="truncate font-mono" title={repo.name}>{repo.name}</span>
+              <RepoTypeBadge type={repo.type} />
+            </li>)}
+          </ul>
+        )}
+        <footer className="mt-4 flex justify-end gap-2">
+          <Button size="sm" variant="secondary" disabled={bulkAccess.isPending} onClick={() => setAccessChange(null)}>
+            {t(failedAccess.length ? 'common.close' : 'common.cancel')}
+          </Button>
+          <Button size="sm" variant="primary" disabled={bulkAccess.isPending} onClick={() => bulkAccess.mutate({
+            anonymousRead: accessChange.anonymousRead,
+            targets: failedAccess.length ? failedAccess.map(({ repo }) => repo) : accessChange.targets,
+          })}>
+            {bulkAccess.isPending ? t('common.loading') : failedAccess.length ? t('repos.bulkRetry') : t('repos.bulkApply', { count: accessChange.targets.length })}
+          </Button>
+        </footer>
+      </Modal>}
+
       <ConfirmDialog
         open={Boolean(pendingDelete)}
         onOpenChange={(open) => {
@@ -528,6 +635,17 @@ export function RepositoriesPage() {
       />
     </div>
   );
+}
+
+function RepositorySelection({ checked, mixed = false, disabled = false, label, onChange }: {
+  checked: boolean; mixed?: boolean; disabled?: boolean; label: string; onChange: () => void;
+}) {
+  return <button type="button" role="checkbox" aria-checked={mixed ? 'mixed' : checked} aria-label={label}
+    title={label} disabled={disabled} onClick={onChange}
+    className="grid size-4 place-items-center rounded border border-[var(--border-strong)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] disabled:opacity-40"
+    style={{ backgroundColor: checked || mixed ? 'var(--accent)' : undefined, color: checked || mixed ? 'white' : undefined }}>
+    {checked ? <Check size={12} /> : mixed ? <Minus size={12} /> : null}
+  </button>;
 }
 
 function SortHeader({

@@ -315,7 +315,11 @@ func searchCandidateSQL(filters spi.AssetSearchFilters, scope spi.AssetSearchSco
 }
 
 func scopedSearchPage(ctx context.Context, tx readQueries, q assetSearchSQL, limit, offset int, allowed func(domain.RepoID, string) bool) ([]spi.AssetSearchMatch, int64, error) {
-	sql := q.with + " SELECT id,repo_id,path FROM (" + q.keys() + ") hits ORDER BY repo_name,path"
+	keys := q.keys()
+	sql := q.with + " SELECT id,repo_id,path FROM (" + keys + ") hits ORDER BY repo_name,path"
+	if q.filters.VersionFirst {
+		sql = q.with + ", hits AS MATERIALIZED (" + keys + ") SELECT h.id,h.repo_id,h.path" + searchVersionSource + " ORDER BY " + searchVersionOrder
+	}
 	rows, err := tx.Query(ctx, sql, q.args...)
 	if err != nil {
 		return nil, 0, err

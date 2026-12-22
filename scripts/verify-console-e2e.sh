@@ -143,6 +143,10 @@ env -i ARKA_ENV=development ARKA_CREDENTIAL_KEY="$credential_key" ARKA_AUTH_SIGN
 arka_pid=$!
 wait_http "$arka_url/api/v1/ready" "$arka_pid"
 
+fixture_db_container=''
+if "$postgres_owned"; then fixture_db_container="$postgres_container"; fi
+
+ARKA_CONSOLE_E2E_FIXTURE_DB_CONTAINER="$fixture_db_container" \
 ARKA_CONSOLE_E2E_URL="$arka_url" ARKA_CONSOLE_E2E_ADMIN_PASSWORD="$admin_password" \
     ARKA_CONSOLE_E2E_NEXUS_URL="$nexus_url" \
     ARKA_CONSOLE_E2E_RESULTS="${artifact_dir:-$work_dir}/test-results" TMPDIR="$work_dir" \

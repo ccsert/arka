@@ -127,6 +127,7 @@ export const AUDIT_ACTION_CATALOG: readonly AuditActionMeta[] = [
   { action: 'blob_gc.run', category: 'operations', labelKey: 'auditAction.blob_gc.run', risk: 'sensitive' },
   { action: 'job.enqueue', category: 'operations', labelKey: 'auditAction.job.enqueue', risk: 'normal' },
   { action: 'job.cancel', category: 'operations', labelKey: 'auditAction.job.cancel', risk: 'normal' },
+  { action: 'job.acknowledgement.update', category: 'operations', labelKey: 'auditAction.job.acknowledgement.update', risk: 'normal' },
   { action: 'job.retry', category: 'operations', labelKey: 'auditAction.job.retry', risk: 'normal' },
 
   // Migration

@@ -321,7 +321,7 @@ function guardsDownloadPath(statement, url, checker) {
 function guardedProtocolDownload(file, call, argument, checker) {
   // The one Bearer-authenticated protocol download must immediately follow
   // its rejecting guard in the handler's try block.
-  if (file !== 'components/RepositoryBrowser.tsx' || !ts.isAwaitExpression(call.parent)) return undefined;
+  if (file !== 'components/AssetDownloadLink.tsx' || !ts.isAwaitExpression(call.parent)) return undefined;
   const response = call.parent.parent;
   if (!ts.isVariableDeclaration(response) || !ts.isIdentifier(response.name) ||
       response.name.text !== 'response' || constDeclaration(response.name, checker) !== response) return undefined;
@@ -338,22 +338,21 @@ function guardedProtocolDownload(file, call, argument, checker) {
       binding.name.text !== 'downloadPrivateAsset' || constDeclaration(binding.name, checker) !== binding) return undefined;
   const handlerBlock = binding.parent.parent.parent;
   const pane = handlerBlock.parent;
-  if (!ts.isFunctionDeclaration(pane) || pane.name?.text !== 'AssetInspectorPane' ||
+  if (!ts.isFunctionDeclaration(pane) || pane.name?.text !== 'AssetDownloadLink' ||
       pane.body !== handlerBlock || !ts.isSourceFile(pane.parent)) return undefined;
   const url = constDeclaration(argument, checker);
   const target = url?.initializer;
   if (!target || url.parent.parent.parent !== block || !ts.isNewExpression(target) ||
       !globalIdentifier(target.expression, ['URL'], checker) || target.arguments?.length !== 2 ||
       !isSameOriginBase(target.arguments[1], checker)) return undefined;
-  const downloadPath = accessedMember(target.arguments[0], checker);
-  if (downloadPath?.name !== 'downloadPath' || !downloadPath.receiver ||
-      !ts.isIdentifier(downloadPath.receiver) || downloadPath.receiver.text !== 'detail') return undefined;
-  const detail = checker.getSymbolAtLocation(downloadPath.receiver)?.valueDeclaration;
-  if (!detail || !ts.isBindingElement(detail) || !pane.parameters.includes(detail.parent.parent)) return undefined;
+  const path = target.arguments[0];
+  if (!ts.isIdentifier(path) || path.text !== 'path') return undefined;
+  const bindingPath = checker.getSymbolAtLocation(path)?.valueDeclaration;
+  if (!bindingPath || !ts.isBindingElement(bindingPath) || !pane.parameters.includes(bindingPath.parent.parent)) return undefined;
   const index = block.statements.indexOf(statement);
   const pathGuard = block.statements[index - 1];
   if (guardsDownloadOrigin(block.statements[index - 2], url, checker) && guardsDownloadPath(pathGuard, url, checker)) {
-    return { handler, url, condition: pathGuard.expression };
+    return { handler, url, condition: pathGuard.expression, origin: block.statements[index - 2].expression };
   }
   return undefined;
 }
@@ -586,16 +585,16 @@ test('only the guarded protocol download call is exempt', () => {
   const originGuard = "if (!token || url.origin !== window.location.origin) throw new Error('invalid download origin');";
   const pathGuard = String.raw`if (/^\/api(?:\/|$)/i.test(decodeURIComponent(url.pathname).replace(/\/+/g, '/'))) throw new Error('invalid protocol path');`;
   const component = fixture(`
-    function AssetInspectorPane({ detail }) {
+    function AssetDownloadLink({ path }) {
       const downloadPrivateAsset = async () => {
         try {
-          const url = new URL(detail.downloadPath, window.location.origin);
+          const url = new URL(path, window.location.origin);
           ${originGuard}
           ${pathGuard}
           const response = await fetch(url);
           await fetch(url);
           {
-            const url = new URL(detail.downloadPath, window.location.origin);
+            const url = new URL(path, window.location.origin);
             ${originGuard}
             ${pathGuard}
             const response = await fetch(url);
@@ -603,8 +602,8 @@ test('only the guarded protocol download call is exempt', () => {
         } catch {}
       };
     }
-    fetch(new URL(detail.downloadPath, window.location.origin));
-  `, 'components/RepositoryBrowser.tsx');
+    fetch(new URL(path, window.location.origin));
+  `, 'components/AssetDownloadLink.tsx');
   const calls = inspectConsoleSource(component.file, component.relativePath, component.checker, new Set());
   assert.deepEqual(calls.map(issue => issue.split(':')[1]), ['9', '14', '19']);
 
@@ -618,25 +617,25 @@ test('only the guarded protocol download call is exempt', () => {
 test('guarded sibling try blocks share a single download exemption', () => {
   const guardedTry = String.raw`
     try {
-      const url = new URL(detail.downloadPath, window.location.origin);
+      const url = new URL(path, window.location.origin);
       if (url.origin !== window.location.origin) throw new Error('invalid origin');
       if (/^\/api(?:\/|$)/i.test(decodeURIComponent(url.pathname).replace(/\/+/g, '/'))) throw new Error('invalid path');
       const response = await fetch(url);
     } catch {}`;
   const component = fixture(`
-    function AssetInspectorPane({ detail }) {
+    function AssetDownloadLink({ path }) {
       const downloadPrivateAsset = async () => {
         ${guardedTry}
         ${guardedTry}
       };
     }
-  `, 'components/RepositoryBrowser.tsx');
+  `, 'components/AssetDownloadLink.tsx');
   const issues = inspectConsoleSource(component.file, component.relativePath, component.checker, new Set());
   assert.deepEqual(issues.map(issue => issue.split(':')[1]), ['16']);
 });
 
 test('the production download guard rejects repeated slashes before /api', () => {
-  const relativePath = 'components/RepositoryBrowser.tsx';
+  const relativePath = 'components/AssetDownloadLink.tsx';
   const source = readFileSync(path.join(consoleSrc, relativePath), 'utf8');
   const { file, checker } = fixture(source, relativePath);
   const guards = [];
@@ -649,8 +648,13 @@ test('the production download guard rejects repeated slashes before /api', () =>
   }
   visit(file);
   assert.equal(guards.length, 1);
-  const { condition, url } = guards[0];
-  const rejects = href => runInNewContext(condition.getText(), { [url.name.text]: new URL(href) });
+  const { condition, origin, url } = guards[0];
+  const rejects = href => {
+    const scope = { [url.name.text]: new URL(href), window: { location: { origin: 'https://console.invalid' } }, token: 'fixture' };
+    return runInNewContext(origin.getText(), scope) || runInNewContext(condition.getText(), scope);
+  };
+  assert.equal(rejects('https://external.invalid/repository/releases/manifest.json'), true);
+  assert.equal(rejects('https://console.invalid/%61pi/v1/auth/me'), true);
   assert.equal(rejects('https://console.invalid//api/v1/ready'), true);
   assert.equal(rejects('https://console.invalid/%2fapi/v1/ready'), true);
   assert.equal(rejects('https://console.invalid/repository/releases/manifest.json'), false);

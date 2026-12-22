@@ -199,3 +199,24 @@ func TestLiveSearchUsesDirectorySnapshot(t *testing.T) {
 		t.Fatal(found, total, err)
 	}
 }
+
+func TestLiveRetentionCannotDeleteAfterNewDownload(t *testing.T) {
+	s, r, base := usageFixture(t)
+	ctx := t.Context()
+	base.Path = "retention/idle-candidate"
+	a, err := s.UpsertAsset(ctx, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordAssetDownload(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := s.DeleteAssetsIfUnchanged(ctx, r.ID, []domain.Asset{a})
+	if err != nil || len(ids) != 0 {
+		t.Fatalf("stale candidate removed: %v %v", ids, err)
+	}
+	current, err := s.GetAssetByPath(ctx, r.ID, a.Path)
+	if err != nil || current.LastDownloadedAt == nil {
+		t.Fatalf("asset activity lost: %v %v", current.LastDownloadedAt, err)
+	}
+}

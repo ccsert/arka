@@ -13,17 +13,20 @@ func (s *Store) DeleteAssetsIfUnchanged(ctx context.Context, repo domain.RepoID,
 	dates := make([]time.Time, len(assets))
 	blobs := make([]domain.BlobID, len(assets))
 	sizes := make([]int64, len(assets))
+	downloads := make([]*time.Time, len(assets))
 	for i, a := range assets {
 		if a.RepoID != repo {
 			return nil, domain.InvalidInput("mixed repositories in retention batch")
 		}
 		ids[i], dates[i], blobs[i], sizes[i] = a.ID, a.UpdatedAt, a.BlobID, a.SizeBytes
+		downloads[i] = a.LastDownloadedAt
 	}
 	var deleted []domain.AssetID
 	err := s.withRepositoryWrite(ctx, repo, func(tx pgx.Tx, _ lockedRepositoryUsage) error {
-		rows, err := tx.Query(ctx, `DELETE FROM assets a USING unnest($2::uuid[], $3::timestamptz[], $4::uuid[], $5::bigint[]) old(id,updated,blob,size)
+		rows, err := tx.Query(ctx, `DELETE FROM assets a USING unnest($2::uuid[], $3::timestamptz[], $4::uuid[], $5::bigint[], $6::timestamptz[]) old(id,updated,blob,size,downloaded)
 			WHERE a.repo_id=$1 AND a.id=old.id AND a.updated_at=old.updated AND a.blob_id=old.blob AND a.size_bytes=old.size
-			RETURNING a.id`, repo, ids, dates, blobs, sizes)
+ AND a.last_downloaded_at IS NOT DISTINCT FROM old.downloaded
+			RETURNING a.id`, repo, ids, dates, blobs, sizes, downloads)
 		if err != nil {
 			return err
 		}

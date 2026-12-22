@@ -1,8 +1,10 @@
+import { RepositoryPanel, repositorySection } from './RepositoryPanel';
 import { useState } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useQuery } from '@tanstack/react-query';
 import { Check, Copy } from 'lucide-react';
 import { getRepositorySnippets } from '../../client/sdk.gen';
+import { ErrorState } from '../../components/ui/ErrorState';
 import { Button } from '../../components/ui/Button';
 import { useToast } from '../../components/ui/Toast';
 import { unwrap } from '../../lib/api';
@@ -33,9 +35,12 @@ export function RepositorySnippetsTab({ id, active }: { id: string; active: bool
 
   return (
     <Tabs.Content value="snippets" className="min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden">
-      <div className="max-w-5xl divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+      <RepositoryPanel divided>
+        {snippetsQuery.isPending && active && <p role="status" className={repositorySection + ' text-xs text-[var(--text-muted)]'}>{t('common.loading')}</p>}
+        {snippetsQuery.isError && <div className={repositorySection}><ErrorState error={snippetsQuery.error} onRetry={() => void snippetsQuery.refetch()} /></div>}
+        {snippetsQuery.isSuccess && !snippetsQuery.data?.items?.length && <p className={repositorySection + ' text-xs text-[var(--text-muted)]'}>{t('repoDetail.noSnippets')}</p>}
         {(snippetsQuery.data?.items ?? []).map((sn) => (
-          <div key={sn.title} className="px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div key={sn.title} className={repositorySection}>
             <div className="flex items-start justify-between gap-2">
               <div>
                 <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -71,7 +76,7 @@ export function RepositorySnippetsTab({ id, active }: { id: string; active: bool
             </pre>
           </div>
         ))}
-      </div>
+      </RepositoryPanel>
     </Tabs.Content>
   );
 }

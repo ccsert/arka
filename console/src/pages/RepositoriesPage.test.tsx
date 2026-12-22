@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { client } from '../client/client.gen';
 import type { Repository } from '../client/types.gen';
 import { ToastProvider } from '../components/ui/Toast';
+import { setStoredToken } from '../lib/api';
 import { AuthProvider } from '../lib/auth';
 import { I18nProvider } from '../lib/i18n';
 import { ThemeProvider } from '../lib/theme';
@@ -41,15 +42,23 @@ afterEach(async () => {
   queryClient.clear();
   container.remove();
   localStorage.removeItem('arka_locale');
+  setStoredToken(null);
   client.setConfig(originalConfig);
   vi.unstubAllGlobals();
 });
 
-async function renderDirectory(respond: (query: URLSearchParams) => Response) {
+async function renderDirectory(respond: (query: URLSearchParams) => Response,
+  mutate?: (name: string, body: unknown) => Response, role?: 'admin' | 'member') {
+  if (role) setStoredToken('test-token');
   client.setConfig({
     baseUrl: 'https://registry.test',
     fetch: async (request) => {
-      const url = new URL((request instanceof Request ? request : new Request(request)).url);
+      const incoming = request instanceof Request ? request : new Request(request);
+      const url = new URL(incoming.url);
+      if (role && url.pathname === '/api/v1/auth/me') return Response.json({
+        userId: 'test-user', username: 'test-user', authenticated: true, role,
+      });
+      if (incoming.method === 'PATCH' && mutate) return mutate(url.pathname.split('/').at(-1) ?? '', await incoming.json());
       if (url.pathname === '/api/v1/formats') return Response.json({ items: [], total: 0 });
       if (url.pathname === '/api/v1/repositories') return respond(url.searchParams);
       return Response.json({}, { status: 404 });
@@ -85,7 +94,7 @@ function waitForRepo(name: string) {
 }
 
 async function click(label: string) {
-  const control = [...container.querySelectorAll<HTMLElement>('a,button')].find((element) => element.textContent?.trim() === label);
+  const control = [...document.body.querySelectorAll<HTMLElement>('a,button')].find((element) => element.textContent?.trim() === label || element.getAttribute('aria-label') === label);
   if (!control) throw new Error(`Cannot find ${label}`);
   await act(async () => control.click());
 }
@@ -143,4 +152,49 @@ it('retries a failed directory request and shows the filtered empty state', asyn
   await waitForUI(() => expect(container.textContent).toContain('No matching repositories.'));
   expect(container.textContent).toContain('Clear filters');
   expect(requests.map((q) => [q.get('offset'), q.get('format')])).toEqual([['0', 'raw'], ['0', 'raw']]);
+});
+
+it('confirms only selected changes, reports failures, and retries only failed repositories', async () => {
+  const rows = [
+    { ...repository('alpha'), anonymousRead: false },
+    { ...repository('beta'), anonymousRead: false, type: 'group' as const, memberIds: ['alpha'] },
+    repository('already-public'),
+    { ...repository('unselected-private'), anonymousRead: false },
+  ];
+  const writes: [string, unknown][] = [];
+  let failBeta = true;
+  await renderDirectory(() => Response.json({ items: rows, total: 4 }), (name, body) => {
+    writes.push([name, body]);
+    if (name === 'beta' && failBeta) {
+      failBeta = false;
+      return Response.json({ detail: 'Concurrent configuration update' }, { status: 409 });
+    }
+    const row = rows.find((repo) => repo.name === name);
+    if (!row) return Response.json({}, { status: 404 });
+    row.anonymousRead = true;
+    return Response.json(row);
+  }, 'admin');
+  await waitForRepo('alpha');
+  await click('Select repository alpha');
+  await click('Select repository beta');
+  await click('Select repository already-public');
+  expect(container.querySelector('[aria-label="Select repositories on this page"]')?.getAttribute('aria-checked')).toBe('mixed');
+  await click('Enable anonymous read');
+  expect(writes).toEqual([]);
+  const dialog = document.querySelector('[role=dialog]');
+  expect(dialog?.textContent).toContain('beta');
+  expect(dialog?.textContent).not.toContain('already-public');
+  expect(dialog?.textContent).not.toContain('unselected-private');
+  await click('Apply to 2 repositories');
+  await waitForUI(() => expect(document.querySelector('[role=dialog]')?.textContent).toContain('Concurrent configuration update'));
+  await click('Retry unconfirmed updates');
+  await waitForUI(() => expect(document.querySelector('[role=dialog]')).toBeNull());
+  expect(writes).toEqual([['alpha', { anonymousRead: true }], ['beta', { anonymousRead: true }], ['beta', { anonymousRead: true }]]);
+  expect(rows[1]?.memberIds).toEqual(['alpha']);
+});
+
+it('does not show batch settings to non-admin users', async () => {
+  await renderDirectory(() => Response.json({ items: [repository('raw')], total: 1 }), undefined, 'member');
+  await waitForRepo('raw');
+  expect(container.querySelector('[role=checkbox]')).toBeNull();
 });

@@ -105,24 +105,27 @@ type StoragePoolTestResponse struct {
 // --- Durable Async Job & Maintenance Center ---
 
 type AsyncJob struct {
-	ID          string          `json:"id"`
-	Kind        string          `json:"kind" enum:"blob_gc,retention_run,metadata_reindex,webhook_delivery,migration_sync,vulnerability_scan"`
-	Status      string          `json:"status" enum:"queued,running,succeeded,failed,dead_letter,canceled"`
-	Payload     json.RawMessage `json:"payload,omitempty"`
-	Result      json.RawMessage `json:"result,omitempty"`
-	Attempts    int             `json:"attempts"`
-	MaxAttempts int             `json:"maxAttempts"`
-	RunAfter    time.Time       `json:"runAfter"`
-	LockedBy    string          `json:"lockedBy,omitempty"`
-	LockedAt    *time.Time      `json:"lockedAt,omitempty"`
-	LeaseUntil  *time.Time      `json:"leaseUntil,omitempty"`
-	LastError   string          `json:"lastError,omitempty"`
-	CreatedBy   string          `json:"createdBy"`
-	RepoID      string          `json:"repoId,omitempty"`
-	StartedAt   *time.Time      `json:"startedAt,omitempty"`
-	CompletedAt *time.Time      `json:"completedAt,omitempty"`
-	CreatedAt   time.Time       `json:"createdAt"`
-	UpdatedAt   time.Time       `json:"updatedAt"`
+	AcknowledgedAt        *time.Time      `json:"acknowledgedAt,omitempty"`
+	AcknowledgedBy        string          `json:"acknowledgedBy,omitempty"`
+	AcknowledgementReason string          `json:"acknowledgementReason,omitempty"`
+	ID                    string          `json:"id"`
+	Kind                  string          `json:"kind" enum:"blob_gc,retention_run,metadata_reindex,webhook_delivery,migration_sync,vulnerability_scan"`
+	Status                string          `json:"status" enum:"queued,running,succeeded,failed,dead_letter,canceled"`
+	Payload               json.RawMessage `json:"payload,omitempty"`
+	Result                json.RawMessage `json:"result,omitempty"`
+	Attempts              int             `json:"attempts"`
+	MaxAttempts           int             `json:"maxAttempts"`
+	RunAfter              time.Time       `json:"runAfter"`
+	LockedBy              string          `json:"lockedBy,omitempty"`
+	LockedAt              *time.Time      `json:"lockedAt,omitempty"`
+	LeaseUntil            *time.Time      `json:"leaseUntil,omitempty"`
+	LastError             string          `json:"lastError,omitempty"`
+	CreatedBy             string          `json:"createdBy"`
+	RepoID                string          `json:"repoId,omitempty"`
+	StartedAt             *time.Time      `json:"startedAt,omitempty"`
+	CompletedAt           *time.Time      `json:"completedAt,omitempty"`
+	CreatedAt             time.Time       `json:"createdAt"`
+	UpdatedAt             time.Time       `json:"updatedAt"`
 }
 
 type AsyncJobList struct {
@@ -155,4 +158,18 @@ type StoragePoolUsage struct {
 	ReclaimableBlobCount int64                 `json:"reclaimableBlobCount"`
 	Items                []PoolRepositoryUsage `json:"items"`
 	Total                int                   `json:"total"`
+}
+
+type AsyncJobSummary struct {
+	Running              int64 `json:"running"`
+	Queued               int64 `json:"queued"`
+	Succeeded            int64 `json:"succeeded"`
+	OpenFailures         int64 `json:"openFailures"`
+	AcknowledgedFailures int64 `json:"acknowledgedFailures"`
+}
+
+type JobAcknowledgementRequest struct {
+	Acknowledged      bool      `json:"acknowledged" doc:"Acknowledge a failure without changing job status, or reopen its alert"`
+	Reason            string    `json:"reason,omitempty" maxLength:"500" doc:"Required when acknowledging a failure"`
+	ExpectedUpdatedAt time.Time `json:"expectedUpdatedAt" doc:"Last updatedAt observed by the caller"`
 }

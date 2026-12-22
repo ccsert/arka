@@ -155,6 +155,7 @@ export const zAssetSignatureList = z.object({
 });
 
 export const zAssetTreeDirectory = z.object({
+    compactPrefix: z.string().optional(),
     itemCount: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     name: z.string(),
     prefix: z.string()
@@ -174,6 +175,9 @@ export const zAssetTreeResponse = z.object({
 
 export const zAsyncJob = z.object({
     $schema: z.string().url().readonly().optional(),
+    acknowledgedAt: z.string().datetime().optional(),
+    acknowledgedBy: z.string().optional(),
+    acknowledgementReason: z.string().optional(),
     attempts: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     completedAt: z.string().datetime().optional(),
     createdAt: z.string().datetime(),
@@ -212,6 +216,15 @@ export const zAsyncJobList = z.object({
     $schema: z.string().url().readonly().optional(),
     items: z.array(zAsyncJob).nullable(),
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
+});
+
+export const zAsyncJobSummary = z.object({
+    $schema: z.string().url().readonly().optional(),
+    acknowledgedFailures: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    openFailures: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    queued: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    running: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    succeeded: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
 export const zAttachAssetSignatureRequest = z.object({
@@ -634,6 +647,13 @@ export const zHealthResponse = z.object({
     version: z.string()
 });
 
+export const zJobAcknowledgementRequest = z.object({
+    $schema: z.string().url().readonly().optional(),
+    acknowledged: z.boolean(),
+    expectedUpdatedAt: z.string().datetime(),
+    reason: z.string().max(500).optional()
+});
+
 export const zLdapProvider = z.object({
     $schema: z.string().url().readonly().optional(),
     adminGroups: z.array(z.string()).nullable(),
@@ -1000,6 +1020,17 @@ export const zMigrationTestResponse = z.object({
     $schema: z.string().url().readonly().optional(),
     message: z.string(),
     ok: z.boolean()
+});
+
+export const zNamedReferenceVersion = z.object({
+    digest: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+    name: z.string().min(1).max(128)
+});
+
+export const zDeleteRepositoryNamedReferencesRequest = z.object({
+    $schema: z.string().url().readonly().optional(),
+    items: z.array(zNamedReferenceVersion).min(1).max(20).nullable(),
+    subject: z.string().min(1).max(255)
 });
 
 export const zNexus3CompatRoute = z.object({
@@ -1370,6 +1401,20 @@ export const zRepositoryFormatConfig = z.object({
     repodataDepth: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(5)).optional()
 });
 
+export const zRetentionCandidate = z.object({
+    derived: z.boolean().optional(),
+    path: z.string(),
+    ruleGroups: z.array(z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })).nullish()
+});
+
+export const zRetentionRule = z.object({
+    idleDays: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(3650)).optional(),
+    includeRegex: z.string().max(1024).optional(),
+    maxAgeDays: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(3650)).optional(),
+    minSizeBytes: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }).optional(),
+    pathPrefix: z.string().max(1024).optional()
+});
+
 export const zRetentionPolicy = z.object({
     $schema: z.string().url().readonly().optional(),
     createdAt: z.string().datetime(),
@@ -1383,6 +1428,7 @@ export const zRetentionPolicy = z.object({
     minSizeBytes: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }).optional(),
     pathPrefix: z.string(),
     repoId: z.string(),
+    rules: z.array(zRetentionRule).nullish(),
     updatedAt: z.string().datetime(),
     versionGrouping: z.enum([
         'asset',
@@ -1405,6 +1451,7 @@ export const zRetentionSemanticSummary = z.object({
 
 export const zRetentionRunResult = z.object({
     $schema: z.string().url().readonly().optional(),
+    candidates: z.array(zRetentionCandidate).nullish(),
     deletedAssets: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     deletedPaths: z.array(z.string()).nullable(),
     dryRun: z.boolean(),
@@ -1928,13 +1975,15 @@ export const zUpsertOidcProviderRequest = z.object({
 
 export const zUpsertRetentionPolicyRequest = z.object({
     $schema: z.string().url().readonly().optional(),
+    createOnly: z.boolean().optional(),
     enabled: z.boolean(),
     excludeRegex: z.string().optional(),
     includeRegex: z.string().optional(),
     keepLastVersions: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     maxAgeDays: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     minSizeBytes: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }).optional(),
-    pathPrefix: z.string().optional()
+    pathPrefix: z.string().optional(),
+    rules: z.array(zRetentionRule).max(8).optional()
 });
 
 export const zUpsertSbomRequest = z.object({
@@ -2401,6 +2450,9 @@ export const zAssetTreeResponseWritable = z.object({
 });
 
 export const zAsyncJobWritable = z.object({
+    acknowledgedAt: z.string().datetime().optional(),
+    acknowledgedBy: z.string().optional(),
+    acknowledgementReason: z.string().optional(),
     attempts: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     completedAt: z.string().datetime().optional(),
     createdAt: z.string().datetime(),
@@ -2438,6 +2490,14 @@ export const zAsyncJobWritable = z.object({
 export const zAsyncJobListWritable = z.object({
     items: z.array(zAsyncJobWritable).nullable(),
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
+});
+
+export const zAsyncJobSummaryWritable = z.object({
+    acknowledgedFailures: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    openFailures: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    queued: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    running: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    succeeded: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
 export const zAttachAssetSignatureRequestWritable = z.object({
@@ -2674,6 +2734,11 @@ export const zDeleteDirectoryRequestWritable = z.object({
     prefix: z.string().min(1).max(4096)
 });
 
+export const zDeleteRepositoryNamedReferencesRequestWritable = z.object({
+    items: z.array(zNamedReferenceVersion).min(1).max(20).nullable(),
+    subject: z.string().min(1).max(255)
+});
+
 export const zDirectoryDeletePreviewResponseWritable = z.object({
     allowed: z.boolean(),
     deniedCount: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
@@ -2756,6 +2821,12 @@ export const zGrantListWritable = z.object({
 export const zHealthResponseWritable = z.object({
     status: z.string(),
     version: z.string()
+});
+
+export const zJobAcknowledgementRequestWritable = z.object({
+    acknowledged: z.boolean(),
+    expectedUpdatedAt: z.string().datetime(),
+    reason: z.string().max(500).optional()
 });
 
 export const zLdapProviderWritable = z.object({
@@ -3172,6 +3243,7 @@ export const zRetentionPolicyWritable = z.object({
     minSizeBytes: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }).optional(),
     pathPrefix: z.string(),
     repoId: z.string(),
+    rules: z.array(zRetentionRule).nullish(),
     updatedAt: z.string().datetime(),
     versionGrouping: z.enum([
         'asset',
@@ -3185,6 +3257,7 @@ export const zRetentionRunRequestWritable = z.object({
 });
 
 export const zRetentionRunResultWritable = z.object({
+    candidates: z.array(zRetentionCandidate).nullish(),
     deletedAssets: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     deletedPaths: z.array(z.string()).nullable(),
     dryRun: z.boolean(),
@@ -3628,13 +3701,15 @@ export const zUpsertOidcProviderRequestWritable = z.object({
 });
 
 export const zUpsertRetentionPolicyRequestWritable = z.object({
+    createOnly: z.boolean().optional(),
     enabled: z.boolean(),
     excludeRegex: z.string().optional(),
     includeRegex: z.string().optional(),
     keepLastVersions: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     maxAgeDays: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     minSizeBytes: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }).optional(),
-    pathPrefix: z.string().optional()
+    pathPrefix: z.string().optional(),
+    rules: z.array(zRetentionRule).max(8).optional()
 });
 
 export const zUpsertSbomRequestWritable = z.object({
@@ -4155,6 +4230,11 @@ export const zListJobsQuery = z.object({
         'dead_letter',
         'canceled'
     ]).optional(),
+    attention: z.enum([
+        '',
+        'open',
+        'acknowledged'
+    ]).optional(),
     repoId: z.string().uuid().optional(),
     limit: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(200)).optional().default(BigInt(50)),
     offset: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }).optional().default(BigInt(0))
@@ -4172,6 +4252,11 @@ export const zEnqueueJobBody = zEnqueueJobRequestWritable;
  */
 export const zEnqueueJobResponse = zAsyncJob;
 
+/**
+ * OK
+ */
+export const zGetJobSummaryResponse = zAsyncJobSummary;
+
 export const zGetJobPath = z.object({
     id: z.string().uuid()
 });
@@ -4180,6 +4265,17 @@ export const zGetJobPath = z.object({
  * OK
  */
 export const zGetJobResponse = zAsyncJob;
+
+export const zSetJobAcknowledgementBody = zJobAcknowledgementRequestWritable;
+
+export const zSetJobAcknowledgementPath = z.object({
+    id: z.string().uuid()
+});
+
+/**
+ * OK
+ */
+export const zSetJobAcknowledgementResponse = zAsyncJob;
 
 export const zCancelJobPath = z.object({
     id: z.string().uuid()
@@ -4486,6 +4582,9 @@ export const zListRepositoryArtifactsPath = z.object({
 
 export const zListRepositoryArtifactsQuery = z.object({
     q: z.string().optional(),
+    groupBy: z.enum(['', 'component']).optional(),
+    componentName: z.string().optional(),
+    componentNamespace: z.string().optional(),
     limit: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(200)).optional().default(BigInt(50)),
     offset: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }).optional().default(BigInt(0))
 });
@@ -4638,6 +4737,17 @@ export const zDeleteRepositoryGrantPath = z.object({
  * No Content
  */
 export const zDeleteRepositoryGrantResponse = z.void();
+
+export const zDeleteRepositoryNamedReferencesBody = zDeleteRepositoryNamedReferencesRequestWritable;
+
+export const zDeleteRepositoryNamedReferencesPath = z.object({
+    id: z.string().uuid()
+});
+
+/**
+ * No Content
+ */
+export const zDeleteRepositoryNamedReferencesResponse = z.void();
 
 export const zPromoteRepositoryPath = z.object({
     id: z.string().uuid()
@@ -4917,6 +5027,12 @@ export const zUpdateRoutingRulePath = z.object({
 export const zUpdateRoutingRuleResponse = zRoutingRule;
 
 export const zSearchAssetsQuery = z.object({
+    order: z.enum(['', 'version']).optional(),
+    view: z.enum([
+        '',
+        'primary',
+        'all'
+    ]).optional(),
     property: z.array(z.string()).max(64).optional(),
     q: z.string().optional(),
     format: z.string().optional(),

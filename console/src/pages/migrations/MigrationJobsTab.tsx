@@ -18,6 +18,12 @@ import { useToast } from '../../components/ui/Toast';
 import { formatBytes, formatDate, unwrap } from '../../lib/api';
 import { useI18n } from '../../lib/i18n';
 
+export function classifyMigrationFailure(job: Pick<MigrationJob, 'status' | 'failedCount' | 'lastError'>) {
+  if (job.status !== 'failed') return null;
+  if (job.lastError?.startsWith('reindex target repository:')) return job.failedCount > 0 ? 'items-and-index' : 'index';
+  return job.failedCount > 0 ? 'items' : 'task';
+}
+
 function formatElapsed(startedAt?: string | null, completedAt?: string | null): string {
   if (!startedAt) return '';
   const startMs = Date.parse(startedAt);
@@ -188,6 +194,7 @@ export function MigrationJobsTab({
             ) : (
               filteredJobs.map((j) => {
                 const meta = jobStatusMeta(j.status);
+                const failurePhase = classifyMigrationFailure(j);
                 const processed = j.importedCount + j.skippedCount + j.failedCount;
                 const rawPct =
                   j.totalDiscovered > 0
@@ -234,6 +241,11 @@ export function MigrationJobsTab({
                       <StatusBadge tone={meta.tone} variant="dot" pulse={j.status === 'running' || pollingJobId === j.id}>
                         {meta.label}
                       </StatusBadge>
+                      {failurePhase && (
+                        <p className="mt-1 whitespace-normal text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                          {t(failurePhase === 'index' ? 'mig.failureIndex' : failurePhase === 'items-and-index' ? 'mig.failureItemsAndIndex' : failurePhase === 'items' ? 'mig.failureItems' : 'mig.failureTask')}
+                        </p>
+                      )}
                     </td>
                     <td className="min-w-[230px] px-4 py-2.5">
                       <div className="space-y-1">

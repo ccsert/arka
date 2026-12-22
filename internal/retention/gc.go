@@ -113,6 +113,13 @@ func (s *Service) RunRepositoryRetention(ctx context.Context, actor domain.Princ
 	if !pol.Enabled && !dryRun {
 		return domain.RetentionRunResult{}, domain.InvalidState("retention policy is disabled")
 	}
+	grouping := domain.RetentionByAsset
+	if s.semantic != nil {
+		grouping = spi.RetentionGrouping(s.semantic.Formats(), repo)
+	}
+	if err := ValidateRuleSupport(pol, repo, grouping); err != nil {
+		return domain.RetentionRunResult{}, err
+	}
 	if s.semantic != nil {
 		driver, _ := s.semantic.Formats().Get(repo.Format)
 		if planner, ok := driver.(spi.SemanticRetentionPlanner); ok {
@@ -120,6 +127,9 @@ func (s *Service) RunRepositoryRetention(ctx context.Context, actor domain.Princ
 		}
 	}
 	return withMaintenanceLock(ctx, s.locker, "retention:"+repoID.String(), func(ctx context.Context) (domain.RetentionRunResult, error) {
+		if len(pol.Rules) > 0 {
+			return s.runCombinedAssetRetention(ctx, actor, repo, pol, dryRun)
+		}
 		return s.runRepositoryRetention(ctx, actor, repo, pol, dryRun)
 	})
 }
@@ -359,6 +369,10 @@ func (s *Service) listAllAssets(ctx context.Context, repoID domain.RepoID, prefi
 }
 
 func ValidatePolicyPatterns(pol domain.RetentionPolicy) error {
+	if len(pol.Rules) > 0 {
+		_, err := compileRetentionRules(pol, time.Time{})
+		return err
+	}
 	_, err := policyAssetMatcher(pol)
 	return err
 }

@@ -24,6 +24,7 @@ import { isM4AdvancedConfigFormat } from '../../lib/m4Payloads';
 import type { Repository } from '../../client/types.gen';
 
 import { DeleteRepositoryGrantDialog, RepositoryGrants, useRepositoryGrants } from './RepositoryGrants';
+import { RepositoryPanel, repositorySection } from './RepositoryPanel';
 import { RepositoryProxySettings, useRepositoryProxySettings } from './RepositoryProxySettings';
 import { useRepositorySettingsMutation } from './useRepositorySettingsMutation';
 
@@ -54,6 +55,10 @@ export function RepositorySettingsTab({ repo, active, isAdmin, canManageRouting,
   const [groupMembers, setGroupMembers] = useState<string[]>([]);
   const [groupSaved, setGroupSaved] = useState(false);
   const [groupError, setGroupError] = useState('');
+  const originalQuotaMiB = Math.round((repo.quotaBytes ?? 0) / (1024 * 1024));
+  const quotaDirty = quotaMiB !== originalQuotaMiB || quotaWarnPercent !== (repo.quotaWarnPercent ?? 80);
+  const groupDirty = groupMembers.length !== (repo.memberIds?.length ?? 0) ||
+    groupMembers.some((id, index) => id !== repo.memberIds?.[index]);
 
   const usersQuery = useQuery({
     queryKey: ['users'],
@@ -90,9 +95,10 @@ export function RepositorySettingsTab({ repo, active, isAdmin, canManageRouting,
 
   return (
     <>
-      <Tabs.Content value="settings" className="min-h-0 flex-1 divide-y overflow-y-auto data-[state=inactive]:hidden" style={{ borderColor: 'var(--border-subtle)' }}>
-        <div className="max-w-4xl divide-y px-6 py-2" style={{ borderColor: 'var(--border-subtle)' }}>
-          <div className="py-4" style={{ borderColor: 'var(--border-subtle)' }}>
+      <Tabs.Content value="settings" className="min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden">
+        <RepositoryPanel divided>
+        <div className={repositorySection + ' grid gap-4 sm:grid-cols-2 sm:space-y-0'}>
+          <div>
             <AppSwitch
               checked={repo.anonymousRead}
               disabled={updateSettingsMut.isPending}
@@ -101,7 +107,7 @@ export function RepositorySettingsTab({ repo, active, isAdmin, canManageRouting,
               description={t('repos.fieldAnonHint')}
             />
           </div>
-          <div className="py-4" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div>
             <AppSwitch
               checked={repo.online}
               disabled={updateSettingsMut.isPending}
@@ -114,7 +120,7 @@ export function RepositorySettingsTab({ repo, active, isAdmin, canManageRouting,
 
         {/* Hosted Repository Write Policy */}
         {repo.type === 'hosted' && (
-          <section className="max-w-4xl space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+          <section className={repositorySection}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -174,7 +180,7 @@ export function RepositorySettingsTab({ repo, active, isAdmin, canManageRouting,
 
         {/* Group Member Resolution Priority (Nested Groups Supported) */}
         {repo.type === 'group' && (
-          <section className="max-w-4xl space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+          <section className={repositorySection}>
             <div>
               <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
                 {t('repos.fieldMembers')}
@@ -213,9 +219,10 @@ export function RepositorySettingsTab({ repo, active, isAdmin, canManageRouting,
             <div className="flex items-center gap-3">
               <Button
                 type="button"
-                variant="secondary"
-                disabled={updateSettingsMut.isPending}
+                variant={groupDirty ? 'primary' : 'secondary'}
+                disabled={!groupDirty || updateSettingsMut.isPending}
                 onClick={() => {
+                  if (!groupDirty) return;
                   setGroupSaved(false);
                   setGroupError('');
                   updateSettingsMut.mutate(
@@ -267,7 +274,7 @@ export function RepositorySettingsTab({ repo, active, isAdmin, canManageRouting,
 
         {/* Storage Capacity Quota */}
         {repo.type !== 'group' && (
-          <section className="max-w-4xl space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+          <section className={repositorySection}>
             <div>
               <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
                 <HardDrive className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
@@ -281,11 +288,12 @@ export function RepositorySettingsTab({ repo, active, isAdmin, canManageRouting,
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                if (!quotaDirty) return;
                 setQuotaSaved(false);
                 updateSettingsMut.mutate(
                   {
-                    quotaBytes: quotaMiB > 0 ? quotaMiB * 1024 * 1024 : 0,
-                    quotaWarnPercent,
+                    quotaBytes: quotaMiB !== originalQuotaMiB ? quotaMiB * 1024 * 1024 : undefined,
+                    quotaWarnPercent: quotaWarnPercent !== (repo.quotaWarnPercent ?? 80) ? quotaWarnPercent : undefined,
                   },
                   {
                     onSuccess: () => {
@@ -318,7 +326,7 @@ export function RepositorySettingsTab({ repo, active, isAdmin, canManageRouting,
                 />
               </div>
               <div className="flex items-center gap-3">
-                <Button type="submit" variant="primary" disabled={updateSettingsMut.isPending}>
+                <Button type="submit" variant="primary" disabled={!quotaDirty || updateSettingsMut.isPending}>
                   {updateSettingsMut.isPending ? t('common.saving') : t('common.save')}
                 </Button>
                 {quotaSaved && (
@@ -334,7 +342,7 @@ export function RepositorySettingsTab({ repo, active, isAdmin, canManageRouting,
 
         {/* Metadata Index Maintenance */}
         {isAdmin && repo.type === 'hosted' && (
-          <section className="max-w-4xl space-y-3 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+          <section className={repositorySection}>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -376,6 +384,7 @@ export function RepositorySettingsTab({ repo, active, isAdmin, canManageRouting,
         )}
 
         <RepositoryGrants model={grants} isAdmin={isAdmin} canManageSelectors={canManageSelectors} />
+        </RepositoryPanel>
       </Tabs.Content>
 
       <ConfirmDialog

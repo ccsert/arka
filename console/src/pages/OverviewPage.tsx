@@ -21,7 +21,7 @@ import {
   getReadiness,
   listAuditEvents,
   listFormats,
-  listJobs,
+  getJobSummary,
 } from '../client/sdk.gen';
 import { Button } from '../components/ui/Button';
 import { CopyButton } from '../components/ui/CopyButton';
@@ -67,10 +67,10 @@ export function OverviewPage() {
   });
 
   const jobsQuery = useQuery({
-    queryKey: ['overview', 'jobs'],
+    queryKey: ['jobs', 'summary'],
     enabled: isAdmin,
     staleTime: 15_000,
-    queryFn: async () => unwrap(await listJobs({ query: { limit: 200 } })),
+    queryFn: async () => unwrap(await getJobSummary()),
   });
 
   const auditsQuery = useQuery({
@@ -125,21 +125,7 @@ export function OverviewPage() {
     [repoList],
   );
 
-  // Job queue metrics (admin-only)
-  const jobStats = useMemo(() => {
-    const items = jobsQuery.data?.items ?? [];
-    let running = 0;
-    let pending = 0;
-    let failed = 0;
-    let done = 0;
-    for (const j of items) {
-      if (j.status === 'running') running++;
-      else if (j.status === 'queued') pending++;
-      else if (j.status === 'failed' || j.status === 'dead_letter') failed++;
-      else if (j.status === 'succeeded') done++;
-    }
-    return { running, pending, failed, done, total: items.length };
-  }, [jobsQuery.data]);
+  const jobStats = jobsQuery.data;
 
   // Quota & operational alerts
   const repoAlerts = useMemo(() => {
@@ -623,7 +609,7 @@ export function OverviewPage() {
               <div className="space-y-3 px-5 py-4 text-xs">
                 {jobsQuery.isError ? (
                   <ErrorState compact error={jobsQuery.error} onRetry={() => void jobsQuery.refetch()} />
-                ) : (
+                ) : jobStats ? (
                   <>
                     <div className="grid grid-cols-4 gap-2">
                       <MiniMetric
@@ -633,23 +619,23 @@ export function OverviewPage() {
                       />
                       <MiniMetric
                         label={t('overview.jobsPending')}
-                        value={jobStats.pending}
-                        accent={jobStats.pending > 0 ? 'var(--status-warning-text)' : undefined}
+                        value={jobStats.queued}
+                        accent={jobStats.queued > 0 ? 'var(--status-warning-text)' : undefined}
                       />
                       <MiniMetric
                         label={t('overview.jobsFailed')}
-                        value={jobStats.failed}
-                        accent={jobStats.failed > 0 ? 'var(--status-danger-text)' : undefined}
+                        value={jobStats.openFailures}
+                        accent={jobStats.openFailures > 0 ? 'var(--status-danger-text)' : undefined}
                       />
                       <MiniMetric
                         label={t('overview.jobsDone')}
-                        value={jobStats.done}
-                        accent={jobStats.done > 0 ? 'var(--status-success-text)' : undefined}
+                        value={jobStats.succeeded}
+                        accent={jobStats.succeeded > 0 ? 'var(--status-success-text)' : undefined}
                       />
                     </div>
-                    {jobStats.failed > 0 ? (
+                    {jobStats.openFailures > 0 ? (
                       <Link
-                        to="/jobs"
+                        to="/jobs?attention=open"
                         className="flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs font-medium transition-colors"
                         style={{
                           backgroundColor: 'var(--status-danger-bg)',
@@ -659,7 +645,7 @@ export function OverviewPage() {
                       >
                         <span className="inline-flex items-center gap-1.5">
                           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                          {t('overview.jobsAlertBanner', { count: jobStats.failed })}
+                          {t('overview.jobsAlertBanner', { count: jobStats.openFailures })}
                         </span>
                         <ArrowRight className="h-3 w-3 shrink-0" />
                       </Link>
@@ -669,8 +655,14 @@ export function OverviewPage() {
                         <span>{t('overview.jobsAllClear')}</span>
                       </div>
                     )}
+                    {jobStats.acknowledgedFailures > 0 && (
+                      <Link to="/jobs?attention=acknowledged" className="inline-flex items-center gap-1 text-[var(--text-muted)] hover:underline">
+                        {t('overview.jobsArchived', { count: jobStats.acknowledgedFailures })}
+                        <ArrowRight className="h-3 w-3" />
+                      </Link>
+                    )}
                   </>
-                )}
+                ) : <div role="status" className="text-[var(--text-muted)]">{t('common.loading')}</div>}
               </div>
             </section>
           )}

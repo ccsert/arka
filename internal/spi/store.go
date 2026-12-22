@@ -48,6 +48,12 @@ type ArtifactStore interface {
 	OverviewStats(ctx context.Context) (OverviewStats, error)
 }
 
+// ArtifactComponentStore backs the human-facing component and version hierarchy.
+type ArtifactComponentStore interface {
+	ListArtifactComponents(context.Context, domain.RepoID, string, int, int) ([]domain.Artifact, int64, error)
+	ListArtifactVersions(context.Context, domain.RepoID, string, string, int, int) ([]domain.Artifact, int64, error)
+}
+
 type OverviewStats struct {
 	Repositories int64
 	Artifacts    int64

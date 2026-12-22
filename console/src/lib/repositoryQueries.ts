@@ -22,3 +22,9 @@ export function repositoryAssetPage(id: string, prefix = '', offset = 0) {
     staleTime: 15_000,
   });
 }
+
+export function repositoryResultHref(result: { repoId: string; path: string; name: string; version: string; format: string }, authenticated: boolean) {
+  const params = new URLSearchParams({ path: result.path });
+  if (result.format !== 'oci') params.set('view', result.name && result.version ? 'packages' : 'list');
+  return (authenticated ? '/repositories/' : '/public/repositories/') + encodeURIComponent(result.repoId) + '?' + params;
+}

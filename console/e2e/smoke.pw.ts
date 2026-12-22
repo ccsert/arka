@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import type {
@@ -287,4 +288,171 @@ test('Nexus 3 preflight and cutover sync import inventory that can be downloaded
     await page.getByRole('button').filter({ has: page.getByText(path, { exact: true }) }).click();
     await downloadAndCheck(page, path.split('/').at(-1)!, sha256(content));
   }
+});
+
+test('OCI bulk deletion previews exact digests, rejects a moved tag, and preserves another tag on the same digest', async ({ page }) => {
+  const headers = await signIn(page);
+  const name = 'smoke-oci-batch';
+  const created = await page.request.post('/api/v1/repositories', { headers, data: { name, format: 'oci', type: 'hosted' } });
+  expect(created.status()).toBe(201);
+  const repo: Repository = await created.json();
+  const prefix = '/v2/' + name + '/test/service/manifests/';
+  const original = '{"schemaVersion":2}';
+  const repushed = '{"schemaVersion":2,"annotations":{"fixture":"new"}}';
+  const put = async (tag: string, data: string) => {
+    const res = await page.request.put(prefix + tag, { headers: { ...headers, 'Content-Type': 'application/vnd.oci.image.manifest.v1+json' }, data });
+    expect(res.status()).toBe(201);
+  };
+  for (const tag of ['ci-one', 'ci-two', 'stable']) await put(tag, original);
+  await page.goto('/repositories/' + repo.id + '?view=images');
+  await page.getByRole('button', { name: 'test/service', exact: true }).click();
+  await page.getByRole('button', { name: 'Select tags', exact: true }).click();
+  for (const tag of ['ci-one', 'ci-two']) await page.getByRole('button', { name: 'Select tag ' + tag, exact: true }).click();
+  let dialog = page.getByRole('dialog', { name: 'Review tags to delete' });
+  const review = async () => {
+    await page.getByRole('button', { name: 'Preview (2)', exact: true }).click();
+    dialog = page.getByRole('dialog', { name: 'Review tags to delete' });
+    await expect(dialog.getByText('sha256:' + sha256(original), { exact: true }).first()).toBeVisible();
+    const confirm = dialog.getByRole('button', { name: 'Delete 2 tags', exact: true });
+    await expect(confirm).toBeDisabled();
+    await dialog.getByRole('textbox').fill('test/service');
+    await dialog.getByRole('switch', { name: /checked the tags/ }).click();
+    await expect(confirm).toBeEnabled();
+    return confirm;
+  };
+  const firstReview = await review();
+  await firstReview.press('Escape');
+  await expect(page.getByRole('button', { name: 'Preview (2)', exact: true })).toBeFocused();
+  const confirm = await review();
+  await put('ci-two', repushed);
+  const conflict = responseFor(page, 'POST', /named-references\/delete$/);
+  await confirm.click();
+  expect((await conflict).status()).toBe(409);
+  await expect(dialog.getByText(/Nothing in this batch was deleted/)).toBeVisible();
+  expect((await page.request.head(prefix + 'ci-one', { headers })).status()).toBe(200);
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const confirmed = await review();
+  await expect(dialog.getByText('sha256:' + sha256(repushed), { exact: true })).toBeVisible();
+  const success = responseFor(page, 'POST', /named-references\/delete$/);
+  await confirmed.click();
+  expect((await success).status()).toBe(204);
+  await expect(page.getByText('Deleted 2 tags', { exact: true })).toBeVisible();
+  for (const tag of ['ci-one', 'ci-two']) expect((await page.request.head(prefix + tag, { headers })).status()).toBe(404);
+  expect((await page.request.head(prefix + 'stable', { headers })).status()).toBe(200);
+});
+
+test('retention groups show preview reasons and never execute a disabled policy', async ({ page }) => {
+  const headers = await signIn(page);
+  const repo = await createRawRepository(page, 'smoke-cleanup-rules');
+  for (const path of ['logs/one.log', 'logs/protect.log', 'other/two.tmp', 'other/keep.txt']) {
+    expect((await page.request.put('/repository/' + repo.name + '/' + path, { headers, data: path })).status()).toBe(201);
+  }
+  const response = await page.request.put('/api/v1/repositories/' + repo.id + '/retention', {
+    headers, data: { enabled: false, maxAgeDays: 0, keepLastVersions: 0, pathPrefix: 'logs/', includeRegex: '[.]log$', excludeRegex: 'protect', rules: [{ pathPrefix: 'other/', includeRegex: '[.]tmp$' }] },
+  });
+  expect(response.status()).toBe(200);
+  await page.goto('/repositories/' + repo.id + '?tab=retention');
+  await expect(page.getByRole('group', { name: 'Cleanup group 2' })).toBeVisible();
+  const add = page.getByRole('button', { name: 'Add cleanup group', exact: true });
+  await add.click();
+  await expect(page.getByRole('group', { name: 'Cleanup group 3' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+  await page.getByRole('group', { name: 'Cleanup group 3' }).getByRole('button', { name: 'Remove group' }).click();
+  await page.getByRole('button', { name: 'Dry-Run Sweep', exact: true }).click();
+  const result = page.getByTestId('retention-run-result');
+  await expect(result.getByText('Matches cleanup groups 1', { exact: true })).toBeVisible();
+  await expect(result.getByText('Matches cleanup groups 2', { exact: true })).toBeVisible();
+  await expect(result.getByText('logs/protect.log')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Execute Cleanup', exact: true })).toBeDisabled();
+  expect((await page.request.get('/repository/' + repo.name + '/logs/one.log', { headers })).status()).toBe(200);
+});
+
+test('an authenticated 64 MiB Raw download keeps the bytes and filename', async ({ page }) => {
+  test.setTimeout(90_000);
+  const headers = await signIn(page);
+  const repo = await createRawRepository(page, 'smoke-large-download');
+  const filename = 'large-fixture.bin';
+  const payload = Buffer.alloc(64 * 1024 * 1024, 0x76);
+  const res = await page.request.put('/repository/' + repo.name + '/' + filename, {
+    headers: { ...headers, 'content-type': 'application/octet-stream' }, data: payload,
+  });
+  expect(res.status()).toBe(201);
+  await page.goto('/repositories/' + repo.id + '?view=list&path=' + filename);
+  await downloadAndCheck(page, filename, sha256(payload));
+});
+
+test('OCI directory tree sorts versions across pages, not each lexical page in isolation', async ({ page }) => {
+  const headers = await signIn(page);
+  const name = 'smoke-oci-tree-order';
+  const created = await page.request.post('/api/v1/repositories', { headers, data: { name, format: 'oci', type: 'hosted' } });
+  expect(created.status()).toBe(201);
+  const repo: Repository = await created.json();
+  const prefix = 'manifests/tags/test/service/';
+  for (const tag of ['0.1.0-2', '2.9.0', '0.1.0-10', '0.1.0-100', 'latest', '0.1.0-99', '2.10.0']) {
+    const res = await page.request.put('/v2/' + name + '/test/service/manifests/' + tag, {
+      headers: { ...headers, 'Content-Type': 'application/vnd.oci.image.manifest.v1+json' },
+      data: '{"schemaVersion":2}',
+    });
+    expect(res.status()).toBe(201);
+  }
+  // Exercise the real API cursor with a small page rather than hundreds of pushes.
+  await page.route('**/assets/tree?**', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('prefix') === prefix) {
+      url.searchParams.set('limit', '3');
+      await route.continue({ url: url.href });
+    } else await route.continue();
+  });
+  await page.goto('/repositories/' + repo.id + '?view=tree&path=' + encodeURIComponent(prefix + '2.10.0'));
+  const names = page.locator('button span[title^="' + prefix + '"]').filter({ hasText: /^(latest|\d)/ });
+  await expect(names).toHaveText(['latest', '2.10.0', '2.9.0']);
+  const more = page.getByRole('button', { name: 'Load more...', exact: true });
+  await more.click();
+  await expect(names).toHaveText(['latest', '2.10.0', '2.9.0', '0.1.0-100', '0.1.0-99', '0.1.0-10']);
+  await more.click();
+  await expect(names).toHaveText(['latest', '2.10.0', '2.9.0', '0.1.0-100', '0.1.0-99', '0.1.0-10', '0.1.0-2']);
+  await expect(more).toHaveCount(0);
+});
+
+test('archiving a failed job removes the dashboard alert without removing its error or history', async ({ page }) => {
+  const container = process.env.ARKA_CONSOLE_E2E_FIXTURE_DB_CONTAINER ?? '';
+  test.skip(!/^arka-console-e2e\.[a-zA-Z0-9]+$/.test(container), 'requires the browser harness to own the disposable DB');
+  const label = execFileSync('docker', ['inspect', '--format', '{{index .Config.Labels "arka.console-e2e"}}', container], { encoding: 'utf8' }).trim();
+  expect(label).toBe('true');
+  const jobId = 'f0000000-0000-4000-8000-00000000a014';
+  execFileSync('docker', ['exec', container, 'psql', '-XAt', '-v', 'ON_ERROR_STOP=1', '-U', 'arka_console_e2e', '-d', 'arka_console_e2e', '-c',
+    "INSERT INTO async_jobs (id,kind,status,payload,created_at,completed_at,attempts,last_error) VALUES ('" + jobId +
+    "','migration_sync','dead_letter','{}', now()-interval '30 days',now()-interval '29 days',5,'fixture npm reindex failure')"]);
+  const headers = await signIn(page);
+  await page.goto('/');
+  const alert = page.getByRole('link', { name: /failed or dead-letter job/ });
+  await expect(alert).toBeVisible();
+  await alert.click();
+  await expect(page).toHaveURL(/attention=open$/);
+  const row = page.getByRole('row').filter({ hasText: 'f0000000' });
+  await row.getByRole('button', { name: 'Archive alert' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Archive alert' });
+  const confirm = dialog.getByRole('button', { name: 'Archive alert', exact: true });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole('textbox', { name: 'Reason for archiving' }).fill('Verified the fixture; record kept.');
+  const archived = responseFor(page, 'PUT', '/api/v1/jobs/' + jobId + '/acknowledgement');
+  await confirm.click();
+  expect((await archived).status()).toBe(200);
+  await expect(row).toHaveCount(0);
+  await expect(page.getByText('No open failures', { exact: true })).toBeVisible();
+  await page.goto('/');
+  await expect(alert).toHaveCount(0);
+  await page.getByRole('link', { name: 'View 1 archived failures' }).click();
+  await expect(row.getByText('Dead-Letter', { exact: true })).toBeVisible();
+  await row.click();
+  await expect(page.getByText('fixture npm reindex failure', { exact: true })).toBeVisible();
+  await expect(page.getByText('Verified the fixture; record kept.', { exact: true })).toBeVisible();
+  await row.getByRole('button', { name: 'Reopen alert' }).click();
+  const reopened = responseFor(page, 'PUT', '/api/v1/jobs/' + jobId + '/acknowledgement');
+  await page.getByRole('dialog', { name: 'Reopen alert' }).getByRole('button', { name: 'Reopen alert' }).click();
+  expect((await reopened).status()).toBe(200);
+  const summary = await page.request.get('/api/v1/jobs/summary', { headers });
+  expect(await summary.json()).toMatchObject({ openFailures: 1, acknowledgedFailures: 0 });
+  await page.goto('/');
+  await expect(alert).toBeVisible();
 });

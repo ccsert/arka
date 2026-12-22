@@ -1,5 +1,5 @@
 import { Fragment, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronDown,
@@ -18,6 +18,7 @@ import {
   listJobs,
   listRepositories,
   retryJob,
+  setJobAcknowledgement,
 } from '../client/sdk.gen';
 import type { AsyncJob } from '../client/types.gen';
 import { Button } from '../components/ui/Button';
@@ -25,6 +26,7 @@ import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { CopyButton } from '../components/ui/CopyButton';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ErrorState } from '../components/ui/ErrorState';
+import { TextInput } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
 import { NumberInput } from '../components/ui/NumberInput';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -91,6 +93,10 @@ function statusDotColor(status: AsyncJob['status']): string {
   }
 }
 
+const JOB_PAGE_SIZE = 100;
+const attentionFilters = ['', 'open', 'acknowledged'] as const;
+type AttentionFilter = typeof attentionFilters[number];
+
 export function JobsPage() {
   const { t } = useI18n();
   const toast = useToast();
@@ -98,6 +104,21 @@ export function JobsPage() {
 
   const [kindFilter, setKindFilter] = useState<'__all__' | JobKind>('__all__');
   const [statusFilter, setStatusFilter] = useState<'' | JobStatus>('');
+  const [params, setParams] = useSearchParams();
+  const rawAttention = params.get('attention');
+  const attention = rawAttention === 'open' || rawAttention === 'acknowledged' ? rawAttention : '';
+  const [page, setPage] = useState(0);
+  const [archiveTarget, setArchiveTarget] = useState<AsyncJob | null>(null);
+  const [archiveReason, setArchiveReason] = useState('');
+  const [reopenTarget, setReopenTarget] = useState<AsyncJob | null>(null);
+  const changeAttention = (value: AttentionFilter) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set('attention', value); else next.delete('attention');
+    setParams(next);
+    setPage(0);
+    setStatusFilter('');
+    setExpandedId('');
+  };
   const [expandedId, setExpandedId] = useState('');
   const [dispatchOpen, setDispatchOpen] = useState(false);
   const [pendingCancelJob, setPendingCancelJob] = useState<AsyncJob | null>(null);
@@ -110,7 +131,7 @@ export function JobsPage() {
   const [gcLimit, setGcLimit] = useState(500);
 
   const jobsQuery = useQuery({
-    queryKey: ['jobs', kindFilter, statusFilter],
+    queryKey: ['jobs', kindFilter, attention ? '' : statusFilter, attention, page],
     refetchInterval: (q) => {
       const items = q.state.data?.items ?? [];
       return items.some((j) => j.status === 'queued' || j.status === 'running') ? 3000 : false;
@@ -120,8 +141,10 @@ export function JobsPage() {
         await listJobs({
           query: {
             kind: kindFilter === '__all__' ? undefined : kindFilter,
-            status: statusFilter || undefined,
-            limit: 100,
+            status: attention ? undefined : statusFilter || undefined,
+            attention: attention || undefined,
+            limit: JOB_PAGE_SIZE,
+            offset: page * JOB_PAGE_SIZE,
           },
         }),
       ),
@@ -173,7 +196,25 @@ export function JobsPage() {
     onError: (err) => toast.apiError(err),
   });
 
+  const acknowledgement = useMutation({
+    mutationFn: async ({ job, acknowledged, reason }: { job: AsyncJob; acknowledged: boolean; reason?: string }) =>
+      unwrap(await setJobAcknowledgement({ path: { id: job.id }, body: { acknowledged, reason, expectedUpdatedAt: job.updatedAt } })),
+    onSuccess: (_, input) => {
+      setArchiveTarget(null);
+      setReopenTarget(null);
+      setArchiveReason('');
+      if (attention) setPage(0);
+      toast.success(t(input.acknowledged ? 'jobs.archivedToast' : 'jobs.reopenedToast'));
+      void qc.invalidateQueries({ queryKey: ['jobs'] });
+    },
+    onError: (err) => {
+      toast.apiError(err);
+      void qc.invalidateQueries({ queryKey: ['jobs'] });
+    },
+  });
+
   const jobs = jobsQuery.data?.items ?? [];
+  const totalJobs = jobsQuery.data?.total ?? 0;
   const repos = reposQuery.data?.items ?? [];
   const repoMap = new Map(repos.map((r) => [r.id, r]));
   const hasLiveJobs = jobs.some((j) => j.status === 'queued' || j.status === 'running');
@@ -335,6 +376,12 @@ export function JobsPage() {
         </form>
       </Modal>
 
+      <div role="group" aria-label={t('jobs.attentionFilter')} className="flex flex-wrap gap-1.5 border-b border-[var(--border-subtle)] px-6 py-2">
+        {attentionFilters.map((value) => <Button key={value} type="button" size="sm" variant={attention === value ? 'secondary' : 'ghost'}
+          aria-pressed={attention === value} onClick={() => changeAttention(value)}>
+          {t(value === 'open' ? 'jobs.openFailures' : value === 'acknowledged' ? 'jobs.archivedFailures' : 'jobs.allJobs')}
+        </Button>)}
+      </div>
       {/* Compact single-row filter bar */}
       <div
         className="flex flex-wrap items-center justify-between gap-2.5 border-b px-6 py-2.5"
@@ -349,6 +396,7 @@ export function JobsPage() {
             onValueChange={(v) => {
               if (v === '__all__' || (JOB_KINDS as readonly string[]).includes(v)) {
                 setKindFilter(v as '__all__' | JobKind);
+                setPage(0);
               }
             }}
             className="w-48"
@@ -358,13 +406,13 @@ export function JobsPage() {
             ]}
           />
 
-          <div
+          {!attention && <div
             className="inline-flex flex-wrap rounded-md border p-0.5"
             style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
           >
             <button
               type="button"
-              onClick={() => setStatusFilter('')}
+              onClick={() => { setStatusFilter(''); setPage(0); }}
               className="h-6.5 cursor-pointer rounded px-2 text-xs font-medium transition-colors"
               style={{
                 backgroundColor: statusFilter === '' ? 'var(--bg-active)' : 'transparent',
@@ -379,7 +427,7 @@ export function JobsPage() {
                 <button
                   key={s}
                   type="button"
-                  onClick={() => setStatusFilter(s)}
+                  onClick={() => { setStatusFilter(s); setPage(0); }}
                   className="inline-flex h-6.5 cursor-pointer items-center gap-1.5 rounded px-2 text-xs font-medium transition-colors"
                   style={{
                     backgroundColor: active ? 'var(--bg-active)' : 'transparent',
@@ -391,7 +439,7 @@ export function JobsPage() {
                 </button>
               );
             })}
-          </div>
+          </div>}
         </div>
 
         {(kindFilter !== '__all__' || statusFilter !== '') && (
@@ -401,6 +449,7 @@ export function JobsPage() {
             onClick={() => {
               setKindFilter('__all__');
               setStatusFilter('');
+              setPage(0);
             }}
           >
             <X className="h-3 w-3" />
@@ -436,15 +485,16 @@ export function JobsPage() {
               ) : jobs.length === 0 ? (
                 <tr>
                   <td colSpan={8}>
-                    <EmptyState icon={<ListChecks className="h-4 w-4" />} title={t('jobs.empty')} />
+                    <EmptyState icon={<ListChecks className="h-4 w-4" />} title={t(attention === 'open' ? 'jobs.noOpenFailures' : 'jobs.empty')} />
                   </td>
                 </tr>
               ) : (
               jobs.map((job) => {
                 const expanded = expandedId === job.id;
                 const linkedRepo = job.repoId ? repoMap.get(job.repoId) : undefined;
-                const canRetry =
-                  job.status === 'failed' || job.status === 'dead_letter' || job.status === 'canceled';
+                const failed = job.status === 'failed' || job.status === 'dead_letter';
+                const archived = failed && Boolean(job.acknowledgedAt);
+                const canRetry = (failed && !archived) || job.status === 'canceled';
                 const canCancel = job.status === 'queued' || job.status === 'running';
 
                 return (
@@ -474,12 +524,13 @@ export function JobsPage() {
                       </td>
                       <td className="whitespace-nowrap px-4 py-2.5">
                         <StatusBadge
-                          tone={statusTone(job.status)}
+                          tone={archived ? 'neutral' : statusTone(job.status)}
                           variant="dot"
                           pulse={job.status === 'running'}
                         >
                           {statusLabel(job.status)}
                         </StatusBadge>
+                        {archived && <span className="ml-1.5 text-[11px] text-[var(--text-muted)]">{t('jobs.archivedBadge')}</span>}
                       </td>
                       <td className="px-4 py-2.5">
                         {linkedRepo ? (
@@ -524,6 +575,14 @@ export function JobsPage() {
                               {t('jobs.retry')}
                             </Button>
                           )}
+                          {failed && <Button size="sm" variant="ghost" disabled={acknowledgement.isPending}
+                            onClick={() => {
+                              acknowledgement.reset();
+                              if (archived) setReopenTarget(job);
+                              else { setArchiveReason(''); setArchiveTarget(job); }
+                            }}>
+                            {t(archived ? 'jobs.reopenAlert' : 'jobs.archiveAlert')}
+                          </Button>}
                           {canCancel && (
                             <Button
                               size="sm"
@@ -555,13 +614,17 @@ export function JobsPage() {
                             </span>
                           </div>
 
+                          {archived && <div className="mb-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs">
+                            <p className="font-medium">{t('jobs.archivedBy', { actor: job.acknowledgedBy ?? '—', time: formatDate(job.acknowledgedAt) })}</p>
+                            <p className="mt-1 break-words text-[var(--text-muted)]">{job.acknowledgementReason}</p>
+                          </div>}
                           {job.lastError && (
                             <div
                               className="mb-3 rounded-md border px-3 py-2 text-xs"
                               style={{
-                                backgroundColor: 'var(--status-danger-bg)',
-                                borderColor: 'var(--status-danger-border)',
-                                color: 'var(--status-danger-text)',
+                                backgroundColor: archived ? 'var(--bg-surface)' : 'var(--status-danger-bg)',
+                                borderColor: archived ? 'var(--border-subtle)' : 'var(--status-danger-border)',
+                                color: archived ? 'var(--text-secondary)' : 'var(--status-danger-text)',
                               }}
                             >
                               <div className="mb-0.5 font-medium">{t('jobs.detailError')}</div>
@@ -623,6 +686,42 @@ export function JobsPage() {
           </table>
         </div>
       )}
+
+      {(page > 0 || totalJobs > JOB_PAGE_SIZE) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-6 py-2 text-xs">
+          <span>{t('jobs.pageCount', { page: page + 1, total: totalJobs })}</span>
+          <div className="flex gap-2">
+            <Button size="sm" variant="secondary" disabled={page === 0 || jobsQuery.isFetching}
+              onClick={() => { setPage(page - 1); setExpandedId(''); }}>{t('jobs.previousPage')}</Button>
+            <Button size="sm" variant="secondary" disabled={(page + 1) * JOB_PAGE_SIZE >= totalJobs || jobsQuery.isFetching}
+              onClick={() => { setPage(page + 1); setExpandedId(''); }}>{t('jobs.nextPage')}</Button>
+          </div>
+        </div>
+      )}
+
+      <Modal open={Boolean(archiveTarget)} title={t('jobs.archiveAlert')} description={t('jobs.archiveHint')}
+        onOpenChange={(open) => { if (!open && !acknowledgement.isPending) setArchiveTarget(null); }}>
+        <form className="space-y-3" onSubmit={(event) => {
+          event.preventDefault();
+          if (archiveTarget && archiveReason.trim() && !acknowledgement.isPending && !acknowledgement.isError) {
+            acknowledgement.mutate({ job: archiveTarget, acknowledged: true, reason: archiveReason.trim() });
+          }
+        }}>
+          <p className="font-mono text-xs text-[var(--text-muted)]">{archiveTarget?.id}</p>
+          <TextInput label={t('jobs.archiveReason')} value={archiveReason} onChange={setArchiveReason} maxLength={500} />
+          {acknowledgement.error && <p role="alert" className="text-xs text-[var(--status-danger-text)]">{acknowledgement.error.message}</p>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="secondary" disabled={acknowledgement.isPending} onClick={() => setArchiveTarget(null)}>{t('common.cancel')}</Button>
+            <Button type="submit" disabled={!archiveReason.trim() || acknowledgement.isPending || acknowledgement.isError}>{t('jobs.archiveAlert')}</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog open={Boolean(reopenTarget)} title={t('jobs.reopenAlert')} description={t('jobs.reopenHint')}
+        targetName={reopenTarget?.id} confirmLabel={t('jobs.reopenAlert')} variant="primary"
+        loading={acknowledgement.isPending} confirmDisabled={acknowledgement.isError}
+        onOpenChange={(open) => { if (!open && !acknowledgement.isPending) setReopenTarget(null); }}
+        onConfirm={() => { if (reopenTarget) acknowledgement.mutate({ job: reopenTarget, acknowledged: false }); }} />
 
       <ConfirmDialog
         open={Boolean(pendingCancelJob)}

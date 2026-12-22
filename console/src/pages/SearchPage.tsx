@@ -1,9 +1,10 @@
-import { useRepositoryDirectory } from '../lib/repositoryQueries';
+import { repositoryResultHref, useRepositoryDirectory } from '../lib/repositoryQueries';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Download, Filter, Hash, Plus, Search, Tag, X } from 'lucide-react';
+import { Filter, Hash, Plus, Search, Tag, X } from 'lucide-react';
 import { listFormats, searchAssets } from '../client/sdk.gen';
+import { AssetDownloadLink } from '../components/AssetDownloadLink';
 import { Button } from '../components/ui/Button';
 import { CopyButton } from '../components/ui/CopyButton';
 import { EmptyState } from '../components/ui/EmptyState';
@@ -17,6 +18,7 @@ import { formatBytes, formatDate, unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useDebouncedValue } from '../lib/hooks';
 import { useI18n } from '../lib/i18n';
+import { parseOciTagPath } from '../lib/ociBrowser';
 import { formatPropertyFilter, parsePropertyFilter } from '../lib/v11Payloads';
 
 const PAGE_SIZE = 50;
@@ -26,6 +28,8 @@ export function SearchPage() {
   const { principal } = useAuth();
   const isAuthenticated = Boolean(principal?.authenticated);
   const [searchParams, setSearchParams] = useSearchParams();
+
+  const showInternals = searchParams.get('view') === 'all';
 
   const [q, setQ] = useState(() => searchParams.get('q') ?? '');
   const [format, setFormat] = useState(() => searchParams.get('format') || '__all__');
@@ -42,7 +46,8 @@ export function SearchPage() {
   const [offset, setOffset] = useState(() => Math.max(0, Number(searchParams.get('offset') ?? '0') || 0));
   const [showAdvanced, setShowAdvanced] = useState(() =>
     Boolean(
-      searchParams.get('repo') ||
+      searchParams.get('view') === 'all' ||
+        searchParams.get('repo') ||
         searchParams.get('namespace') ||
         searchParams.get('name') ||
         searchParams.get('version') ||
@@ -82,6 +87,7 @@ export function SearchPage() {
   // Sync state -> URL Query
   useEffect(() => {
     const next = new URLSearchParams();
+    if (showInternals) next.set('view', 'all');
     if (debouncedQ) next.set('q', debouncedQ);
     if (format !== '__all__') next.set('format', format);
     if (repo !== '__all__') next.set('repo', repo);
@@ -97,6 +103,7 @@ export function SearchPage() {
     }
   }, [
     debouncedQ,
+    showInternals,
     format,
     repo,
     debouncedSha,
@@ -121,6 +128,7 @@ export function SearchPage() {
       'search',
       {
         q: debouncedQ,
+        showInternals,
         format,
         repo,
         sha256: debouncedSha,
@@ -136,6 +144,8 @@ export function SearchPage() {
         await searchAssets({
           query: {
             q: debouncedQ || undefined,
+            view: showInternals ? 'all' : 'primary',
+            order: 'version',
             format: format === '__all__' ? undefined : format,
             repo: repo === '__all__' ? undefined : repo,
             sha256: debouncedSha || undefined,
@@ -159,7 +169,7 @@ export function SearchPage() {
   const advCount =
     [repo !== '__all__' ? repo : '', namespace, name, version].filter((v) => v.trim() !== '').length +
     properties.length;
-  const hasAnyFilter = Boolean(q.trim() || format !== '__all__' || sha256.trim() || advCount > 0);
+  const hasAnyFilter = Boolean(showInternals || q.trim() || format !== '__all__' || sha256.trim() || advCount > 0);
 
   const addPropertyFilter = () => {
     const parsed = parsePropertyFilter(propDraft);
@@ -178,6 +188,12 @@ export function SearchPage() {
 
   const clearAll = () => {
     setQ('');
+    if (showInternals) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('view');
+      next.delete('offset');
+      setSearchParams(next, { replace: true });
+    }
     setFormat('__all__');
     setSha256('');
     setRepo('__all__');
@@ -270,6 +286,15 @@ export function SearchPage() {
           />
         </div>
 
+        {showAdvanced && (
+          <Button type="button" size="sm" variant="secondary" aria-pressed={showInternals} onClick={() => {
+            const next = new URLSearchParams(searchParams);
+            if (showInternals) next.delete('view'); else next.set('view', 'all');
+            next.delete('offset');
+            setOffset(0);
+            setSearchParams(next, { replace: true });
+          }}>{t('oci.internals')}</Button>
+        )}
         {showAdvanced && (
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
             <AppSelect
@@ -432,13 +457,13 @@ export function SearchPage() {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[780px] table-fixed text-left text-[13px]">
             <colgroup>
-              <col className="w-[27%]" />
+              <col className="w-[25%]" />
               <col className="w-[14%]" />
-              <col className="w-[20%]" />
+              <col className="w-[19%]" />
               <col className="w-[8%]" />
               <col className="w-[12%]" />
               <col className="w-[14%]" />
-              <col className="w-[5%]" />
+              <col className="w-[8%]" />
             </colgroup>
             <thead
               className="border-b text-[11px] font-medium uppercase tracking-wider"
@@ -451,7 +476,7 @@ export function SearchPage() {
                 <th className="whitespace-nowrap px-3 py-2.5 text-right">{t('repos.colSize')}</th>
                 <th className="whitespace-nowrap px-3 py-2.5">SHA-256</th>
                 <th className="whitespace-nowrap px-3 py-2.5">{t('jobs.colUpdated')}</th>
-                <th className="whitespace-nowrap px-5 py-2.5 text-right">{t('repos.colActions')}</th>
+                <th className="whitespace-nowrap px-3 py-2.5 text-right">{t('repos.colActions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -478,7 +503,9 @@ export function SearchPage() {
                   const repoHref = isAuthenticated
                     ? `/repositories/${item.repoId}`
                     : `/public/repositories/${item.repoId}`;
-                  const fullDownloadUrl = `${window.location.origin}${item.downloadPath}`;
+                  const ociTag = !showInternals && item.format === 'oci' ? parseOciTagPath(item.path) : null;
+                  const assetLabel = ociTag ? ociTag.image + ':' + ociTag.tag : item.path;
+                  const fullDownloadUrl = item.downloadPath ? new URL(item.downloadPath, window.location.origin).href : "";
                   const coordFull = item.name
                     ? `${item.namespace ? `${item.namespace}/` : ''}${item.name}${item.version ? `@${item.version}` : ''}`
                     : '';
@@ -486,12 +513,12 @@ export function SearchPage() {
                     <tr key={item.assetId} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
                       <td className="px-6 py-2.5">
                         <Link
-                          to={`${repoHref}?path=${encodeURIComponent(item.path)}`}
+                          to={repositoryResultHref(item, isAuthenticated)}
                           className="block truncate font-mono font-medium hover:underline"
                           style={{ color: 'var(--text-primary)' }}
                           title={item.path}
                         >
-                          {item.path}
+                          {assetLabel}
                         </Link>
                       </td>
                       <td className="px-3 py-2.5">
@@ -508,7 +535,7 @@ export function SearchPage() {
                         </div>
                       </td>
                       <td className="px-3 py-2.5 font-mono">
-                        {item.name ? (
+                        {item.name && item.format !== 'raw' && coordFull !== assetLabel ? (
                           <div className="truncate" title={coordFull}>
                             {item.namespace && (
                               <span style={{ color: 'var(--text-muted)' }}>{item.namespace}/</span>
@@ -534,18 +561,11 @@ export function SearchPage() {
                       <td className="tabular-nums truncate px-3 py-2.5" style={{ color: 'var(--text-muted)' }} title={formatDate(item.updatedAt)}>
                         {formatDate(item.updatedAt)}
                       </td>
-                      <td className="whitespace-nowrap px-5 py-2.5 text-right">
+                      <td className="whitespace-nowrap px-3 py-2.5 text-right">
                         <div className="inline-flex items-center gap-0.5">
-                          <CopyButton value={fullDownloadUrl} title={t('search.copyUrl')} />
-                          <a
-                            href={item.downloadPath}
-                            className="rounded p-1 hover:bg-[var(--bg-hover)]"
-                            style={{ color: 'var(--text-secondary)' }}
-                            title={t('common.download')}
-                            aria-label={t('common.download')}
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                          </a>
+                          {fullDownloadUrl && <CopyButton value={fullDownloadUrl} title={t('search.copyUrl')} />}
+                          <AssetDownloadLink path={item.downloadPath} filename={item.path.split('/').pop() || item.path}
+                            authenticated={isAuthenticated} compact manifest={Boolean(ociTag)} />
                         </div>
                       </td>
                     </tr>

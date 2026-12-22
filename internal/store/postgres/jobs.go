@@ -13,12 +13,12 @@ import (
 
 var _ spi.OperationsStore = (*Store)(nil)
 
-const jobColumns = "id, kind, status, payload, result, attempts, max_attempts, run_after, locked_by, locked_at, lease_until, last_error, created_by, repo_id, started_at, completed_at, created_at, updated_at"
+const jobColumns = "id, kind, status, payload, result, attempts, max_attempts, run_after, locked_by, locked_at, lease_until, last_error, created_by, repo_id, started_at, completed_at, created_at, updated_at, acknowledged_at, acknowledged_by, acknowledgement_reason"
 
 func scanJob(row pgx.Row) (j domain.AsyncJob, err error) {
 	err = row.Scan(&j.ID, &j.Kind, &j.Status, &j.Payload, &j.Result, &j.Attempts, &j.MaxAttempts, &j.RunAfter,
 		&j.LockedBy, &j.LockedAt, &j.LeaseUntil, &j.LastError, &j.CreatedBy, &j.RepoID, &j.StartedAt, &j.CompletedAt,
-		&j.CreatedAt, &j.UpdatedAt)
+		&j.CreatedAt, &j.UpdatedAt, &j.AcknowledgedAt, &j.AcknowledgedBy, &j.AcknowledgementReason)
 	return j, err
 }
 
@@ -65,7 +65,9 @@ func (s *Store) GetAsyncJob(ctx context.Context, id domain.AsyncJobID) (domain.A
 }
 
 func (s *Store) ListAsyncJobs(ctx context.Context, filter domain.AsyncJobFilter) ([]domain.AsyncJob, int64, error) {
-	const where = " FROM async_jobs WHERE ($1 = '' OR kind = $1) AND ($2 = '' OR status = $2) AND ($3::uuid IS NULL OR repo_id = $3)"
+	const where = ` FROM async_jobs WHERE ($1 = '' OR kind = $1) AND ($2 = '' OR status = $2) AND ($3::uuid IS NULL OR repo_id = $3)
+       AND ($4 = '' OR (status IN ('failed', 'dead_letter') AND
+           (($4 = 'open' AND acknowledged_at IS NULL) OR ($4 = 'acknowledged' AND acknowledged_at IS NOT NULL))))`
 	limit := filter.Limit
 	if limit <= 0 || limit > 200 {
 		limit = 50
@@ -76,11 +78,11 @@ func (s *Store) ListAsyncJobs(ctx context.Context, filter domain.AsyncJobFilter)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var total int64
-	if err := tx.QueryRow(ctx, "SELECT COUNT(*)"+where, filter.Kind, filter.Status, filter.RepoID).Scan(&total); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT COUNT(*)"+where, filter.Kind, filter.Status, filter.RepoID, filter.Attention).Scan(&total); err != nil {
 		return nil, 0, domain.Internal("count jobs", err)
 	}
-	rows, err := tx.Query(ctx, "SELECT "+jobColumns+where+" ORDER BY created_at DESC, id DESC LIMIT $4 OFFSET $5",
-		filter.Kind, filter.Status, filter.RepoID, limit, max(0, filter.Offset))
+	rows, err := tx.Query(ctx, "SELECT "+jobColumns+where+" ORDER BY created_at DESC, id DESC LIMIT $5 OFFSET $6",
+		filter.Kind, filter.Status, filter.RepoID, filter.Attention, limit, max(0, filter.Offset))
 	if err != nil {
 		return nil, 0, domain.Internal("list jobs", err)
 	}

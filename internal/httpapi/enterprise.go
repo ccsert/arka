@@ -56,7 +56,15 @@ func (s *Server) registerEnterpriseRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
 		}
+		var rules []domain.RetentionRule
+		if input.Body.Rules != nil {
+			rules = make([]domain.RetentionRule, 0, len(*input.Body.Rules))
+			for _, r := range *input.Body.Rules {
+				rules = append(rules, domain.RetentionRule(r))
+			}
+		}
 		policy := domain.RetentionPolicy{
+			Rules:            rules,
 			ID:               domain.NewRetentionPolicyID(),
 			RepoID:           repoID,
 			Enabled:          input.Body.Enabled,
@@ -70,7 +78,20 @@ func (s *Server) registerEnterpriseRoutes() {
 		if err := retention.ValidatePolicyPatterns(policy); err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		pol, err := s.enterprise.UpsertRetentionPolicy(ctx, policy)
+		if len(rules) > 0 {
+			repo, err := s.kernel.Store().GetRepository(ctx, repoID)
+			if err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+			if err := retention.ValidateRuleSupport(policy, repo, spi.RetentionGrouping(s.kernel.Formats(), repo)); err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+		}
+		savePolicy := s.enterprise.UpsertRetentionPolicy
+		if input.Body.CreateOnly {
+			savePolicy = s.enterprise.CreateRetentionPolicy
+		}
+		pol, err := savePolicy(ctx, policy)
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
@@ -102,6 +123,10 @@ func (s *Server) registerEnterpriseRoutes() {
 		if paths == nil {
 			paths = []string{}
 		}
+		var candidates []api.RetentionCandidate
+		for _, c := range res.Candidates {
+			candidates = append(candidates, api.RetentionCandidate(c))
+		}
 		var semantic *api.RetentionSemanticSummary
 		if summary := res.Semantic; summary != nil {
 			semantic = &api.RetentionSemanticSummary{
@@ -112,6 +137,7 @@ func (s *Server) registerEnterpriseRoutes() {
 		return &struct{ Body api.RetentionRunResult }{
 			Body: api.RetentionRunResult{
 				Semantic:       semantic,
+				Candidates:     candidates,
 				RepoID:         res.RepoID.String(),
 				DryRun:         res.DryRun,
 				EvaluatedCount: res.EvaluatedCount,
@@ -322,7 +348,12 @@ func (s *Server) retentionPolicyOutput(ctx context.Context, p domain.RetentionPo
 	if err != nil {
 		return nil, toAPIError(ctx, err)
 	}
+	var rules []api.RetentionRule
+	for _, r := range p.Rules {
+		rules = append(rules, api.RetentionRule(r))
+	}
 	return &struct{ Body api.RetentionPolicy }{Body: api.RetentionPolicy{
+		Rules:            rules,
 		VersionGrouping:  string(spi.RetentionGrouping(s.kernel.Formats(), repo)),
 		ID:               p.ID.String(),
 		RepoID:           p.RepoID.String(),

@@ -92,7 +92,7 @@ func TestLivePostgresAssetTreeBrowse(t *testing.T) {
 	}
 	page = browse(member, "", "")
 	if page.TotalEntries != 3 || !page.HasMore || page.NextCursor != "f:a.txt" ||
-		!slices.Equal(page.Directories, []api.AssetTreeDirectory{{Name: "visible", Prefix: "visible/", ItemCount: 2}}) ||
+		!slices.Equal(page.Directories, []api.AssetTreeDirectory{{Name: "visible", Prefix: "visible/", CompactPrefix: "visible/open/", ItemCount: 2}}) ||
 		len(page.Files) != 1 || page.Files[0].Path != "a.txt" {
 		t.Fatalf("scoped root: %+v", page)
 	}
@@ -500,5 +500,55 @@ func TestLiveRoutingRulesColdWarmGroupAndQuery(t *testing.T) {
 	mustV10(t, err)
 	if _, err := f.store.GetAssetByPath(ctx, proxyID, "in-flight"); !domain.IsCode(err, domain.ErrCodeNotFound) {
 		t.Fatalf("blocked in-flight asset was published: %v", err)
+	}
+}
+
+func TestLiveAnonymousReadPatchPreservesGroupMembers(t *testing.T) {
+	f := newV10Fixture(t, "arka-v10-test")
+	admin := f.server(t)
+	ctx := f.ctx
+	private := func(name string) api.Repository {
+		repo, err := admin.CreateRepository(ctx, api.CreateRepositoryRequest{
+			Name: name, Format: "raw", Type: "hosted", AnonymousRead: false,
+		})
+		mustV10(t, err)
+		return repo
+	}
+	a, b, untouched := private("selected-a"), private("selected-b"), private("untouched")
+	group, err := admin.CreateRepository(ctx, api.CreateRepositoryRequest{
+		Name: "selected-group", Format: "raw", Type: "group", AnonymousRead: false, MemberIDs: []string{a.ID, b.ID},
+	})
+	mustV10(t, err)
+	payload := []byte("access fixture " + f.namespace)
+	f.cleanupBlobs(t, payload)
+	for _, repo := range []api.Repository{a, b, untouched} {
+		mustV10(t, admin.UploadAsset(ctx, repo.Name, "test.bin", bytes.NewReader(payload), "application/octet-stream"))
+	}
+	guest := client.New(admin.BaseURL, "")
+	_, err = guest.UpdateRepository(ctx, a.ID, api.UpdateRepositoryRequest{AnonymousRead: new(true)})
+	if err == nil {
+		t.Fatal("anonymous patch unexpectedly succeeded")
+	}
+	if err := guest.DownloadAsset(ctx, a.Name, "test.bin", io.Discard); err == nil {
+		t.Fatal("private asset was anonymously readable")
+	}
+	for _, repo := range []api.Repository{a, b, group} {
+		result, err := admin.UpdateRepository(ctx, repo.ID, api.UpdateRepositoryRequest{AnonymousRead: new(true)})
+		mustV10(t, err)
+		if !result.AnonymousRead {
+			t.Fatalf("did not enable anonymous read for %s", repo.Name)
+		}
+		if repo.ID == group.ID && !slices.Equal(result.MemberIDs, []string{a.ID, b.ID}) {
+			t.Fatalf("group order changed: %v", result.MemberIDs)
+		}
+		mustV10(t, guest.DownloadAsset(ctx, repo.Name, "test.bin", io.Discard))
+	}
+	if err := guest.DownloadAsset(ctx, untouched.Name, "test.bin", io.Discard); err == nil {
+		t.Fatal("unselected private asset became anonymously readable")
+	}
+	_, err = admin.UpdateRepository(ctx, a.ID, api.UpdateRepositoryRequest{AnonymousRead: new(false)})
+	mustV10(t, err)
+	if err := guest.DownloadAsset(ctx, a.Name, "test.bin", io.Discard); err == nil {
+		t.Fatal("asset remained anonymously readable after access was disabled")
 	}
 }

@@ -32,10 +32,10 @@ func (s *Server) registerSearchRoutes() {
 		bounded := input.CountMode == "bounded" || input.Cursor != ""
 		page, err := s.kernel.SearchAssetPage(ctx, auth.PrincipalFrom(ctx), core.SearchAssetsQuery{
 			AssetSearchFilters: spi.AssetSearchFilters{
-				Query: input.Query, Namespace: input.Namespace, Name: input.Name, Version: input.Version,
+				VersionFirst: input.Order == "version", Query: input.Query, Namespace: input.Namespace, Name: input.Name, Version: input.Version,
 				SHA256: input.SHA256, SHA1: input.SHA1, MD5: input.MD5, Properties: properties,
 			},
-			Format: input.Format, Repository: input.Repo, Limit: input.Limit, Offset: input.Offset, Cursor: input.Cursor, Bounded: bounded,
+			PrimaryOnly: input.View == "primary", Format: input.Format, Repository: input.Repo, Limit: input.Limit, Offset: input.Offset, Cursor: input.Cursor, Bounded: bounded,
 		})
 		if err != nil {
 			return nil, toAPIError(ctx, err)

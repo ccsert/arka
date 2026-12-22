@@ -76,15 +76,21 @@ Repository quotas (`quotaBytes`, `quotaWarnPercent`) count logical bytes per rep
 
 ## 3. Retention Policies, Hosted Directory Deletion & Blob GC
 
+In the Console, open **Repositories → Retention → Quick start** to choose a Docker CI-tag or prerelease, Maven SNAPSHOT, or Raw-file template. The first click creates a disabled rule, which you can dry-run before enabling it. If a rule already exists, selecting a template fills the form without replacing the saved rule. Age uses the asset update time, not the last download. Use an exclusion pattern to protect important Docker tags.
+
+Administrators can select repositories on the current **Repositories** page to enable or disable anonymous reads together. The confirmation lists only repositories that will change. It does not change write permissions or Group members, and unconfirmed updates can be retried on their own.
+
 Always dry-run retention and GC first and archive the preview output:
 
 ```bash
-# Configure and dry-run retention
-arkactl retention set "$REPO_ID" --enabled --keep-last-versions 5 --max-age-days 30 \
+# Save the rule disabled, then preview it
+arkactl retention set "$REPO_ID" --enabled=false --keep-last-versions 5 --max-age-days 30 \
   --path-prefix org/example/ --exclude-regex 'keep/' --json
 arkactl retention run "$REPO_ID" --dry-run --json
 
-# Execute retention once the preview matches expectations
+# Enable only after checking the preview; enabling also allows scheduled runs
+arkactl retention set "$REPO_ID" --enabled --keep-last-versions 5 --max-age-days 30 \
+  --path-prefix org/example/ --exclude-regex 'keep/' --json
 arkactl retention run "$REPO_ID" --dry-run=false --json
 
 # Preview and run Blob GC (note: job kind is a positional argument)
@@ -160,3 +166,21 @@ make test-e2e && make test-s3
 ./scripts/bench.sh --scenario mixed-upload
 ./scripts/bench.sh --scenario hot-index
 ```
+
+### Remove specific OCI tags without deleting a manifest
+
+In a writable Hosted OCI repository, select one image in the Images view, choose **Select tags**, then preview up to 20 named tags. The list shows each tag and the registry digest reviewed. Verify that CI, deployment manifests and jobs no longer pull the selected tags. Enter the image name and confirm to remove the listed names. Both read and write permissions are required for every selected tag. If any tag moved or disappeared after preview, the whole request is rejected; refresh and review again. Other tags on the same digest, manifest rows and layers are not removed by this action. Arka does not discover external deployment references automatically.
+
+For automation, review the exact subject, tag names and digests first, then use `arkactl asset delete-refs <repo-id> --data @reviewed.json` with a body containing `subject` (e.g. `team/app`) and `items` (objects with `name` and `digest`). Use separate blob GC only where appropriate; the tag action does not promise to reclaim storage.
+
+### Combine cleanup conditions and preview why each candidate matches
+
+Hosted repositories can add up to eight groups to their original rule. A group matches when all configured conditions in that group match. An artifact is a candidate if any group matches, but the exclusion expression and keep-latest setting take precedence across groups. The newest protection is per existing format unit: assets, Maven SNAPSHOT builds or OCI manifest digests. The preview labels matching groups and format-derived entries. Existing rules and format semantics are unchanged when no additional group is configured.
+
+For asset-based repositories, **Days since last download** is available on an additional group. A missing download timestamp does not qualify. Both the recorded download and the last update must be older than the threshold. Download activity that was not recorded by Arka (for example before migration or at an external cache) is not inferred. OCI and Maven do not offer this condition yet. Save the rule disabled and run a dry run before enabling it. Downloads and policy changes are rechecked before deletion commits.
+
+Database migration 0036 preserves legacy policies. If you revert to an older binary, combined policies are skipped rather than incorrectly executed using only their original rule. Restore a compatible binary to edit or execute them.
+
+### Close a job alert without rewriting history
+
+The dashboard counts only unresolved failed or dead-letter jobs as active alerts. In **Jobs → Open failures**, an administrator can **Archive alert** with an explanation, for example after the affected artifacts are verified or the remaining work has been handed off. The original failure, error, and audit history are retained; this does not retry the job or declare it successful. **Archived failures** can be reviewed and reopened. Retrying a job clears the active acknowledgement, so a new failure is visible again. Use `arkactl jobs summary` to read queue-wide counts and `arkactl jobs list --attention open` to list active failures.

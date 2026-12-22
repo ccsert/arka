@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, MouseEvent, ReactNode } from 'react';
+import type { ButtonHTMLAttributes, MouseEvent, ReactNode, Ref } from 'react';
 import { Languages, Monitor, Moon, Sun } from 'lucide-react';
 import { useI18n } from '../../lib/i18n';
 import { useTheme, type ThemeMode } from '../../lib/theme';
@@ -6,6 +6,7 @@ import { useTheme, type ThemeMode } from '../../lib/theme';
 type ButtonVariant = 'primary' | 'secondary' | 'success' | 'danger' | 'ghost';
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  ref?: Ref<HTMLButtonElement>;
   variant?: ButtonVariant;
   size?: 'sm' | 'md';
   children: ReactNode;

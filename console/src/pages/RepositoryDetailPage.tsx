@@ -1,5 +1,5 @@
 import { repositoryAssetPage } from '../lib/repositoryQueries';
-import { Suspense, lazy, useEffect, useState, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -15,7 +15,7 @@ import { AppErrorBoundary } from '../components/ui/AppErrorBoundary';
 import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
-import { CopyButton } from '../components/ui/CopyButton';
+import { RepositoryClientEndpoint } from '../components/RepositoryClientEndpoint';
 import { ErrorState } from '../components/ui/ErrorState';
 import { AccessBadge, FormatIcon, RepoTypeBadge } from '../components/ui/FormatIcon';
 import { RouteFallback } from '../components/ui/RouteFallback';
@@ -81,6 +81,13 @@ export function RepositoryDetailPage({ publicMode = false }: { publicMode?: bool
 
 function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean }) {
   const [searchParams, setSearchParams] = useSearchParams();
+  const latestURL = useRef(searchParams);
+  latestURL.current = searchParams;
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const { t } = useI18n();
   const { principal } = useAuth();
   const toast = useToast();
@@ -175,6 +182,18 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
       setPendingDeleteAsset((current) => current === target ? null : current);
       toast.success(t('toast.deleted'));
       void qc.invalidateQueries({ queryKey: ['repository', target.repoId] });
+      void qc.invalidateQueries({ queryKey: ['search'] });
+      const name = repoQuery.data?.name;
+      if (repoQuery.data?.format === 'oci' && name) {
+        void qc.invalidateQueries({ queryKey: ['oci-tags', name] });
+        void qc.invalidateQueries({ queryKey: ['oci-images', name] });
+      }
+      if (mounted.current && latestURL.current.get('path') === target.path) {
+        const next = new URLSearchParams(latestURL.current);
+        next.delete('path');
+        next.delete('licenseRepo');
+        setSearchParams(next, { replace: true });
+      }
     },
     onError: (err) => toast.apiError(err),
   });
@@ -245,13 +264,7 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
             </div>
 
             <div className="mt-0.5 flex flex-wrap items-center gap-3 text-xs">
-              <span
-                className="inline-flex items-center gap-1 font-mono text-[11px]"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                <span>{repo.endpointUrl}</span>
-                <CopyButton value={repo.endpointUrl} />
-              </span>
+              <RepositoryClientEndpoint repo={repo} publicMode={publicMode} />
 
               {repo.quotaBytes > 0 && (
                 <span className="inline-flex items-center gap-2" style={{ color: 'var(--text-secondary)' }}>
@@ -301,7 +314,7 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
       <Tabs.Root value={tab} onValueChange={handleTabChange} className="flex min-h-0 flex-1 flex-col">
         <AppTabsList>
           <AppTabTrigger value="assets">
-            {t('repoDetail.tabAssets')} ({assetsQuery.data?.total ?? repo.assetCount})
+            {t('repoDetail.tabAssets')}{repo.format !== 'oci' && ` (${assetsQuery.data?.total ?? repo.assetCount})`}
           </AppTabTrigger>
           <AppTabTrigger value="snippets">{t('repoDetail.tabSnippets')}</AppTabTrigger>
           {canViewSecurity && (
@@ -313,6 +326,7 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
 
         <Tabs.Content value="assets" className="min-h-0 flex-1 data-[state=inactive]:hidden">
           <RepositoryBrowser
+            key={repo.id}
             repo={repo}
             totalAssetCount={assetsQuery.data?.total ?? repo.assetCount}
             canWrite={canRepoWrite}
