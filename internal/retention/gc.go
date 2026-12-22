@@ -143,6 +143,13 @@ func (s *Service) runBlobGC(ctx context.Context, actor domain.Principal, dryRun 
 	}
 	limit = min(limit, 2000)
 
+	if !dryRun {
+		if recovery, ok := s.retention.(spi.RecoveryStore); ok {
+			if err := recovery.ReleaseExpiredRecovery(ctx); err != nil {
+				return domain.BlobGCResult{}, err
+			}
+		}
+	}
 	orphans, err := s.retention.ListUnreferencedBlobs(ctx, limit)
 	if err != nil {
 		return domain.BlobGCResult{}, err

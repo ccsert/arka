@@ -33,6 +33,7 @@ func (s *Server) registerRepositoryRoutes() {
 					Group:                 d.Capabilities.Group,
 					NexusPathCompat:       d.Capabilities.NexusPathCompat,
 					HostedDirectoryDelete: d.Capabilities.HostedDirectoryDelete,
+					RetentionRecovery:     d.Capabilities.RetentionRecovery,
 				},
 			})
 		}

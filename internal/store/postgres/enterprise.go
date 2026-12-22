@@ -141,9 +141,9 @@ func (s *Store) saveRetentionPolicy(ctx context.Context, pol domain.RetentionPol
 		WHERE ($13::timestamptz IS NULL OR retention_policies.updated_at=$13)
 		  AND NOT retention_policies.library_managed AND NOT $10::boolean AND (retention_policies.combined_rules IS NULL OR $12::boolean)
 		  AND (NOT retention_policies.manual_only OR $13 IS NOT NULL OR $14)
-		RETURNING id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at, combined_rules, manual_only
+		RETURNING id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at, combined_rules, manual_only,recovery_days
 	`, pol.ID, pol.RepoID, pol.Enabled && !pol.ManualOnly && len(pol.Rules) == 0, pol.MaxAgeDays, pol.KeepLastVersions, pol.PathPrefix, pol.IncludeRegex, pol.ExcludeRegex, pol.MinSizeBytes, createOnly, config, pol.Rules != nil, pol.ExpectedUpdatedAt, pol.Enabled && pol.ManualOnly).Scan(
-		&out.ID, &out.RepoID, &out.Enabled, &out.MaxAgeDays, &out.KeepLastVersions, &out.PathPrefix, &out.IncludeRegex, &out.ExcludeRegex, &out.MinSizeBytes, &out.LastRunAt, &out.CreatedAt, &out.UpdatedAt, &raw, &out.ManualOnly,
+		&out.ID, &out.RepoID, &out.Enabled, &out.MaxAgeDays, &out.KeepLastVersions, &out.PathPrefix, &out.IncludeRegex, &out.ExcludeRegex, &out.MinSizeBytes, &out.LastRunAt, &out.CreatedAt, &out.UpdatedAt, &raw, &out.ManualOnly, &out.RecoveryDays,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if createOnly {
@@ -179,10 +179,10 @@ func (s *Store) readRetentionPolicy(ctx context.Context, repoID domain.RepoID) (
 	var out domain.RetentionPolicy
 	var raw []byte
 	err := s.readQueries(ctx).QueryRow(ctx, `
-		SELECT id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at, combined_rules, manual_only, library_managed, shared_schedule, COALESCE(shared_job,'00000000-0000-0000-0000-000000000000'::uuid)
+		SELECT id, repo_id, enabled, max_age_days, keep_last_versions, path_prefix, include_regex, exclude_regex, min_size_bytes, last_run_at, created_at, updated_at, combined_rules, manual_only, library_managed,recovery_days, shared_schedule, COALESCE(shared_job,'00000000-0000-0000-0000-000000000000'::uuid)
 		FROM retention_policies WHERE repo_id = $1
 	`, repoID).Scan(
-		&out.ID, &out.RepoID, &out.Enabled, &out.MaxAgeDays, &out.KeepLastVersions, &out.PathPrefix, &out.IncludeRegex, &out.ExcludeRegex, &out.MinSizeBytes, &out.LastRunAt, &out.CreatedAt, &out.UpdatedAt, &raw, &out.ManualOnly, &managed, &schedule, &out.ScheduledJob,
+		&out.ID, &out.RepoID, &out.Enabled, &out.MaxAgeDays, &out.KeepLastVersions, &out.PathPrefix, &out.IncludeRegex, &out.ExcludeRegex, &out.MinSizeBytes, &out.LastRunAt, &out.CreatedAt, &out.UpdatedAt, &raw, &out.ManualOnly, &managed, &out.RecoveryDays, &schedule, &out.ScheduledJob,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.RetentionPolicy{}, domain.NotFound("retention policy not found")
@@ -203,7 +203,7 @@ func (s *Store) readRetentionPolicy(ctx context.Context, repoID domain.RepoID) (
 				return domain.RetentionPolicy{}, err
 			}
 		}
-		return domain.RetentionPolicy{ID: out.ID, RepoID: repoID, Enabled: true, Schedule: out.Schedule, ScheduledJob: out.ScheduledJob, ManualOnly: out.Schedule == nil, Bindings: defs, CreatedAt: out.CreatedAt, UpdatedAt: out.UpdatedAt, LastRunAt: out.LastRunAt}, nil
+		return domain.RetentionPolicy{ID: out.ID, RepoID: repoID, Enabled: true, RecoveryDays: out.RecoveryDays, Schedule: out.Schedule, ScheduledJob: out.ScheduledJob, ManualOnly: out.Schedule == nil, Bindings: defs, CreatedAt: out.CreatedAt, UpdatedAt: out.UpdatedAt, LastRunAt: out.LastRunAt}, nil
 	}
 	err = decodeRetentionRules(&out, raw)
 	return out, err
@@ -257,6 +257,9 @@ func (s *Store) TouchRetentionPolicyRun(ctx context.Context, repoID domain.RepoI
 
 func (s *Store) DeleteRetentionPolicy(ctx context.Context, repoID domain.RepoID) error {
 	tag, err := s.pool.Exec(ctx, "DELETE FROM retention_policies WHERE repo_id = $1 AND NOT library_managed", repoID)
+	if isForeignKeyViolation(err) {
+		return domain.Conflict("retention policy has protected files")
+	}
 	if err != nil {
 		return domain.Internal("delete retention policy", err)
 	}

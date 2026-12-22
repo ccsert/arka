@@ -95,7 +95,12 @@ func (s *Server) registerRetentionOperations() {
 		}
 		items := make([]api.RetentionHistoryEntry, 0, len(rows))
 		for _, r := range rows {
-			item := api.RetentionHistoryEntry{Versions: r.Versions, PlanID: r.ID.String(), Scheduled: r.ActorID.IsZero(), RecordedAt: r.RecordedAt, PolicyUpdatedAt: r.PolicyUpdatedAt, BlockedBy: r.BlockedBy, Files: r.Files, LogicalBytes: r.Bytes, RepositoryFiles: r.RepositoryFiles, Limits: scheduleDTO(r.Limit)}
+			item := api.RetentionHistoryEntry{
+				RecoverUntil: r.RecoverUntil, RestoredAt: r.RestoredAt, Versions: r.Versions,
+				PlanID: r.ID.String(), Scheduled: r.ActorID.IsZero(), RecordedAt: r.RecordedAt,
+				PolicyUpdatedAt: r.PolicyUpdatedAt, BlockedBy: r.BlockedBy, Files: r.Files,
+				LogicalBytes: r.Bytes, RepositoryFiles: r.RepositoryFiles, Limits: scheduleDTO(r.Limit),
+			}
 			if !item.Scheduled {
 				item.ActorID = r.ActorID.String()
 			}

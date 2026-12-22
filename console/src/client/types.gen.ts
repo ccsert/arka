@@ -1010,6 +1010,7 @@ export type FormatCapabilities = {
     hostedDirectoryDelete: boolean;
     nexusPathCompat: boolean;
     proxy: boolean;
+    retentionRecovery?: boolean;
 };
 
 export type FormatDescriptor = {
@@ -1994,6 +1995,35 @@ export type RepositoryPublishKey = {
     userId: string;
 };
 
+export type RestoreRetentionRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    action: 'preview' | 'restore';
+    /**
+     * Latest restore preview token for this plan and administrator
+     */
+    token?: string;
+};
+
+export type RestoreSummary = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    bytes: number;
+    conflicts: number;
+    expiresAt?: string;
+    files: number;
+    firstConflict?: string;
+    quotaBytes?: number;
+    recoverUntil: string;
+    restoredAt?: string;
+    token?: string;
+    usedBytes?: number;
+};
+
 export type RetentionCandidate = {
     /**
      * Selected by the format driver, rather than matching a group directly
@@ -2050,7 +2080,9 @@ export type RetentionHistoryEntry = {
     planId: string;
     policyUpdatedAt: string;
     recordedAt: string;
+    recoverUntil?: string;
     repositoryFiles?: number;
+    restoredAt?: string;
     scheduled: boolean;
     /**
      * Shared policy versions pinned at evaluation
@@ -2102,6 +2134,8 @@ export type RetentionPolicy = {
     maxAgeDays: number;
     minSizeBytes?: number;
     pathPrefix: string;
+    recoveryDays?: number;
+    recoverySupported?: boolean;
     repoId: string;
     /**
      * Additional groups; conditions within each group are AND, groups are OR. Global protections win.
@@ -2420,6 +2454,18 @@ export type SetAssetPropertiesRequest = {
     readonly $schema?: string;
     mode?: 'merge' | 'replace';
     properties: Array<PropertyEntry> | null;
+};
+
+export type SetRecoveryDaysRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Protection for future retention runs. Zero disables new holds.
+     */
+    days: number;
+    expectedUpdatedAt: string;
 };
 
 export type SetRetentionScheduleRequest = {
@@ -4441,6 +4487,27 @@ export type RepositoryListWritable = {
     total: number;
 };
 
+export type RestoreRetentionRequestWritable = {
+    action: 'preview' | 'restore';
+    /**
+     * Latest restore preview token for this plan and administrator
+     */
+    token?: string;
+};
+
+export type RestoreSummaryWritable = {
+    bytes: number;
+    conflicts: number;
+    expiresAt?: string;
+    files: number;
+    firstConflict?: string;
+    quotaBytes?: number;
+    recoverUntil: string;
+    restoredAt?: string;
+    token?: string;
+    usedBytes?: number;
+};
+
 export type RetentionDefinitionWritable = {
     createdAt: string;
     id: string;
@@ -4490,6 +4557,8 @@ export type RetentionPolicyWritable = {
     maxAgeDays: number;
     minSizeBytes?: number;
     pathPrefix: string;
+    recoveryDays?: number;
+    recoverySupported?: boolean;
     repoId: string;
     /**
      * Additional groups; conditions within each group are AND, groups are OR. Global protections win.
@@ -4680,6 +4749,14 @@ export type SelectorPreviewRequestWritable = {
 export type SetAssetPropertiesRequestWritable = {
     mode?: 'merge' | 'replace';
     properties: Array<PropertyEntry> | null;
+};
+
+export type SetRecoveryDaysRequestWritable = {
+    /**
+     * Protection for future retention runs. Zero disables new holds.
+     */
+    days: number;
+    expectedUpdatedAt: string;
 };
 
 export type SetRetentionScheduleRequestWritable = {
@@ -7765,6 +7842,61 @@ export type ListRetentionHistoryItemsResponses = {
 };
 
 export type ListRetentionHistoryItemsResponse = ListRetentionHistoryItemsResponses[keyof ListRetentionHistoryItemsResponses];
+
+export type RestoreRetentionData = {
+    body: RestoreRetentionRequestWritable;
+    path: {
+        id: string;
+        planId: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/retention/history/{planId}/restore';
+};
+
+export type RestoreRetentionErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type RestoreRetentionError = RestoreRetentionErrors[keyof RestoreRetentionErrors];
+
+export type RestoreRetentionResponses = {
+    /**
+     * OK
+     */
+    200: RestoreSummary;
+};
+
+export type RestoreRetentionResponse = RestoreRetentionResponses[keyof RestoreRetentionResponses];
+
+export type SetRecoveryDaysData = {
+    body: SetRecoveryDaysRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/retention/recovery';
+};
+
+export type SetRecoveryDaysErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type SetRecoveryDaysError = SetRecoveryDaysErrors[keyof SetRecoveryDaysErrors];
+
+export type SetRecoveryDaysResponses = {
+    /**
+     * OK
+     */
+    200: RetentionPolicy;
+};
+
+export type SetRecoveryDaysResponse = SetRecoveryDaysResponses[keyof SetRecoveryDaysResponses];
 
 export type RunRepositoryRetentionData = {
     body: RetentionRunRequestWritable;

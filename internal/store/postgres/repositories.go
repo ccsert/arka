@@ -426,7 +426,7 @@ func (s *Store) PromoteRepositoryToHosted(ctx context.Context, id domain.RepoID)
 func (s *Store) DeleteRepository(ctx context.Context, id domain.RepoID) error {
 	tag, err := s.pool.Exec(ctx, "DELETE FROM repositories WHERE id = $1", id)
 	if isForeignKeyViolation(err) {
-		return domain.Conflict("repository is still referenced by a group")
+		return domain.Conflict("repository is still referenced by a group or recovery records")
 	}
 	if err != nil {
 		return domain.Internal("delete repository", err)

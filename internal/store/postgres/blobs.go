@@ -54,6 +54,7 @@ func (s *Store) ListUnreferencedBlobs(ctx context.Context, limit int) ([]domain.
       WITH live AS (
         SELECT id, pool_id, sha256, size_bytes, created_at, storage_key, created_at AS due FROM blobs
         WHERE NOT EXISTS (SELECT 1 FROM assets WHERE blob_id = blobs.id)
+ AND NOT EXISTS (SELECT 1 FROM retention_recovery_files WHERE blob_id=blobs.id)
         ORDER BY created_at, id LIMIT $1
       ), pending AS (
         SELECT id, pool_id, sha256, size_bytes, created_at, storage_key, retry_after AS due FROM pending_blob_deletes d
@@ -186,6 +187,7 @@ func queueOrphanForDeletion(ctx context.Context, tx pgx.Tx, blob domain.Blob) (s
 		WITH orphan AS (
 			DELETE FROM blobs WHERE id = $1
 			AND NOT EXISTS (SELECT 1 FROM assets WHERE blob_id = $1)
+ AND NOT EXISTS (SELECT 1 FROM retention_recovery_files WHERE blob_id=$1)
 			RETURNING id, pool_id, sha256, size_bytes, created_at, storage_key
 		)
 		INSERT INTO pending_blob_deletes (id, pool_id, sha256, size_bytes, created_at, storage_key)

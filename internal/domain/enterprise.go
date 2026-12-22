@@ -99,6 +99,7 @@ type RetentionRule struct {
 }
 
 type RetentionPolicy struct {
+	RecoveryDays      int
 	Schedule          *RetentionSchedule
 	ScheduledJob      AsyncJobID
 	Bindings          []RetentionDefinition

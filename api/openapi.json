@@ -3203,6 +3203,9 @@
           },
           "proxy": {
             "type": "boolean"
+          },
+          "retentionRecovery": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -6409,6 +6412,95 @@
         ],
         "type": "object"
       },
+      "RestoreRetentionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RestoreRetentionRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "preview",
+              "restore"
+            ],
+            "type": "string"
+          },
+          "token": {
+            "description": "Latest restore preview token for this plan and administrator",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "RestoreSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RestoreSummary.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "conflicts": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "files": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "firstConflict": {
+            "type": "string"
+          },
+          "quotaBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "recoverUntil": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "restoredAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "usedBytes": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "recoverUntil",
+          "files",
+          "bytes",
+          "conflicts"
+        ],
+        "type": "object"
+      },
       "RetentionCandidate": {
         "additionalProperties": false,
         "properties": {
@@ -6580,9 +6672,17 @@
             "format": "date-time",
             "type": "string"
           },
+          "recoverUntil": {
+            "format": "date-time",
+            "type": "string"
+          },
           "repositoryFiles": {
             "format": "int64",
             "type": "integer"
+          },
+          "restoredAt": {
+            "format": "date-time",
+            "type": "string"
           },
           "scheduled": {
             "type": "boolean"
@@ -6733,6 +6833,13 @@
           },
           "pathPrefix": {
             "type": "string"
+          },
+          "recoveryDays": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "recoverySupported": {
+            "type": "boolean"
           },
           "repoId": {
             "type": "string"
@@ -7788,6 +7895,36 @@
         },
         "required": [
           "properties"
+        ],
+        "type": "object"
+      },
+      "SetRecoveryDaysRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/SetRecoveryDaysRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "days": {
+            "description": "Protection for future retention runs. Zero disables new holds.",
+            "format": "int64",
+            "maximum": 30,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "expectedUpdatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectedUpdatedAt",
+          "days"
         ],
         "type": "object"
       },
@@ -14793,6 +14930,119 @@
           }
         },
         "summary": "List recorded candidate paths and selection reasons for a retention plan (admin only)",
+        "tags": [
+          "Retention"
+        ]
+      }
+    },
+    "/api/v1/repositories/{id}/retention/history/{planId}/restore": {
+      "post": {
+        "operationId": "restoreRetention",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "planId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreRetentionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreSummary"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Preview or confirm restoration of a protected retention batch (admin only)",
+        "tags": [
+          "Retention"
+        ]
+      }
+    },
+    "/api/v1/repositories/{id}/retention/recovery": {
+      "put": {
+        "operationId": "setRecoveryDays",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetRecoveryDaysRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionPolicy"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Protect future retention deletions for 0 to 30 days (admin only)",
         "tags": [
           "Retention"
         ]

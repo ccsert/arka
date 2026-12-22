@@ -766,3 +766,78 @@ test('npm tarball tree orders stored prerelease coordinates across pages', async
   await filenames.last().click();
   await expect(filenames).toHaveText(ordered);
 });
+
+test('protected Raw cleanup survives GC, rejects a path collision and restores the complete batch', async ({ page }, testInfo) => {
+  const headers = await signIn(page);
+  const repo = await createRawRepository(page, 'smoke-retention-bin');
+  const endpoint = '/api/v1/repositories/' + repo.id + '/retention';
+  const files = '/repository/' + repo.name + '/ci/';
+  const data = 'recovery browser fixture';
+  for (const name of ['one.txt', 'two.txt']) {
+    expect((await page.request.put(files + name, { headers, data })).status()).toBe(201);
+  }
+  const saved = await page.request.put(endpoint, { headers, data: {
+    enabled: true, manualOnly: true, maxAgeDays: 0, keepLastVersions: 0, pathPrefix: 'ci/', minSizeBytes: 1,
+  } });
+  expect(saved.ok()).toBe(true);
+  await page.goto('/repositories/' + repo.id + '?tab=retention');
+  await page.getByRole('button', { name: 'Recovery settings' }).click();
+  const dialog = page.getByRole('dialog');
+  const protect = dialog.getByRole('switch');
+  await expect(protect).not.toBeChecked();
+  await protect.click();
+  await dialog.getByRole('spinbutton').fill('3');
+  const setting = responseFor(page, 'PUT', endpoint + '/recovery');
+  await dialog.getByRole('button', { name: 'Save recovery settings' }).click();
+  expect(await (await setting).json()).toMatchObject({ recoveryDays: 3 });
+  await expect(page.getByText('Protected for 3 days')).toBeVisible();
+  await page.getByRole('button', { name: 'Dry-Run Sweep' }).click();
+  await page.getByRole('button', { name: 'Execute Cleanup', exact: true }).click();
+  await expect(dialog).toContainText('restored from cleanup history for 3 days');
+  await dialog.getByRole('switch').click();
+  const executed = responseFor(page, 'POST', endpoint + '/run');
+  await dialog.getByRole('button', { name: 'Execute Cleanup', exact: true }).click();
+  const receipt = await (await executed).json();
+  expect(receipt.deletedAssets).toBe(2);
+  for (let i = 0; i < 2; i++) {
+    const gc = await page.request.post('/api/v1/storage/gc', { headers, data: { dryRun: false } });
+    expect(gc.ok()).toBe(true);
+  }
+  expect((await page.request.get(files + 'one.txt', { headers })).status()).toBe(404);
+  expect((await page.request.put(files + 'two.txt', { headers, data: 'new' })).status()).toBe(201);
+  await page.reload();
+  await page.getByRole('button', { name: 'Cleanup history' }).click();
+  await dialog.getByRole('button', { name: 'Preview restore' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('ci/two.txt');
+  await expect(dialog.getByRole('button', { name: 'Confirm restore' })).toHaveCount(0);
+  await expect(dialog.getByText('ci/one.txt', { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('restore-conflict.png') });
+  await page.keyboard.press('Escape');
+  const removed = await page.request.delete('/api/v1/repositories/' + repo.id + '/assets', { headers, params: { path: 'ci/two.txt' } });
+  expect(removed.ok()).toBe(true);
+  await page.getByRole('button', { name: 'System Theme', exact: true }).click();
+  await page.getByRole('button', { name: 'Light Theme', exact: true }).click();
+  await page.getByRole('button', { name: '切换为简体中文' }).click();
+  await page.getByRole('button', { name: '清理记录' }).click();
+  await dialog.getByRole('button', { name: '预演恢复' }).click();
+  const confirm = dialog.getByRole('button', { name: '确认恢复' });
+  await expect(confirm).toBeDisabled();
+  await expect(dialog).toContainText('恢复 2 个文件');
+  await expect(dialog.getByText('ci/two.txt', { exact: true })).toBeVisible();
+  await dialog.getByRole('switch').click();
+  await expect(confirm).toBeEnabled();
+  await page.screenshot({ path: testInfo.outputPath('restore-preview.png'), animations: 'disabled' });
+  const restored = responseFor(page, 'POST', endpoint + '/history/' + receipt.planId + '/restore');
+  await confirm.click();
+  expect((await restored).ok()).toBe(true);
+  await expect(dialog).toContainText('已于');
+  await page.reload();
+  await page.getByRole('button', { name: '清理记录' }).click();
+  await expect(dialog).toContainText('已于');
+  await expect(dialog.getByRole('button', { name: '预演恢复' })).toHaveCount(0);
+  for (const name of ['one.txt', 'two.txt']) {
+    const downloaded = await page.request.get(files + name, { headers });
+    expect(downloaded.ok()).toBe(true);
+    expect(sha256(await downloaded.body())).toBe(sha256(data));
+  }
+});

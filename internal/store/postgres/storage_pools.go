@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -180,12 +181,22 @@ func (s *Store) CreatePool(ctx context.Context, pool domain.StoragePool) (out do
 
 func (s *Store) UpdatePool(ctx context.Context, pool domain.StoragePool) (out domain.StoragePool, err error) {
 	err = s.poolTransaction(ctx, func(tx pgx.Tx) error {
-		current, err := s.scanPool(tx.QueryRow(ctx, "SELECT "+poolColumns+" FROM storage_pools WHERE id = $1", pool.ID))
+		current, err := s.scanPool(tx.QueryRow(ctx, "SELECT "+poolColumns+" FROM storage_pools WHERE id = $1 FOR UPDATE", pool.ID))
 		if err != nil {
 			return err
 		}
 		if !pool.UpdatedAt.IsZero() && !current.UpdatedAt.Equal(pool.UpdatedAt) {
 			return domain.Conflict("storage pool changed during update")
+		}
+		identity := s.blobStores.BackendIdentity(current.Driver, ensureJSON(pool.Config))
+		if !bytes.Equal(current.Config, pool.Config) && (identity == "" || identity != s.blobStores.BackendIdentity(current.Driver, current.Config)) {
+			var protected bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM retention_recovery_files f JOIN blobs b ON b.id=f.blob_id WHERE b.pool_id=$1)`, pool.ID).Scan(&protected); err != nil {
+				return domain.Internal("check protected storage", err)
+			}
+			if protected {
+				return domain.Conflict("storage pool has protected retention files")
+			}
 		}
 		if current.IsDefault && !pool.IsDefault {
 			return domain.InvalidState("select another default storage pool first")

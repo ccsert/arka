@@ -27,7 +27,8 @@ func (s *Store) SaveRetentionPlan(ctx context.Context, plan domain.RetentionRunP
 	}
 	tag, err := s.pool.Exec(ctx, `WITH expired AS (
  DELETE FROM retention_run_plans WHERE id IN (
- SELECT id FROM retention_run_plans WHERE (recorded_at IS NULL AND expires_at < now()-interval '1 day') OR recorded_at < now()-interval '30 days'
+ SELECT id FROM retention_run_plans WHERE ((recorded_at IS NULL AND expires_at < now()-interval '1 day') OR recorded_at < now()-interval '30 days')
+ AND NOT EXISTS(SELECT 1 FROM retention_recovery_files f WHERE f.plan_id=retention_run_plans.id)
  ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED))
  INSERT INTO retention_run_plans (id,repo_id,actor_id,policy_id,policy_updated_at,revision,fingerprint,evaluated_at,expires_at,result,recorded_at)
  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CASE WHEN $10::jsonb IS NOT NULL THEN clock_timestamp() END) ON CONFLICT (id) DO NOTHING`,

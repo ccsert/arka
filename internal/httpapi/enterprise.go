@@ -16,6 +16,7 @@ func (s *Server) registerEnterpriseRoutes() {
 	s.registerWebhookRoutes()
 	s.registerRetentionLibrary()
 	s.registerRetentionOperations()
+	s.registerRecovery()
 
 	// --- Retention & Blob GC ---
 	huma.Register(s.humaAPI, huma.Operation{
@@ -375,9 +376,12 @@ func (s *Server) retentionPolicyOutput(ctx context.Context, p domain.RetentionPo
 		bindings = append(bindings, definitionDTO(d))
 	}
 	return &struct{ Body api.RetentionPolicy }{Body: api.RetentionPolicy{
-		Schedule: scheduleDTO(p.Schedule), Bindings: bindings,
-		Rules:      rules,
-		ManualOnly: p.ManualOnly, ScheduleIntervalSeconds: int64(s.retentionInterval.Seconds()),
+		RecoverySupported: s.kernel.SupportsRetentionRecovery(repo),
+		RecoveryDays:      p.RecoveryDays,
+		Schedule:          scheduleDTO(p.Schedule),
+		Bindings:          bindings,
+		Rules:             rules,
+		ManualOnly:        p.ManualOnly, ScheduleIntervalSeconds: int64(s.retentionInterval.Seconds()),
 		VersionGrouping:  string(spi.RetentionGrouping(s.kernel.Formats(), repo)),
 		ID:               p.ID.String(),
 		RepoID:           p.RepoID.String(),

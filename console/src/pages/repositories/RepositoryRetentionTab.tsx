@@ -21,6 +21,7 @@ import { useI18n } from '../../lib/i18n';
 import { hasSemanticRetentionSummary, resolveRetentionVersionGrouping } from '../../lib/m4Payloads';
 import type { Repository, RetentionRule, RetentionRunRequest, UpsertRetentionPolicyRequest } from '../../client/types.gen';
 import { retentionTemplates, type RetentionTemplate } from '../../lib/retentionTemplates';
+import { RecoverySettings } from './RetentionRecovery';
 import { DailyRetention, RetentionHistory } from './RetentionOperations';
 import { RepositoryPanel } from './RepositoryPanel';
 import { RetentionRuleGroups, emptyRetentionRule } from './RetentionRuleGroups';
@@ -206,6 +207,8 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
                 </Link>}
               </div>
 
+              {saved?.recoverySupported && <RecoverySettings key={id + saved.updatedAt + '-recovery'} policy={saved} name={repo.name}
+                busy={busy || dirty || !ready} />}
               {managed && saved && <DailyRetention key={id + saved.updatedAt} name={repo.name} policy={saved}
                 preview={expired ? undefined : runResult} busy={busy || !ready} />}
               {managed ? <div className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)] text-xs">
@@ -529,9 +532,9 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
         onOpenChange={setConfirmExecRetentionOpen}
         title={t('confirm.execRetentionTitle')}
         description={t('confirm.execRetentionDesc', { count: runResult?.deletedAssets ?? 0, bytes: formatBytes(runResult?.reclaimedBytes ?? 0), time: formatDate(expiresAt) })}
-        impact={t('confirm.execRetentionImpact')}
+        impact={saved?.recoveryDays ? t('recovery.cleanupImpact', { days: saved.recoveryDays }) : t('confirm.execRetentionImpact')}
         targetName={repo.name}
-        confirmCheckboxLabel={t('confirm.irreversibleAck')}
+        confirmCheckboxLabel={t(saved?.recoveryDays ? 'recovery.cleanupAck' : 'confirm.irreversibleAck')}
         confirmLabel={t('repoDetail.execCleanup')}
         loading={runRetentionMut.isPending}
         onConfirm={() => { if (canExecute && planId) runRetentionMut.mutate({ key: previewKey, input: { dryRun: false, planId } }); }}

@@ -128,6 +128,8 @@ type RetentionRule struct {
 }
 
 type RetentionPolicy struct {
+	RecoverySupported       bool                  `json:"recoverySupported,omitempty"`
+	RecoveryDays            int                   `json:"recoveryDays,omitempty"`
 	Schedule                *RetentionSchedule    `json:"schedule,omitempty"`
 	Bindings                []RetentionDefinition `json:"bindings,omitempty" doc:"Pinned policy versions in evaluation order"`
 	ManualOnly              bool                  `json:"manualOnly,omitempty" doc:"Only administrator-confirmed plans may execute"`

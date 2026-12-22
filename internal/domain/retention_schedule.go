@@ -46,6 +46,7 @@ type RetentionScheduleChange struct {
 }
 
 type RetentionHistoryEntry struct {
+	RecoverUntil, RestoredAt      *time.Time
 	Versions                      []string
 	ID                            RetentionPlanID
 	ActorID                       UserID

@@ -18,6 +18,8 @@ type SetRetentionScheduleRequest struct {
 }
 
 type RetentionHistoryEntry struct {
+	RecoverUntil    *time.Time         `json:"recoverUntil,omitempty"`
+	RestoredAt      *time.Time         `json:"restoredAt,omitempty"`
 	Versions        []string           `json:"versions,omitempty" doc:"Shared policy versions pinned at evaluation"`
 	PlanID          string             `json:"planId"`
 	ActorID         string             `json:"actorId,omitempty"`

@@ -1,0 +1,237 @@
+package e2e
+
+import (
+	"bytes"
+	"context"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/httpapi"
+	"github.com/ccsert/arka/internal/retention"
+	"github.com/ccsert/arka/pkg/api"
+	"github.com/ccsert/arka/pkg/client"
+)
+
+func TestLiveRetentionRecovery(t *testing.T) {
+	f := newV10Fixture(t, "arka-recovery")
+	ctx := f.ctx
+	service := retention.NewService(f.store, f.store, f.store, f.kernel.ResolveBlobStore, nil)
+	service.SetSemanticRuntime(f.kernel)
+	service.SetLocker(f.store)
+	start := func() string {
+		server := httptest.NewServer(httpapi.NewServer(httpapi.ServerOptions{Kernel: f.kernel, Retention: service, Enterprise: f.store, Operations: f.store}).Handler())
+		t.Cleanup(server.Close)
+		return server.URL
+	}
+	url := start()
+	login := func(name string, role domain.Role) *client.Client {
+		u, err := f.store.CreateUser(ctx, domain.User{ID: domain.NewUserID(), Username: name, Role: role})
+		mustV10(t, err)
+		token, _, err := f.auth.IssueSessionToken(u)
+		mustV10(t, err)
+		return client.New(url, token)
+	}
+	admin, other, reader := login("operator", domain.RoleAdmin), login("other", domain.RoleAdmin), login("reader", domain.RoleMember)
+	repo, err := admin.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "restore-test", Type: "hosted", Format: "raw"})
+	mustV10(t, err)
+	id, err := domain.ParseRepoID(repo.ID)
+	mustV10(t, err)
+	put := func(path, data string) {
+		content := []byte(f.namespace + data)
+		f.cleanupBlobs(t, content)
+		mustV10(t, admin.UploadAsset(ctx, repo.Name, path, bytes.NewReader(content), "application/octet-stream"))
+	}
+	put("ci/one", "same")
+	put("ci/two", "same")
+	a, err := f.store.GetAssetByPath(ctx, id, "ci/one")
+	mustV10(t, err)
+	_, err = admin.SetAssetProperties(ctx, repo.ID, a.ID.String(), api.SetAssetPropertiesRequest{Properties: []api.PropertyEntry{{Key: "channel", Value: "test"}}})
+	mustV10(t, err)
+	scanID := domain.NewVulnerabilityScanID()
+	_, err = f.store.Pool().Exec(ctx, `INSERT INTO vulnerability_scans(id,repo_id,asset_id,asset_path,sha256,scanner,status,critical_count) VALUES ($1,$2,$3,$4,$5,'builtin','completed',1)`, scanID, id, a.ID, a.Path, a.SHA256)
+	mustV10(t, err)
+	rule := api.UpsertRetentionPolicyRequest{Enabled: true, ManualOnly: true, PathPrefix: "ci/", MinSizeBytes: 1}
+	saved, err := admin.UpsertRepositoryRetention(ctx, repo.ID, rule)
+	mustV10(t, err)
+	if !saved.RecoverySupported || saved.RecoveryDays != 0 {
+		t.Fatal(saved)
+	}
+	protect := api.SetRecoveryDaysRequest{ExpectedUpdatedAt: saved.UpdatedAt, Days: 7}
+	_, err = reader.SetRecoveryDays(ctx, repo.ID, protect)
+	expectArkaStatus(t, err, 403)
+	settings, err := admin.SetRecoveryDays(ctx, repo.ID, protect)
+	mustV10(t, err)
+	if settings.RecoveryDays != 7 {
+		t.Fatal(settings)
+	}
+	_, err = admin.SetRecoveryDays(ctx, repo.ID, protect)
+	expectArkaStatus(t, err, 409)
+	unsupported, err := admin.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "unsupported", Type: "hosted", Format: "maven"})
+	mustV10(t, err)
+	_, err = admin.SetRecoveryDays(ctx, unsupported.ID, protect)
+	expectArkaStatus(t, err, 400)
+	clean := func() string {
+		preview, err := admin.RunRepositoryRetention(ctx, repo.ID, api.RetentionRunRequest{DryRun: true})
+		mustV10(t, err)
+		if preview.DeletedAssets != 2 {
+			t.Fatal(preview)
+		}
+		_, err = admin.RunRepositoryRetention(ctx, repo.ID, api.RetentionRunRequest{PlanID: preview.PlanID})
+		mustV10(t, err)
+		return preview.PlanID
+	}
+	plan := clean()
+	if _, err = f.store.GetAssetByPath(ctx, id, "ci/one"); !domain.IsCode(err, domain.ErrCodeNotFound) {
+		t.Fatal(err)
+	}
+	history, err := admin.ListRetentionHistory(ctx, repo.ID, nil)
+	mustV10(t, err)
+	if history.Total != 1 || history.Items[0].RecoverUntil == nil || history.Items[0].RestoredAt != nil {
+		t.Fatal(history)
+	}
+	expectArkaStatus(t, admin.DeleteRepository(ctx, repo.ID), 409)
+	storeRepo, err := f.store.GetRepository(ctx, id)
+	mustV10(t, err)
+	pool, err := f.store.GetPool(ctx, storeRepo.PoolID)
+	mustV10(t, err)
+	pool.Config = []byte(`{"bucket":"another"}`)
+	if _, err := f.store.UpdatePool(ctx, pool); !domain.IsCode(err, domain.ErrCodeConflict) {
+		t.Fatalf("pool moved: %v", err)
+	}
+	// A stale GC candidate also has to survive the second check under the blob lock.
+	collected, err := f.store.CollectBlob(ctx, domain.Blob{ID: a.BlobID, PoolID: storeRepo.PoolID, SHA256: a.SHA256}, func(context.Context, string) error {
+		t.Fatal("attempted to remove a protected object")
+		return nil
+	})
+	mustV10(t, err)
+	if collected {
+		t.Fatal("stale GC claim accepted")
+	}
+	gc := func(dry bool) domain.BlobGCResult {
+		res, err := service.RunBlobGC(ctx, domain.Principal{Authenticated: true, Role: domain.RoleAdmin}, dry, 100)
+		mustV10(t, err)
+		return res
+	}
+	for _, dry := range []bool{true, false, false} {
+		if res := gc(dry); res.OrphanedBlobs != 0 {
+			t.Fatal(res)
+		}
+	}
+	preview := func() api.RestoreSummary {
+		out, err := admin.RestoreRetention(ctx, repo.ID, plan, api.RestoreRetentionRequest{Action: "preview"})
+		mustV10(t, err)
+		return out
+	}
+	confirm := func(who *client.Client, token string) (api.RestoreSummary, error) {
+		return who.RestoreRetention(ctx, repo.ID, plan, api.RestoreRetentionRequest{Action: "restore", Token: token})
+	}
+	initial := preview()
+	if initial.Token == "" || initial.Files != 2 || initial.Bytes != a.SizeBytes*2 {
+		t.Fatal(initial)
+	}
+	_, err = confirm(reader, initial.Token)
+	expectArkaStatus(t, err, 403)
+	_, err = confirm(other, initial.Token)
+	expectArkaStatus(t, err, 409)
+	put("ci/one", "replacement")
+	_, err = confirm(admin, initial.Token)
+	expectArkaStatus(t, err, 409)
+	if conflict := preview(); conflict.Token != "" || conflict.Conflicts != 1 || conflict.FirstConflict != "ci/one" {
+		t.Fatal(conflict)
+	}
+	if _, err = f.store.GetAssetByPath(ctx, id, "ci/two"); !domain.IsCode(err, domain.ErrCodeNotFound) {
+		t.Fatal("partial restore", err)
+	}
+	replacement, err := f.store.GetAssetByPath(ctx, id, "ci/one")
+	mustV10(t, err)
+	if replacement.SHA256 == a.SHA256 {
+		t.Fatal("overwrote a new path")
+	}
+	mustV10(t, admin.DeleteRepositoryAsset(ctx, repo.ID, &client.DeleteRepositoryAssetParams{Path: "ci/one"}))
+	_, err = admin.UpdateRepository(ctx, repo.ID, api.UpdateRepositoryRequest{QuotaBytes: new(int64(1))})
+	mustV10(t, err)
+	if blocked := preview(); blocked.Token != "" || blocked.QuotaBytes != 1 {
+		t.Fatal(blocked)
+	}
+	_, err = admin.UpdateRepository(ctx, repo.ID, api.UpdateRepositoryRequest{QuotaBytes: new(int64(0))})
+	mustV10(t, err)
+	rule.ManualOnly = false
+	rule.ExpectedUpdatedAt = &settings.UpdatedAt
+	active, err := admin.UpsertRepositoryRetention(ctx, repo.ID, rule)
+	mustV10(t, err)
+	if active.RecoveryDays != 7 {
+		t.Fatal(active)
+	}
+	_, err = admin.SetRecoveryDays(ctx, repo.ID, api.SetRecoveryDaysRequest{ExpectedUpdatedAt: active.UpdatedAt, Days: 0})
+	expectArkaStatus(t, err, 409)
+	token := preview().Token
+	peer := client.New(start(), admin.Token)
+	result, err := confirm(peer, token)
+	mustV10(t, err)
+	if result.RestoredAt == nil || result.Files != 2 {
+		t.Fatal(result)
+	}
+	again, err := confirm(admin, token)
+	mustV10(t, err)
+	if again.RestoredAt == nil || !again.RestoredAt.Equal(*result.RestoredAt) {
+		t.Fatal(again)
+	}
+	policy, err := admin.GetRepositoryRetention(ctx, repo.ID)
+	mustV10(t, err)
+	if !policy.ManualOnly || policy.RecoveryDays != 7 {
+		t.Fatal(policy)
+	}
+	restored, err := f.store.GetAssetByPath(ctx, id, "ci/one")
+	mustV10(t, err)
+	if restored.BlobID != a.BlobID || !a.CreatedAt.Equal(restored.CreatedAt) || !a.UpdatedAt.Equal(restored.UpdatedAt) || a.Uploader != restored.Uploader {
+		t.Fatal(restored)
+	}
+	var critical int
+	mustV10(t, f.store.Pool().QueryRow(ctx, "SELECT critical_count FROM vulnerability_scans WHERE asset_id=$1 AND id=$2", restored.ID, scanID).Scan(&critical))
+	if critical != 1 {
+		t.Fatal("completed vulnerability evidence lost")
+	}
+	props, err := admin.GetAssetProperties(ctx, repo.ID, restored.ID.String())
+	mustV10(t, err)
+	if props.Total != 1 || props.Items[0].Value != "test" {
+		t.Fatal(props)
+	}
+	var data bytes.Buffer
+	mustV10(t, admin.DownloadAsset(ctx, repo.Name, "ci/two", &data))
+	if data.String() != f.namespace+"same" {
+		t.Fatal("wrong bytes")
+	}
+	gc(false)
+	plan = clean()
+	_, err = admin.SetRecoveryDays(ctx, repo.ID, api.SetRecoveryDaysRequest{ExpectedUpdatedAt: policy.UpdatedAt, Days: 0})
+	mustV10(t, err)
+	token = preview().Token
+	if token == "" {
+		t.Fatal("disabling protection shortened a previous hold")
+	}
+	_, err = f.store.Pool().Exec(ctx, "UPDATE retention_run_plans SET recover_until=$2 WHERE id=$1", plan, time.Now().Add(-time.Hour))
+	mustV10(t, err)
+	_, err = confirm(admin, token)
+	expectArkaStatus(t, err, 409)
+	// The other repository still needs the bytes when the last recovery hold expires.
+	shared, err := admin.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "recovery-peer", Format: "raw", Type: "hosted"})
+	mustV10(t, err)
+	mustV10(t, admin.UploadAsset(ctx, shared.Name, "kept", bytes.NewReader([]byte(f.namespace+"same")), ""))
+	if res := gc(false); res.DeletedBlobs != 0 {
+		t.Fatal(res)
+	}
+	data.Reset()
+	mustV10(t, admin.DownloadAsset(ctx, shared.Name, "kept", &data))
+	if data.String() != f.namespace+"same" {
+		t.Fatal("shared bytes changed")
+	}
+	mustV10(t, admin.DeleteRepositoryAsset(ctx, shared.ID, &client.DeleteRepositoryAssetParams{Path: "kept"}))
+	if res := gc(false); res.DeletedBlobs != 1 {
+		t.Fatal(res)
+	}
+	if res := gc(false); res.DeletedBlobs != 0 {
+		t.Fatal(res)
+	}
+}

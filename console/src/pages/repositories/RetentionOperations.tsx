@@ -1,3 +1,4 @@
+import { RestoreAction } from './RetentionRecovery';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarClock, History } from 'lucide-react';
@@ -168,18 +169,19 @@ export function RetentionHistory({ id, name }: { id: string; name: string }) {
         : !history.data.total ? <p className="py-8 text-center text-sm">{t('daily.empty')}</p> : <>
           {history.data.items?.map((row) => <div key={row.planId} className="mt-3 space-y-2 border-t border-[var(--border-subtle)] pt-3">
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <StatusBadge tone={row.blockedBy ? 'warning' : 'success'}>{t(row.blockedBy ? 'daily.blocked' : 'daily.done')}</StatusBadge>
+              <StatusBadge tone={row.blockedBy ? 'warning' : 'success'}>{t(row.restoredAt ? 'recovery.done' : row.blockedBy ? 'daily.blocked' : 'daily.done')}</StatusBadge>
               <span>{t(row.scheduled ? 'retention.mode.scheduled' : 'retention.mode.manual')}</span>
               <span className={muted}>{formatDate(row.recordedAt)}</span>
               {row.files > 0 && <Button size="sm" variant="ghost" className="ml-auto" onClick={() => select(selected === row.planId ? '' : row.planId)}>
                 {t(selected === row.planId ? 'daily.hide' : 'daily.details')}
               </Button>}
             </div>
-            <div className="text-sm">{t(row.blockedBy ? 'daily.candidates' : 'daily.deleted', { count: row.files, size: formatBytes(row.logicalBytes) })}</div>
+            <div className="text-sm">{t(row.restoredAt ? 'recovery.count' : row.blockedBy ? 'daily.candidates' : 'daily.deleted', { count: row.files, size: formatBytes(row.logicalBytes) })}</div>
             {row.blockedBy && <p className="text-xs text-[var(--status-warning-text)]">{t(`daily.block.${row.blockedBy}`)}</p>}
             {row.limits && <Limits value={row.limits} />}
             {!!row.versions?.length && <p className={muted}>{row.versions.join(' · ')}</p>}
             <p className="break-all font-mono text-[11px] text-[var(--text-muted)]">{row.planId}</p>
+            {row.recoverUntil && <RestoreAction id={id} row={row} showFiles={() => select(row.planId)} />}
             {selected === row.planId && <HistoryPaths id={id} planId={row.planId} />}
           </div>)}
           <Pages offset={offset} go={(n) => { select(''); go(n); }} total={history.data.total} />

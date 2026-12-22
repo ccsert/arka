@@ -22,7 +22,7 @@ func (s *Store) RetentionHistory(ctx context.Context, id domain.RepoID, limit, o
 		rows, err := db.Query(ctx, `SELECT id,actor_id,recorded_at,policy_updated_at,
  COALESCE(result->>'BlockedBy',''),(result->>'DeletedAssets')::bigint,
  (result->>'ReclaimedBytes')::bigint,COALESCE((result->>'RepositoryFiles')::bigint,0),
- NULLIF(result->'Limit','null'::jsonb),result->'Versions'`+historyFilter+" ORDER BY recorded_at DESC,id DESC LIMIT $2 OFFSET $3", id, limit, offset)
+ recover_until,restored_at,NULLIF(result->'Limit','null'::jsonb),result->'Versions'`+historyFilter+" ORDER BY recorded_at DESC,id DESC LIMIT $2 OFFSET $3", id, limit, offset)
 		if err != nil {
 			return domain.Internal("list retention history", err)
 		}
@@ -30,7 +30,7 @@ func (s *Store) RetentionHistory(ctx context.Context, id domain.RepoID, limit, o
 		for rows.Next() {
 			var item domain.RetentionHistoryEntry
 			var limits []byte
-			if err := rows.Scan(&item.ID, &item.ActorID, &item.RecordedAt, &item.PolicyUpdatedAt, &item.BlockedBy, &item.Files, &item.Bytes, &item.RepositoryFiles, &limits, &item.Versions); err != nil {
+			if err := rows.Scan(&item.ID, &item.ActorID, &item.RecordedAt, &item.PolicyUpdatedAt, &item.BlockedBy, &item.Files, &item.Bytes, &item.RepositoryFiles, &item.RecoverUntil, &item.RestoredAt, &limits, &item.Versions); err != nil {
 				return domain.Internal("read retention history", err)
 			}
 			if limits != nil {

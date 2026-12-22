@@ -245,6 +245,19 @@ func (s *Service) commit(ctx context.Context, actor domain.Principal, id domain.
 				return err
 			}
 		}
+		if pol.RecoveryDays > 0 && len(e.deleted) > 0 {
+			recovery, ok := s.retention.(spi.RecoveryStore)
+			if s.semantic.Formats() == nil {
+				return domain.InvalidState("format registry unavailable")
+			}
+			driver, found := s.semantic.Formats().Get(repo.Format)
+			if !ok || !found || !driver.Descriptor().Capabilities.RetentionRecovery || repo.Type != domain.RepoTypeHosted {
+				return domain.InvalidState("repository recovery is unavailable")
+			}
+			if err := recovery.HoldRetentionFiles(tx, plan, e.deleted, pol.RecoveryDays); err != nil {
+				return err
+			}
+		}
 		for group := range slices.Chunk(e.deleted, 256) {
 			ids, err := s.artifacts.DeleteAssetsIfUnchanged(tx, id, group)
 			if err != nil {
