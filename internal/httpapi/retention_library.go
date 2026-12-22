@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"unicode"
@@ -85,7 +86,7 @@ func (s *Server) registerRetentionLibrary() {
 		return &struct{ Body api.RetentionDefinition }{definitionDTO(d)}, nil
 	})
 	huma.Register(s.humaAPI, huma.Operation{
-		OperationID: "changeRetentionBindings", Method: http.MethodPost, Path: path + "/{id}/bindings", Summary: "Attach, upgrade or detach a manual retention version on hosted repositories (admin only)", Tags: []string{"Retention"}, DefaultStatus: http.StatusNoContent,
+		OperationID: "changeRetentionBindings", Method: http.MethodPost, Path: path + "/{id}/bindings", Summary: "Attach, upgrade, roll back or detach a manual retention version on hosted repositories (admin only)", Tags: []string{"Retention"}, DefaultStatus: http.StatusNoContent,
 	}, func(ctx context.Context, in *struct {
 		ID   string `path:"id" format:"uuid"`
 		Body api.ChangeRetentionBindingsRequest
@@ -124,18 +125,74 @@ func (s *Server) registerRetentionLibrary() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		out := api.RetentionBindingImpactList{Total: len(result), Items: make([]api.RetentionBindingImpact, 0, len(result))}
-		for _, r := range result {
-			out.Items = append(out.Items, api.RetentionBindingImpact{
-				RepoID: r.RepoID.String(), Status: r.Status, PausesSchedule: r.PausesSchedule,
-				Before: r.Before, After: r.After, Added: r.Added, Removed: r.Removed, Bytes: r.Bytes, Guarded: r.Guarded,
-				AddedSample: r.AddedSample, RemovedSample: r.RemovedSample,
-			})
-		}
 		return &struct {
 			Body api.RetentionBindingImpactList
-		}{out}, nil
+		}{impactDTO(result)}, nil
 	})
+	huma.Register(s.humaAPI, huma.Operation{OperationID: "enqueueRetentionImpact", Method: http.MethodPost, Path: path + "/{id}/impact-jobs", DefaultStatus: http.StatusAccepted, Summary: "Queue a read-only retention binding comparison (admin only)", Tags: []string{"Retention"}}, func(ctx context.Context, in *struct {
+		ID   string `path:"id" format:"uuid"`
+		Body api.ChangeRetentionBindingsRequest
+	}) (*jobOutput, error) {
+		if err := s.requireOperations(ctx); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		if _, err := s.retentionLibrary(ctx); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		if s.retention == nil {
+			return nil, toAPIError(ctx, domain.InvalidState("retention unavailable"))
+		}
+		c, err := parseBindingChange(in.ID, in.Body)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		raw, err := json.Marshal(spi.BindingImpactRequest(c))
+		if err != nil {
+			return nil, toAPIError(ctx, domain.Internal("encode impact request", err))
+		}
+		job, err := s.operations.EnqueueAsyncJob(ctx, domain.AsyncJob{Kind: domain.JobKindRetentionImpact, Payload: raw, CreatedBy: auth.PrincipalFrom(ctx).Username, MaxAttempts: 1})
+		return asyncJobOutput(ctx, job, err)
+	})
+	s.registerRetentionOverview(path)
+}
+
+func impactDTO(result []spi.BindingImpact) api.RetentionBindingImpactList {
+	out := api.RetentionBindingImpactList{Total: len(result), Items: make([]api.RetentionBindingImpact, 0, len(result))}
+	for _, r := range result {
+		out.Items = append(out.Items, api.RetentionBindingImpact{
+			RepoID: r.RepoID.String(), Status: r.Status, PausesSchedule: r.PausesSchedule,
+			Before: r.Before, After: r.After, Added: r.Added, Removed: r.Removed, Bytes: r.Bytes, Guarded: r.Guarded,
+			AddedSample: r.AddedSample, RemovedSample: r.RemovedSample,
+		})
+	}
+	return out
+}
+
+func mapImpactJob(j domain.AsyncJob) *api.BindingImpactJob {
+	var input spi.BindingImpactRequest
+	if json.Unmarshal(j.Payload, &input) != nil {
+		return nil
+	}
+	change := api.ChangeRetentionBindingsRequest{Action: "attach"}
+	if input.Detach {
+		change.Action = "detach"
+	}
+	if !input.PreviousID.IsZero() {
+		change.PreviousID = input.PreviousID.String()
+	}
+	for _, id := range input.Repositories {
+		change.RepoIDs = append(change.RepoIDs, id.String())
+	}
+	out := &api.BindingImpactJob{DefinitionID: input.DefinitionID.String(), Change: change}
+	var p spi.BindingImpactResult
+	if json.Unmarshal(j.Result, &p) == nil {
+		out.Completed = p.Completed
+		if j.Status == domain.JobStatusSucceeded && len(p.Items) > 0 && len(p.Items) == len(input.Repositories) {
+			report := impactDTO(p.Items)
+			out.Report = &report
+		}
+	}
+	return out
 }
 
 func parseBindingChange(rawID string, b api.ChangeRetentionBindingsRequest) (domain.RetentionBindingChange, error) {

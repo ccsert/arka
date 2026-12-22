@@ -17,20 +17,28 @@ type SetRetentionScheduleRequest struct {
 	Schedule          *RetentionSchedule `json:"schedule,omitempty"`
 }
 
+type RetentionInventory struct {
+	BeforeFiles int64 `json:"beforeFiles"`
+	BeforeBytes int64 `json:"beforeBytes"`
+	AfterFiles  int64 `json:"afterFiles"`
+	AfterBytes  int64 `json:"afterBytes"`
+}
+
 type RetentionHistoryEntry struct {
-	RecoverUntil    *time.Time         `json:"recoverUntil,omitempty"`
-	RestoredAt      *time.Time         `json:"restoredAt,omitempty"`
-	Versions        []string           `json:"versions,omitempty" doc:"Shared policy versions pinned at evaluation"`
-	PlanID          string             `json:"planId"`
-	ActorID         string             `json:"actorId,omitempty"`
-	Scheduled       bool               `json:"scheduled"`
-	RecordedAt      time.Time          `json:"recordedAt"`
-	PolicyUpdatedAt time.Time          `json:"policyUpdatedAt"`
-	BlockedBy       string             `json:"blockedBy,omitempty" enum:"files,bytes,percent" doc:"No changes were made when present"`
-	Files           int64              `json:"files" doc:"Candidate count when blocked, actual file count otherwise"`
-	LogicalBytes    int64              `json:"logicalBytes"`
-	RepositoryFiles int64              `json:"repositoryFiles,omitempty"`
-	Limits          *RetentionSchedule `json:"limits,omitempty"`
+	Inventory       *RetentionInventory `json:"inventory,omitempty" doc:"Transactional inventory including metadata changes, when recorded"`
+	RecoverUntil    *time.Time          `json:"recoverUntil,omitempty"`
+	RestoredAt      *time.Time          `json:"restoredAt,omitempty"`
+	Versions        []string            `json:"versions,omitempty" doc:"Shared policy versions pinned at evaluation"`
+	PlanID          string              `json:"planId"`
+	ActorID         string              `json:"actorId,omitempty"`
+	Scheduled       bool                `json:"scheduled"`
+	RecordedAt      time.Time           `json:"recordedAt"`
+	PolicyUpdatedAt time.Time           `json:"policyUpdatedAt"`
+	BlockedBy       string              `json:"blockedBy,omitempty" enum:"files,bytes,percent" doc:"No changes were made when present"`
+	Files           int64               `json:"files" doc:"Candidate count when blocked, actual file count otherwise"`
+	LogicalBytes    int64               `json:"logicalBytes"`
+	RepositoryFiles int64               `json:"repositoryFiles,omitempty"`
+	Limits          *RetentionSchedule  `json:"limits,omitempty"`
 }
 type RetentionHistoryList struct {
 	Items []RetentionHistoryEntry `json:"items"`

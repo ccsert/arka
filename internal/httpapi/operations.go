@@ -58,7 +58,7 @@ func (s *Server) registerOperationsRoutes() {
 	}
 	huma.Register(s.humaAPI, op("listJobs", http.MethodGet, "", "List durable jobs", http.StatusOK),
 		func(ctx context.Context, input *struct {
-			Kind      string `query:"kind" enum:",blob_gc,retention_run,metadata_reindex,webhook_delivery,migration_sync,vulnerability_scan"`
+			Kind      string `query:"kind" enum:",blob_gc,retention_run,retention_impact,metadata_reindex,webhook_delivery,migration_sync,vulnerability_scan"`
 			Status    string `query:"status" enum:",queued,running,succeeded,failed,dead_letter,canceled"`
 			Attention string `query:"attention" enum:",open,acknowledged" doc:"Filter terminal failed jobs by acknowledgement state"`
 			RepoID    string `query:"repoId" format:"uuid"`
@@ -188,6 +188,10 @@ func mapJob(j domain.AsyncJob) api.AsyncJob {
 		RunAfter: j.RunAfter, LockedBy: j.LockedBy, LockedAt: j.LockedAt, LeaseUntil: j.LeaseUntil,
 		LastError: j.LastError, CreatedBy: j.CreatedBy, StartedAt: j.StartedAt, CompletedAt: j.CompletedAt,
 		CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt}
+	if j.Kind == domain.JobKindRetentionImpact {
+		job.BindingImpact = mapImpactJob(j)
+		job.Payload, job.Result = nil, nil
+	}
 	if j.RepoID != nil {
 		job.RepoID = j.RepoID.String()
 	}

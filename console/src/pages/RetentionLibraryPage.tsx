@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, ArrowUpRight, Plus, Search, ShieldCheck } from 'lucide-react';
-import { changeRetentionBindings, previewRetentionBindings, listRetentionDefinitions, publishRetentionDefinition } from '../client/sdk.gen';
-import type { Repository, RetentionDefinition } from '../client/types.gen';
+import { enqueueRetentionImpact, changeRetentionBindings, previewRetentionBindings, listRetentionDefinitions, publishRetentionDefinition } from '../client/sdk.gen';
+import type { Repository, RetentionDefinition, BindingImpactJob } from '../client/types.gen';
+import { ImpactJobDialog } from '../components/ImpactJobDialog';
+import { RetentionOverviewDialog } from '../components/RetentionOverviewDialog';
 import { BindingImpact } from '../components/BindingImpact';
 import { Button } from '../components/ui/Button';
 import { EmptyState } from '../components/ui/EmptyState';
@@ -16,11 +18,11 @@ import { AppSelect } from '../components/ui/Select';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { AppSwitch } from '../components/ui/Switch';
 import { useToast } from '../components/ui/Toast';
-import { unwrap, unwrapVoid } from '../lib/api';
+import { formatDate, unwrap, unwrapVoid } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useRepositoryDirectory } from '../lib/repositoryQueries';
 
-type Binding = { policy: RetentionDefinition; action: 'attach' | 'detach'; previous?: RetentionDefinition };
+type Binding = { policy: RetentionDefinition; action: 'attach' | 'detach'; previous?: RetentionDefinition; analysis?: BindingImpactJob; analyzedAt?: string };
 type Editor = { kind: 'publish'; source?: RetentionDefinition } | { kind: 'bind'; binding: Binding };
 const libraryKey = ['retention-library'];
 const muted = 'text-xs text-[var(--text-muted)]';
@@ -71,7 +73,8 @@ function PublishForm({ source, close }: { source?: RetentionDefinition; close: (
   </Modal>;
 }
 
-function BindingForm({ binding, repos, focus, close }: {
+function BindingForm({ binding, repos, focus, close, earlier, choose, showJob }: {
+  earlier: RetentionDefinition[]; choose: (value: Binding) => void; showJob: (id: string) => void;
   binding: Binding; repos: Repository[]; focus: string; close: () => void;
 }) {
   const { t } = useI18n();
@@ -79,62 +82,105 @@ function BindingForm({ binding, repos, focus, close }: {
   const toast = useToast();
   const { policy, action, previous } = binding;
   const [filter, setFilter] = useState('');
-  const [ids, setIds] = useState<string[]>(() => repos.some((r) => r.id === focus) ? [focus] : []);
+  const rollback = previous && previous.version > policy.version;
+  const [ids, setIds] = useState<string[]>(() => binding.analysis?.change.repoIds ?? (repos.some((r) => r.id === focus) ? [focus] : []));
+  const [savedReport, setSavedReport] = useState(binding.analysis?.report);
+  const request = { path: { id: policy.id }, body: { action, repoIds: ids, previousId: previous?.id } };
+  const enqueue = useMutation({
+    mutationFn: async () => unwrap(await enqueueRetentionImpact(request)),
+    onSuccess: (job) => {
+      void qc.invalidateQueries({ queryKey: ['jobs'] });
+      showJob(job.id);
+    },
+    onError: (err) => toast.apiError(err),
+  });
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
   const impact = useMutation({
     mutationFn: async () => {
       const controller = new AbortController();
       active.current = controller;
-      return unwrap(await previewRetentionBindings({
-        path: { id: policy.id }, body: { action, repoIds: ids, previousId: previous?.id }, signal: controller.signal,
-      }));
+      setSavedReport(undefined);
+      return unwrap(await previewRetentionBindings({ ...request, signal: controller.signal }));
     },
     onError: (err) => { if (!active.current?.signal.aborted) toast.apiError(err); },
     onSettled: () => { active.current = null; },
   });
-  const blocked = impact.data?.items?.some((r) => r.status !== 'ready');
+  const report = impact.data ?? savedReport;
+  const rows = report?.items;
+  const blocked = rows?.some((r) => r.status !== 'ready') || (rollback && rows?.length !== ids.length);
   const update = useMutation({
-    mutationFn: async () => unwrapVoid(await changeRetentionBindings({
-      path: { id: policy.id }, body: { action, repoIds: ids, previousId: previous?.id },
-    })),
+    mutationFn: async () => unwrapVoid(await changeRetentionBindings(request)),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: libraryKey });
       for (const id of ids) void qc.invalidateQueries({ queryKey: ['repository', id, 'retention'] });
       close();
     },
     onError: (err) => {
+      setSavedReport(undefined);
+      impact.reset();
       toast.apiError(err);
       void qc.invalidateQueries({ queryKey: libraryKey });
     },
   });
-  const title = previous ? t('library.upgrade', { version: policy.version }) : t(action === 'attach' ? 'library.attach' : 'library.detach');
-  const visible = repos.filter((r) => r.name.toLowerCase().includes(filter.toLowerCase()));
+  const busy = update.isPending || impact.isPending || enqueue.isPending;
+  const title = previous ? t(rollback ? 'library.rollbackTo' : 'library.upgrade', { version: policy.version }) : t(action === 'attach' ? 'library.attach' : 'library.detach');
+  const visible = repos.filter((r) => r.name.toLowerCase().includes(filter.trim().toLowerCase()));
+  const remaining = visible.filter((r) => !ids.includes(r.id)).map((r) => r.id);
+  const overLimit = remaining.length + ids.length > 100;
+  function select(next: string[]) {
+    setSavedReport(undefined);
+    impact.reset();
+    setIds(next);
+  }
   return <Modal open size="lg" title={title} description={t('library.bindHint')}
-    onOpenChange={(open) => { if (!open && !update.isPending) close(); }}>
+    onOpenChange={(open) => { if (!open && !update.isPending && !enqueue.isPending) close(); }}>
     <div className="space-y-3">
       <div className="break-words text-sm font-medium">{policy.name} {previous && <>v{previous.version} → </>}v{policy.version}</div>
+      {rollback && <>
+        {earlier.length > 1 && <AppSelect label={t('library.target')} value={policy.id} disabled={busy}
+          options={earlier.map((d) => ({ value: d.id, label: `v${d.version} · ${d.pathPrefix || t('library.all')}` }))}
+          onValueChange={(id) => {
+            const target = earlier.find((d) => d.id === id);
+            if (target) {
+              setSavedReport(undefined);
+              impact.reset();
+              choose({ previous, policy: target, action: 'attach' });
+            }
+          }} />}
+        <p className="text-xs text-[var(--status-warning-text)]">{t('library.rollbackHint')}</p>
+      </>}
       {(previous ? [previous, policy] : [policy]).map((d) => <p className={muted} key={d.id}>
         v{d.version} · {d.pathPrefix || t('library.all')} · {d.protectOnly ? t('library.protect')
           : t(d.keepLatest && d.maxAgeDays ? 'library.summary' : d.keepLatest ? 'library.countOnly' : 'library.ageOnly', { keep: d.keepLatest, age: d.maxAgeDays })}
       </p>)}
       {action === 'detach' && <p className="text-xs text-[var(--status-warning-text)]">{t('library.removeHint')}</p>}
       <TextInput value={filter} onChange={setFilter} inputLabel={t('library.filterRepos')} placeholder={t('library.filterRepos')} clearable />
+      {repos.length > 1 && <div className="flex flex-wrap items-center gap-2">
+        <span className={muted}>{t('library.selection', { count: ids.length, matches: visible.length })}</span>
+        <Button size="sm" variant="ghost" disabled={busy || overLimit || !remaining.length}
+          onClick={() => select([...ids, ...remaining])}>{t('library.selectMatches')}</Button>
+        <Button size="sm" variant="ghost" disabled={busy || !ids.length} onClick={() => select([])}>{t('library.clearAll')}</Button>
+        {overLimit && <p className={muted}>{t('library.narrow')}</p>}
+      </div>}
       <div className="max-h-64 divide-y divide-[var(--border-subtle)] overflow-y-auto">
         {visible.map((r) => <div key={r.id} className="py-2">
           <AppSwitch label={r.name} description={r.format} checked={ids.includes(r.id)}
-            disabled={update.isPending || impact.isPending || (!ids.includes(r.id) && ids.length >= 100)}
-            onCheckedChange={(on) => { impact.reset(); setIds((old) => on ? [...old, r.id] : old.filter((id) => id !== r.id)); }} />
+            disabled={busy || (!ids.includes(r.id) && ids.length >= 100)}
+            onCheckedChange={(on) => select(on ? [...ids, r.id] : ids.filter((id) => id !== r.id))} />
         </div>)}
         {!visible.length && <p className={muted}>{t('library.noTargets')}</p>}
       </div>
-      {impact.data?.items && <BindingImpact rows={impact.data.items} repos={repos} />}
-      {!impact.data && ids.length > 0 && <p className="max-h-24 overflow-y-auto break-words text-xs">{repos.filter((r) => ids.includes(r.id)).map((r) => r.name).join(' · ')}</p>}
+      {savedReport && binding.analyzedAt && <p className={muted}>{t('impact.snapshot', { date: formatDate(binding.analyzedAt) })}</p>}
+      {rows && <BindingImpact rows={rows} repos={repos} />}
+      {!rows && ids.length > 0 && <p className="max-h-24 overflow-y-auto break-words text-xs">{repos.filter((r) => ids.includes(r.id)).map((r) => r.name).join(' · ')}</p>}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button size="sm" variant="secondary" disabled={update.isPending || impact.isPending || !ids.length}
+        <Button size="sm" variant="secondary" disabled={busy || !ids.length}
+          onClick={() => enqueue.mutate()}>{t('impact.enqueue')}</Button>
+        <Button size="sm" variant="secondary" disabled={busy || !ids.length}
           onClick={() => impact.mutate()}>{t(impact.isPending ? 'impact.checking' : 'impact.check')}</Button>
-        <Button size="sm" variant="secondary" disabled={update.isPending} onClick={close}>{t('common.cancel')}</Button>
-        <Button size="sm" variant={action === 'detach' ? 'danger' : 'primary'} disabled={!ids.length || update.isPending || impact.isPending || blocked}
+        <Button size="sm" variant="secondary" disabled={update.isPending || enqueue.isPending} onClick={close}>{t('common.cancel')}</Button>
+        <Button size="sm" variant={rollback || action === 'detach' ? 'danger' : 'primary'} disabled={!ids.length || busy || blocked}
           onClick={() => update.mutate()}>{title} ({ids.length})</Button>
       </div>
     </div>
@@ -143,7 +189,16 @@ function BindingForm({ binding, repos, focus, close }: {
 
 export function RetentionLibraryPage() {
   const { t } = useI18n();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const jobId = params.get('impactJob');
+  const [overview, setOverview] = useState(false);
+  const showJob = (id: string) => {
+    setEditor(undefined);
+    const next = new URLSearchParams(params);
+    if (id) next.set('impactJob', id);
+    else next.delete('impactJob');
+    setParams(next, { replace: true });
+  };
   const [editor, setEditor] = useState<Editor>();
   const [filter, setFilter] = useState('');
   const repos = useRepositoryDirectory();
@@ -151,14 +206,17 @@ export function RetentionLibraryPage() {
   const definitions = library.data?.items ?? [];
   const hosted = (repos.data?.items ?? []).filter((r) => r.type === 'hosted');
   const focus = hosted.find((r) => r.id === params.get('repo'));
-  const latest = new Map<string, RetentionDefinition>();
   const bound = new Map<string, Set<string>>();
+  const versions = new Map<string, RetentionDefinition[]>();
   for (const def of definitions) {
-    if ((latest.get(def.name)?.version ?? 0) < def.version) latest.set(def.name, def);
+    const group = versions.get(def.name) ?? [];
+    group.push(def);
+    versions.set(def.name, group);
     const ids = bound.get(def.name) ?? new Set<string>();
     for (const id of def.repoIds ?? []) ids.add(id);
     bound.set(def.name, ids);
   }
+  for (const group of versions.values()) group.sort((a, b) => b.version - a.version);
   const listed = definitions.filter((d) => (d.name + ' ' + d.pathPrefix).toLowerCase().includes(filter.toLowerCase()));
   const bind = (binding: Binding) => setEditor({ kind: 'bind', binding });
   const close = () => setEditor(undefined);
@@ -169,8 +227,23 @@ export function RetentionLibraryPage() {
     return hosted.filter((r) => previous ? previous.repoIds?.includes(r.id) : action === 'detach'
       ? policy.repoIds?.includes(r.id) : !bound.get(policy.name)?.has(r.id));
   }
+  function older(source?: RetentionDefinition) {
+    return source ? versions.get(source.name)?.filter((d) => d.version < source.version) ?? [] : [];
+  }
+  function resume(analysis: BindingImpactJob, analyzedAt?: string) {
+    const { action, previousId, repoIds } = analysis.change;
+    const policy = definitions.find((d) => d.id === analysis.definitionId);
+    const previous = definitions.find((d) => d.id === previousId);
+    if (!policy || (previousId && !previous) || !repoIds?.length) return;
+    const binding = { policy, previous, action, analysis, analyzedAt };
+    const eligible = new Set(targets(binding).map((r) => r.id));
+    if (repoIds.every((id) => eligible.has(id))) return () => { showJob(''); bind(binding); };
+  }
   return <div>
-    <PageHeader title={t('nav.retention')} subtitle={t('library.subtitle')} actions={newButton} />
+    <PageHeader title={t('nav.retention')} subtitle={t('library.subtitle')} actions={<>
+      <Button size="sm" variant="secondary" onClick={() => setOverview(true)}>{t('cleanupOverview.title')}</Button>
+      {newButton}
+    </>} />
     {focus && <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-6 py-2">
       <Link className={link} to={`/repositories/${focus.id}?tab=retention`}>{focus.name} · {t('repoDetail.tabRetention')} <ArrowUpRight className="size-3" /></Link>
     </div>}
@@ -185,8 +258,9 @@ export function RetentionLibraryPage() {
         {!listed.length && <EmptyState compact title={t('library.noMatches')} />}
         <div aria-live="polite">
         {listed.map((d) => {
-          const current = latest.get(d.name);
+          const current = versions.get(d.name)?.[0];
           const assigned = hosted.filter((r) => d.repoIds?.includes(r.id));
+          const prior = assigned.length ? older(d)[0] : undefined;
           return <section key={d.id} className="flex flex-wrap items-start justify-between gap-3 border-t border-[var(--border-subtle)] px-6 py-4">
             <div className="min-w-0 flex-1 basis-80 space-y-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -205,6 +279,8 @@ export function RetentionLibraryPage() {
               {current === d && <Button size="sm" variant="ghost" onClick={() => setEditor({ kind: 'publish', source: d })}>{t('library.revise')}</Button>}
               {current && current !== d && assigned.length > 0 && <Button size="sm" variant="secondary"
                 onClick={() => bind({ policy: current, previous: d, action: 'attach' })}>{t('library.upgrade', { version: current.version })}</Button>}
+              {prior && <Button size="sm" variant="secondary"
+                onClick={() => bind({ policy: prior, previous: d, action: 'attach' })}>{t('library.rollback')}</Button>}
               {assigned.length > 0 && <Button size="sm" variant="ghost" onClick={() => bind({ policy: d, action: 'detach' })}>{t('library.detach')}</Button>}
               <Button size="sm" variant="secondary" onClick={() => bind({ policy: d, action: 'attach' })}>{t('library.attach')}</Button>
             </div>
@@ -212,7 +288,10 @@ export function RetentionLibraryPage() {
         })}
         </div>
       </>}
+    {overview && <RetentionOverviewDialog close={() => setOverview(false)} />}
+    {jobId && <ImpactJobDialog id={jobId} definitions={definitions} repos={hosted} resume={resume} close={() => showJob('')} />}
     {editor?.kind === 'publish' && <PublishForm source={editor.source} close={close} />}
-    {editor?.kind === 'bind' && <BindingForm binding={editor.binding} repos={targets(editor.binding)} focus={focus?.id ?? ''} close={close} />}
+    {editor?.kind === 'bind' && <BindingForm earlier={older(editor.binding.previous)} choose={bind} showJob={showJob}
+      binding={editor.binding} repos={targets(editor.binding)} focus={focus?.id ?? ''} close={close} />}
   </div>;
 }

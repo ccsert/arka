@@ -59,7 +59,7 @@ func (s *Service) SetLocker(locker spi.LeaseStore) { s.locker = locker }
 type semanticRuntime interface {
 	RecheckAdmin(context.Context, domain.Principal) error
 	Formats() *spi.FormatRegistry
-	WithPreparedPublication(context.Context, domain.RepoID, []spi.PutAssetRequest, func(context.Context) error) error
+	WithPreparedPublication(context.Context, domain.RepoID, []spi.PutAssetRequest, func(context.Context) error, func(context.Context) error) error
 }
 
 func (s *Service) SetSemanticRuntime(rt semanticRuntime) { s.semantic = rt }

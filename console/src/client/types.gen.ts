@@ -313,11 +313,12 @@ export type AsyncJob = {
     acknowledgedBy?: string;
     acknowledgementReason?: string;
     attempts: number;
+    bindingImpact?: BindingImpactJob;
     completedAt?: string;
     createdAt: string;
     createdBy: string;
     id: string;
-    kind: 'blob_gc' | 'retention_run' | 'metadata_reindex' | 'webhook_delivery' | 'migration_sync' | 'vulnerability_scan';
+    kind: 'blob_gc' | 'retention_run' | 'retention_impact' | 'metadata_reindex' | 'webhook_delivery' | 'migration_sync' | 'vulnerability_scan';
     lastError?: string;
     leaseUntil?: string;
     lockedAt?: string;
@@ -406,6 +407,16 @@ export type AuditExportResponse = {
     count: number;
     filename: string;
     format: 'csv' | 'json';
+};
+
+export type BindingImpactJob = {
+    change: ChangeRetentionBindingsRequest;
+    completed: number;
+    definitionId: string;
+    /**
+     * Available on successful job detail only
+     */
+    report?: RetentionBindingImpactList;
 };
 
 export type BlobGcRequest = {
@@ -2071,6 +2082,12 @@ export type RepositoryPublishKey = {
     userId: string;
 };
 
+export type RepositoryRetentionTotals = {
+    name: string;
+    repoId: string;
+    totals: RetentionTotals;
+};
+
 export type RestoreRetentionRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -2208,6 +2225,10 @@ export type RetentionHistoryEntry = {
      * Candidate count when blocked, actual file count otherwise
      */
     files: number;
+    /**
+     * Transactional inventory including metadata changes, when recorded
+     */
+    inventory?: RetentionInventory;
     limits?: RetentionSchedule;
     logicalBytes: number;
     planId: string;
@@ -2239,6 +2260,26 @@ export type RetentionHistoryList = {
     readonly $schema?: string;
     items: Array<RetentionHistoryEntry> | null;
     total: number;
+};
+
+export type RetentionInventory = {
+    afterBytes: number;
+    afterFiles: number;
+    beforeBytes: number;
+    beforeFiles: number;
+};
+
+export type RetentionOverview = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<RepositoryRetentionTotals> | null;
+    total: number;
+    /**
+     * All matching receipts including subsequent restores of those batches. Excludes blocked candidates from removed bytes.
+     */
+    totals: RetentionTotals;
 };
 
 export type RetentionPolicy = {
@@ -2414,6 +2455,15 @@ export type RetentionSemanticSummary = {
      */
     protectedSharedLayers: number;
     retainedGroups: number;
+};
+
+export type RetentionTotals = {
+    blocked: number;
+    completed: number;
+    removedBytes: number;
+    removedFiles: number;
+    restoredBytes: number;
+    restoredFiles: number;
 };
 
 export type RetryFailedMigrationRequest = {
@@ -3707,11 +3757,12 @@ export type AsyncJobWritable = {
     acknowledgedBy?: string;
     acknowledgementReason?: string;
     attempts: number;
+    bindingImpact?: BindingImpactJobWritable;
     completedAt?: string;
     createdAt: string;
     createdBy: string;
     id: string;
-    kind: 'blob_gc' | 'retention_run' | 'metadata_reindex' | 'webhook_delivery' | 'migration_sync' | 'vulnerability_scan';
+    kind: 'blob_gc' | 'retention_run' | 'retention_impact' | 'metadata_reindex' | 'webhook_delivery' | 'migration_sync' | 'vulnerability_scan';
     lastError?: string;
     leaseUntil?: string;
     lockedAt?: string;
@@ -3768,6 +3819,16 @@ export type AuditExportResponseWritable = {
     count: number;
     filename: string;
     format: 'csv' | 'json';
+};
+
+export type BindingImpactJobWritable = {
+    change: ChangeRetentionBindingsRequestWritable;
+    completed: number;
+    definitionId: string;
+    /**
+     * Available on successful job detail only
+     */
+    report?: RetentionBindingImpactListWritable;
 };
 
 export type BlobGcRequestWritable = {
@@ -4789,6 +4850,15 @@ export type RetentionHistoryItemListWritable = {
 export type RetentionHistoryListWritable = {
     items: Array<RetentionHistoryEntry> | null;
     total: number;
+};
+
+export type RetentionOverviewWritable = {
+    items: Array<RepositoryRetentionTotals> | null;
+    total: number;
+    /**
+     * All matching receipts including subsequent restores of those batches. Excludes blocked candidates from removed bytes.
+     */
+    totals: RetentionTotals;
 };
 
 export type RetentionPolicyWritable = {
@@ -6574,7 +6644,7 @@ export type ListJobsData = {
     body?: never;
     path?: never;
     query?: {
-        kind?: '' | 'blob_gc' | 'retention_run' | 'metadata_reindex' | 'webhook_delivery' | 'migration_sync' | 'vulnerability_scan';
+        kind?: '' | 'blob_gc' | 'retention_run' | 'retention_impact' | 'metadata_reindex' | 'webhook_delivery' | 'migration_sync' | 'vulnerability_scan';
         status?: '' | 'queued' | 'running' | 'succeeded' | 'failed' | 'dead_letter' | 'canceled';
         /**
          * Filter terminal failed jobs by acknowledgement state
@@ -8883,6 +8953,35 @@ export type PublishRetentionDefinitionResponses = {
 
 export type PublishRetentionDefinitionResponse = PublishRetentionDefinitionResponses[keyof PublishRetentionDefinitionResponses];
 
+export type GetRetentionOverviewData = {
+    body?: never;
+    path?: never;
+    query?: {
+        days?: number;
+        limit?: number;
+        offset?: number;
+    };
+    url: '/api/v1/retention-policies/overview';
+};
+
+export type GetRetentionOverviewErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetRetentionOverviewError = GetRetentionOverviewErrors[keyof GetRetentionOverviewErrors];
+
+export type GetRetentionOverviewResponses = {
+    /**
+     * OK
+     */
+    200: RetentionOverview;
+};
+
+export type GetRetentionOverviewResponse = GetRetentionOverviewResponses[keyof GetRetentionOverviewResponses];
+
 export type ChangeRetentionBindingsData = {
     body: ChangeRetentionBindingsRequestWritable;
     path: {
@@ -8936,6 +9035,33 @@ export type PreviewRetentionBindingsResponses = {
 };
 
 export type PreviewRetentionBindingsResponse = PreviewRetentionBindingsResponses[keyof PreviewRetentionBindingsResponses];
+
+export type EnqueueRetentionImpactData = {
+    body: ChangeRetentionBindingsRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/retention-policies/{id}/impact-jobs';
+};
+
+export type EnqueueRetentionImpactErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type EnqueueRetentionImpactError = EnqueueRetentionImpactErrors[keyof EnqueueRetentionImpactErrors];
+
+export type EnqueueRetentionImpactResponses = {
+    /**
+     * Accepted
+     */
+    202: AsyncJob;
+};
+
+export type EnqueueRetentionImpactResponse = EnqueueRetentionImpactResponses[keyof EnqueueRetentionImpactResponses];
 
 export type ListRoutingRulesData = {
     body?: never;

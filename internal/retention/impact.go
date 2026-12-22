@@ -10,17 +10,26 @@ import (
 	"github.com/ccsert/arka/internal/spi"
 )
 
-type BindingImpact struct {
-	RepoID                                        domain.RepoID
-	Status                                        string
-	PausesSchedule                                bool
-	Before, After, Added, Removed, Bytes, Guarded int64
-	AddedSample, RemovedSample                    []string
-}
-
 // PreviewBindings is advisory. It never saves plans, takes publication locks,
 // changes a schedule or calls the binding writer.
-func (s *Service) PreviewBindings(ctx context.Context, actor domain.Principal, c domain.RetentionBindingChange) ([]BindingImpact, error) {
+func (s *Service) PreviewBindings(ctx context.Context, actor domain.Principal, c domain.RetentionBindingChange) ([]spi.BindingImpact, error) {
+	return s.previewBindings(ctx, actor, c, nil)
+}
+
+func (s *Service) PreviewBindingJob(ctx context.Context, actor domain.Principal, id domain.AsyncJobID, input spi.BindingImpactRequest) (spi.BindingImpactResult, error) {
+	store, ok := s.retention.(spi.BindingImpactStore)
+	if !ok {
+		return spi.BindingImpactResult{}, domain.InvalidState("binding progress store unavailable")
+	}
+	change := domain.RetentionBindingChange{DefinitionID: input.DefinitionID, PreviousID: input.PreviousID, Detach: input.Detach, Repositories: input.Repositories}
+	rows, err := s.previewBindings(ctx, actor, change, func(n int) error { return store.RecordImpactProgress(ctx, id, n) })
+	if err != nil {
+		return spi.BindingImpactResult{}, err
+	}
+	return spi.BindingImpactResult{Completed: len(rows), Items: rows}, nil
+}
+
+func (s *Service) previewBindings(ctx context.Context, actor domain.Principal, c domain.RetentionBindingChange, progress func(int) error) ([]spi.BindingImpact, error) {
 	if err := auth.RequireAdmin(actor); err != nil {
 		return nil, err
 	}
@@ -40,7 +49,7 @@ func (s *Service) PreviewBindings(ctx context.Context, actor domain.Principal, c
 		return nil, domain.NotFound("retention definition not found")
 	}
 	now := s.now().UTC().Truncate(time.Microsecond)
-	items := make([]BindingImpact, 0, len(c.Repositories))
+	items := make([]spi.BindingImpact, 0, len(c.Repositories))
 	for _, id := range c.Repositories {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -50,12 +59,17 @@ func (s *Service) PreviewBindings(ctx context.Context, actor domain.Principal, c
 			return nil, err
 		}
 		items = append(items, item)
+		if progress != nil && len(items) < len(c.Repositories) {
+			if err := progress(len(items)); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return items, nil
 }
 
-func (s *Service) bindingImpact(ctx context.Context, id domain.RepoID, def domain.RetentionDefinition, c domain.RetentionBindingChange, now time.Time) (BindingImpact, error) {
-	item := BindingImpact{RepoID: id, Status: "ready"}
+func (s *Service) bindingImpact(ctx context.Context, id domain.RepoID, def domain.RetentionDefinition, c domain.RetentionBindingChange, now time.Time) (spi.BindingImpact, error) {
+	item := spi.BindingImpact{RepoID: id, Status: "ready"}
 	var repo domain.Repository
 	var current, proposed domain.RetentionPolicy
 	var assets []domain.Asset

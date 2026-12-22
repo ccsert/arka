@@ -16,6 +16,7 @@ import (
 )
 
 type Maintenance interface {
+	PreviewBindingJob(context.Context, domain.Principal, domain.AsyncJobID, spi.BindingImpactRequest) (spi.BindingImpactResult, error)
 	PreviewJob(context.Context, domain.Principal, domain.AsyncJob, *time.Time) (spi.RetentionPreviewProgress, error)
 	RunScheduled(context.Context, domain.Principal, domain.AsyncJob, time.Time) (domain.RetentionRunResult, error)
 	RunBlobGC(context.Context, domain.Principal, bool, int) (domain.BlobGCResult, error)
@@ -276,6 +277,15 @@ func (w *Worker) execute(ctx context.Context, job domain.AsyncJob) (json.RawMess
 	switch job.Kind {
 	case domain.JobKindBlobGC, domain.JobKindRetentionRun, domain.JobKindMetadataReindex:
 		return w.executeMaintenance(ctx, job, actor)
+	case domain.JobKindRetentionImpact:
+		if w.opts.Maintenance == nil {
+			return nil, domain.InvalidState("retention unavailable")
+		}
+		var input spi.BindingImpactRequest
+		if err := json.Unmarshal(job.Payload, &input); err != nil {
+			return nil, err
+		}
+		return encodeResult(w.opts.Maintenance.PreviewBindingJob(ctx, actor, job.ID, input))
 	case domain.JobKindWebhookDelivery:
 		var input spi.WebhookJobPayload
 		if err := json.Unmarshal(job.Payload, &input); err != nil {

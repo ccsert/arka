@@ -105,12 +105,13 @@ type StoragePoolTestResponse struct {
 // --- Durable Async Job & Maintenance Center ---
 
 type AsyncJob struct {
+	BindingImpact         *BindingImpactJob `json:"bindingImpact,omitempty"`
 	RetentionPreview      *RetentionPreview `json:"retentionPreview,omitempty" doc:"Progress and totals for a read-only retention job. The raw result includes at most 50 sample paths."`
 	AcknowledgedAt        *time.Time        `json:"acknowledgedAt,omitempty"`
 	AcknowledgedBy        string            `json:"acknowledgedBy,omitempty"`
 	AcknowledgementReason string            `json:"acknowledgementReason,omitempty"`
 	ID                    string            `json:"id"`
-	Kind                  string            `json:"kind" enum:"blob_gc,retention_run,metadata_reindex,webhook_delivery,migration_sync,vulnerability_scan"`
+	Kind                  string            `json:"kind" enum:"blob_gc,retention_run,retention_impact,metadata_reindex,webhook_delivery,migration_sync,vulnerability_scan"`
 	Status                string            `json:"status" enum:"queued,running,succeeded,failed,dead_letter,canceled"`
 	Payload               json.RawMessage   `json:"payload,omitempty"`
 	Result                json.RawMessage   `json:"result,omitempty"`

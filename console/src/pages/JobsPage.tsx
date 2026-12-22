@@ -41,6 +41,7 @@ import { useI18n } from '../lib/i18n';
 const JOB_KINDS = [
   'blob_gc',
   'retention_run',
+  'retention_impact',
   'metadata_reindex',
   'vulnerability_scan',
   'webhook_delivery',
@@ -223,6 +224,8 @@ export function JobsPage() {
     switch (kind) {
       case 'blob_gc':
         return t('jobs.kind.blob_gc');
+      case 'retention_impact':
+        return t('jobs.kind.retention_impact');
       case 'retention_run':
         return t('jobs.kind.retention_run');
       case 'metadata_reindex':
@@ -544,7 +547,12 @@ export function JobsPage() {
                         {archived && <span className="ml-1.5 text-[11px] text-[var(--text-muted)]">{t('jobs.archivedBadge')}</span>}
                       </td>
                       <td className="px-4 py-2.5">
-                        {linkedRepo ? (
+                        {job.bindingImpact ? (
+                          <Link to={`/retention?impactJob=${job.id}`} onClick={(e) => e.stopPropagation()}
+                            className="text-xs text-[var(--accent-text)] hover:underline">
+                            {t('impact.view')} · {job.bindingImpact.completed}/{job.bindingImpact.change.repoIds?.length}
+                          </Link>
+                        ) : linkedRepo ? (
                           <Link
                             to={background ? `/repositories/${linkedRepo.id}?tab=retention&previewJob=${job.id}` : `/repositories/${linkedRepo.id}`}
                             onClick={(e) => e.stopPropagation()}

@@ -2,12 +2,16 @@ package e2e
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/ccsert/arka/internal/jobs"
+	"github.com/ccsert/arka/internal/spi"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/ccsert/arka/internal/cli"
 	"github.com/ccsert/arka/internal/domain"
@@ -80,6 +84,59 @@ func TestLiveBindingImpact(t *testing.T) {
 	if detached.Items[0].After != 0 || detached.Items[0].Removed != 1 {
 		t.Fatal(detached)
 	}
+
+	job, err := c.EnqueueRetentionImpact(ctx, v2.ID, req)
+	mustOperations(t, err)
+	if job.BindingImpact == nil || job.BindingImpact.Change.PreviousID != v1.ID || job.Kind != "retention_impact" {
+		t.Fatal(job)
+	}
+	var claim domain.AsyncJob
+	for {
+		j, ok, err := f.db.ClaimNextAsyncJob(ctx, "impact-worker", time.Minute)
+		mustOperations(t, err)
+		if !ok {
+			t.Fatal("job missing")
+		}
+		if j.ID.String() == job.ID {
+			claim = j
+			break
+		}
+		mustOperations(t, f.db.CompleteAsyncJob(spi.JobLeaseContext(ctx, j), j.ID, nil))
+	}
+	lease := spi.JobLeaseContext(ctx, claim)
+	mustOperations(t, f.db.RecordImpactProgress(lease, claim.ID, 1))
+	running, err := c.GetJob(ctx, job.ID)
+	mustOperations(t, err)
+	if running.BindingImpact == nil || running.BindingImpact.Completed != 1 || running.BindingImpact.Report != nil {
+		t.Fatal(running)
+	}
+	_, err = c.CancelJob(ctx, job.ID)
+	mustOperations(t, err)
+	if err = f.db.RecordImpactProgress(lease, claim.ID, 2); !domain.IsCode(err, domain.ErrCodeConflict) {
+		t.Fatal(err)
+	}
+	retried, err := c.RetryJob(ctx, job.ID)
+	mustOperations(t, err)
+	if retried.BindingImpact.Completed != 0 {
+		t.Fatal(retried)
+	}
+	worker := jobs.NewWorker(jobs.Options{Store: f.db, Maintenance: f.retention, Repositories: f.kernel, Webhooks: f.dispatch, ReplicaID: "impact", Concurrency: 1, PollInterval: 20 * time.Millisecond, LeaseTTL: 5 * time.Second})
+	worker.Start()
+	t.Cleanup(func() {
+		stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		mustOperations(t, worker.Shutdown(stop))
+	})
+	done := f.awaitJob(t, job.ID, func(j api.AsyncJob) bool { return j.Status == "succeeded" || j.Status == "dead_letter" })
+	batch := done.BindingImpact
+	if batch == nil || batch.Report == nil || batch.Completed != 2 || batch.Report.Total != 2 || !slices.Equal(batch.Report.Items[0].AddedSample, impact.Items[0].AddedSample) {
+		t.Fatal(done)
+	}
+	list, err := c.ListJobs(ctx, &client.ListJobsParams{Kind: new("retention_impact")})
+	mustOperations(t, err)
+	if len(list.Items) == 0 || list.Items[0].BindingImpact.Report != nil || list.Items[0].BindingImpact.Completed != 2 {
+		t.Fatal(list)
+	}
 	var count int
 	mustOperations(t, f.db.Pool().QueryRow(ctx, "SELECT count(*) FROM retention_run_plans WHERE repo_id=$1", ids[0]).Scan(&count))
 	if count != 0 {
@@ -89,6 +146,18 @@ func TestLiveBindingImpact(t *testing.T) {
 	mustOperations(t, err)
 	if len(policy.Bindings) != 1 || policy.Bindings[0].ID != v1.ID {
 		t.Fatal(policy)
+	}
+	mustOperations(t, c.ChangeRetentionBindings(ctx, v2.ID, req))
+	rollback := api.ChangeRetentionBindingsRequest{Action: "attach", RepoIDs: ids[:1], PreviousID: v2.ID}
+	mustOperations(t, c.ChangeRetentionBindings(ctx, v1.ID, rollback))
+	rollback.RepoIDs = ids[:2]
+	expectArkaStatus(t, c.ChangeRetentionBindings(ctx, v1.ID, rollback), 409)
+	for i, expected := range []string{v1.ID, v2.ID} {
+		current, err := c.GetRepositoryRetention(ctx, ids[i])
+		mustOperations(t, err)
+		if current.Bindings[0].ID != expected {
+			t.Fatal(current)
+		}
 	}
 }
 
@@ -156,6 +225,13 @@ func TestLiveGroupedProtection(t *testing.T) {
 		}
 		live, err := c.RunRepositoryRetention(ctx, repo.ID, api.RetentionRunRequest{PlanID: preview.PlanID})
 		mustV10(t, err)
+		history, err := c.ListRetentionHistory(ctx, repo.ID, nil)
+		mustV10(t, err)
+		var files, size int64
+		mustV10(t, f.store.Pool().QueryRow(ctx, "SELECT asset_count,used_bytes FROM repositories WHERE id=$1", repo.ID).Scan(&files, &size))
+		if inv := history.Items[0].Inventory; inv == nil || inv.AfterFiles != files || inv.AfterBytes != size {
+			t.Fatal("inventory must include rewritten metadata", inv, files, size)
+		}
 		if !slices.Equal(live.DeletedPaths, preview.DeletedPaths) {
 			t.Fatal(live)
 		}

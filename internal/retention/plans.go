@@ -282,6 +282,11 @@ func (s *Service) commit(ctx context.Context, actor domain.Principal, id domain.
 				return err
 			}
 		}
+		files, size, err := store.RetentionUsage(tx, id)
+		if err != nil {
+			return err
+		}
+		result.Inventory = &domain.RetentionInventory{BeforeFiles: files, BeforeBytes: size}
 		for group := range slices.Chunk(e.deleted, 256) {
 			ids, err := s.artifacts.DeleteAssetsIfUnchanged(tx, id, group)
 			if err != nil {
@@ -291,6 +296,13 @@ func (s *Service) commit(ctx context.Context, actor domain.Principal, id domain.
 				return domain.Conflict("retention candidates changed; preview again")
 			}
 		}
+		return nil
+	}, func(tx context.Context) error {
+		files, size, err := store.RetentionUsage(tx, id)
+		if err != nil {
+			return err
+		}
+		result.Inventory.AfterFiles, result.Inventory.AfterBytes = files, size
 		return store.CompleteRetentionPlan(tx, plan, result)
 	})
 	if err != nil {

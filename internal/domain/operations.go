@@ -27,6 +27,7 @@ type AsyncJobKind string
 
 const (
 	JobKindBlobGC            AsyncJobKind = "blob_gc"
+	JobKindRetentionImpact   AsyncJobKind = "retention_impact"
 	JobKindRetentionRun      AsyncJobKind = "retention_run"
 	JobKindMetadataReindex   AsyncJobKind = "metadata_reindex"
 	JobKindWebhookDelivery   AsyncJobKind = "webhook_delivery"
@@ -36,7 +37,7 @@ const (
 
 func (k AsyncJobKind) Valid() bool {
 	switch k {
-	case JobKindBlobGC, JobKindRetentionRun, JobKindMetadataReindex, JobKindWebhookDelivery, JobKindMigrationSync, JobKindVulnerabilityScan:
+	case JobKindRetentionImpact, JobKindBlobGC, JobKindRetentionRun, JobKindMetadataReindex, JobKindWebhookDelivery, JobKindMigrationSync, JobKindVulnerabilityScan:
 		return true
 	default:
 		return false

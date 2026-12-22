@@ -203,6 +203,11 @@ func TestLiveRetentionRecovery(t *testing.T) {
 		t.Fatal(again)
 	}
 	v := usage()
+	overview, err := admin.GetRetentionOverview(ctx, nil)
+	mustV10(t, err)
+	if overview.Totals.RestoredBytes != 2*a.SizeBytes || overview.Totals.RestoredFiles != 2 {
+		t.Fatal(overview)
+	}
 	if v.ActiveBytes != a.SizeBytes || v.HeldBytes != 0 || v.LogicalBytes != 2*a.SizeBytes || totals(v).RestoredBytes != 2*a.SizeBytes {
 		t.Fatal(v)
 	}

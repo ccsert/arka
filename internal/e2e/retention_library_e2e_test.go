@@ -76,6 +76,10 @@ func TestLiveRetentionLibrary(t *testing.T) {
 	expectArkaStatus(t, err, 404)
 	_, err = member.PublishRetentionDefinition(f.ctx, api.PublishRetentionDefinitionRequest{Name: "test", PathPrefix: "a/", KeepLatest: 1})
 	expectArkaStatus(t, err, 403)
+	_, err = member.EnqueueRetentionImpact(f.ctx, ci.ID, api.ChangeRetentionBindingsRequest{Action: "attach", RepoIDs: []string{a}})
+	expectArkaStatus(t, err, 403)
+	_, err = member.GetRetentionOverview(f.ctx, nil)
+	expectArkaStatus(t, err, 403)
 	expectArkaStatus(t, member.ChangeRetentionBindings(f.ctx, ci.ID, api.ChangeRetentionBindingsRequest{Action: "attach", RepoIDs: []string{a}}), 403)
 	mustV10(t, attach(ci, a, b))
 	mustV10(t, attach(release, a, b))
@@ -141,6 +145,10 @@ func TestLiveRetentionLibrary(t *testing.T) {
 	mustV10(t, err)
 	if history.Total != 1 || !slices.Contains(history.Items[0].Versions, "CI v1") || history.Items[0].Scheduled || history.Items[0].PlanID != res.PlanID || history.Items[0].Files != 2 {
 		t.Fatal(history)
+	}
+	inv := history.Items[0].Inventory
+	if inv == nil || inv.BeforeFiles != 6 || inv.AfterFiles != 4 || inv.BeforeBytes-inv.AfterBytes != done.ReclaimedBytes {
+		t.Fatal(inv)
 	}
 	page, err := cli.ListRetentionHistoryItems(f.ctx, b, res.PlanID, &client.ListRetentionHistoryItemsParams{Limit: new(1), Offset: new(1)})
 	mustV10(t, err)
@@ -216,6 +224,30 @@ func TestLiveRetentionLibrary(t *testing.T) {
 	mustV10(t, err)
 	if history.Total != 1 || !history.Items[0].Scheduled || history.Items[0].BlockedBy != "percent" || history.Items[0].Limits == nil || history.Items[0].RepositoryFiles != 6 {
 		t.Fatal(history)
+	}
+	overview, err := cli.GetRetentionOverview(f.ctx, &client.GetRetentionOverviewParams{Limit: new(1)})
+	mustV10(t, err)
+	if overview.Total != 2 || len(overview.Items) != 1 || overview.Items[0].RepoID != b || overview.Totals.Blocked != 1 || overview.Totals.Completed != 1 || overview.Totals.RemovedBytes != done.ReclaimedBytes || overview.Totals.RemovedFiles != 2 {
+		t.Fatal(overview)
+	}
+	empty, err := cli.GetRetentionOverview(f.ctx, &client.GetRetentionOverviewParams{Offset: new(2)})
+	mustV10(t, err)
+	if empty.Total != 2 || len(empty.Items) != 0 || empty.Totals != overview.Totals {
+		t.Fatal(empty)
+	}
+	// A pre-upgrade receipt has no inventory or projected counters.
+	_, err = f.store.Pool().Exec(f.ctx, `UPDATE retention_run_plans SET blocked=NULL,removed_files=NULL,removed_bytes=NULL,
+ result=result-'Inventory' WHERE id=$1`, res.PlanID)
+	mustV10(t, err)
+	legacy, err := cli.GetRetentionOverview(f.ctx, nil)
+	mustV10(t, err)
+	if legacy.Totals != overview.Totals {
+		t.Fatal(legacy)
+	}
+	oldHistory, err := cli.ListRetentionHistory(f.ctx, b, nil)
+	mustV10(t, err)
+	if oldHistory.Items[0].Inventory != nil {
+		t.Fatal(oldHistory)
 	}
 	paused, err := cli.SetRetentionSchedule(f.ctx, a, api.SetRetentionScheduleRequest{Mode: "manual", ExpectedUpdatedAt: enabled.UpdatedAt})
 	mustV10(t, err)

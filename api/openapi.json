@@ -1086,6 +1086,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "bindingImpact": {
+            "$ref": "#/components/schemas/BindingImpactJob"
+          },
           "completedAt": {
             "format": "date-time",
             "type": "string"
@@ -1104,6 +1107,7 @@
             "enum": [
               "blob_gc",
               "retention_run",
+              "retention_impact",
               "metadata_reindex",
               "webhook_delivery",
               "migration_sync",
@@ -1412,6 +1416,31 @@
           "contentType",
           "count",
           "content"
+        ],
+        "type": "object"
+      },
+      "BindingImpactJob": {
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/ChangeRetentionBindingsRequest"
+          },
+          "completed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "definitionId": {
+            "type": "string"
+          },
+          "report": {
+            "$ref": "#/components/schemas/RetentionBindingImpactList",
+            "description": "Available on successful job detail only"
+          }
+        },
+        "required": [
+          "definitionId",
+          "change",
+          "completed"
         ],
         "type": "object"
       },
@@ -6599,6 +6628,26 @@
         ],
         "type": "object"
       },
+      "RepositoryRetentionTotals": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "repoId": {
+            "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/RetentionTotals"
+          }
+        },
+        "required": [
+          "repoId",
+          "name",
+          "totals"
+        ],
+        "type": "object"
+      },
       "RestoreRetentionRequest": {
         "additionalProperties": false,
         "properties": {
@@ -7089,6 +7138,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "inventory": {
+            "$ref": "#/components/schemas/RetentionInventory",
+            "description": "Transactional inventory including metadata changes, when recorded"
+          },
           "limits": {
             "$ref": "#/components/schemas/RetentionSchedule"
           },
@@ -7204,6 +7257,71 @@
         "required": [
           "items",
           "total"
+        ],
+        "type": "object"
+      },
+      "RetentionInventory": {
+        "additionalProperties": false,
+        "properties": {
+          "afterBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "afterFiles": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "beforeBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "beforeFiles": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "beforeFiles",
+          "beforeBytes",
+          "afterFiles",
+          "afterBytes"
+        ],
+        "type": "object"
+      },
+      "RetentionOverview": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RetentionOverview.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RepositoryRetentionTotals"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/RetentionTotals",
+            "description": "All matching receipts including subsequent restores of those batches. Excludes blocked candidates from removed bytes."
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "totals"
         ],
         "type": "object"
       },
@@ -7707,6 +7825,44 @@
           "retainedGroups",
           "deletedGroups",
           "protectedSharedLayers"
+        ],
+        "type": "object"
+      },
+      "RetentionTotals": {
+        "additionalProperties": false,
+        "properties": {
+          "blocked": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "completed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "removedBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "removedFiles": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "restoredBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "restoredFiles": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "completed",
+          "blocked",
+          "removedFiles",
+          "removedBytes",
+          "restoredFiles",
+          "restoredBytes"
         ],
         "type": "object"
       },
@@ -12793,6 +12949,7 @@
                 "",
                 "blob_gc",
                 "retention_run",
+                "retention_impact",
                 "metadata_reindex",
                 "webhook_delivery",
                 "migration_sync",
@@ -16998,6 +17155,74 @@
         ]
       }
     },
+    "/api/v1/retention-policies/overview": {
+      "get": {
+        "operationId": "getRetentionOverview",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "days",
+            "schema": {
+              "default": 7,
+              "format": "int64",
+              "maximum": 30,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 20,
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionOverview"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Summarize cleanup receipts and subsequent restores across repositories (admin only)",
+        "tags": [
+          "Retention"
+        ]
+      }
+    },
     "/api/v1/retention-policies/{id}/bindings": {
       "post": {
         "operationId": "changeRetentionBindings",
@@ -17037,7 +17262,7 @@
             "description": "Error"
           }
         },
-        "summary": "Attach, upgrade or detach a manual retention version on hosted repositories (admin only)",
+        "summary": "Attach, upgrade, roll back or detach a manual retention version on hosted repositories (admin only)",
         "tags": [
           "Retention"
         ]
@@ -17090,6 +17315,58 @@
           }
         },
         "summary": "Compare cleanup candidates before changing policy bindings without issuing plans",
+        "tags": [
+          "Retention"
+        ]
+      }
+    },
+    "/api/v1/retention-policies/{id}/impact-jobs": {
+      "post": {
+        "operationId": "enqueueRetentionImpact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeRetentionBindingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncJob"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Queue a read-only retention binding comparison (admin only)",
         "tags": [
           "Retention"
         ]

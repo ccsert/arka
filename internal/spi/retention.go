@@ -53,12 +53,14 @@ func RetentionGrouping(registry *FormatRegistry, repo domain.Repository) domain.
 }
 
 type RetentionPlanStore interface {
+	RetentionUsage(context.Context, domain.RepoID) (files, bytes int64, err error)
 	SaveRetentionPlan(context.Context, domain.RetentionRunPlan) error
 	LoadRetentionPlan(context.Context, domain.RetentionPlanID, domain.RepoID, domain.UserID) (domain.RetentionRunPlan, error)
 	CompleteRetentionPlan(context.Context, domain.RetentionRunPlan, domain.RetentionRunResult) error
 }
 
 type RetentionOperations interface {
+	RetentionOverview(context.Context, int, int, int) (domain.RetentionOverview, error)
 	SetRetentionSchedule(context.Context, domain.RetentionScheduleChange) error
 	RetentionHistory(context.Context, domain.RepoID, int, int) ([]domain.RetentionHistoryEntry, int64, error)
 	RetentionHistoryItems(context.Context, domain.RepoID, domain.RetentionPlanID, int, int) ([]domain.RetentionCandidate, int64, error)
@@ -74,4 +76,35 @@ type RetentionLibrary interface {
 // Keys are stored paths; values identify the protected file anchoring a unit.
 type RetentionGuardProvider interface {
 	RetentionGuards(assets []domain.Asset, protected func(string) bool) map[string]string
+}
+
+// BindingImpactRequest describes a read-only job. It has no execution mode or plan ID.
+type BindingImpactRequest struct {
+	DefinitionID domain.RetentionDefinitionID `json:"definitionId"`
+	PreviousID   domain.RetentionDefinitionID `json:"previousId,omitzero"`
+	Detach       bool                         `json:"detach"`
+	Repositories []domain.RepoID              `json:"repoIds"`
+}
+
+type BindingImpact struct {
+	RepoID         domain.RepoID `json:"repoId"`
+	Status         string        `json:"status"`
+	PausesSchedule bool          `json:"pausesSchedule"`
+	Before         int64         `json:"before"`
+	After          int64         `json:"after"`
+	Added          int64         `json:"added"`
+	Removed        int64         `json:"removed"`
+	Bytes          int64         `json:"bytes"`
+	Guarded        int64         `json:"guarded"`
+	AddedSample    []string      `json:"addedSample,omitempty"`
+	RemovedSample  []string      `json:"removedSample,omitempty"`
+}
+
+type BindingImpactResult struct {
+	Completed int             `json:"completed"`
+	Items     []BindingImpact `json:"items,omitempty"`
+}
+
+type BindingImpactStore interface {
+	RecordImpactProgress(context.Context, domain.AsyncJobID, int) error
 }

@@ -125,7 +125,7 @@ func (k *Kernel) RestoreRetention(ctx context.Context, actor domain.Principal, r
 			receipt.RestoredAt = &at
 		}
 		return err
-	})
+	}, nil)
 	if err != nil {
 		return empty, err
 	}

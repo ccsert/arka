@@ -49,8 +49,9 @@ func withPublicationEvents(ctx context.Context, id domain.RepoID, transact func(
 }
 
 // WithPreparedPublication writes blob bytes before opening the repository
-// transaction, then checks the caller's preconditions and commits the catalog.
-func (k *Kernel) WithPreparedPublication(ctx context.Context, id domain.RepoID, requests []spi.PutAssetRequest, check func(context.Context) error) error {
+// transaction, then checks preconditions and commits the catalog. The optional
+// finalizer sees all prepared writes and can still abort the transaction.
+func (k *Kernel) WithPreparedPublication(ctx context.Context, id domain.RepoID, requests []spi.PutAssetRequest, check, finalize func(context.Context) error) error {
 	prepared := make([]func(context.Context) (domain.Asset, error), len(requests))
 	for i, req := range requests {
 		if req.Repository.ID != id {
@@ -70,6 +71,9 @@ func (k *Kernel) WithPreparedPublication(ctx context.Context, id domain.RepoID, 
 			if _, err := commit(ctx); err != nil {
 				return err
 			}
+		}
+		if finalize != nil {
+			return finalize(ctx)
 		}
 		return nil
 	})

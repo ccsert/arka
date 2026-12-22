@@ -101,6 +101,10 @@ func (s *Server) registerRetentionOperations() {
 				PolicyUpdatedAt: r.PolicyUpdatedAt, BlockedBy: r.BlockedBy, Files: r.Files,
 				LogicalBytes: r.Bytes, RepositoryFiles: r.RepositoryFiles, Limits: scheduleDTO(r.Limit),
 			}
+			if r.Inventory != nil {
+				inventory := api.RetentionInventory(*r.Inventory)
+				item.Inventory = &inventory
+			}
 			if !item.Scheduled {
 				item.ActorID = r.ActorID.String()
 			}
@@ -129,5 +133,30 @@ func (s *Server) registerRetentionOperations() {
 			items = append(items, api.RetentionCandidate(r))
 		}
 		return &struct{ Body api.RetentionHistoryItemList }{api.RetentionHistoryItemList{Items: items, Total: total}}, nil
+	})
+}
+
+func (s *Server) registerRetentionOverview(path string) {
+	huma.Register(s.humaAPI, huma.Operation{OperationID: "getRetentionOverview", Method: http.MethodGet, Path: path + "/overview", Summary: "Summarize cleanup receipts and subsequent restores across repositories (admin only)", Tags: []string{"Retention"}}, func(ctx context.Context, in *struct {
+		Days   int `query:"days" minimum:"1" maximum:"30" default:"7"`
+		Limit  int `query:"limit" minimum:"1" maximum:"100" default:"20"`
+		Offset int `query:"offset" minimum:"0" default:"0"`
+	}) (*struct{ Body api.RetentionOverview }, error) {
+		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		store, ok := s.enterprise.(spi.RetentionOperations)
+		if !ok {
+			return nil, toAPIError(ctx, domain.InvalidState("retention history unavailable"))
+		}
+		page, err := store.RetentionOverview(ctx, in.Days, in.Limit, in.Offset)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		body := api.RetentionOverview{Total: page.Total, Totals: api.RetentionTotals(page.Totals), Items: make([]api.RepositoryRetentionTotals, 0, len(page.Items))}
+		for _, row := range page.Items {
+			body.Items = append(body.Items, api.RepositoryRetentionTotals{RepoID: row.RepoID.String(), Name: row.Name, Totals: api.RetentionTotals(row.Totals)})
+		}
+		return &struct{ Body api.RetentionOverview }{body}, nil
 	})
 }

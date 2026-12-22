@@ -1,5 +1,6 @@
 import { RestoreAction } from './RetentionRecovery';
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarClock, History } from 'lucide-react';
 import { listRetentionHistory, listRetentionHistoryItems, setRetentionSchedule } from '../../client/sdk.gen';
@@ -151,7 +152,18 @@ function HistoryPaths({ id, planId }: { id: string; planId: string }) {
 
 export function RetentionHistory({ id, name }: { id: string; name: string }) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const [manual, setManual] = useState(false);
+  const linked = params.get('history') === '1';
+  const open = manual || linked;
+  const setOpen = (show: boolean) => {
+    setManual(show);
+    if (!show && linked) {
+      const next = new URLSearchParams(params);
+      next.delete('history');
+      setParams(next, { replace: true });
+    }
+  };
   const [offset, go] = useState(0);
   const [selected, select] = useState('');
   const history = useQuery({
@@ -177,6 +189,10 @@ export function RetentionHistory({ id, name }: { id: string; name: string }) {
               </Button>}
             </div>
             <div className="text-sm">{t(row.restoredAt ? 'recovery.count' : row.blockedBy ? 'daily.candidates' : 'daily.deleted', { count: row.files, size: formatBytes(row.logicalBytes) })}</div>
+            {row.inventory && <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-[var(--text-secondary)]">
+              <span>{t('cleanupOverview.inventory', { before: row.inventory.beforeFiles, after: row.inventory.afterFiles })}</span>
+              <span>{formatBytes(row.inventory.beforeBytes)} → {formatBytes(row.inventory.afterBytes)}</span>
+            </div>}
             {row.blockedBy && <p className="text-xs text-[var(--status-warning-text)]">{t(`daily.block.${row.blockedBy}`)}</p>}
             {row.limits && <Limits value={row.limits} />}
             {!!row.versions?.length && <p className={muted}>{row.versions.join(' · ')}</p>}

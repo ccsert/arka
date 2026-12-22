@@ -470,8 +470,14 @@ func (f *fakeArtifactStore) RetentionRevision(context.Context, domain.RepoID) (i
 	return 1, nil
 }
 func (f *fakeArtifactStore) Formats() *spi.FormatRegistry { return nil }
-func (f *fakeArtifactStore) WithPreparedPublication(ctx context.Context, _ domain.RepoID, _ []spi.PutAssetRequest, fn func(context.Context) error) error {
-	return fn(ctx)
+func (f *fakeArtifactStore) WithPreparedPublication(ctx context.Context, _ domain.RepoID, _ []spi.PutAssetRequest, fn, finalize func(context.Context) error) error {
+	if err := fn(ctx); err != nil {
+		return err
+	}
+	return finalize(ctx)
+}
+func (f *fakeRetentionStore) RetentionUsage(context.Context, domain.RepoID) (int64, int64, error) {
+	return 0, 0, nil
 }
 func (f *fakeArtifactStore) DeleteAssetsIfUnchanged(ctx context.Context, _ domain.RepoID, assets []domain.Asset) ([]domain.AssetID, error) {
 	var ids []domain.AssetID

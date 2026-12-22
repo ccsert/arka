@@ -13,7 +13,12 @@ import (
 
 var _ spi.OperationsStore = (*Store)(nil)
 
-const jobColumns = "id, kind, status, payload, result, attempts, max_attempts, run_after, locked_by, locked_at, lease_until, last_error, created_by, repo_id, started_at, completed_at, created_at, updated_at, acknowledged_at, acknowledged_by, acknowledgement_reason"
+const jobTail = " attempts, max_attempts, run_after, locked_by, locked_at, lease_until, last_error, created_by, repo_id, started_at, completed_at, created_at, updated_at, acknowledged_at, acknowledged_by, acknowledgement_reason"
+
+const jobColumns = "id, kind, status, payload, result," + jobTail
+
+// Keep path samples off list pages. Full comparisons are only read by job ID.
+const jobListColumns = "id, kind, status, payload, CASE WHEN kind='retention_impact' THEN result - 'items' ELSE result END," + jobTail
 
 func scanJob(row pgx.Row) (j domain.AsyncJob, err error) {
 	err = row.Scan(&j.ID, &j.Kind, &j.Status, &j.Payload, &j.Result, &j.Attempts, &j.MaxAttempts, &j.RunAfter,
@@ -81,7 +86,7 @@ func (s *Store) ListAsyncJobs(ctx context.Context, filter domain.AsyncJobFilter)
 	if err := tx.QueryRow(ctx, "SELECT COUNT(*)"+where, filter.Kind, filter.Status, filter.RepoID, filter.Attention).Scan(&total); err != nil {
 		return nil, 0, domain.Internal("count jobs", err)
 	}
-	rows, err := tx.Query(ctx, "SELECT "+jobColumns+where+" ORDER BY created_at DESC, id DESC LIMIT $5 OFFSET $6",
+	rows, err := tx.Query(ctx, "SELECT "+jobListColumns+where+" ORDER BY created_at DESC, id DESC LIMIT $5 OFFSET $6",
 		filter.Kind, filter.Status, filter.RepoID, filter.Attention, limit, max(0, filter.Offset))
 	if err != nil {
 		return nil, 0, domain.Internal("list jobs", err)
@@ -98,7 +103,7 @@ func (s *Store) ClaimNextAsyncJob(ctx context.Context, workerID string, lease ti
 		return domain.AsyncJob{}, false, domain.InvalidInput("worker ID and positive job lease are required")
 	}
 	j, err := scanJob(s.pool.QueryRow(ctx, `
-		UPDATE async_jobs SET status = 'running', attempts = attempts + 1, locked_by = $1,
+		UPDATE async_jobs SET status = 'running', result = CASE WHEN kind='retention_impact' THEN '{}'::jsonb ELSE result END, attempts = attempts + 1, locked_by = $1,
 			locked_at = NOW(), lease_until = NOW() + $2::bigint * INTERVAL '1 microsecond',
 			started_at = COALESCE(started_at, NOW()), updated_at = NOW()
 		WHERE id = (
@@ -260,4 +265,14 @@ func (s *Store) TryWithAdvisoryLock(ctx context.Context, key string, fn func(con
 		return true, errors.Join(err, cause)
 	}
 	return true, err
+}
+
+func (s *Store) RecordImpactProgress(ctx context.Context, id domain.AsyncJobID, completed int) error {
+	owner, attempt := spi.JobLeaseFromContext(ctx)
+	if owner == "" || attempt < 1 {
+		return domain.Conflict("impact analysis requires a worker lease")
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE async_jobs SET result=jsonb_build_object('completed',$4::int),updated_at=clock_timestamp()
+ WHERE id=$1 AND kind='retention_impact' AND status='running' AND locked_by=$2 AND attempts=$3 AND lease_until>clock_timestamp()`, id, owner, attempt, completed)
+	return jobWriteError(tag.RowsAffected(), err)
 }

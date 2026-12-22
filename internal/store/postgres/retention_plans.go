@@ -31,8 +31,8 @@ func (s *Store) SaveRetentionPlan(ctx context.Context, plan domain.RetentionRunP
  SELECT id FROM retention_run_plans WHERE ((recorded_at IS NULL AND expires_at < now()-interval '1 day') OR recorded_at < now()-interval '30 days')
  AND NOT EXISTS(SELECT 1 FROM retention_recovery_files f WHERE f.plan_id=retention_run_plans.id)
  ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED))
- INSERT INTO retention_run_plans (id,repo_id,actor_id,policy_id,policy_updated_at,revision,fingerprint,evaluated_at,expires_at,result,recorded_at)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CASE WHEN $10::jsonb IS NOT NULL THEN clock_timestamp() END) ON CONFLICT (id) DO NOTHING`,
+ INSERT INTO retention_run_plans (id,repo_id,actor_id,policy_id,policy_updated_at,revision,fingerprint,evaluated_at,expires_at,result,recorded_at,blocked)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CASE WHEN $10::jsonb IS NOT NULL THEN clock_timestamp() END,CASE WHEN $10::jsonb IS NOT NULL THEN true END) ON CONFLICT (id) DO NOTHING`,
 		plan.ID, plan.RepoID, plan.ActorID, plan.PolicyID, plan.PolicyUpdatedAt, plan.Revision, plan.Fingerprint, plan.EvaluatedAt, plan.ExpiresAt, blocked)
 	if err != nil {
 		return domain.Internal("save retention plan", err)
@@ -75,9 +75,9 @@ func (s *Store) CompleteRetentionPlan(ctx context.Context, plan domain.Retention
 		return domain.Internal("encode retention receipt", err)
 	}
 	var recorded time.Time
-	err = p.tx.QueryRow(ctx, `UPDATE retention_run_plans SET result=$4,recorded_at=clock_timestamp()
+	err = p.tx.QueryRow(ctx, `UPDATE retention_run_plans SET result=$4,recorded_at=clock_timestamp(),blocked=false,removed_files=$7,removed_bytes=$8
  WHERE id=$1 AND repo_id=$2 AND actor_id=$3 AND result IS NULL AND expires_at>clock_timestamp()
- AND policy_id=$5 AND fingerprint=$6 RETURNING recorded_at`, plan.ID, plan.RepoID, plan.ActorID, raw, plan.PolicyID, plan.Fingerprint).Scan(&recorded)
+ AND policy_id=$5 AND fingerprint=$6 RETURNING recorded_at`, plan.ID, plan.RepoID, plan.ActorID, raw, plan.PolicyID, plan.Fingerprint, result.DeletedAssets, result.ReclaimedBytes).Scan(&recorded)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Conflict("retention plan expired or already executed")
 	}
@@ -93,4 +93,12 @@ func (s *Store) CompleteRetentionPlan(ctx context.Context, plan domain.Retention
 		return domain.Conflict("retention policy changed; preview again")
 	}
 	return recordRetentionUsage(ctx, p.tx, plan.RepoID, recorded, result.DeletedAssets, result.ReclaimedBytes, 0, 0)
+}
+
+func (s *Store) RetentionUsage(ctx context.Context, repo domain.RepoID) (files, bytes int64, err error) {
+	err = s.readQueries(ctx).QueryRow(ctx, "SELECT asset_count,used_bytes FROM repositories WHERE id=$1", repo).Scan(&files, &bytes)
+	if err != nil {
+		return 0, 0, domain.Internal("read retention inventory", err)
+	}
+	return files, bytes, nil
 }

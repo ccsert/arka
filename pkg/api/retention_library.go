@@ -52,3 +52,29 @@ type RetentionBindingImpactList struct {
 	Items []RetentionBindingImpact `json:"items"`
 	Total int                      `json:"total"`
 }
+
+type BindingImpactJob struct {
+	DefinitionID string                         `json:"definitionId"`
+	Change       ChangeRetentionBindingsRequest `json:"change"`
+	Completed    int                            `json:"completed"`
+	Report       *RetentionBindingImpactList    `json:"report,omitempty" doc:"Available on successful job detail only"`
+}
+
+type RetentionTotals struct {
+	Completed     int64 `json:"completed"`
+	Blocked       int64 `json:"blocked"`
+	RemovedFiles  int64 `json:"removedFiles"`
+	RemovedBytes  int64 `json:"removedBytes"`
+	RestoredFiles int64 `json:"restoredFiles"`
+	RestoredBytes int64 `json:"restoredBytes"`
+}
+type RepositoryRetentionTotals struct {
+	RepoID string          `json:"repoId"`
+	Name   string          `json:"name"`
+	Totals RetentionTotals `json:"totals"`
+}
+type RetentionOverview struct {
+	Items  []RepositoryRetentionTotals `json:"items"`
+	Total  int64                       `json:"total"`
+	Totals RetentionTotals             `json:"totals" doc:"All matching receipts including subsequent restores of those batches. Excludes blocked candidates from removed bytes."`
+}

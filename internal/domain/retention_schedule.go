@@ -46,6 +46,7 @@ type RetentionScheduleChange struct {
 }
 
 type RetentionHistoryEntry struct {
+	Inventory                     *RetentionInventory
 	RecoverUntil, RestoredAt      *time.Time
 	Versions                      []string
 	ID                            RetentionPlanID
@@ -54,4 +55,22 @@ type RetentionHistoryEntry struct {
 	BlockedBy                     string
 	Files, Bytes, RepositoryFiles int64
 	Limit                         *RetentionSchedule
+}
+
+type RetentionInventory struct {
+	BeforeFiles, BeforeBytes, AfterFiles, AfterBytes int64
+}
+
+type RetentionTotals struct {
+	Completed, Blocked, RemovedFiles, RemovedBytes, RestoredFiles, RestoredBytes int64
+}
+type RepositoryRetentionTotals struct {
+	RepoID RepoID
+	Name   string
+	Totals RetentionTotals
+}
+type RetentionOverview struct {
+	Items  []RepositoryRetentionTotals
+	Total  int64
+	Totals RetentionTotals
 }

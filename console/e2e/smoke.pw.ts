@@ -1290,3 +1290,86 @@ test('binding impact compares two repositories and the asset inspector explains 
   await expect(dialog).toContainText(anchor);
   await page.screenshot({ path: testInfo.outputPath('snapshot-guard.png') });
 });
+
+test('background impact survives navigation, rolls back selected bindings and links cleanup receipts', async ({ page }, testInfo) => {
+  const headers = await signIn(page);
+  const library = '/api/v1/retention-policies';
+  const name = 'Build log rotation';
+  const ids: string[] = [];
+  for (const repo of ['nightly-log', 'release-log']) {
+    const response = await page.request.post('/api/v1/repositories', { headers, data: { name: repo, format: 'raw', type: 'hosted' } });
+    expect(response.status()).toBe(201);
+    ids.push((await response.json()).id);
+    for (const path of ['old.log', 'test.log', 'new.log']) {
+      expect((await page.request.put('/repository/' + repo + '/ci/' + path, { headers, data: path })).status()).toBe(201);
+    }
+  }
+  const versions: string[] = [];
+  for (const keepLatest of [1, 2, 3]) {
+    const response = await page.request.post(library, { headers, data: { name, keepLatest, pathPrefix: 'ci/', previousVersion: versions.length } });
+    expect(response.status()).toBe(201);
+    versions.push((await response.json()).id);
+  }
+  const attach = await page.request.post(library + '/' + versions[2] + '/bindings', { headers, data: { action: 'attach', repoIds: ids } });
+  expect(attach.status()).toBe(204);
+  await page.goto('/retention');
+  const source = page.locator('section').filter({ hasText: name }).filter({ hasText: 'v3' });
+  await source.getByRole('button', { name: 'Roll back', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const filter = dialog.getByRole('textbox', { name: 'Find a repository' });
+  await filter.fill('nightly');
+  await dialog.getByRole('button', { name: 'Select all matches' }).click();
+  await expect(dialog.getByRole('button', { name: 'Roll back to v2 (1)' })).toBeDisabled();
+  await filter.fill('');
+  await dialog.getByRole('button', { name: 'Select all matches' }).click();
+  await dialog.getByRole('button', { name: 'Analyze impact' }).click();
+  await expect(dialog).toContainText('2 added');
+  await selectOption(page, 'Target version', 'v1 · ci/');
+  await expect(dialog.getByRole('button', { name: 'Roll back to v1 (2)' })).toBeDisabled();
+  const queued = responseFor(page, 'POST', library + '/' + versions[0] + '/impact-jobs');
+  await dialog.getByRole('button', { name: 'Analyze in background' }).click();
+  const job = await (await queued).json();
+  await expect(page).toHaveURL(/impactJob=/);
+  await page.goto('/jobs');
+  await page.getByRole('row').filter({ hasText: job.id.slice(0, 8) }).getByRole('link', { name: /View analysis/ }).click();
+  await expect(dialog).toContainText('4 added');
+  await expect(dialog).toContainText('v3 → v1');
+  await page.screenshot({ path: testInfo.outputPath('analysis.png') });
+  await dialog.getByRole('button', { name: 'Review binding changes' }).click();
+  await expect(dialog).toContainText('Analysis completed');
+  await expect(dialog.getByRole('button', { name: 'Roll back to v1 (2)' })).toBeEnabled();
+  await dialog.getByRole('switch', { name: 'release-log' }).click();
+  const confirm = dialog.getByRole('button', { name: 'Roll back to v1 (1)' });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Analyze impact' }).click();
+  await expect(confirm).toBeEnabled();
+  await page.screenshot({ path: testInfo.outputPath('rollback.png') });
+  await confirm.click();
+  await expect(dialog).not.toBeVisible();
+  const policy = (i: number) => '/api/v1/repositories/' + ids[i] + '/retention';
+  for (const i of [0, 1]) {
+    const result = await page.request.get(policy(i), { headers });
+    expect((await result.json()).bindings[0].id).toBe(versions[i === 0 ? 0 : 2]);
+  }
+  const run = policy(0) + '/run';
+  const preview = await page.request.post(run, { headers, data: { dryRun: true } });
+  expect(preview.status()).toBe(200);
+  const plan = await preview.json();
+  expect(plan.deletedAssets).toBe(2);
+  const live = await page.request.post(run, { headers, data: { dryRun: false, planId: plan.planId } });
+  expect(live.status()).toBe(200);
+  await page.getByRole('button', { name: 'System Theme', exact: true }).click();
+  await page.getByRole('button', { name: 'Light Theme', exact: true }).click();
+  await page.getByRole('button', { name: '切换为简体中文' }).click();
+  await page.getByRole('button', { name: '清理总览' }).click();
+  await selectOption(page, '统计周期', '最近 30 天');
+  await expect(dialog).toContainText('清理 2 个文件');
+  await expect(dialog.getByRole('link', { name: 'release-log' })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('overview.png') });
+  await dialog.getByRole('link', { name: 'nightly-log' }).click();
+  await expect(dialog).toContainText('清理前后全仓文件数 3 → 1');
+  await page.screenshot({ path: testInfo.outputPath('inventory.png') });
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL('/repositories/' + ids[0] + '?tab=retention');
+  await expect(dialog).not.toBeVisible();
+});
