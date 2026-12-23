@@ -101,7 +101,6 @@ export function AccessPage() {
     <div>
       <PageHeader
         title={t('access.title')}
-        subtitle={t('access.subtitle')}
         actions={<ChangePassword />}
       />
 

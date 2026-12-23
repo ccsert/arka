@@ -98,15 +98,17 @@ export function AccessUsersTab({ usersQuery, currentUserId }: { usersQuery: UseQ
     },
     onError: (err) => toast.apiError(err),
   });
-  const users = usersQuery.data?.items ?? [];
+  const [search, setSearch] = useState('');
+  const query = search.trim().toLowerCase();
+  const users = (usersQuery.data?.items ?? []).filter((user) =>
+    [user.username, user.displayName, user.email].some((value) => value?.toLowerCase().includes(query)));
 
   return (
     <>
       <Tabs.Content value="users">
         <SectionToolbar
-          icon={<UserIcon className="h-3.5 w-3.5" />}
-          title={t('access.users')}
-          count={users.length}
+          filters={<TextInput value={search} onChange={setSearch} clearable className="max-w-sm"
+            inputLabel={t('account.search')} placeholder={t('account.search')} />}
           actions={
             <Button size="sm" variant="primary" onClick={() => setUserDialogOpen(true)}>
               <Plus className="h-3.5 w-3.5" />
@@ -116,9 +118,9 @@ export function AccessUsersTab({ usersQuery, currentUserId }: { usersQuery: UseQ
         />
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-[13px]">
+          <table className="w-full text-left text-[13px] max-lg:block">
             <thead
-              className="border-b text-[11px] font-medium uppercase tracking-wider"
+              className="max-lg:sr-only border-b text-[11px] font-medium uppercase tracking-wider"
               style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
             >
               <tr>
@@ -126,18 +128,20 @@ export function AccessUsersTab({ usersQuery, currentUserId }: { usersQuery: UseQ
                 <th className="whitespace-nowrap px-4 py-2.5">{t('access.colEmail')}</th>
                 <th className="whitespace-nowrap px-4 py-2.5">{t('access.colRole')}</th>
                 <th className="whitespace-nowrap px-4 py-2.5">{t('access.colStatus')}</th>
-                <th className="hidden whitespace-nowrap px-4 py-2.5 md:table-cell">{t('access.colCreated')}</th>
+                <th className="hidden whitespace-nowrap px-4 py-2.5 lg:table-cell">{t('access.colCreated')}</th>
                 <th className="whitespace-nowrap px-6 py-2.5 text-right">{t('repos.colActions')}</th>
               </tr>
             </thead>
-            <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            <tbody className="divide-y max-lg:block" style={{ borderColor: 'var(--border-subtle)' }}>
               {usersQuery.isLoading ? (
                 <TableSkeleton rows={4} columns={6} />
+              ) : !users.length ? (
+                <tr><td colSpan={6} className="p-6 text-center text-xs text-[var(--text-muted)]">{t('account.noUsers')}</td></tr>
               ) : (
                 users.map((u) => (
-                  <tr key={u.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
-                    <td className="px-6 py-2.5">
-                      <div className="flex items-center gap-2">
+                  <tr key={u.id} className="lin-row max-lg:flex max-lg:flex-wrap max-lg:items-center max-lg:gap-2 max-lg:px-4 max-lg:py-3 max-lg:[&>td]:p-0" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <td className="px-6 py-2.5 max-lg:w-full">
+                      <div className="flex flex-wrap items-center gap-2 break-all">
                         <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
                           {u.username}
                         </span>
@@ -147,7 +151,7 @@ export function AccessUsersTab({ usersQuery, currentUserId }: { usersQuery: UseQ
                         )}
                       </div>
                     </td>
-                    <td className="whitespace-nowrap px-4 py-2.5" style={{ color: 'var(--text-secondary)' }}>
+                    <td className="break-all px-4 py-2.5 max-lg:w-full max-lg:text-xs" style={{ color: 'var(--text-secondary)' }}>
                       {u.email || '—'}
                     </td>
                     <td className="whitespace-nowrap px-4 py-2.5">
@@ -160,10 +164,10 @@ export function AccessUsersTab({ usersQuery, currentUserId }: { usersQuery: UseQ
                         {u.disabled ? t('access.userStatusDisabled') : t('access.userStatusActive')}
                       </StatusBadge>
                     </td>
-                    <td className="tabular-nums hidden whitespace-nowrap px-4 py-2.5 md:table-cell" style={{ color: 'var(--text-muted)' }}>
+                    <td className="tabular-nums hidden whitespace-nowrap px-4 py-2.5 lg:table-cell" style={{ color: 'var(--text-muted)' }}>
                       {formatDate(u.createdAt)}
                     </td>
-                    <td className="whitespace-nowrap px-6 py-2.5 text-right">
+                    <td className="whitespace-nowrap px-6 py-2.5 text-right max-lg:ml-auto">
                       <Button size="sm" variant="ghost" onClick={() => inspect(u)}>{t('explain.access')}</Button>
                       <Button
                         size="sm"

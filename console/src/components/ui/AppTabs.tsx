@@ -10,7 +10,7 @@ export function AppTabsList({
 }) {
   return (
     <Tabs.List
-      className={`flex shrink-0 flex-wrap gap-1 border-b px-6 ${className}`}
+      className={`flex shrink-0 flex-wrap gap-x-1 border-b px-2 md:px-4 ${className}`}
       style={{
         backgroundColor: 'var(--bg-subtle)',
         borderColor: 'var(--border-subtle)',
@@ -31,7 +31,7 @@ export function AppTabTrigger({
   return (
     <Tabs.Trigger
       value={value}
-      className="cursor-pointer whitespace-nowrap rounded-t-md border-b-2 border-transparent px-3 py-2.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] data-[state=active]:border-[var(--accent)] data-[state=active]:text-[var(--text-primary)]"
+      className="cursor-pointer whitespace-nowrap rounded-t-md border-b-2 border-transparent px-2 py-2 text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] data-[state=active]:border-[var(--accent)] data-[state=active]:text-[var(--text-primary)]"
     >
       {children}
     </Tabs.Trigger>

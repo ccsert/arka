@@ -271,24 +271,14 @@ function LayoutShell() {
         <Link to={isAuthenticated ? '/' : '/public'} className="flex min-w-0 items-center gap-2">
           <BrandLogo size={24} className="shrink-0" />
           {!compact && (
-            <span className="truncate text-[14px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-              {branding.siteName}
+            <span className="flex min-w-0 flex-col">
+              <span title={branding.siteName} className="truncate text-sm font-semibold tracking-tight">{branding.siteName}</span>
+              <span data-testid="registry-version" title={versionLabel} className="truncate font-mono text-[10px] text-[var(--text-muted)]">
+                {versionLabel}
+              </span>
             </span>
           )}
         </Link>
-        {!compact && (
-          <span
-            data-testid="registry-version"
-            className="rounded border px-1.5 py-0.5 font-mono text-[10px]"
-            style={{
-              borderColor: 'var(--border-subtle)',
-              backgroundColor: 'var(--bg-surface)',
-              color: 'var(--text-muted)',
-            }}
-          >
-            {versionLabel}
-          </span>
-        )}
       </div>
 
       {/* Command Palette Trigger */}

@@ -37,7 +37,9 @@ import { useToast } from './ui/Toast';
 export function ProxyGovernanceSection({
   repo,
   canManageRouting,
+  onSaved,
 }: {
+  onSaved?: () => void;
   repo: Repository;
   canManageRouting: boolean;
 }) {
@@ -74,6 +76,7 @@ export function ProxyGovernanceSection({
       return unwrap(await updateRepository({ path: { id: repo.id }, body: patch }));
     },
     onSuccess: () => {
+      onSaved?.();
       setSavedNotice(true);
       setTimeout(() => setSavedNotice(false), 2600);
       toast.success(t('proxyPolicy.saved'));
@@ -94,18 +97,18 @@ export function ProxyGovernanceSection({
 
   return (
     <section
-      className="max-w-4xl space-y-5 px-6 py-5"
+      className={onSaved ? 'space-y-4' : 'max-w-4xl space-y-5 px-6 py-5'}
       style={{ borderColor: 'var(--border-subtle)' }}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <div
+          {!onSaved && <div
             className="flex items-center gap-1.5 text-[13px] font-semibold"
             style={{ color: 'var(--text-primary)' }}
           >
             <ShieldCheck className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
             {t('proxyPolicy.sectionTitle')}
-          </div>
+          </div>}
           <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
             {t('proxyPolicy.sectionHint')}
           </p>

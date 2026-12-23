@@ -116,9 +116,6 @@ export function RoutingRulesTab() {
   return (
     <div>
       <SectionToolbar
-        icon={<Route className="h-3.5 w-3.5" />}
-        title={t('routing.title')}
-        count={rules.length}
         subtitle={t('routing.subtitle')}
         actions={
           rules.length > 0 ? (

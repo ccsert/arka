@@ -223,3 +223,23 @@ type ReviewedObject struct {
 	PoolName, SHA256, State                   string
 	Selected, References, Bytes, LogicalBytes int64
 }
+
+type DuplicateSelection struct {
+	RepoID                  *RepoID
+	Query, SHA256, Revision string
+	Total                   int64
+}
+
+type ReviewedRepository struct {
+	RepoID           RepoID
+	Name, Revision   string
+	Paths, Permanent int64
+	LatestExpiry     *time.Time
+}
+
+type DuplicateSpace struct {
+	Groups                                        []ReviewedRepository
+	Objects                                       []ReviewedObject
+	Total                                         int
+	LogicalBytes, RegisteredBytes, ExclusiveBytes int64
+}

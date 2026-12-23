@@ -21,7 +21,7 @@ import { AssetReviewPresets } from './AssetReviewPresets';
 import { useAuth } from '../lib/auth';
 import { useToast } from '../components/ui/Toast';
 import { assetKey, durations, maxSelection, sizes, toggleRows, views } from '../lib/reviewSelection';
-import type { ReviewedAsset } from '../client/types.gen';
+import type { DuplicateSelection, ReviewedAsset } from '../client/types.gen';
 
 const limit = 20;
 const muted = 'text-xs text-[var(--text-muted)]';
@@ -49,13 +49,20 @@ export function AssetReviewPage() {
   const offset = position.key === key ? position.offset : 0;
   const result = useQuery({
     queryKey: ['asset-review', principal?.userId, filters, offset], staleTime: 0,
-    queryFn: async ({ signal }) => unwrap(await reviewAssets({ query: { ...filters, limit, offset }, signal })),
+    queryFn: async ({ signal }) => unwrap(await reviewAssets({ query: { ...filters, limit, offset, includeRevision: view === 'duplicates' || undefined }, signal })),
   });
   const total = result.data?.total ?? 0;
   const rows = result.data?.items ?? [];
-  const [selection, setSelection] = useState<{ key: string; items: ReviewedAsset[] }>({ key, items: [] });
+  const [selection, setSelection] = useState<{ key: string; items: ReviewedAsset[]; duplicates?: DuplicateSelection }>({ key, items: [] });
   if (selection.key !== key) setSelection({ key, items: [] });
   const selected = selection.key === key ? selection.items : [];
+  const duplicates = selection.key === key ? selection.duplicates : undefined;
+  const revision = result.data?.revision;
+  const selectFiltered = () => {
+    if (!revision || !total || view !== 'duplicates') return;
+    const { q, repoId, sha256 } = filters;
+    setSelection({ key, items: [], duplicates: { q, repoId, sha256, total, revision } });
+  };
   const ids = new Set(selected.map(assetKey));
   const select = (items: ReviewedAsset[]) => setSelection({ key, items });
   const clearRepository = (id: string) => setSelection((current) => current.key === key
@@ -68,22 +75,22 @@ export function AssetReviewPage() {
   };
   const changing = !digest && q !== search.trim();
   return <div>
-    <PageHeader title={t('nav.assetReview')} subtitle={t('review.subtitle')} actions={
+    <PageHeader title={t('nav.assetReview')} meta={result.data && !changing ? <span className={muted}>{t('review.count', { count: total })}</span> : undefined} actions={
       <Button variant="secondary" size="sm" disabled={result.isFetching} onClick={() => { void repos.refetch(); void result.refetch(); }}>
         <RefreshCw className="size-3.5" />{t('common.refresh')}
       </Button>
     } />
-    <div className="space-y-3 px-6 py-4">
+    <div className="flex flex-wrap items-center gap-2 px-4 py-3 md:px-6">
       <SegmentedControl className="max-w-full flex-wrap" value={view} onChange={(value) => setParams({ view: value })}
         options={views.map((v) => ({ value: v, label: t(`review.${v}`) }))} />
       {digest ? <div className="flex flex-wrap items-center gap-2 text-xs">
         <Button size="sm" variant="secondary" onClick={() => setParams({ view })}>{t('common.back')}</Button>
         <code className="break-all">{digest}</code><CopyButton value={digest} />
-      </div> : <div className="flex flex-wrap items-center gap-2">
+      </div> : <div className="flex min-w-0 flex-1 basis-[30rem] flex-wrap items-center gap-2">
         <TextInput value={search} onChange={setSearch} clearable maxLength={512}
-          className="min-w-0 flex-1 basis-56" placeholder={t('review.search')} inputLabel={t('review.search')}
+          className="min-w-0 max-w-lg flex-1 basis-44" placeholder={t('review.search')} inputLabel={t('review.search')}
           leftIcon={<Search className="size-3.5" />} />
-        <AppSelect searchable className="w-56 max-w-full" ariaLabel={t('review.repo')} value={repo} onValueChange={setRepo}
+        <AppSelect searchable className="w-44 max-w-full" ariaLabel={t('review.repo')} value={repo} onValueChange={setRepo}
           options={[{ value: 'all', label: t('review.all') }, ...(repos.data?.items ?? []).filter((r) => r.type !== 'group')
             .map((r) => ({ value: r.id, label: r.name }))]} />
         {view === 'idle' && <AppSelect ariaLabel={t('review.daysLabel')} value={duration} onValueChange={setDuration}
@@ -102,41 +109,42 @@ export function AssetReviewPage() {
           }} />}
       </div>}
       {repos.isError && <ErrorState compact error={repos.error} onRetry={() => void repos.refetch()} />}
-      <div className="flex flex-wrap justify-between gap-2 text-xs text-[var(--text-secondary)]">
-        <p>{t(`review.hint.${view}`)}</p>
-        {result.data && <span className="font-medium tabular-nums">{t('review.count', { count: total })}</span>}
-      </div>
+      <p className="w-full text-xs leading-5 text-[var(--text-muted)]">{t(`review.hint.${view}`)}</p>
     </div>
-    {!changing && !result.isError && <AssetReviewActions key={key} filters={filters} total={total} rows={rows}
+    {!changing && !result.isError && <AssetReviewActions key={key} filters={filters} duplicates={duplicates} selectFiltered={revision && !result.isFetching ? selectFiltered : undefined}
+      stale={!!duplicates && !!result.data && (duplicates.revision !== revision || duplicates.total !== total)} total={total} rows={rows}
       repos={repos.data?.items ?? []} selected={selected} select={select} toggle={toggle} clearRepository={clearRepository} />}
     {changing ? <p role="status" className="px-6 text-xs">{t('common.loading')}</p> : result.isError ? <ErrorState error={result.error} onRetry={() => void result.refetch()} />
       : result.isPending ? <p className="px-6 text-xs">{t('common.loading')}</p>
       : !rows.length ? <EmptyState compact title={t('review.empty')} /> :
         <div className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
           {rows.map((row) => <div key={row.repoId + '/' + row.path}
-            className="grid items-center gap-3 px-6 py-3 text-xs hover:bg-[var(--bg-hover)] md:grid-cols-[minmax(0,1fr)_8rem_13rem]">
-            <div className="flex min-w-0 items-center gap-3">
-              <SelectionBox checked={ids.has(assetKey(row))} label={t('review.select', { name: row.repoName + '/' + row.path })}
+            className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 px-4 py-2 text-xs hover:bg-[var(--bg-hover)] md:grid-cols-[minmax(0,1fr)_6rem_10rem] md:px-6">
+            <div className="flex min-w-0 items-center gap-3 max-md:col-span-2">
+              <SelectionBox disabled={!!duplicates} checked={!!duplicates || ids.has(assetKey(row))} label={t('review.select', { name: row.repoName + '/' + row.path })}
                 onChange={() => toggle([row])} />
-              <div className="min-w-0 space-y-1">
+              <div className="min-w-0 flex-1 space-y-0.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="break-all font-medium">{row.repoName}</span>
+                  {view === 'duplicates' && !digest && <div className="flex items-center gap-2">
+                    <code className={muted} title={row.sha256}>{row.sha256.slice(0, 16)}…</code>
+                    <Button size="sm" variant="ghost" onClick={() => setParams({ view, digest: row.sha256 })}>
+                      {t('review.copies', { count: row.copies ?? 0 })}
+                    </Button>
+                  </div>}
                   {row.held && <span className="inline-flex items-center gap-1 text-[var(--status-success-text)]">
                     <ShieldCheck className="size-3.5" />{t('review.held')}
                   </span>}
                 </div>
-                <Link className="block break-all font-mono text-[var(--accent-text)] hover:underline"
-                  to={`/repositories/${row.repoId}?${new URLSearchParams({ view: 'tree', path: row.path })}`}>{row.path}</Link>
-                {view === 'duplicates' && !digest && <div className="flex items-center gap-2">
-                  <code className={muted} title={row.sha256}>{row.sha256.slice(0, 16)}…</code>
-                  <Button size="sm" variant="ghost" onClick={() => setParams({ view, digest: row.sha256 })}>
-                    {t('review.copies', { count: row.copies ?? 0 })}
-                  </Button>
-                </div>}
+                <Link title={row.path} aria-label={row.path} className="flex min-w-0 font-mono text-[var(--accent-text)] hover:underline"
+                  to={`/repositories/${row.repoId}?${new URLSearchParams({ view: 'tree', path: row.path })}`}>
+                  <span className="truncate">{row.path.slice(0, row.path.lastIndexOf('/') + 1)}</span>
+                  <span className="shrink-0 truncate" style={{ maxWidth: row.path.includes('/') ? '75%' : '100%' }}>{row.path.slice(row.path.lastIndexOf('/') + 1)}</span>
+                </Link>
               </div>
             </div>
-            <span className="font-medium tabular-nums md:text-right">{formatBytes(row.sizeBytes)}</span>
-            <div className="space-y-1 tabular-nums md:text-right">
+            <span className="font-medium tabular-nums max-md:pl-7 md:text-right">{formatBytes(row.sizeBytes)}</span>
+            <div className="text-right tabular-nums max-md:flex max-md:flex-wrap max-md:justify-end max-md:gap-x-2">
               <div className={muted}>{t(view === 'idle' ? 'review.downloaded' : view === 'expiring' ? 'review.expires' : 'inspector.updatedAt')}</div>
               <span>{formatDate(view === 'idle' ? row.lastDownloadedAt : view === 'expiring' ? row.heldUntil : row.updatedAt)}</span>
             </div>

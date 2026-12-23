@@ -10,6 +10,8 @@ import (
 )
 
 type AccessSource struct {
+	GrantID                      domain.GrantID
+	SelectorID                   *domain.SelectorID
 	Kind, Team, Prefix, Selector string
 	Permission                   domain.Permission
 }
@@ -22,9 +24,10 @@ type UserRepositoryAccess struct {
 }
 
 type UserAccessPage struct {
-	Disabled bool
-	Items    []UserRepositoryAccess
-	Total    int
+	PublicOnly int64
+	Disabled   bool
+	Items      []UserRepositoryAccess
+	Total      int
 }
 
 type accessDirectory interface {
@@ -35,7 +38,7 @@ type accessDirectory interface {
 
 // UserAccess explains online data access for an account, without impersonating
 // it, reading file contents or evaluating any individual credential.
-func (k *Kernel) UserAccess(ctx context.Context, actor domain.Principal, id domain.UserID, query, path string, limit, offset int) (UserAccessPage, error) {
+func (k *Kernel) UserAccess(ctx context.Context, actor domain.Principal, id domain.UserID, query, path string, limit, offset int, assignedOnly bool) (UserAccessPage, error) {
 	var page UserAccessPage
 	if err := auth.RequireAdmin(actor); err != nil {
 		return page, err
@@ -95,8 +98,14 @@ func (k *Kernel) UserAccess(ctx context.Context, actor domain.Principal, id doma
 			if err != nil {
 				return err
 			}
-			if len(admins) == 0 && !repo.AnonymousRead && len(matches) == 0 {
-				continue
+			if len(admins) == 0 && len(matches) == 0 {
+				if !repo.AnonymousRead {
+					continue
+				}
+				page.PublicOnly++
+				if assignedOnly {
+					continue
+				}
 			}
 			page.Total++
 			if page.Total <= offset || len(page.Items) >= limit {
@@ -107,7 +116,7 @@ func (k *Kernel) UserAccess(ctx context.Context, actor domain.Principal, id doma
 				row.Sources = append(row.Sources, AccessSource{Kind: "anonymous", Permission: domain.PermRead})
 			}
 			for _, g := range matches {
-				source := AccessSource{Kind: "user", Permission: g.Permission, Prefix: g.PathPrefix, Selector: g.SelectorExpression}
+				source := AccessSource{GrantID: g.ID, SelectorID: g.SelectorID, Kind: "user", Permission: g.Permission, Prefix: g.PathPrefix, Selector: g.SelectorExpression}
 				if g.TeamID != nil {
 					source.Kind, source.Team = "team", names[*g.TeamID]
 				}

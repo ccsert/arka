@@ -24,15 +24,22 @@ func (s *Server) registerUserAccess() {
 		if err != nil {
 			return nil, toAPIError(ctx, domain.InvalidInput("invalid user id"))
 		}
-		page, err := s.kernel.UserAccess(ctx, actor, id, in.Query, in.Path, in.Limit, in.Offset)
+		page, err := s.kernel.UserAccess(ctx, actor, id, in.Query, in.Path, in.Limit, in.Offset, in.AssignedOnly)
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		out := api.UserRepositoryAccessList{Disabled: page.Disabled, Total: page.Total, Items: make([]api.UserRepositoryAccess, 0, len(page.Items))}
+		out := api.UserRepositoryAccessList{PublicOnly: page.PublicOnly, Disabled: page.Disabled, Total: page.Total, Items: make([]api.UserRepositoryAccess, 0, len(page.Items))}
 		for _, row := range page.Items {
 			item := api.UserRepositoryAccess{RepoID: row.ID.String(), RepoName: row.Name, Writable: row.Writable}
 			for _, source := range row.Sources {
-				item.Sources = append(item.Sources, api.RepositoryAccessSource{Kind: source.Kind, Team: source.Team, Permission: string(source.Permission), PathPrefix: source.Prefix, Selector: source.Selector})
+				mapped := api.RepositoryAccessSource{Kind: source.Kind, Team: source.Team, Permission: string(source.Permission), PathPrefix: source.Prefix, Selector: source.Selector}
+				if !source.GrantID.IsZero() {
+					mapped.GrantID = source.GrantID.String()
+				}
+				if source.SelectorID != nil {
+					mapped.SelectorID = source.SelectorID.String()
+				}
+				item.Sources = append(item.Sources, mapped)
 			}
 			out.Items = append(out.Items, item)
 		}

@@ -1,6 +1,7 @@
+import { RepositoryProxyDirectory } from './RepositoryProxyDirectory';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Check, Globe, Lock, Network } from 'lucide-react';
+import { AlertTriangle, Check, Globe, Lock } from 'lucide-react';
 import { getOutboundProxy, updateOutboundProxy } from '../client/sdk.gen';
 import { unwrap } from '../lib/api';
 import { useI18n } from '../lib/i18n';
@@ -120,56 +121,19 @@ export function OutboundProxyTab() {
     saveMut.mutate();
   };
 
+  const changed = url.trim() !== (current?.url ?? '') || username.trim() !== (current?.username ?? '')
+    || password.length > 0 || clearPassword || bypassHostsText !== (current?.bypassHosts ?? []).join('\n');
   return (
-    <div className="px-6 py-6">
-      <section
-        className="overflow-hidden rounded-lg border"
-        style={{
-          borderColor: 'var(--border-subtle)',
-          backgroundColor: 'var(--bg-surface)',
-          boxShadow: 'var(--shadow-card-highlight)',
-        }}
-      >
-        <div
-          className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3"
-          style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
-        >
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Network className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-              <h2 className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-                {t('outboundProxy.title')}
-              </h2>
-              <StatusBadge tone={isConfigured ? 'success' : 'neutral'}>
-                {isConfigured ? t('outboundProxy.statusActive') : t('outboundProxy.statusDisabled')}
-              </StatusBadge>
-            </div>
-            <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              {t('outboundProxy.subtitle')}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className="tabular-nums rounded border px-2 py-0.5 text-[11px] font-medium"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              {t('outboundProxy.inheritCount', { count: current?.repositoryCount ?? 0 })}
-            </span>
-            <CredentialStatusBadge
-              configured={Boolean(current?.hasPassword)}
-              label={t('cred.proxyPasswordEncrypted')}
-              unconfiguredLabel={t('cred.unconfigured')}
-              size="sm"
-            />
-          </div>
+    <div className="grid max-w-[82rem] items-start gap-6 px-4 py-5 md:px-6 xl:grid-cols-[minmax(0,1.65fr)_minmax(20rem,1fr)]">
+      <div className="min-w-0 max-w-4xl space-y-4">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-secondary)]">
+          <StatusBadge tone={isConfigured ? 'success' : 'neutral'}>
+            {isConfigured ? t('outboundProxy.statusActive') : t('outboundProxy.statusDisabled')}
+          </StatusBadge>
+          <span>{t('outboundProxy.inheritCount', { count: current?.repositoryCount ?? 0 })}</span>
+          <p className="w-full leading-5">{t('outboundProxy.subtitle')}</p>
         </div>
-
-        <form onSubmit={handleSubmit} className="space-y-4 p-5">
+        <form onSubmit={handleSubmit} className="space-y-4">
           <TextInput
             label={t('outboundProxy.fieldUrl')}
             value={url}
@@ -177,7 +141,7 @@ export function OutboundProxyTab() {
               setUrl(val);
               setFormError('');
             }}
-            placeholder="http://proxy.corp:8080 or socks5h://127.0.0.1:1080"
+            placeholder="http://proxy.corp:8080"
             hint={t('outboundProxy.fieldUrlHint')}
             leftIcon={<Globe className="h-3.5 w-3.5" />}
           />
@@ -269,10 +233,10 @@ export function OutboundProxyTab() {
           )}
 
           <div className="flex items-center gap-3 pt-1">
-            <Button type="submit" variant="primary" disabled={saveMut.isPending || proxyQuery.isLoading}>
+            <Button type="submit" variant="primary" disabled={!changed || saveMut.isPending || proxyQuery.isLoading}>
               {saveMut.isPending ? t('common.saving') : t('common.save')}
             </Button>
-            {savedNotice && (
+            {savedNotice && !changed && (
               <span
                 className="inline-flex items-center gap-1 text-xs"
                 style={{ color: 'var(--status-success-text)' }}
@@ -283,8 +247,8 @@ export function OutboundProxyTab() {
             )}
           </div>
         </form>
-      </section>
-
+      </div>
+      <RepositoryProxyDirectory />
       <ConfirmDialog
         open={confirmDisableOpen}
         onOpenChange={setConfirmDisableOpen}

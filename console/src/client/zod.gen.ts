@@ -581,6 +581,14 @@ export const zDirectoryDeleteResponse = z.object({
     prefix: z.string()
 });
 
+export const zDuplicateSelection = z.object({
+    q: z.string().max(512).optional(),
+    repoId: z.string().uuid().optional(),
+    revision: z.string().min(1).max(64),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    total: z.coerce.bigint().gte(BigInt(1)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
+});
+
 export const zEnqueueJobRequest = z.object({
     $schema: z.string().url().readonly().optional(),
     dryRun: z.boolean().optional(),
@@ -1623,6 +1631,7 @@ export const zRemoteRepositoryList = z.object({
 });
 
 export const zRepositoryAccessSource = z.object({
+    grantId: z.string().uuid().optional(),
     kind: z.enum([
         'user',
         'team',
@@ -1637,6 +1646,7 @@ export const zRepositoryAccessSource = z.object({
         'admin'
     ]),
     selector: z.string().optional(),
+    selectorId: z.string().uuid().optional(),
     team: z.string().optional()
 });
 
@@ -1903,8 +1913,9 @@ export const zChangeRetentionHoldsRequest = z.object({
     $schema: z.string().url().readonly().optional(),
     action: z.enum(['protect', 'release']),
     days: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(3650)),
+    duplicates: zDuplicateSelection.optional(),
     extendOnly: z.boolean().optional(),
-    targets: z.array(zRetentionHoldTarget).min(1).max(100).nullable()
+    targets: z.array(zRetentionHoldTarget).min(1).max(100).nullish()
 });
 
 export const zRetentionInventory = z.object({
@@ -2146,7 +2157,9 @@ export const zReviewSpaceTarget = z.object({
 
 export const zReviewSpaceRequest = z.object({
     $schema: z.string().url().readonly().optional(),
-    targets: z.array(zReviewSpaceTarget).min(1).max(100).nullable()
+    duplicates: zDuplicateSelection.optional(),
+    offset: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }).optional(),
+    targets: z.array(zReviewSpaceTarget).min(1).max(100).nullish()
 });
 
 export const zReviewedAsset = z.object({
@@ -2186,12 +2199,27 @@ export const zReviewedObject = z.object({
     ])
 });
 
+export const zReviewedRepository = z.object({
+    latestExpiry: z.string().datetime().optional(),
+    paths: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    permanent: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    repoId: z.string(),
+    repoName: z.string(),
+    revision: z.string()
+});
+
+export const zReviewedRepositoryList = z.object({
+    items: z.array(zReviewedRepository),
+    total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
+});
+
 export const zReviewSpaceResult = z.object({
     $schema: z.string().url().readonly().optional(),
     exclusiveBytes: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     items: z.array(zReviewedObject),
     logicalBytes: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     registeredBytes: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    repositories: zReviewedRepositoryList.optional(),
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
@@ -3001,6 +3029,7 @@ export const zUserRepositoryAccessList = z.object({
     $schema: z.string().url().readonly().optional(),
     disabled: z.boolean(),
     items: z.array(zUserRepositoryAccess),
+    publicOnly: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
@@ -3386,8 +3415,9 @@ export const zChangeRetentionBindingsRequestWritable = z.object({
 export const zChangeRetentionHoldsRequestWritable = z.object({
     action: z.enum(['protect', 'release']),
     days: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(3650)),
+    duplicates: zDuplicateSelection.optional(),
     extendOnly: z.boolean().optional(),
-    targets: z.array(zRetentionHoldTarget).min(1).max(100).nullable()
+    targets: z.array(zRetentionHoldTarget).min(1).max(100).nullish()
 });
 
 export const zClientSnippetListWritable = z.object({
@@ -4402,7 +4432,9 @@ export const zRetryFailedMigrationRequestWritable = z.object({
 });
 
 export const zReviewSpaceRequestWritable = z.object({
-    targets: z.array(zReviewSpaceTarget).min(1).max(100).nullable()
+    duplicates: zDuplicateSelection.optional(),
+    offset: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }).optional(),
+    targets: z.array(zReviewSpaceTarget).min(1).max(100).nullish()
 });
 
 export const zReviewSpaceResultWritable = z.object({
@@ -4410,6 +4442,7 @@ export const zReviewSpaceResultWritable = z.object({
     items: z.array(zReviewedObject),
     logicalBytes: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     registeredBytes: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    repositories: zReviewedRepositoryList.optional(),
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
@@ -5029,6 +5062,7 @@ export const zUserListWritable = z.object({
 export const zUserRepositoryAccessListWritable = z.object({
     disabled: z.boolean(),
     items: z.array(zUserRepositoryAccess),
+    publicOnly: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
@@ -6944,6 +6978,7 @@ export const zGetUserRepositoryAccessPath = z.object({
 });
 
 export const zGetUserRepositoryAccessQuery = z.object({
+    assignedOnly: z.boolean().optional(),
     q: z.string().max(256).optional(),
     path: z.string().max(2048).optional(),
     limit: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(100)).optional().default(BigInt(20)),

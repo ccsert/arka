@@ -105,8 +105,33 @@ type ReviewSpaceTarget struct {
 	HoldRevision int64  `json:"holdRevision" minimum:"0"`
 }
 
+// DuplicateSelection refers to all matching duplicate paths, independent of page.
+type DuplicateSelection struct {
+	RepoID   string `json:"repoId,omitempty" format:"uuid"`
+	Query    string `json:"q,omitempty" maxLength:"512"`
+	SHA256   string `json:"sha256,omitempty" pattern:"^[a-f0-9]{64}$"`
+	Revision string `json:"revision" minLength:"1" maxLength:"64" doc:"Revision from the filtered duplicate list, or the repository group when protecting files"`
+	Total    int64  `json:"total" minimum:"1"`
+}
+
 type ReviewSpaceRequest struct {
-	Targets []ReviewSpaceTarget `json:"targets" minItems:"1" maxItems:"100"`
+	Targets    []ReviewSpaceTarget `json:"targets,omitempty" minItems:"1" maxItems:"100" doc:"Provide explicit targets or a duplicate selection, never both"`
+	Duplicates *DuplicateSelection `json:"duplicates,omitempty"`
+	Offset     int                 `json:"offset,omitempty" minimum:"0" doc:"Object offset for all matching duplicates, 100 objects per page"`
+}
+
+type ReviewedRepository struct {
+	RepoID       string     `json:"repoId"`
+	RepoName     string     `json:"repoName"`
+	Paths        int64      `json:"paths"`
+	Permanent    int64      `json:"permanent"`
+	LatestExpiry *time.Time `json:"latestExpiry,omitempty"`
+	Revision     string     `json:"revision"`
+}
+
+type ReviewedRepositoryList struct {
+	Items []ReviewedRepository `json:"items" nullable:"false"`
+	Total int                  `json:"total"`
 }
 
 type ReviewedObject struct {
@@ -120,9 +145,10 @@ type ReviewedObject struct {
 }
 
 type ReviewSpaceResult struct {
-	Items           []ReviewedObject `json:"items" nullable:"false"`
-	Total           int              `json:"total" doc:"Distinct registered blobs, counted separately across storage pools"`
-	LogicalBytes    int64            `json:"logicalBytes"`
-	RegisteredBytes int64            `json:"registeredBytes"`
-	ExclusiveBytes  int64            `json:"exclusiveBytes" doc:"Upper bound for exclusive generation objects without file holds or recovery. Not a cleanup plan or a GC receipt."`
+	Repositories    *ReviewedRepositoryList `json:"repositories,omitempty" doc:"Per-repository scope for a duplicate selection"`
+	Items           []ReviewedObject        `json:"items" nullable:"false"`
+	Total           int                     `json:"total" doc:"Distinct registered blobs, counted separately across storage pools"`
+	LogicalBytes    int64                   `json:"logicalBytes"`
+	RegisteredBytes int64                   `json:"registeredBytes"`
+	ExclusiveBytes  int64                   `json:"exclusiveBytes" doc:"Upper bound for exclusive generation objects without file holds or recovery. Not a cleanup plan or a GC receipt."`
 }

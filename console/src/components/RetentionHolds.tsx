@@ -2,7 +2,7 @@ import { retentionInputsChanged } from '../lib/retentionRevision';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { changeRetentionHolds, listRetentionHolds } from '../client/sdk.gen';
-import type { RetentionHold, RetentionHoldTarget } from '../client/types.gen';
+import type { DuplicateSelection, RetentionHold, RetentionHoldTarget } from '../client/types.gen';
 import { ApiError, formatDate, unwrap, unwrapVoid } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { Button } from './ui/Button';
@@ -29,7 +29,8 @@ function HoldStatus({ item }: { item: RetentionHold }) {
   </span>;
 }
 
-export function HoldActions({ id, targets, stale, done, extendAfter }: {
+export function HoldActions({ id, targets, stale, done, extendAfter, duplicates, permanent = 0 }: {
+  duplicates?: DuplicateSelection; permanent?: number;
   id: string; targets: RetentionHoldTarget[]; stale?: boolean; done?: () => void; extendAfter?: number;
 }) {
   const { t } = useI18n();
@@ -38,13 +39,13 @@ export function HoldActions({ id, targets, stale, done, extendAfter }: {
   const periods = ['7', '30', '90', '365', '0'].filter((n) => !extendAfter || n === '0' || Date.now() + Number(n) * 86400000 > extendAfter);
   const [days, setDays] = useState(periods.includes('30') ? '30' : periods[0] ?? '0');
   const [review, setReview] = useState<{ release: boolean; items: RetentionHoldTarget[] }>();
-  const existing = targets.every((v) => v.revision > 0);
+  const existing = !duplicates && targets.every((v) => v.revision > 0);
   const save = useMutation({
     mutationFn: async (batch: NonNullable<typeof review>) => unwrapVoid(await changeRetentionHolds({
       path: { id }, body: {
         extendOnly: extendAfter !== undefined || undefined,
         action: batch.release ? 'release' : 'protect', days: batch.release ? 0 : Number(days),
-        targets: batch.items.map(({ path, sha256, revision }) => ({ path, sha256, revision })),
+        duplicates, targets: duplicates ? undefined : batch.items.map(({ path, sha256, revision }) => ({ path, sha256, revision })),
       },
     })),
     onSuccess: () => {
@@ -67,8 +68,9 @@ export function HoldActions({ id, targets, stale, done, extendAfter }: {
     {extendAfter === undefined && <p className={muted}>{t('holds.scope')}</p>}
     {review ? <div className="space-y-2 rounded-md border border-[var(--border-subtle)] p-3">
       <p className="font-medium">{t(review.release ? 'holds.reviewRelease' : 'holds.review', {
-        count: review.items.length, period: period(days),
+        count: duplicates ? duplicates.total - permanent : review.items.length, period: period(days),
       })}</p>
+      {duplicates && <p className="break-all text-[var(--text-secondary)]">{t('review.filterScope', { filter: duplicates.sha256 || duplicates.q || t('review.duplicates') })}</p>}
       <div className="max-h-32 space-y-1 overflow-auto">
         {review.items.map((item) => <div key={item.path} className="break-all font-mono">
           {item.path} <span className={muted} title={item.sha256}>{item.sha256.slice(0, 12)}…</span>

@@ -1,13 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Moon, Palette, RotateCcw, Sun, Trash2 } from 'lucide-react';
+import { Moon, RotateCcw, Sun, Trash2 } from 'lucide-react';
 import { resetSystemBranding, updateSystemBranding } from '../client/sdk.gen';
 import { BrandLogo } from './ui/BrandLogo';
 import { Button } from './ui/Button';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { FileDropzone } from './ui/FileDropzone';
 import { TextInput } from './ui/Input';
-import { SectionToolbar } from './ui/SectionToolbar';
 import { useToast } from './ui/Toast';
 import { unwrap } from '../lib/api';
 import { useBranding } from '../lib/branding';
@@ -145,28 +144,13 @@ export function BrandingSettingsTab() {
   const previewName = siteName.trim() || 'Arka';
   const previewSubtitle = subtitle.trim() || t('brand.subtitle');
 
+  const changed = siteName !== branding.siteName || subtitle !== (branding.subtitle ?? '')
+    || lightFile || darkFile || clearLight || clearDark;
   return (
     <div>
-      <SectionToolbar
-        icon={<Palette className="h-3.5 w-3.5" />}
-        title={t('branding.title')}
-        subtitle={t('branding.subtitle')}
-        actions={
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={resetMut.isPending || !branding.isCustom}
-            onClick={() => setConfirmResetOpen(true)}
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            {t('branding.resetBtn')}
-          </Button>
-        }
-      />
-
-      <div className="grid grid-cols-1 gap-8 px-6 py-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 max-w-6xl gap-6 px-4 py-5 md:px-6 lg:grid-cols-12">
         {/* Form Column */}
-        <form onSubmit={handleSubmit} className="space-y-5 lg:col-span-7">
+        <form onSubmit={handleSubmit} className="min-w-0 space-y-4 lg:col-span-7">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <TextInput
               label={t('branding.fieldSiteName')}
@@ -312,15 +296,24 @@ export function BrandingSettingsTab() {
             </div>
           )}
 
-          <div className="flex items-center gap-2 pt-1">
-            <Button type="submit" variant="primary" disabled={saveMut.isPending}>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <Button type="submit" variant="primary" disabled={!changed || saveMut.isPending || resetMut.isPending}>
               {saveMut.isPending ? t('common.saving') : t('branding.saveBtn')}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={resetMut.isPending || saveMut.isPending || !branding.isCustom}
+              onClick={() => setConfirmResetOpen(true)}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              {t('branding.resetBtn')}
             </Button>
           </div>
         </form>
 
         {/* Live Dual-Theme Preview Column */}
-        <div className="space-y-3 lg:col-span-5">
+        <div className="min-w-0 space-y-3 lg:col-span-5">
           <div className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
             {t('branding.previewTitle')}
           </div>

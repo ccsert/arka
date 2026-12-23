@@ -24,6 +24,9 @@ func (s *Store) ChangeRetentionHolds(ctx context.Context, change domain.Retentio
 		if err != nil {
 			return domain.Internal("lock repository for retention holds", err)
 		}
+		if change.Duplicates != nil {
+			return protectDuplicateSelection(ctx, tx, change)
+		}
 		for _, target := range change.Targets {
 			if err := changeHold(ctx, tx, change, target); err != nil {
 				return err

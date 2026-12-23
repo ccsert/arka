@@ -54,7 +54,7 @@ export function Textarea({
         placeholder={placeholder}
         required={required}
         disabled={disabled}
-        className={`w-full rounded-md border px-2.5 py-2 text-xs outline-none transition-colors placeholder:opacity-50 ${
+        className={`w-full rounded-md border px-2.5 py-2 text-xs outline-none transition-colors placeholder:text-[var(--text-muted)] ${
           mono ? 'font-mono' : ''
         }`}
         style={{

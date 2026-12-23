@@ -165,9 +165,6 @@ export function AccessTeamsTab({ teamsQuery, users }: { teamsQuery: UseQueryResu
     <>
       <Tabs.Content value="teams">
         <SectionToolbar
-          icon={<Users className="h-3.5 w-3.5" />}
-          title={t('access.teams')}
-          count={teams.length}
           subtitle={t('access.teamsHint')}
           actions={
             teams.length > 0 ? (

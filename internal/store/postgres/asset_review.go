@@ -10,11 +10,29 @@ import (
 
 var _ spi.AssetReviewStore = (*Store)(nil)
 
+const inventoryHolds = ` LEFT JOIN retention_holds h ON h.repo_id=a.repo_id AND h.path=a.path AND h.sha256=a.sha256`
+const inventoryFrom = ` FROM assets a JOIN repositories r ON r.id=a.repo_id` + inventoryHolds
+
+// Count each digest across all repositories before applying path and repository
+// filters. A single window avoids joining a grouped inventory back to assets
+// when nearly all paths have the same digest.
+const duplicateFrom = ` FROM (
+ SELECT id,xmin,repo_id,path,sha256,blob_id,size_bytes,updated_at,last_downloaded_at,
+ count(*) OVER (PARTITION BY sha256) AS copies FROM assets WHERE sha256<>'' AND ($3::text='' OR sha256=$3)
+ ) a JOIN repositories r ON r.id=a.repo_id AND a.copies>1` + inventoryHolds
+
+const inventoryWhere = ` WHERE ($1::uuid IS NULL OR a.repo_id=$1)
+ AND ($2::text='' OR strpos(lower(a.path),lower($2))>0)
+ AND ($3::text='' OR a.sha256=$3)`
+
+func inventoryRevision(copies string) string {
+	return `hashtextextended(ROW(a.id,a.xmin,r.name,h.revision,h.expires_at>now(),` + copies + `)::text,0)`
+}
+
 // Read inventory only. "Copies" counts paths, not physical blobs or bytes
 // recoverable by GC. Apply optional path/repository filters after counting.
 func (s *Store) ReviewAssets(ctx context.Context, f domain.AssetReviewFilter) (domain.AssetReviewPage, error) {
-	from := ` FROM assets a JOIN repositories r ON r.id=a.repo_id
- LEFT JOIN retention_holds h ON h.repo_id=a.repo_id AND h.path=a.path AND h.sha256=a.sha256`
+	from := inventoryFrom
 	copies := "0::bigint"
 	predicate := "true"
 	order := "a.size_bytes DESC"
@@ -30,23 +48,20 @@ func (s *Store) ReviewAssets(ctx context.Context, f domain.AssetReviewFilter) (d
 		predicate = "h.expires_at>now() AND h.expires_at<=now()+interval '168 hours'"
 		order = "h.expires_at"
 	case "duplicates":
-		from += ` JOIN (SELECT sha256,count(*) n FROM assets WHERE sha256<>'' AND ($3::text='' OR sha256=$3)
- GROUP BY sha256 HAVING count(*)>1) d ON d.sha256=a.sha256`
-		copies = "d.n"
-		order = "d.n DESC,a.size_bytes DESC,a.sha256"
+		from = duplicateFrom
+		copies = "a.copies"
+		order = "a.copies DESC,a.size_bytes DESC,a.sha256"
 	default:
 		return domain.AssetReviewPage{}, domain.InvalidInput("unknown inventory view")
 	}
-	from += ` WHERE ($1::uuid IS NULL OR a.repo_id=$1)
- AND ($2::text='' OR strpos(lower(a.path),lower($2))>0)
- AND ($3::text='' OR a.sha256=$3) AND a.size_bytes>=$4 AND ` + predicate
+	from += inventoryWhere + ` AND a.size_bytes>=$4 AND ` + predicate
 	var page domain.AssetReviewPage
 	// The optional fingerprint covers the full filtered set before paging.
 	// xmin detects in-place updates, while time-based hold state and the
 	// catalog-wide copy count can change without touching a selected row.
 	revision := "''::text"
 	if f.IncludeRevision {
-		revision = `bit_xor(hashtextextended(ROW(a.id,a.xmin,r.name,h.revision,h.expires_at>now(),` + copies + `)::text,0)) OVER()::text`
+		revision = `bit_xor(` + inventoryRevision(copies) + `) OVER()::text`
 	}
 	err := s.WithReadSnapshot(ctx, func(ctx context.Context) error {
 		db := s.readQueries(ctx)
@@ -114,13 +129,8 @@ func (s *Store) ReviewSpace(ctx context.Context, targets []domain.ReviewTarget) 
  GROUP BY a.blob_id
 )
 SELECT b.pool_id,p.name,b.sha256,c.selected,refs.n,b.size_bytes,c.logical,
- CASE WHEN refs.n>c.selected THEN 'shared'
- WHEN c.held THEN 'protected'
- WHEN c.recovery OR EXISTS(SELECT FROM retention_recovery_files f WHERE f.blob_id=b.id) THEN 'recovery'
- WHEN b.storage_key IS NULL THEN 'legacy'
- ELSE 'exclusive' END
-FROM chosen c JOIN blobs b ON b.id=c.blob_id JOIN storage_pools p ON p.id=b.pool_id
-CROSS JOIN LATERAL (SELECT count(*) n FROM assets a WHERE a.blob_id=b.id) refs
+ `+objectState+`
+FROM chosen c `+objectJoins+`
 ORDER BY p.name,b.sha256`, ids, paths, digests, revisions)
 	if err != nil {
 		return nil, domain.Internal("review selected storage", err)
@@ -144,3 +154,11 @@ ORDER BY p.name,b.sha256`, ids, paths, digests, revisions)
 	}
 	return objects, nil
 }
+
+const objectState = `CASE WHEN refs.n>c.selected THEN 'shared'
+ WHEN c.held THEN 'protected'
+ WHEN c.recovery OR EXISTS(SELECT FROM retention_recovery_files f WHERE f.blob_id=b.id) THEN 'recovery'
+ WHEN b.storage_key IS NULL THEN 'legacy'
+ ELSE 'exclusive' END`
+const objectJoins = `JOIN blobs b ON b.id=c.blob_id JOIN storage_pools p ON p.id=b.pool_id
+CROSS JOIN LATERAL (SELECT count(*) n FROM assets a WHERE a.blob_id=b.id) refs`

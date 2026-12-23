@@ -23,7 +23,7 @@ export function PageHeader({
 }: PageHeaderProps) {
   return (
     <div
-      className={`flex flex-wrap items-center justify-between gap-3 px-6 py-4 ${
+      className={`flex flex-wrap items-center justify-between gap-2 px-4 py-3 md:px-6 ${
         bordered ? 'border-b' : ''
       } ${className}`}
       style={{ borderColor: 'var(--border-subtle)' }}

@@ -89,6 +89,7 @@ type RetentionHold struct {
 	State     string
 }
 type RetentionHoldChange struct {
+	Duplicates *DuplicateSelection
 	ExtendOnly bool
 	RepoID     RepoID
 	Targets    []RetentionHoldTarget

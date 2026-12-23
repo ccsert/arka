@@ -105,9 +105,6 @@ export function ContentSelectorsTab() {
   return (
     <div>
       <SectionToolbar
-        icon={<Filter className="h-3.5 w-3.5" />}
-        title={t('selector.title')}
-        count={selectors.length}
         subtitle={t('selector.subtitle')}
         actions={
           selectors.length > 0 ? (

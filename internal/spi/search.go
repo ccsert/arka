@@ -112,6 +112,7 @@ type ScopedAssetSearchStore interface {
 }
 
 type AssetReviewStore interface {
+	ReviewDuplicateSpace(context.Context, domain.DuplicateSelection, int) (domain.DuplicateSpace, error)
 	ReviewAssets(context.Context, domain.AssetReviewFilter) (domain.AssetReviewPage, error)
 	ReviewSpace(context.Context, []domain.ReviewTarget) ([]domain.ReviewedObject, error)
 }

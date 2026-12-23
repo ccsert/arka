@@ -153,7 +153,7 @@ func TestLiveRepositoryGrantBatchAndReportCatalog(t *testing.T) {
 	if page := check(""); page.Total != 1 || len(page.Items[0].Sources) != 2 {
 		t.Fatal(page)
 	}
-	if page := check("ci/top.HTM"); page.Total != 1 || len(page.Items[0].Sources) != 1 || page.Items[0].Sources[0].Selector == "" || page.Items[0].Writable {
+	if page := check("ci/top.HTM"); page.Total != 1 || len(page.Items[0].Sources) != 1 || page.Items[0].Sources[0].Selector == "" || page.Items[0].Sources[0].GrantID == "" || page.Items[0].Sources[0].SelectorID == "" || page.Items[0].Writable {
 		t.Fatal(page)
 	}
 	if page := check("ci/new/index.html"); page.Total != 1 || len(page.Items[0].Sources) != 1 || page.Items[0].Sources[0].Team != team.Name || !page.Items[0].Writable {
@@ -168,6 +168,11 @@ func TestLiveRepositoryGrantBatchAndReportCatalog(t *testing.T) {
 	mustOperations(t, err)
 	if public.Total != 3 || len(public.Items) != 1 || public.Items[0].Sources[0].Kind != "anonymous" {
 		t.Fatal(public)
+	}
+	assigned, err := c.GetUserRepositoryAccess(ctx, user.ID, &client.GetUserRepositoryAccessParams{Q: new("batch-"), AssignedOnly: new(true), Limit: new(1)})
+	mustOperations(t, err)
+	if assigned.Total != 2 || assigned.PublicOnly != 1 || len(assigned.Items) != 1 {
+		t.Fatal(assigned)
 	}
 	admins, err := c.CreateTeam(ctx, api.CreateTeamRequest{Name: "report-admins-" + a.ID, Role: "admin"})
 	mustOperations(t, err)
@@ -309,4 +314,111 @@ func TestLiveAssetReview(t *testing.T) {
 	expectArkaStatus(t, c.ChangeRetentionHolds(ctx, row.RepoID, change), 409)
 	change.Action, change.Days = "release", 0
 	expectArkaStatus(t, c.ChangeRetentionHolds(ctx, row.RepoID, change), 400)
+}
+
+func TestLiveDuplicateSelection(t *testing.T) {
+	f := newOperationsFixture(t)
+	c, ctx := f.auth, f.ctx
+	repo, err := c.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "duplicate-large", Type: "hosted", Format: "raw"})
+	mustOperations(t, err)
+	for i := 0; i < 102; i++ {
+		if f.put(t, repo.Name, fmt.Sprintf("ci/%03d", i), []byte("shared"), "text/plain") != 201 {
+			t.Fatal(i)
+		}
+	}
+	if f.put(t, repo.Name, "other", []byte("shared"), "text/plain") != 201 {
+		t.Fatal("unselected")
+	}
+	read := func() api.DuplicateSelection {
+		t.Helper()
+		page, err := c.ReviewAssets(ctx, &client.ReviewAssetsParams{View: "duplicates", Q: new("ci/"), IncludeRevision: new(true), Limit: new(1)})
+		mustOperations(t, err)
+		if page.Total != 102 || len(page.Items) != 1 || page.Revision == "" {
+			t.Fatal(page)
+		}
+		return api.DuplicateSelection{Query: "ci/", Revision: page.Revision, Total: page.Total}
+	}
+	selectAll := read()
+	req := api.ReviewSpaceRequest{Duplicates: &selectAll}
+	result, err := c.ReviewAssetSpace(ctx, req)
+	mustOperations(t, err)
+	if result.Total != 1 || result.LogicalBytes != 612 || result.ExclusiveBytes != 0 || result.Items[0].Selected != 102 || result.Items[0].References != 103 || result.Repositories == nil || result.Repositories.Total != 1 {
+		t.Fatal(result)
+	}
+	g := result.Repositories.Items[0]
+	d := api.DuplicateSelection{RepoID: g.RepoID, Query: "ci/", Revision: g.Revision, Total: g.Paths}
+	change := api.ChangeRetentionHoldsRequest{Action: "protect", Days: 7, ExtendOnly: true, Duplicates: &d}
+	revoke := change
+	revoke.Action = "release"
+	expectArkaStatus(t, c.ChangeRetentionHolds(ctx, repo.ID, revoke), 400)
+	mustOperations(t, c.ChangeRetentionHolds(ctx, repo.ID, change))
+	expectArkaStatus(t, c.ChangeRetentionHolds(ctx, repo.ID, change), 409)
+	_, err = c.ReviewAssetSpace(ctx, req)
+	expectArkaStatus(t, err, 409)
+	current := read()
+	current.RepoID = repo.ID
+	change.Duplicates = &current
+	change.Days = 1
+	expectArkaStatus(t, c.ChangeRetentionHolds(ctx, repo.ID, change), 409)
+	if read().Revision != current.Revision {
+		t.Fatal("partial hold change")
+	}
+	holds, err := c.ListRetentionHolds(ctx, repo.ID, nil)
+	mustOperations(t, err)
+	if holds.Total != 102 {
+		t.Fatal(holds.Total)
+	}
+	if f.put(t, repo.Name, "ci/next", []byte("shared"), "text/plain") != 201 {
+		t.Fatal("more")
+	}
+	change.Days = 30
+	expectArkaStatus(t, c.ChangeRetentionHolds(ctx, repo.ID, change), 409)
+}
+
+func TestLiveDuplicateSelectionAcrossRepositories(t *testing.T) {
+	f := newOperationsFixture(t)
+	c, ctx := f.auth, f.ctx
+	for _, name := range []string{"first-copy", "second-copy"} {
+		repo, err := c.CreateRepository(ctx, api.CreateRepositoryRequest{Name: name, Type: "hosted", Format: "raw"})
+		mustOperations(t, err)
+		for i := 0; i < 101; i++ {
+			path := fmt.Sprintf("files/%03d", i)
+			if f.put(t, repo.Name, path, []byte(path), "text/plain") != 201 {
+				t.Fatal(name, path)
+			}
+		}
+	}
+	list, err := c.ReviewAssets(ctx, &client.ReviewAssetsParams{View: "duplicates", IncludeRevision: new(true), Limit: new(1)})
+	mustOperations(t, err)
+	all := api.DuplicateSelection{Revision: list.Revision, Total: list.Total}
+	req := api.ReviewSpaceRequest{Duplicates: &all}
+	first, err := c.ReviewAssetSpace(ctx, req)
+	mustOperations(t, err)
+	if list.Total != 202 || len(first.Items) != 100 || first.Repositories == nil || len(first.Repositories.Items) != 2 {
+		t.Fatal("expected a full object page and two repository groups")
+	}
+	req.Offset = 100
+	last, err := c.ReviewAssetSpace(ctx, req)
+	mustOperations(t, err)
+	if len(last.Items) != 1 || last.Total != 101 || last.RegisteredBytes != 909 || last.LogicalBytes != 1818 || last.ExclusiveBytes != first.ExclusiveBytes {
+		t.Fatal("totals must cover both object pages", last)
+	}
+	for _, item := range first.Items {
+		if item.SHA256 == last.Items[0].SHA256 {
+			t.Fatal("overlapping object pages")
+		}
+	}
+	for _, group := range first.Repositories.Items {
+		selection := api.DuplicateSelection{RepoID: group.RepoID, Revision: group.Revision, Total: group.Paths}
+		mustOperations(t, c.ChangeRetentionHolds(ctx, group.RepoID, api.ChangeRetentionHoldsRequest{
+			Action: "protect", Days: 30, ExtendOnly: true, Duplicates: &selection,
+		}))
+		holds, err := c.ListRetentionHolds(ctx, group.RepoID, nil)
+		mustOperations(t, err)
+		if holds.Total != 101 {
+			t.Fatal(holds.Total)
+		}
+	}
+	_, err = c.ReviewAssetSpace(ctx, req)
+	expectArkaStatus(t, err, 409)
 }

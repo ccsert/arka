@@ -82,9 +82,7 @@ export function AccessTokensTab({ tokensQuery, username }: { tokensQuery: UseQue
     <>
       <Tabs.Content value="tokens">
         <SectionToolbar
-          icon={<KeyRound className="h-3.5 w-3.5" />}
-          title={t('access.myTokens')}
-          count={tokens.length}
+          subtitle={t('access.subtitle')}
           actions={
             tokens.length > 0 ? (
               <Button size="sm" variant="primary" onClick={() => setTokenDialogOpen(true)}>

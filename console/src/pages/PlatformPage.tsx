@@ -24,7 +24,6 @@ import {
   listRoutingRules,
   listSigningKeys,
   listWebhooks,
-  runBlobGc,
 } from '../client/sdk.gen';
 import { BrandingSettingsTab } from '../components/BrandingSettingsTab';
 import { Nexus3CompatCard } from '../components/Nexus3CompatCard';
@@ -39,7 +38,7 @@ import { CredentialStatusBadge } from '../components/ui/CredentialStatusBadge';
 import { EmptyState } from '../components/ui/EmptyState';
 import { TextInput } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
-import { NumberInput } from '../components/ui/NumberInput';
+import { StorageMaintenance } from './platform/StorageMaintenance';
 import { PageHeader } from '../components/ui/PageHeader';
 import { SectionToolbar } from '../components/ui/SectionToolbar';
 import { AppSelect } from '../components/ui/Select';
@@ -82,8 +81,6 @@ function PlatformTabs({ searchParams, setSearchParams }: {
   const defaultTab = isAdmin ? 'health' : 'routing';
   const rawTab = searchParams.get('tab') ?? defaultTab;
 
-  const [gcLimit, setGcLimit] = useState(500);
-  const [confirmGcOpen, setConfirmGcOpen] = useState(false);
   const [pendingDeleteKey, setPendingDeleteKey] = useState<{ id: string; name: string } | null>(null);
   const [pendingActivateKey, setPendingActivateKey] = useState<{ id: string; name: string } | null>(null);
 
@@ -154,16 +151,6 @@ function PlatformTabs({ searchParams, setSearchParams }: {
   });
 
   // Mutations
-  const gcMut = useMutation({
-    mutationFn: async (dryRun: boolean) =>
-      unwrap(await runBlobGc({ body: { dryRun, limit: gcLimit } })),
-    onSuccess: (res) => {
-      setConfirmGcOpen(false);
-      toast.success(res.dryRun ? t('platform.gcDryRun') : t('toast.gcDone'));
-    },
-    onError: (err) => toast.apiError(err),
-  });
-
   const generateKeyMut = useMutation({
     mutationFn: async () =>
       unwrap(
@@ -217,7 +204,6 @@ function PlatformTabs({ searchParams, setSearchParams }: {
     <div>
       <PageHeader
         title={t('platform.title')}
-        subtitle={t('platform.subtitle')}
         actions={
           isAdmin ? (
             <>
@@ -392,55 +378,12 @@ function PlatformTabs({ searchParams, setSearchParams }: {
 
         {/* Tab 2: Storage Maintenance (Blob GC) */}
         <Tabs.Content value="gc">
-          <SectionToolbar
-            icon={<HardDrive className="h-3.5 w-3.5" />}
-            title={t('platform.gcTitle')}
-            subtitle={t('platform.gcHint')}
-          />
-          <div className="px-6 py-6">
-            <div className="flex flex-wrap items-end gap-3">
-              <NumberInput
-                label={t('platform.gcBatchLimit')}
-                value={gcLimit}
-                onChange={setGcLimit}
-                min={1}
-                max={10000}
-                step={100}
-                className="w-40"
-              />
-              <Button variant="secondary" disabled={gcMut.isPending} onClick={() => gcMut.mutate(true)}>
-                {t('platform.gcDryRun')}
-              </Button>
-              <Button variant="danger" disabled={gcMut.isPending} onClick={() => setConfirmGcOpen(true)}>
-                {t('platform.gcRun')}
-              </Button>
-            </div>
-            {gcMut.data && (
-              <div
-                className="mt-4 max-w-2xl rounded-md border px-3.5 py-2.5 text-xs"
-                style={{
-                  backgroundColor: 'var(--bg-subtle)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-primary)',
-                }}
-              >
-                {t('platform.gcResultSummary', {
-                  mode: gcMut.data.dryRun ? t('platform.modeDryRun') : t('platform.modeReclaimed'),
-                  orphaned: gcMut.data.orphanedBlobs,
-                  deleted: gcMut.data.deletedBlobs,
-                  bytes: formatBytes(gcMut.data.reclaimedBytes),
-                })}
-              </div>
-            )}
-          </div>
+          {isAdmin && <StorageMaintenance account={principal?.userId ?? principal?.username ?? ''} />}
         </Tabs.Content>
 
         {/* Tab 3: OpenPGP Signing Keys */}
         <Tabs.Content value="keys">
           <SectionToolbar
-            icon={<Key className="h-3.5 w-3.5" />}
-            title={t('sec.keysTitle')}
-            count={signingKeys.length}
             actions={
               signingKeys.length > 0 ? (
                 <Button size="sm" variant="primary" onClick={() => setKeyDialogOpen(true)}>
@@ -661,18 +604,6 @@ function PlatformTabs({ searchParams, setSearchParams }: {
           </div>
         </form>
       </Modal>
-
-      <ConfirmDialog
-        open={confirmGcOpen}
-        onOpenChange={setConfirmGcOpen}
-        title={t('confirm.runBlobGcTitle')}
-        description={t('confirm.runBlobGcDesc')}
-        impact={t('confirm.runBlobGcImpact')}
-        confirmCheckboxLabel={t('confirm.irreversibleAck')}
-        confirmLabel={t('platform.gcRun')}
-        loading={gcMut.isPending}
-        onConfirm={() => gcMut.mutate(false)}
-      />
 
       <ConfirmDialog
         open={Boolean(pendingDeleteKey)}

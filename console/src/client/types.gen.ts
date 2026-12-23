@@ -692,10 +692,14 @@ export type ChangeRetentionHoldsRequest = {
      */
     days: number;
     /**
+     * Instead of targets, protect one reviewed duplicate group. Requires extendOnly and a matching repository.
+     */
+    duplicates?: DuplicateSelection;
+    /**
      * Allow creation and extensions only. Reject release, shortening, or replacing permanent holds.
      */
     extendOnly?: boolean;
-    targets: Array<RetentionHoldTarget> | null;
+    targets?: Array<RetentionHoldTarget> | null;
 };
 
 export type ClientSnippet = {
@@ -1130,6 +1134,17 @@ export type DirectoryDeleteResponse = {
     deletedBytes: number;
     deletedCount: number;
     prefix: string;
+};
+
+export type DuplicateSelection = {
+    q?: string;
+    repoId?: string;
+    /**
+     * Revision from the filtered duplicate list, or the repository group when protecting files
+     */
+    revision: string;
+    sha256?: string;
+    total: number;
 };
 
 export type EnqueueJobRequest = {
@@ -2349,6 +2364,7 @@ export type Repository = {
 };
 
 export type RepositoryAccessSource = {
+    grantId?: string;
     kind: 'user' | 'team' | 'platformAdmin' | 'teamAdmin' | 'anonymous';
     pathPrefix?: string;
     /**
@@ -2356,6 +2372,7 @@ export type RepositoryAccessSource = {
      */
     permission: 'read' | 'write' | 'admin';
     selector?: string;
+    selectorId?: string;
     team?: string;
 };
 
@@ -2985,7 +3002,15 @@ export type ReviewSpaceRequest = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
-    targets: Array<ReviewSpaceTarget> | null;
+    duplicates?: DuplicateSelection;
+    /**
+     * Object offset for all matching duplicates, 100 objects per page
+     */
+    offset?: number;
+    /**
+     * Provide explicit targets or a duplicate selection, never both
+     */
+    targets?: Array<ReviewSpaceTarget> | null;
 };
 
 export type ReviewSpaceResult = {
@@ -3000,6 +3025,10 @@ export type ReviewSpaceResult = {
     items: Array<ReviewedObject>;
     logicalBytes: number;
     registeredBytes: number;
+    /**
+     * Per-repository scope for a duplicate selection
+     */
+    repositories?: ReviewedRepositoryList;
     /**
      * Distinct registered blobs, counted separately across storage pools
      */
@@ -3044,6 +3073,20 @@ export type ReviewedObject = {
     selected: number;
     sha256: string;
     state: 'shared' | 'protected' | 'recovery' | 'legacy' | 'exclusive';
+};
+
+export type ReviewedRepository = {
+    latestExpiry?: string;
+    paths: number;
+    permanent: number;
+    repoId: string;
+    repoName: string;
+    revision: string;
+};
+
+export type ReviewedRepositoryList = {
+    items: Array<ReviewedRepository>;
+    total: number;
 };
 
 export type RoutingRule = {
@@ -4056,6 +4099,10 @@ export type UserRepositoryAccessList = {
     readonly $schema?: string;
     disabled: boolean;
     items: Array<UserRepositoryAccess>;
+    /**
+     * Repositories matching only through anonymous access, including those excluded by assignedOnly
+     */
+    publicOnly: number;
     total: number;
 };
 
@@ -4607,10 +4654,14 @@ export type ChangeRetentionHoldsRequestWritable = {
      */
     days: number;
     /**
+     * Instead of targets, protect one reviewed duplicate group. Requires extendOnly and a matching repository.
+     */
+    duplicates?: DuplicateSelection;
+    /**
      * Allow creation and extensions only. Reject release, shortening, or replacing permanent holds.
      */
     extendOnly?: boolean;
-    targets: Array<RetentionHoldTarget> | null;
+    targets?: Array<RetentionHoldTarget> | null;
 };
 
 export type ClientSnippetListWritable = {
@@ -5850,7 +5901,15 @@ export type RetryFailedMigrationRequestWritable = {
 };
 
 export type ReviewSpaceRequestWritable = {
-    targets: Array<ReviewSpaceTarget> | null;
+    duplicates?: DuplicateSelection;
+    /**
+     * Object offset for all matching duplicates, 100 objects per page
+     */
+    offset?: number;
+    /**
+     * Provide explicit targets or a duplicate selection, never both
+     */
+    targets?: Array<ReviewSpaceTarget> | null;
 };
 
 export type ReviewSpaceResultWritable = {
@@ -5861,6 +5920,10 @@ export type ReviewSpaceResultWritable = {
     items: Array<ReviewedObject>;
     logicalBytes: number;
     registeredBytes: number;
+    /**
+     * Per-repository scope for a duplicate selection
+     */
+    repositories?: ReviewedRepositoryList;
     /**
      * Distinct registered blobs, counted separately across storage pools
      */
@@ -6599,6 +6662,10 @@ export type UserListWritable = {
 export type UserRepositoryAccessListWritable = {
     disabled: boolean;
     items: Array<UserRepositoryAccess>;
+    /**
+     * Repositories matching only through anonymous access, including those excluded by assignedOnly
+     */
+    publicOnly: number;
     total: number;
 };
 
@@ -11730,6 +11797,10 @@ export type GetUserRepositoryAccessData = {
         id: string;
     };
     query?: {
+        /**
+         * Exclude repositories accessible solely through anonymous reads before pagination
+         */
+        assignedOnly?: boolean;
         /**
          * Search repository metadata
          */

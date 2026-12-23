@@ -1610,6 +1610,27 @@ test('bulk grant review limits report history to visible paths and preserves ind
   await expect(dialog.getByText('Direct grant', { exact: true })).toHaveCount(2);
   await expect(dialog.getByText('other/', { exact: true })).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('account-access.png') });
+  await dialog.getByRole('button', { name: 'Add access' }).click();
+  await dialog.getByRole('checkbox', { name: repo.name, exact: true }).click();
+  await dialog.getByRole('button', { name: 'Configure access' }).click();
+  await page.getByLabel('Path or coordinate prefix').fill('new-scope/');
+  await review.click();
+  await page.getByRole('switch').click();
+  await apply.click();
+  const added = page.getByRole('row').filter({ hasText: 'new-scope/' });
+  await expect(added).toBeVisible();
+  await added.getByRole('button', { name: 'Edit', exact: true }).click();
+  await selectOption(page, 'Target permission', 'Write');
+  await review.click();
+  await page.getByRole('switch').click();
+  await apply.click();
+  await expect(added.getByText('Write', { exact: true })).toBeVisible();
+  await added.getByRole('button', { name: 'Revoke', exact: true }).click();
+  await page.getByRole('switch').click();
+  await page.getByRole('button', { name: 'Confirm revocation' }).click();
+  await expect(page.getByText('Revoked one grant for ' + username + ' on ' + repo.name + '.')).toBeVisible();
+  await expect(added).toHaveCount(0);
+  expect((await (await page.request.get(grants, { headers })).json()).total).toBe(2);
   const teamId = (await team.json()).id as string;
   expect((await page.request.put('/api/v1/teams/' + teamId + '/members/' + user.id, { headers })).ok()).toBe(true);
   const wide = await page.request.put(grants, { headers, data: { teamId, permission: 'write' } });
@@ -1922,6 +1943,70 @@ test('inventory selection spans pages and filtered CSV rejects changes at equal 
   await search.fill('inventory/000021');
   await expect(page.getByText('Selected on this page · 0')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Bulk protection' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Duplicate content' }).click();
+  await search.fill('inventory/');
+  const summary = page.waitForRequest((req) => req.url().endsWith('/asset-review/space'));
+  await page.getByRole('button', { name: 'Select all ' + entries + ' matches' }).click();
+  const request = (await summary).postDataJSON();
+  expect(request).toMatchObject({ duplicates: { q: 'inventory/', repoId: repo.id, total: entries, revision: expect.any(String) } });
+  expect(request.targets).toBeUndefined();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.getByRole('checkbox', { name: 'Select inventory-pages/inventory/000021.log' })).toBeChecked();
+  await page.getByRole('button', { name: 'Storage analysis' }).click();
+  await expect(dialog).toContainText('Selected paths · ' + entries);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.screenshot({ path: testInfo.outputPath('inventory-duplicates.png') });
+  await page.getByRole('button', { name: 'Bulk protection' }).click();
+  await expect(dialog.getByText('inventory-pages · Paths · ' + entries)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Set file hold' }).click();
+  await expect(dialog).toContainText('Matching filter · inventory/');
+  const held = page.waitForResponse((res) => res.request().method() === 'PUT' && res.url().endsWith('/retention/holds'), { timeout: 60_000 });
+  await dialog.getByRole('button', { name: 'Confirm hold' }).click();
+  const applied = await held;
+  expect(applied.status()).toBe(204);
+  expect(applied.request().postDataJSON()).toMatchObject({ action: 'protect', extendOnly: true, duplicates: request.duplicates });
+  expect(applied.request().postDataJSON().targets).toBeUndefined();
+  expect(sql("SELECT count(*) FROM retention_holds WHERE repo_id=(SELECT id FROM repositories WHERE name='inventory-pages')").toString().trim()).toBe(String(entries));
+  await expect(dialog.getByText('File holds updated')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await search.fill('inventory/000021');
+  await expect(page.getByText('Selected on this page · 0')).toBeVisible();
+});
+
+test('storage maintenance tracks a dry run across navigation without deleting files', async ({ page }, testInfo) => {
+  await signIn(page);
+  await page.goto('/platform?tab=gc');
+  const reclaim = page.getByRole('button', { name: 'Reclaim space' });
+  await expect(reclaim).toBeDisabled();
+  // Delay the first job read until we leave. The worker and the subsequent receipt are real.
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/api/v1/jobs/*', async (route) => { await delayed; await route.abort(); }, { times: 1 });
+  const posted = page.waitForRequest((req) => req.method() === 'POST' && req.url().endsWith('/api/v1/jobs'));
+  await page.getByRole('button', { name: 'Scan unused objects' }).click();
+  expect((await posted).postDataJSON()).toMatchObject({ kind: 'blob_gc', dryRun: true, limit: 500 });
+  await expect(page.getByRole('status').filter({ hasText: 'Batch limit 500' })).toBeVisible();
+  await expect(page.getByText(/The job runs in the background/)).toBeVisible();
+  await expect(reclaim).toBeDisabled();
+  await page.screenshot({ path: testInfo.outputPath('maintenance-pending.png'), animations: 'disabled' });
+  await page.goto('/platform?tab=branding');
+  release();
+  await page.goto('/platform?tab=gc');
+  await expect(page.getByText('Scan complete. No files deleted.')).toBeVisible();
+  await expect(page.getByText('Estimated savings')).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('maintenance.png'), animations: 'disabled' });
+  if (await page.getByText('No objects to reclaim.').isVisible()) {
+    await expect(reclaim).toBeDisabled();
+  } else {
+    await expect(reclaim).toBeEnabled();
+    await reclaim.click();
+    await expect(page.getByRole('button', { name: 'Reclaim space' }).last()).toBeDisabled();
+    await page.keyboard.press('Escape');
+  }
+  await page.getByRole('spinbutton', { name: 'Batch Limit' }).fill('10000');
+  await expect(page.getByRole('spinbutton', { name: 'Batch Limit' })).toHaveValue('2000');
+  await expect(page.getByText('Batch limit changed. Scan again.')).toBeVisible();
+  await expect(reclaim).toBeDisabled();
 });
 
 test('proxy diagnostics explain cached traffic without probing until requested', async ({ page }, testInfo) => {
@@ -1947,6 +2032,15 @@ test('proxy diagnostics explain cached traffic without probing until requested',
   expect(probes).toEqual(1);
   await page.getByRole('heading', { name: 'Proxy diagnostics' }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath('proxy-diagnostics.png'), animations: 'disabled' });
+  await page.goto('/platform?tab=outbound-proxy');
+  await page.getByRole('button', { name: 'Configure ' + repo.name }).click();
+  const policy = page.getByRole('dialog');
+  await policy.getByRole('radio', { name: /Follow System Proxy/ }).click();
+  await policy.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(policy).toBeHidden();
+  await expect(page.getByRole('listitem').filter({ hasText: repo.name })).toContainText('Follow System Proxy');
+  const updated = await page.request.get('/api/v1/repositories/' + repo.id, { headers });
+  expect((await updated.json()).proxyPolicy.outboundProxyMode).toBe('inherit');
 });
 
 test('file deletion explains build references and rejects a replacement', async ({ page }, testInfo) => {
@@ -2238,4 +2332,48 @@ test('OCI recycle bin restores only reviewed tags and rejects a missing shared l
   for (const tag of ['one', 'two', 'stable']) {
     expect(await (await page.request.get(base + 'manifests/' + tag, { headers })).text()).toBe(root);
   }
+});
+
+test('admin navigation keeps controls inside the viewport across themes', async ({ page }, testInfo) => {
+  test.setTimeout(150_000);
+  const headers = await signIn(page);
+  const repo = await createRawRepository(page, 'layout-duplicates');
+  for (const version of ['one', 'two']) {
+    const path = 'reports/' + version + '/' + 'a'.repeat(96) + '/reports/' + 'b'.repeat(96) + '/index.html';
+    expect((await page.request.put('/repository/' + repo.name + '/' + path, { headers, data: 'same report' })).status()).toBe(201);
+  }
+  const routes = ['/', '/repositories', '/builds', '/search', '/storage-pools', '/retention', '/recycle-bin', '/jobs',
+    '/migrations', '/audits', '/public',
+    ...['health', 'routing', 'outbound-proxy', 'gc', 'keys', 'webhooks', 'branding'].map((tab) => '/platform?tab=' + tab),
+    ...['tokens', 'selectors', 'teams', 'users', 'review', 'sso', 'workload-oidc'].map((tab) => '/access?tab=' + tab),
+    ...['expiring', 'idle', 'duplicates', 'large'].map((view) => '/asset-review?view=' + view)];
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  for (const [width, height, theme] of [[1728, 960, 'light'], [1280, 800, 'dark'], [390, 844, 'light']] as const) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate((mode) => {
+      localStorage.setItem('arka_locale', 'zh-CN');
+      localStorage.setItem('arka_theme', mode);
+    }, theme);
+    for (const route of routes) {
+      if (width === 390 && !['/platform?tab=branding', '/platform?tab=outbound-proxy', '/platform?tab=gc', '/asset-review?view=duplicates', '/access?tab=users'].includes(route)) continue;
+      await page.goto(route);
+      const main = page.locator('main').first();
+      await expect(main.locator('h1').first()).toBeVisible();
+      await expect(page).toHaveURL((url) => url.pathname + url.search === route);
+      await expect(page.getByTestId('theme-toggle').first()).toHaveAttribute('data-theme-mode', theme);
+      if (route === '/asset-review?view=duplicates') await expect(main.getByRole('checkbox').nth(1)).toBeVisible();
+      if (route === '/access?tab=users') {
+        const access = main.getByRole('button', { name: '仓库权限' }).first();
+        await expect(access).toBeVisible();
+        expect(await access.evaluate((button) => button.getBoundingClientRect().right <= innerWidth)).toBe(true);
+      }
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      const name = (width === 390 ? 'mobile' : theme) + '-' + (route.slice(1).replace(/[?=]/g, '-') || 'overview');
+      await page.screenshot({ path: testInfo.outputPath(name + '.png'), animations: 'disabled' });
+      expect.soft(await main.evaluate((node) => node.scrollWidth - node.clientWidth), name).toBeLessThanOrEqual(1);
+      expect.soft(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name).toBeTruthy();
+    }
+  }
+  expect(errors).toEqual([]);
 });

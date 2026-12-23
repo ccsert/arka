@@ -2,35 +2,36 @@ import type { ReactNode } from 'react';
 
 export interface SectionToolbarProps {
   icon?: ReactNode;
-  title: ReactNode;
+  title?: ReactNode;
+  filters?: ReactNode;
   count?: number;
   subtitle?: ReactNode;
   actions?: ReactNode;
   className?: string;
 }
 
-/**
- * Canonical full-bleed sub-header strip used inside tabbed pages so every tab
- * shares the exact same height, surface tone, typography, and action alignment.
- */
+// Supply a title for distinct subsections only. The active tab already labels its panel.
 export function SectionToolbar({
   icon,
   title,
+  filters,
   count,
   subtitle,
   actions,
   className = '',
 }: SectionToolbarProps) {
+  if (!title && !filters && !subtitle && !actions) return null;
   return (
     <div
-      className={`flex min-h-11 flex-wrap items-center justify-between gap-3 border-b px-6 py-3 ${className}`}
+      className={`flex min-h-11 flex-wrap items-center justify-between gap-2 border-b px-4 py-2 md:px-6 ${className}`}
       style={{
-        backgroundColor: 'var(--bg-subtle)',
+        backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-subtle)',
       }}
     >
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="min-w-0 flex-1">
+        {filters}
+        {title && <div className="flex flex-wrap items-center gap-2">
           {icon && (
             <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>
               {icon}
@@ -54,9 +55,9 @@ export function SectionToolbar({
               {count}
             </span>
           )}
-        </div>
+        </div>}
         {subtitle && (
-          <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+          <p className="max-w-4xl text-xs leading-5" style={{ color: 'var(--text-muted)' }}>
             {subtitle}
           </p>
         )}

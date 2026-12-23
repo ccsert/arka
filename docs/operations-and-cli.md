@@ -52,6 +52,16 @@ Updates apply immediately to the sidebar, login page, browser `<title>`, and fav
 
 ---
 
+## Account access, proxy settings and duplicate paths
+
+In **Access & Tokens → Platform Users**, open **Repository access**. Public-only repositories are collapsed by default. Choose **Add access**, select up to 100 online repositories, review the proposed permissions and confirm. Direct permissions can be revoked. Edit ordinary direct grants at the same prefix. Team membership and public access can still grant access after revocation.
+
+In **Platform → Outbound Proxy**, search the repository list and edit its routing and proxy mode. The shared proxy only applies to repositories that inherit it. Configure individual proxy URLs and credentials in repository settings.
+
+In **Asset review → Duplicate content**, select all matches across pages to analyze the filtered set or extend holds per Hosted repository. Individual selection supports up to 100 paths. The server checks the filtered count and revision and rejects stale selections. A repository cleanup preview includes files outside the selection and does not delete data.
+
+In **Storage Maintenance**, scan up to 2,000 objects per job. The current browser tab tracks the latest job for your account across navigation and reloads. A scan never deletes files. Review the estimates before confirming reclamation. The worker rechecks references at execution time.
+
 ## Browsing and downloading assets
 
 - Console uses `/api/v1/search?view=primary` for main files and variants, including standalone POMs. Select **Include companion files and internal objects** in advanced search for the full inventory. Exact digest searches cover all readable files. Raw and model files remain visible regardless of extension.

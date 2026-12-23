@@ -63,6 +63,31 @@ func (s *Server) registerInventoryRoutes() {
 		if !ok {
 			return nil, toAPIError(ctx, domain.InvalidState("asset review unavailable"))
 		}
+		if in.Body.Duplicates != nil {
+			if len(in.Body.Targets) > 0 {
+				return nil, toAPIError(ctx, domain.InvalidInput("select targets or a duplicate filter"))
+			}
+			d, err := duplicateFilter(in.Body.Duplicates)
+			if err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+			page, err := store.ReviewDuplicateSpace(ctx, *d, in.Body.Offset)
+			if err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+			groups := &api.ReviewedRepositoryList{Total: len(page.Groups)}
+			for _, g := range page.Groups {
+				groups.Items = append(groups.Items, api.ReviewedRepository{RepoID: g.RepoID.String(), RepoName: g.Name, Paths: g.Paths, Permanent: g.Permanent, LatestExpiry: g.LatestExpiry, Revision: g.Revision})
+			}
+			out := api.ReviewSpaceResult{Repositories: groups, Total: page.Total, LogicalBytes: page.LogicalBytes, RegisteredBytes: page.RegisteredBytes, ExclusiveBytes: page.ExclusiveBytes}
+			for _, o := range page.Objects {
+				out.Items = append(out.Items, reviewedObject(o))
+			}
+			return &struct{ Body api.ReviewSpaceResult }{out}, nil
+		}
+		if in.Body.Offset != 0 {
+			return nil, toAPIError(ctx, domain.InvalidInput("offset requires a duplicate selection"))
+		}
 		targets := make([]domain.ReviewTarget, 0, len(in.Body.Targets))
 		for _, t := range in.Body.Targets {
 			id, err := domain.ParseRepoID(t.RepoID)
@@ -82,7 +107,7 @@ func (s *Server) registerInventoryRoutes() {
 			if o.State == "exclusive" {
 				out.ExclusiveBytes += o.Bytes
 			}
-			out.Items = append(out.Items, api.ReviewedObject{PoolID: o.PoolID.String(), PoolName: o.PoolName, SHA256: o.SHA256, State: o.State, Selected: o.Selected, References: o.References, Bytes: o.Bytes})
+			out.Items = append(out.Items, reviewedObject(o))
 		}
 		return &struct{ Body api.ReviewSpaceResult }{out}, nil
 	})
@@ -130,4 +155,20 @@ func (s *Server) registerInventoryRoutes() {
 		}
 		return &struct{ Body api.RepositoryReportList }{out}, nil
 	})
+}
+
+func reviewedObject(o domain.ReviewedObject) api.ReviewedObject {
+	return api.ReviewedObject{PoolID: o.PoolID.String(), PoolName: o.PoolName, SHA256: o.SHA256, State: o.State, Selected: o.Selected, References: o.References, Bytes: o.Bytes}
+}
+
+func duplicateFilter(in *api.DuplicateSelection) (*domain.DuplicateSelection, error) {
+	d := &domain.DuplicateSelection{Query: in.Query, SHA256: in.SHA256, Total: in.Total, Revision: in.Revision}
+	if in.RepoID != "" {
+		id, err := domain.ParseRepoID(in.RepoID)
+		if err != nil || id.IsZero() {
+			return nil, domain.InvalidInput("invalid repository id")
+		}
+		d.RepoID = &id
+	}
+	return d, nil
 }

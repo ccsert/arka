@@ -97,7 +97,7 @@ export function TextInput({
           aria-label={inputLabel}
           maxLength={maxLength}
           onKeyDown={onKeyDown}
-          className={`min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:opacity-50 ${inputClassName}`}
+          className={`min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-[var(--text-muted)] ${inputClassName}`}
           style={{ color: 'var(--text-primary)' }}
         />
         {clearable && value && !disabled && (

@@ -93,9 +93,6 @@ export function WorkloadOidcTab({ users }: { users: User[] }) {
   return (
     <Tabs.Content value="workload-oidc">
       <SectionToolbar
-        icon={<ShieldCheck className="h-3.5 w-3.5" />}
-        title={t('woidc.title')}
-        count={providers.length}
         subtitle={t('woidc.subtitle')}
         actions={
           providers.length > 0 ? (

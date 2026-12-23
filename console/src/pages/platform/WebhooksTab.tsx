@@ -316,9 +316,6 @@ export function WebhooksTab({ repositories }: { repositories: Repository[] }) {
   return (
     <div>
       <SectionToolbar
-        icon={<WebhookIcon className="h-3.5 w-3.5" />}
-        title={t('platform.whTitle')}
-        count={webhooks.length}
         actions={
           webhooks.length > 0 ? (
             <Button size="sm" variant="primary" onClick={openCreate}>

@@ -33,6 +33,12 @@ func (s *Service) ChangeHolds(ctx context.Context, actor domain.Principal, c dom
 	if err != nil {
 		return err
 	}
+	if d := c.Duplicates; d != nil {
+		if !c.ExtendOnly || c.Release || len(c.Targets) > 0 || d.RepoID == nil || *d.RepoID != c.RepoID || d.Total < 1 || d.Revision == "" || c.Days < 0 || c.Days > 3650 {
+			return domain.InvalidInput("duplicate holds require one reviewed repository and extend-only protection")
+		}
+		return store.ChangeRetentionHolds(ctx, c)
+	}
 	if c.Days < 0 || c.Days > 3650 || c.Release && (c.Days != 0 || c.ExtendOnly) || len(c.Targets) == 0 || len(c.Targets) > 100 {
 		return domain.InvalidInput("invalid retention hold duration or batch size")
 	}

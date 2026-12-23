@@ -103,9 +103,9 @@ export function JobsPage() {
   const toast = useToast();
   const qc = useQueryClient();
 
-  const [kindFilter, setKindFilter] = useState<'__all__' | JobKind>('__all__');
-  const [statusFilter, setStatusFilter] = useState<'' | JobStatus>('');
   const [params, setParams] = useSearchParams();
+  const [kindFilter, setKindFilter] = useState<'__all__' | JobKind>(params.get('kind') === 'blob_gc' ? 'blob_gc' : '__all__');
+  const [statusFilter, setStatusFilter] = useState<'' | JobStatus>('');
   const rawAttention = params.get('attention');
   const attention = rawAttention === 'open' || rawAttention === 'acknowledged' ? rawAttention : '';
   const [page, setPage] = useState(0);
@@ -120,7 +120,7 @@ export function JobsPage() {
     setStatusFilter('');
     setExpandedId('');
   };
-  const [expandedId, setExpandedId] = useState('');
+  const [expandedId, setExpandedId] = useState(params.get('job') ?? '');
   const [dispatchOpen, setDispatchOpen] = useState(false);
   const [pendingCancelJob, setPendingCancelJob] = useState<AsyncJob | null>(null);
   const [confirmLiveEnqueue, setConfirmLiveEnqueue] = useState(false);
@@ -335,7 +335,7 @@ export function JobsPage() {
               value={gcLimit}
               onChange={setGcLimit}
               min={1}
-              max={10000}
+              max={2000}
               step={100}
               unit="blobs"
             />

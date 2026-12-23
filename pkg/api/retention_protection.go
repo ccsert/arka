@@ -39,7 +39,8 @@ type ChangeRetentionHoldsRequest struct {
 	ExtendOnly bool                  `json:"extendOnly,omitempty" doc:"Allow creation and extensions only. Reject release, shortening, or replacing permanent holds."`
 	Action     string                `json:"action" enum:"protect,release"`
 	Days       int                   `json:"days" minimum:"0" maximum:"3650" doc:"Whole 24-hour periods from now, zero for permanent protection or release"`
-	Targets    []RetentionHoldTarget `json:"targets" minItems:"1" maxItems:"100"`
+	Targets    []RetentionHoldTarget `json:"targets,omitempty" minItems:"1" maxItems:"100"`
+	Duplicates *DuplicateSelection   `json:"duplicates,omitempty" doc:"Instead of targets, protect one reviewed duplicate group. Requires extendOnly and a matching repository."`
 }
 type RetentionHold struct {
 	RetentionHoldTarget

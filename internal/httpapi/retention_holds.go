@@ -44,6 +44,12 @@ func (s *Server) registerRetentionHolds(path string) {
 			return nil, toAPIError(ctx, domain.InvalidState("retention unavailable"))
 		}
 		c := domain.RetentionHoldChange{RepoID: repo, ExtendOnly: in.Body.ExtendOnly, Release: in.Body.Action == "release", Days: in.Body.Days}
+		if in.Body.Duplicates != nil {
+			c.Duplicates, err = duplicateFilter(in.Body.Duplicates)
+			if err != nil {
+				return nil, toAPIError(ctx, err)
+			}
+		}
 		for _, t := range in.Body.Targets {
 			c.Targets = append(c.Targets, domain.RetentionHoldTarget(t))
 		}

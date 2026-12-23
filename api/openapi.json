@@ -2268,6 +2268,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "duplicates": {
+            "$ref": "#/components/schemas/DuplicateSelection",
+            "description": "Instead of targets, protect one reviewed duplicate group. Requires extendOnly and a matching repository."
+          },
           "extendOnly": {
             "description": "Allow creation and extensions only. Reject release, shortening, or replacing permanent holds.",
             "type": "boolean"
@@ -2286,8 +2290,7 @@
         },
         "required": [
           "action",
-          "days",
-          "targets"
+          "days"
         ],
         "type": "object"
       },
@@ -3494,6 +3497,39 @@
           "prefix",
           "deletedCount",
           "deletedBytes"
+        ],
+        "type": "object"
+      },
+      "DuplicateSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "q": {
+            "maxLength": 512,
+            "type": "string"
+          },
+          "repoId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Revision from the filtered duplicate list, or the repository group when protecting files",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          },
+          "total": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "total"
         ],
         "type": "object"
       },
@@ -7326,6 +7362,10 @@
       "RepositoryAccessSource": {
         "additionalProperties": false,
         "properties": {
+          "grantId": {
+            "format": "uuid",
+            "type": "string"
+          },
           "kind": {
             "enum": [
               "user",
@@ -7349,6 +7389,10 @@
             "type": "string"
           },
           "selector": {
+            "type": "string"
+          },
+          "selectorId": {
+            "format": "uuid",
             "type": "string"
           },
           "team": {
@@ -9269,7 +9313,17 @@
             "readOnly": true,
             "type": "string"
           },
+          "duplicates": {
+            "$ref": "#/components/schemas/DuplicateSelection"
+          },
+          "offset": {
+            "description": "Object offset for all matching duplicates, 100 objects per page",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "targets": {
+            "description": "Provide explicit targets or a duplicate selection, never both",
             "items": {
               "$ref": "#/components/schemas/ReviewSpaceTarget"
             },
@@ -9281,9 +9335,6 @@
             ]
           }
         },
-        "required": [
-          "targets"
-        ],
         "type": "object"
       },
       "ReviewSpaceResult": {
@@ -9316,6 +9367,10 @@
           "registeredBytes": {
             "format": "int64",
             "type": "integer"
+          },
+          "repositories": {
+            "$ref": "#/components/schemas/ReviewedRepositoryList",
+            "description": "Per-repository scope for a duplicate selection"
           },
           "total": {
             "description": "Distinct registered blobs, counted separately across storage pools",
@@ -9463,6 +9518,60 @@
           "selected",
           "references",
           "bytes"
+        ],
+        "type": "object"
+      },
+      "ReviewedRepository": {
+        "additionalProperties": false,
+        "properties": {
+          "latestExpiry": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "paths": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "permanent": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "repoId": {
+            "type": "string"
+          },
+          "repoName": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repoId",
+          "repoName",
+          "paths",
+          "permanent",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "ReviewedRepositoryList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewedRepository"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
         ],
         "type": "object"
       },
@@ -12522,12 +12631,18 @@
             },
             "type": "array"
           },
+          "publicOnly": {
+            "description": "Repositories matching only through anonymous access, including those excluded by assignedOnly",
+            "format": "int64",
+            "type": "integer"
+          },
           "total": {
             "format": "int64",
             "type": "integer"
           }
         },
         "required": [
+          "publicOnly",
           "items",
           "total",
           "disabled"
@@ -22132,6 +22247,16 @@
       "get": {
         "operationId": "getUserRepositoryAccess",
         "parameters": [
+          {
+            "description": "Exclude repositories accessible solely through anonymous reads before pagination",
+            "explode": false,
+            "in": "query",
+            "name": "assignedOnly",
+            "schema": {
+              "description": "Exclude repositories accessible solely through anonymous reads before pagination",
+              "type": "boolean"
+            }
+          },
           {
             "in": "path",
             "name": "id",
