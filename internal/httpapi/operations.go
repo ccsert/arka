@@ -114,6 +114,7 @@ func (s *Server) registerOperationsRoutes() {
 				return nil, toAPIError(ctx, domain.InvalidInput("job kind cannot be queued manually"))
 			}
 			if kind == domain.JobKindRetentionRun && !b.DryRun {
+				s.recordUnconfirmedRetention(ctx, *repo, "enqueue")
 				return nil, toAPIError(ctx, domain.Conflict("manual retention jobs are preview-only; execute a confirmed plan from the repository"))
 			}
 			if kind == domain.JobKindMetadataReindex && b.DryRun {

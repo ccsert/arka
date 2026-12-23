@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http/httptest"
 	"reflect"
 	"testing"
@@ -85,6 +86,26 @@ func TestLiveRetentionPlanConfirmation(t *testing.T) {
 	stale(api.RetentionRunRequest{})
 	_, err = cli.EnqueueJob(f.ctx, api.EnqueueJobRequest{Kind: "retention_run", RepoID: repo.ID})
 	expectArkaStatus(t, err, 409)
+	denials, err := cli.ListAuditEvents(f.ctx, &client.ListAuditEventsParams{Action: new("retention.run.unconfirmed")})
+	mustV10(t, err)
+	if denials.Total != 2 || len(denials.Items) != 2 {
+		t.Fatalf("missing retention rejection evidence: %+v", denials)
+	}
+	sources := map[string]bool{}
+	for _, event := range denials.Items {
+		if event.Outcome != "denied" || event.ResourceID != repo.ID || event.Actor != "planner" || event.RequestID == "" {
+			t.Fatal(event)
+		}
+		var detail map[string]string
+		mustV10(t, json.Unmarshal(event.Detail, &detail))
+		if len(detail) != 1 {
+			t.Fatal("unexpected fields in denial audit", detail)
+		}
+		sources[detail["operation"]] = true
+	}
+	if !sources["run"] || !sources["enqueue"] {
+		t.Fatal(sources)
+	}
 	req := preview()
 	_, err = other.RunRepositoryRetention(f.ctx, repo.ID, req)
 	expectArkaStatus(t, err, 409)

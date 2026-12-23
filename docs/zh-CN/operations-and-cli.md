@@ -27,7 +27,7 @@ arkactl --profile prod ready --json
 | **供应链与许可证门禁** | `security scanner status`、`security policy get|set <repo-id>`、`security licenses get|set|summary <repo-id>`、`security scans list|get|trigger`、`security allowlists`、`security sboms`、`security signatures`、`security signing-keys` |
 | **代理治理、审计与 Webhook** | `outbound-proxy get|set`、`routing-rules list|create|update|delete|test`、`content-selectors list|create|update|delete|preview`、`audits list|export`、`webhook list|get|events|create|update|delete|test|deliveries|replay`（[Webhooks 集成与事件目录](guides/webhooks.md)） |
 | **存储池与异步任务** | `pools list`、`pools usage <id>`、`pools test <id>`、`pools create|update|delete`、`jobs list`、`jobs get <id>`、`jobs enqueue <kind>`、`jobs retry <id>`、`jobs cancel <id>` |
-| **保留清理与迁移** | `retention get|set|run <repo-id>`、`repo delete-directory <repo-id> <prefix>`、`gc run --dry-run`、`migration preflight|provision|start|reconciliation|retry-failed|sync|verify|cutover-check`、`nexus3-compat` |
+| **保留清理与迁移** | `retention preflight`、`retention get|set|run <repo-id>`、`repo delete-directory <repo-id> <prefix>`、`gc run --dry-run`、`migration preflight|provision|start|reconciliation|retry-failed|sync|verify|cutover-check`、`nexus3-compat` |
 
 也可按 OpenAPI 操作 ID 直接调用任意管理接口：
 
@@ -551,6 +551,33 @@ arkactl retention restore "$REPO_ID" "$PLAN_ID" --data '{"action":"preview"}' --
 # 复核以上清单后再执行
 arkactl retention restore "$REPO_ID" "$PLAN_ID" --data "{\"action\":\"restore\",\"token\":\"$RESTORE_TOKEN\"}" --json
 ```
+
+### 留存清理升级预检
+
+先在管理机使用候选版本的 `arkactl`，通过 `ARKA_URL` 和 `ARKA_TOKEN` 或已登录的管理员配置连接目标实例。已在 v1.3.0 和 v1.4.0 服务端验证预检。命令只读取审计与任务列表，不会暂停调度、取消任务、修改策略或删除文件。报告含操作者与仓库标识，请限制访问。
+
+```bash
+# 升级前暂停调度和外部调用，记录检查截止时间。此例需要 jq。
+arkactl retention preflight --days 30 --json > before.json &&
+  cutover=$(jq -er '.to' before.json)
+# 核对 before.json 中的发现项和外部脚本，处理旧任务后再切换。
+
+# 所有副本切换后，检查从上次截止时间起的请求。
+arkactl retention preflight --since "${cutover:?}" --json --fail-on-findings
+```
+
+`--days` 默认 30 天，支持 1 至 3650 天。也可用 `--since` 指定过去 3650 天内的 RFC3339 时间。两者互斥，只限制审计窗口，起止时间均包含在内。检查前校准管理机与服务器时钟。`queued` 和 `running` 的 `retention_run` 任务不受时间限制。
+
+| 报告中的 reason | 处置建议 |
+| --- | --- |
+| `legacy_execution` | 找到无计划的历史执行。按仓库、操作者与最近一次审计 ID 核对脚本。旧版本的自动调度也可能在内。 |
+| `unversioned_job` | 旧执行任务未绑定策略版本。暂停切换，按任务 ID 确认状态与范围，避免盲目重试。 |
+| `rejected_run`、`rejected_enqueue` | 新服务已拒绝无计划执行或手动入队实际清理。排查仍在使用旧请求的调用方。 |
+| `unknown_audit`、`unknown_job` | 信息不足。回查原始审计或任务，核实后再决定是否继续。 |
+
+`total` 为发现项数。审计按仓库、操作者和原因合并，`count` 是次数，`auditId` 指向最近一条。任务逐个列出。`--fail-on-findings` 在有发现时先输出报告再以非零状态退出。权限不足或发现分页变化时检查失败，请暂停任务来源后重查。审计存在保留期限，拒绝记录也可能写入失败。即使 `total` 为零，仍需检查低频调用、外部流水线和调度配置。
+
+旧服务上仅使用预检。所有服务和工作进程切换后，先用预演核对范围，再按下节确认。新版 CLI 的文件、`--data` 和 `api call` 入口同样检查执行参数，不能将预演结果直接串联为无人复核的删除命令。
 
 ### 仓库本地策略与执行确认
 

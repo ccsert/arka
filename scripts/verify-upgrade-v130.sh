@@ -49,6 +49,7 @@ echo "Candidate archive SHA-256: $(sha256sum "$archive" | awk '{print $1}')"
 tar -xzf "$baseline" -C "$stage/old"
 tar -xzf "$archive" -C "$stage/new"
 test -x "$stage/new/bin/arka"
+test -x "$stage/new/bin/arkactl"
 test -s "$stage/new/console/dist/index.html"
 
 network_id=$(docker network create "$name")
@@ -99,6 +100,12 @@ json(){
   local method=$1 path=$2 body=$3
   req -X "$method" -H 'Content-Type: application/json' --data "$body" "$base/$path"
 }
+# Exercise the packaged client against both sides without relying on a host install.
+preflight(){
+  ARKA_TOKEN="$token" docker run --rm --platform linux/amd64 --network "container:$current" \
+    -v "$stage/new/bin:/candidate:ro" -e ARKA_TOKEN alpine:3.24 \
+    /candidate/arkactl --url http://127.0.0.1:8080 retention preflight --json "$@"
+}
 assets_still_present(){
   local tag
   for tag in protected.txt old.log; do
@@ -110,12 +117,25 @@ legacy_rule='{"enabled":true,"maxAgeDays":0,"keepLastVersions":0,"includeRegex":
 start old "$baseline_version"
 login
 repo=$(json POST api/v1/repositories '{"name":"upgrade-fixture","format":"raw","type":"hosted"}' | jq -er .id)
+retention="api/v1/repositories/$repo/retention"
+# Only exercise the historical direct execution on an empty, disposable repository.
+json PUT "$retention" "$legacy_rule" >/dev/null
+json POST "$retention/run" '{"dryRun":false}' | jq -e '.deletedAssets==0 and .dryRun==false' >/dev/null
+legacy_job=f1000000-0000-4000-8000-000000001401
+psql_fixture -c "INSERT INTO async_jobs(id,kind,status,payload,repo_id,run_after,created_by)
+  VALUES ('$legacy_job','retention_run','queued','{}','$repo',NOW()+interval '1 day','system')" >/dev/null
+before=$(preflight)
+cutover=$(jq -er '.to' <<<"$before")
+jq -e --arg repo "$repo" --arg job "$legacy_job" '
+  any(.items[]; .repoId==$repo and .reason=="legacy_execution") and
+  any(.items[]; .jobId==$job and .reason=="unversioned_job")' <<<"$before" >/dev/null
+test "$(psql_fixture -c "SELECT status FROM async_jobs WHERE id='$legacy_job'")" = queued
+psql_fixture -c "DELETE FROM async_jobs WHERE id='$legacy_job'" >/dev/null
+echo "PASS: read-only retention preflight against $baseline_version"
 for path in protected.txt old.log; do
   printf 'isolated upgrade fixture: %s\n' "$path" > "$stage/$path"
   req -X PUT -H 'Content-Type: application/octet-stream' --data-binary "@$stage/$path" "$base/repository/upgrade-fixture/$path" >/dev/null
 done
-retention="api/v1/repositories/$repo/retention"
-json PUT "$retention" "$legacy_rule" >/dev/null
 archived_job=f1000000-0000-4000-8000-000000001400
 psql_fixture -c "INSERT INTO async_jobs (id,kind,status,payload,attempts,last_error,completed_at) VALUES ('$archived_job','migration_sync','dead_letter','{}',5,'isolated historical failure',NOW())" >/dev/null
 stop
@@ -124,6 +144,25 @@ start new "$version"
 login
 # Match the full embedded migration set, including any newly added migrations.
 diff -u <(printf '%s\n' "$migrations") <(psql_fixture -c 'SELECT version FROM schema_migrations ORDER BY version COLLATE "C"')
+# Old requests must fail without deleting files or scheduling work.
+for operation in run enqueue; do
+  path="$retention/run"
+  body='{"dryRun":false}'
+  if [[ $operation == enqueue ]]; then
+    path=api/v1/jobs
+    body=$(jq -nc --arg repo "$repo" '{kind:"retention_run",repoId:$repo,dryRun:false}')
+  fi
+  code=$(curl --noproxy '*' -sS -o "$stage/refusal.json" -w '%{http_code}' \
+    -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data "$body" "$base/$path")
+  test "$code" = 409
+  jq -e '.code=="conflict" and (.requestId | length)>0' "$stage/refusal.json" >/dev/null
+done
+preflight --since "$cutover" | jq -e --arg repo "$repo" '
+  .activeJobsChecked==0 and
+  all(.items[]; .reason!="legacy_execution") and
+  any(.items[]; .repoId==$repo and .reason=="rejected_run") and
+  any(.items[]; .repoId==$repo and .reason=="rejected_enqueue")' >/dev/null
+echo "PASS: both unconfirmed requests refused and recorded"
 legacy=$(req "$base/$retention")
 jq -e '.enabled and .includeRegex=="[.]log$" and (.rules | length)==0' <<<"$legacy" >/dev/null
 json POST "$retention/run" '{"dryRun":true}' | jq -e '.dryRun and .deletedPaths==["old.log"]' >/dev/null

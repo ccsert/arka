@@ -123,6 +123,7 @@ func (s *Server) registerEnterpriseRoutes() {
 				return nil, toAPIError(ctx, domain.InvalidInput("execution accepts a saved planId only"))
 			}
 			if b.PlanID == "" {
+				s.recordUnconfirmedRetention(ctx, repoID, "run")
 				return nil, toAPIError(ctx, domain.Conflict("preview the saved policy and supply planId"))
 			}
 			planID, parseErr := domain.ParseRetentionPlanID(b.PlanID)
@@ -447,4 +448,11 @@ func retentionInput(repoID domain.RepoID, body api.UpsertRetentionPolicyRequest)
 		ExcludeRegex:      body.ExcludeRegex,
 		MinSizeBytes:      body.MinSizeBytes,
 	}
+}
+
+// Record the invocation type only. Never persist a submitted body or token.
+func (s *Server) recordUnconfirmedRetention(ctx context.Context, repo domain.RepoID, operation string) {
+	s.recordPrincipalAudit(ctx, "retention.run.unconfirmed", "repository", repo.String(), "denied", struct {
+		Operation string `json:"operation"`
+	}{operation})
 }

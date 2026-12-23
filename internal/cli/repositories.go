@@ -207,7 +207,7 @@ func (o *options) retention() *cobra.Command {
 	set.Flags().Int64Var(&policy.MinSizeBytes, "min-size-bytes", 0, "Minimum eligible asset size in bytes")
 	library := group("library", "Manage reusable retention policies", o.operation("list", "listRetentionDefinitions"), o.operation("publish", "publishRetentionDefinition"), o.operation("bind", "changeRetentionBindings"), o.operation("impact", "previewRetentionBindings"),
 		o.operation("archive", "setRetentionArchive"), o.operation("impact-job", "enqueueRetentionImpact"), o.operation("overview", "getRetentionOverview"))
-	return group("retention", "Manage repository retention", library,
+	return group("retention", "Manage repository retention", library, o.retentionPreflight(),
 		o.operation("recovery", "setRecoveryDays"),
 		o.operation("holds", "listRetentionHolds"), o.operation("hold", "changeRetentionHolds"),
 		o.operation("protection", "setRetentionProtection"), o.operation("explain", "explainRetention"),

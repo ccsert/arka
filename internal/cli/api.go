@@ -151,6 +151,11 @@ func (o *options) operationWithBody(name, id, legacyArg string, fallback bodyBui
 				query.Set(p.Name, flag.Value.String())
 			}
 		}
+		if (id == "runRepositoryRetention" || id == "enqueueJob") &&
+			(cmd.Flags().Changed("data") || (legacyArg == "" && len(args) > pathCount)) &&
+			(cmd.Flags().Changed("dry-run") || cmd.Flags().Changed("plan-id")) {
+			return fmt.Errorf("do not combine a JSON body with --dry-run or --plan-id")
+		}
 		body, err := operationBody(cmd, op, args[pathCount:], legacyArg, fallback)
 		if err != nil {
 			return err
@@ -222,6 +227,21 @@ func (o *options) send(cmd *cobra.Command, id string, path map[string]string, qu
 	c, err := o.newClient(cmd)
 	if err != nil {
 		return err
+	}
+	// Validate the wire body too. JSON files, --data and api call bypass
+	// the command's flag builder and may target a pre-confirmation server.
+	if id == "runRepositoryRetention" || id == "enqueueJob" {
+		if body == nil {
+			return fmt.Errorf("provide a JSON body for %s", id)
+		}
+		payload, err := io.ReadAll(body)
+		if err != nil {
+			return err
+		}
+		if err := validateRetentionCall(id, payload); err != nil {
+			return err
+		}
+		body = bytes.NewReader(payload)
 	}
 	raw, _, err := c.DoOperation(cmd.Context(), id, path, query, body)
 	if err != nil {

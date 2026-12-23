@@ -5,6 +5,7 @@ All notable changes to Arka are documented here. The format follows [Keep a Chan
 ## [Unreleased]
 
 - **Migration required before release.** Manual retention execution now requires a reviewed `planId`. A direct `dryRun=false` request without a plan or a manually queued destructive cleanup returns HTTP 409. See the [migration steps](docs/zh-CN/operations-and-cli.md) and [compatibility decision pending](docs/zh-CN/adr/0003-retention-policy-library.md).
+- Add read-only `arkactl retention preflight` checks for legacy cleanup calls and active jobs. Record unconfirmed requests in the audit log and validate manual cleanup inputs across CLI entry points.
 - Reuse versioned retention policies across repositories, review combined candidates and recover protected batches for hosted Raw, Maven, npm and OCI repositories.
 - Browse permission-scoped HTML directories and Raw reports, inspect OCI dependencies and review shared storage usage.
 - Recheck repository availability before committing shared scheduled cleanup. Invalidate Console previews on file changes and align recovery history with elapsed protection time.
