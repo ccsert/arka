@@ -112,5 +112,6 @@ type ScopedAssetSearchStore interface {
 }
 
 type AssetReviewStore interface {
-	ReviewAssets(context.Context, domain.AssetReviewFilter) ([]domain.AssetReview, int64, error)
+	ReviewAssets(context.Context, domain.AssetReviewFilter) (domain.AssetReviewPage, error)
+	ReviewSpace(context.Context, []domain.ReviewTarget) ([]domain.ReviewedObject, error)
 }

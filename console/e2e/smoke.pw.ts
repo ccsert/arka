@@ -1717,7 +1717,19 @@ test('asset review filters expiring holds and inspects duplicate paths across re
   const csv = await readFile(await (await download).path(), 'utf8');
   expect(csv).toContain('review-mirror');
   expect(csv).not.toContain('review-snapshot');
+  const space = page.getByRole('button', { name: 'Storage analysis' });
+  const analysis = page.getByRole('dialog');
+  await space.click();
+  await expect(analysis.getByText('Used by other paths')).toBeVisible();
+  await expect(analysis.getByText('Selected 1 of 2 references')).toBeVisible();
+  await analysis.getByRole('button', { name: 'Close', exact: true }).click();
   await all.click();
+  await space.click();
+  await expect(analysis.getByText('File hold active')).toBeVisible();
+  await expect(analysis.getByText('Selected 2 of 2 references')).toBeVisible();
+  await expect(analysis.getByText('0 B', { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('storage-analysis.png'), animations: 'disabled' });
+  await analysis.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('button', { name: 'Preview repository cleanup' }).click();
   const dialog = page.getByRole('dialog');
   const queued = page.waitForRequest((req) => req.method() === 'POST' && req.url().endsWith('/jobs'));
@@ -1748,4 +1760,91 @@ test('asset review filters expiring holds and inspects duplicate paths across re
   await page.getByRole('link', { name: path }).last().click();
   await expect(page).toHaveURL(/view=tree&path=review%2Fbundle.tar/);
   await expect(page.getByRole('button', { name: '查询文件去留' })).toBeVisible();
+});
+
+test('inventory selection spans pages and filtered CSV rejects changes at equal counts', async ({ page }, testInfo) => {
+  const entries = process.env.ARKA_CONSOLE_E2E_INVENTORY_SCALE === '1' ? 100_000 : 1005;
+  if (entries > 1005) test.setTimeout(180_000);
+  const container = process.env.ARKA_CONSOLE_E2E_FIXTURE_DB_CONTAINER ?? '';
+  test.skip(!/^arka-console-e2e\.[a-zA-Z0-9]+$/.test(container), 'requires the disposable browser database');
+  expect(execFileSync('docker', ['inspect', '--format', '{{index .Config.Labels "arka.console-e2e"}}', container],
+    { encoding: 'utf8' }).trim()).toBe('true');
+  const sql = (statement: string) => execFileSync('docker', ['exec', container, 'psql', '-XAt', '-v', 'ON_ERROR_STOP=1',
+    '-U', 'arka_console_e2e', '-d', 'arka_console_e2e', '-c', statement]);
+  const headers = await signIn(page);
+  const repo = await createRawRepository(page, 'inventory-pages');
+  expect((await page.request.put('/repository/' + repo.name + '/seed', { headers, data: 'review paging' })).status()).toBe(201);
+  sql(`INSERT INTO assets(id,repo_id,blob_id,path,content_type,size_bytes,sha256,sha1,md5,updated_at,created_at)
+     SELECT gen_random_uuid(),a.repo_id,a.blob_id,'inventory/'||lpad(n::text,6,'0')||'.log',a.content_type,a.size_bytes,a.sha256,a.sha1,a.md5,now(),now()
+     FROM assets a JOIN repositories r ON a.repo_id=r.id CROSS JOIN generate_series(1,${entries}) n
+     WHERE r.name='inventory-pages' AND a.path='seed'`);
+  await page.getByRole('link', { name: 'Asset review', exact: true }).click();
+  await page.getByRole('button', { name: 'Large files' }).click();
+  const search = page.getByRole('textbox', { name: 'Search file paths' });
+  await search.fill('inventory/');
+  await selectOption(page, 'Filter repository', repo.name);
+  const saved = page.getByRole('button', { name: 'Saved filters' });
+  const dialog = page.getByRole('dialog');
+  await saved.click();
+  await dialog.getByRole('textbox', { name: 'Filter name' }).fill('CI outputs');
+  await dialog.getByRole('button', { name: 'Save current filters' }).click();
+  await expect(dialog.getByText('CI outputs')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.reload();
+  await saved.click();
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(search).toHaveValue('inventory/');
+  const first = page.getByRole('checkbox', { name: 'Select inventory-pages/inventory/000001.log' });
+  await first.click();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'Select inventory-pages/inventory/000021.log' }).click();
+  const selected = page.getByRole('button', { name: 'Review selection · 2' });
+  await selected.click();
+  await expect(dialog.getByText('inventory-pages/inventory/000001.log')).toBeVisible();
+  await expect(dialog.getByText('inventory-pages/inventory/000021.log')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: 'Previous', exact: true }).click();
+  await expect(first).toBeChecked();
+  const selection = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export selected CSV' }).click();
+  const partial = await readFile(await (await selection).path(), 'utf8');
+  expect(partial.trim().split('\r\n')).toHaveLength(3);
+  expect(partial).toContain('inventory/000021.log');
+  await page.screenshot({ path: testInfo.outputPath('inventory-pages.png'), animations: 'disabled' });
+  const full = page.getByRole('button', { name: 'Export all ' + entries + ' results' });
+  const download = page.waitForEvent('download', { timeout: 120_000 });
+  const started = Date.now();
+  await full.click();
+  const csv = await readFile(await (await download).path(), 'utf8');
+  const lines = csv.trim().split('\r\n');
+  expect(lines).toHaveLength(entries + 1);
+  expect(new Set(lines.slice(1).map((line) => line.split(',')[1])).size).toBe(entries);
+  expect(csv).toContain('inventory/' + String(entries).padStart(6, '0') + '.log');
+  if (entries > 1005) console.log('CSV rows, bytes, elapsed ms', entries, Buffer.byteLength(csv), Date.now() - started);
+  expect(csv).not.toContain('"seed"');
+  let downloads = 0;
+  page.on('download', () => { downloads++; });
+  await page.route((url) => url.pathname === '/api/v1/asset-review' && url.searchParams.get('offset') === '1000', async (route) => {
+    sql(`UPDATE assets SET updated_at=now() WHERE repo_id=(SELECT id FROM repositories WHERE name='inventory-pages') AND path='inventory/000001.log'`);
+    await route.continue();
+  }, { times: 1 });
+  await full.click();
+  await expect(page.getByText(/Results changed or rows were missing/)).toBeVisible();
+  expect(downloads).toBe(0);
+  await expect(selected).toBeVisible();
+  await page.getByRole('button', { name: 'Bulk protection' }).click();
+  await dialog.getByRole('button', { name: 'Set file hold' }).click();
+  const protection = page.waitForRequest((req) => req.method() === 'PUT' && req.url().endsWith('/retention/holds'));
+  await dialog.getByRole('button', { name: 'Confirm hold' }).click();
+  expect((await protection).postDataJSON()).toMatchObject({
+    extendOnly: true, targets: [{ path: 'inventory/000001.log' }, { path: 'inventory/000021.log' }],
+  });
+  await expect(dialog.getByRole('button', { name: 'Confirm hold' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.getByText('Selected on this page · 0')).toBeVisible();
+  await first.click();
+  await expect(page.getByRole('button', { name: 'Review selection · 1' })).toBeVisible();
+  await search.fill('inventory/000021');
+  await expect(page.getByText('Selected on this page · 0')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Bulk protection' })).toBeDisabled();
 });

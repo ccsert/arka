@@ -16,14 +16,20 @@ import { useDebouncedValue } from '../lib/hooks';
 import { useI18n } from '../lib/i18n';
 import { useRepositoryDirectory } from '../lib/repositoryQueries';
 import { SelectionBox } from '../components/ui/SelectionBox';
-import { assetKey, AssetReviewActions } from './AssetReviewActions';
+import { AssetReviewActions } from './AssetReviewActions';
+import { AssetReviewPresets } from './AssetReviewPresets';
+import { useAuth } from '../lib/auth';
+import { useToast } from '../components/ui/Toast';
+import { assetKey, durations, maxSelection, sizes, toggleRows, views } from '../lib/reviewSelection';
+import type { ReviewedAsset } from '../client/types.gen';
 
-const views = ['expiring', 'idle', 'duplicates', 'large'] as const;
 const limit = 20;
 const muted = 'text-xs text-[var(--text-muted)]';
 
 export function AssetReviewPage() {
   const { t } = useI18n();
+  const { principal } = useAuth();
+  const toast = useToast();
   const [params, setParams] = useSearchParams();
   const view = views.find((v) => v === params.get('view')) ?? 'expiring';
   const [repo, setRepo] = useState('all');
@@ -38,20 +44,29 @@ export function AssetReviewPage() {
     days: view === 'idle' ? Number(duration) : undefined, sha256: digest || undefined,
     minBytes: view === 'large' ? Number(size) * 1024 * 1024 : undefined,
   };
-  const key = JSON.stringify(filters);
+  const key = JSON.stringify([principal?.userId, filters]);
   const [position, setPosition] = useState({ key, offset: 0 });
   const offset = position.key === key ? position.offset : 0;
   const result = useQuery({
-    queryKey: ['asset-review', filters, offset], staleTime: 0,
+    queryKey: ['asset-review', principal?.userId, filters, offset], staleTime: 0,
     queryFn: async ({ signal }) => unwrap(await reviewAssets({ query: { ...filters, limit, offset }, signal })),
   });
   const total = result.data?.total ?? 0;
   const rows = result.data?.items ?? [];
-  const scope = JSON.stringify([key, offset]);
-  const [selection, setSelection] = useState({ scope, ids: new Set<string>() });
-  if (selection.scope !== scope) setSelection({ scope, ids: new Set() });
-  const selected = rows.filter((row) => selection.ids.has(assetKey(row)));
-  const select = (items: typeof rows) => setSelection({ scope, ids: new Set(items.map(assetKey)) });
+  const [selection, setSelection] = useState<{ key: string; items: ReviewedAsset[] }>({ key, items: [] });
+  if (selection.key !== key) setSelection({ key, items: [] });
+  const selected = selection.key === key ? selection.items : [];
+  const ids = new Set(selected.map(assetKey));
+  const select = (items: ReviewedAsset[]) => setSelection({ key, items });
+  const clearRepository = (id: string) => setSelection((current) => current.key === key
+    ? { key, items: current.items.filter((row) => row.repoId !== id) }
+    : current);
+  const toggle = (items: ReviewedAsset[]) => {
+    const next = toggleRows(selected, items);
+    if (next) select(next);
+    else toast.error(t('review.limit', { count: maxSelection }));
+  };
+  const changing = !digest && q !== search.trim();
   return <div>
     <PageHeader title={t('nav.assetReview')} subtitle={t('review.subtitle')} actions={
       <Button variant="secondary" size="sm" disabled={result.isFetching} onClick={() => { void repos.refetch(); void result.refetch(); }}>
@@ -72,9 +87,19 @@ export function AssetReviewPage() {
           options={[{ value: 'all', label: t('review.all') }, ...(repos.data?.items ?? []).filter((r) => r.type !== 'group')
             .map((r) => ({ value: r.id, label: r.name }))]} />
         {view === 'idle' && <AppSelect ariaLabel={t('review.daysLabel')} value={duration} onValueChange={setDuration}
-          options={['30', '60', '90', '180', '365'].map((value) => ({ value, label: t('review.days', { n: value }) }))} />}
+          options={durations.map((value) => ({ value, label: t('review.days', { n: value }) }))} />}
         {view === 'large' && <AppSelect ariaLabel={t('review.sizeLabel')} value={size} onValueChange={setSize}
-          options={['0', '10', '100', '500', '1024'].map((value) => ({ value, label: value === '0' ? t('review.any') : '≥ ' + formatBytes(Number(value) * 1048576) }))} />}
+          options={sizes.map((value) => ({ value, label: value === '0' ? t('review.any') : '≥ ' + formatBytes(Number(value) * 1048576) }))} />}
+        {principal?.userId && <AssetReviewPresets key={principal.userId} userId={principal.userId} repos={repos.data?.items ?? []}
+          current={{ view, repo, search: search.trim(), size, duration }} apply={(preset) => {
+            setRepo(preset.repo);
+            setSearch(preset.search);
+            setSize(preset.size);
+            setDuration(preset.duration);
+            setParams({ view: preset.view });
+            setSelection({ key: '', items: [] });
+            setPosition({ key: '', offset: 0 });
+          }} />}
       </div>}
       {repos.isError && <ErrorState compact error={repos.error} onRetry={() => void repos.refetch()} />}
       <div className="flex flex-wrap justify-between gap-2 text-xs text-[var(--text-secondary)]">
@@ -82,16 +107,17 @@ export function AssetReviewPage() {
         {result.data && <span className="font-medium tabular-nums">{t('review.count', { count: total })}</span>}
       </div>
     </div>
-    {!!rows.length && !result.isError && <AssetReviewActions rows={rows} repos={repos.data?.items ?? []} selected={selected} select={select} />}
-    {result.isError ? <ErrorState error={result.error} onRetry={() => void result.refetch()} />
+    {!changing && !result.isError && <AssetReviewActions key={key} filters={filters} total={total} rows={rows}
+      repos={repos.data?.items ?? []} selected={selected} select={select} toggle={toggle} clearRepository={clearRepository} />}
+    {changing ? <p role="status" className="px-6 text-xs">{t('common.loading')}</p> : result.isError ? <ErrorState error={result.error} onRetry={() => void result.refetch()} />
       : result.isPending ? <p className="px-6 text-xs">{t('common.loading')}</p>
       : !rows.length ? <EmptyState compact title={t('review.empty')} /> :
         <div className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
           {rows.map((row) => <div key={row.repoId + '/' + row.path}
             className="grid items-center gap-3 px-6 py-3 text-xs hover:bg-[var(--bg-hover)] md:grid-cols-[minmax(0,1fr)_8rem_13rem]">
             <div className="flex min-w-0 items-center gap-3">
-              <SelectionBox checked={selected.includes(row)} label={t('review.select', { name: row.repoName + '/' + row.path })}
-                onChange={() => select(selected.includes(row) ? selected.filter((r) => r !== row) : [...selected, row])} />
+              <SelectionBox checked={ids.has(assetKey(row))} label={t('review.select', { name: row.repoName + '/' + row.path })}
+                onChange={() => toggle([row])} />
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="break-all font-medium">{row.repoName}</span>
@@ -116,7 +142,7 @@ export function AssetReviewPage() {
             </div>
           </div>)}
         </div>}
-    {(total > limit || offset > 0) && <div className="flex items-center justify-end gap-2 px-6 py-3 text-xs">
+    {!changing && (total > limit || offset > 0) && <div className="flex items-center justify-end gap-2 px-6 py-3 text-xs">
       <Button size="sm" variant="secondary" disabled={!offset} onClick={() => setPosition({ key, offset: offset - limit })}>{t('search.prev')}</Button>
       {Math.min(offset + 1, total)}–{Math.min(offset + limit, total)} / {total}
       <Button size="sm" variant="secondary" disabled={offset + limit >= total} onClick={() => setPosition({ key, offset: offset + limit })}>{t('search.next')}</Button>

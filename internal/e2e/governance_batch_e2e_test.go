@@ -32,6 +32,8 @@ func TestLiveRepositoryGrantBatchAndReportCatalog(t *testing.T) {
 	expectArkaStatus(t, err, 403)
 	_, err = member.ReviewAssets(ctx, &client.ReviewAssetsParams{View: "large"})
 	expectArkaStatus(t, err, 403)
+	_, err = member.ReviewAssetSpace(ctx, api.ReviewSpaceRequest{Targets: []api.ReviewSpaceTarget{{RepoID: a.ID, Path: "ci/top.HTM", SHA256: sha256Hex([]byte("unknown"))}}})
+	expectArkaStatus(t, err, 403)
 	bad := req
 	bad.Permission = "admin"
 	_, err = c.BatchRepositoryGrants(ctx, bad)
@@ -225,6 +227,35 @@ func TestLiveAssetReview(t *testing.T) {
 	if page := read(client.ReviewAssetsParams{View: "idle", Days: new(130)}); page.Total != 0 {
 		t.Fatal(page)
 	}
+	export := client.ReviewAssetsParams{View: "duplicates", IncludeRevision: new(true), Limit: new(1)}
+	first := read(export)
+	export.Offset = new(1)
+	second := read(export)
+	if first.Revision == "" || first.Revision != second.Revision || first.Items[0].RepoID == second.Items[0].RepoID {
+		t.Fatal(first, second)
+	}
+	request := api.ReviewSpaceRequest{}
+	for _, item := range []api.ReviewedAsset{second.Items[0], first.Items[0]} {
+		request.Targets = append(request.Targets, api.ReviewSpaceTarget{RepoID: item.RepoID, Path: item.Path, SHA256: item.SHA256, HoldRevision: item.HoldRevision})
+	}
+	sample := func(targets ...api.ReviewSpaceTarget) api.ReviewSpaceResult {
+		t.Helper()
+		page, err := c.ReviewAssetSpace(ctx, api.ReviewSpaceRequest{Targets: targets})
+		mustOperations(t, err)
+		return page
+	}
+	if one := sample(request.Targets[0]); one.Total != 1 || one.Items[0].State != "shared" || one.ExclusiveBytes != 0 || one.Items[0].References != 2 {
+		t.Fatal(one)
+	}
+	if both := sample(request.Targets...); both.Total != 1 || both.LogicalBytes != 8 || both.RegisteredBytes != 4 || both.ExclusiveBytes != 0 || both.Items[0].State != "protected" {
+		t.Fatal(both)
+	}
+	_, err = c.ReviewAssetSpace(ctx, api.ReviewSpaceRequest{Targets: []api.ReviewSpaceTarget{request.Targets[0], request.Targets[0]}})
+	expectArkaStatus(t, err, 400)
+	missing := request.Targets[0]
+	missing.Path = "gone"
+	_, err = c.ReviewAssetSpace(ctx, api.ReviewSpaceRequest{Targets: []api.ReviewSpaceTarget{request.Targets[1], missing}})
+	expectArkaStatus(t, err, 409)
 	row := read(client.ReviewAssetsParams{View: "expiring"}).Items[0]
 	if row.HoldRevision < 1 {
 		t.Fatal(row)
@@ -235,9 +266,35 @@ func TestLiveAssetReview(t *testing.T) {
 	if expired.Held || expired.HeldUntil != nil || expired.HoldRevision != row.HoldRevision || read(client.ReviewAssetsParams{View: "expiring"}).Total != 0 {
 		t.Fatal(expired)
 	}
+	if both := sample(request.Targets...); both.Total != 1 || both.ExclusiveBytes != 4 || both.Items[0].State != "exclusive" {
+		t.Fatal(both)
+	}
+	if after := read(export); after.Total != first.Total || after.Revision == first.Revision {
+		t.Fatal(after)
+	}
+	pool, err := c.CreateStoragePool(ctx, api.CreateStoragePoolRequest{Name: "review-backup", Driver: "fs", RootDir: t.TempDir()})
+	mustOperations(t, err)
+	remote, err := c.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "other-pool", Format: "raw", Type: "hosted", PoolID: pool.ID})
+	mustOperations(t, err)
+	if f.put(t, remote.Name, row.Path, []byte("same"), "text/plain") != 201 {
+		t.Fatal("upload to other pool")
+	}
+	third := api.ReviewSpaceTarget{RepoID: remote.ID, Path: row.Path, SHA256: row.SHA256}
+	if all := sample(request.Targets[0], request.Targets[1], third); all.Total != 2 || all.LogicalBytes != 12 || all.RegisteredBytes != 8 || all.ExclusiveBytes != 8 {
+		t.Fatal(all)
+	}
+	_, err = c.UpsertRepositoryRetention(ctx, remote.ID, api.UpsertRetentionPolicyRequest{Enabled: true, ManualOnly: true, MinSizeBytes: 1})
+	mustOperations(t, err)
+	_, err = f.db.Pool().Exec(ctx, `UPDATE retention_policies SET recovery_days=1 WHERE repo_id=$1`, remote.ID)
+	mustOperations(t, err)
+	if page := sample(third); page.ExclusiveBytes != 0 || page.Items[0].State != "recovery" {
+		t.Fatal(page)
+	}
 	change := api.ChangeRetentionHoldsRequest{Action: "protect", Days: 30, Targets: []api.RetentionHoldTarget{{Path: row.Path, SHA256: row.SHA256, Revision: row.HoldRevision}}}
 	mustOperations(t, c.ChangeRetentionHolds(ctx, row.RepoID, change))
 	expectArkaStatus(t, c.ChangeRetentionHolds(ctx, row.RepoID, change), 409)
+	_, err = c.ReviewAssetSpace(ctx, request)
+	expectArkaStatus(t, err, 409)
 	change.ExtendOnly = true
 	change.Targets[0].Revision = read(client.ReviewAssetsParams{View: "idle"}).Items[0].HoldRevision
 	change.Days = 1

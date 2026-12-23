@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { enqueueJob, getRepositoryRetention } from '../client/sdk.gen';
+import { enqueueJob, getRepositoryRetention, reviewAssets } from '../client/sdk.gen';
 import type { Repository, ReviewedAsset } from '../client/types.gen';
 import { HoldActions } from '../components/RetentionHolds';
 import { Button } from '../components/ui/Button';
@@ -10,9 +10,10 @@ import { Modal } from '../components/ui/Modal';
 import { SelectionBox } from '../components/ui/SelectionBox';
 import { ApiError, unwrap } from '../lib/api';
 import { useI18n } from '../lib/i18n';
-import { exportReview } from '../lib/reviewExport';
-
-export const assetKey = (row: ReviewedAsset) => JSON.stringify([row.repoId, row.path, row.sha256, row.holdRevision]);
+import { collectReviewCsv, downloadReview, exportReview } from '../lib/reviewExport';
+import { assetKey, type ReviewFilter } from '../lib/reviewSelection';
+import { useToast } from '../components/ui/Toast';
+import { AssetReviewSpace } from './AssetReviewSpace';
 
 type Batch = { id: string; name: string; hosted: boolean; rows: ReviewedAsset[] };
 function groupRows(rows: ReviewedAsset[], repos: Repository[]) {
@@ -93,21 +94,79 @@ function BatchDialog({ groups, preview, close, clear }: {
   </Modal>;
 }
 
-export function AssetReviewActions({ rows, repos, selected, select }: {
-  rows: ReviewedAsset[]; repos: Repository[]; selected: ReviewedAsset[]; select: (rows: ReviewedAsset[]) => void;
+function ExportAll({ filters, total }: { filters: ReviewFilter; total: number }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const [progress, setProgress] = useState(0);
+  const stop = useRef<AbortController | null>(null);
+  useEffect(() => () => stop.current?.abort(), []);
+  const download = useMutation({
+    mutationFn: async (count: number) => {
+      const controller = new AbortController();
+      stop.current = controller;
+      setProgress(0);
+      const csv = await collectReviewCsv(count, async (offset, limit) => unwrap(await reviewAssets({
+        query: { ...filters, offset, limit, includeRevision: true }, signal: controller.signal,
+      })), setProgress, controller.signal);
+      if (controller.signal.aborted) return;
+      if (csv) downloadReview(csv);
+      else toast.error(t('review.incomplete'));
+    },
+    onError: (err) => { if (!stop.current?.signal.aborted) toast.apiError(err); },
+    onSettled: () => { stop.current = null; },
+  });
+  if (download.isPending) return <Button size="sm" variant="secondary" onClick={() => stop.current?.abort()}>
+    {t('background.cancelExport', { count: progress, total: download.variables })}
+  </Button>;
+  return <Button size="sm" variant="secondary" disabled={!total} onClick={() => download.mutate(total)}>
+    {t('review.exportAll', { count: total })}
+  </Button>;
+}
+
+export function AssetReviewActions({ rows, repos, selected, select, toggle, clearRepository, filters, total }: {
+  rows: ReviewedAsset[]; repos: Repository[]; selected: ReviewedAsset[];
+  clearRepository: (id: string) => void;
+  select: (rows: ReviewedAsset[]) => void; toggle: (rows: ReviewedAsset[]) => void; filters: ReviewFilter; total: number;
 }) {
   const { t } = useI18n();
   const [dialog, setDialog] = useState<{ preview: boolean; groups: Batch[] }>();
-  const all = selected.length === rows.length;
+  const [inspect, setInspect] = useState(false);
+  const [analysis, setAnalysis] = useState<ReviewedAsset[]>();
+  const ids = new Set(selected.map(assetKey));
+  const pageCount = rows.filter((row) => ids.has(assetKey(row))).length;
+  const all = !!rows.length && pageCount === rows.length;
   const open = (preview: boolean) => setDialog({ preview, groups: groupRows(selected, repos) });
-  return <div className="flex flex-wrap items-center gap-3 px-6 pb-3 text-xs">
-    <SelectionBox checked={all} mixed={!all && !!selected.length} label={t('review.selectAll')} onChange={() => select(all ? [] : rows)} />
-    <span className="mr-auto">{t('review.selected', { count: selected.length })}</span>
-    <Button size="sm" variant="secondary" onClick={() => exportReview(selected.length ? selected : rows)}>
+  return <div className="flex flex-wrap items-center gap-2 px-6 pb-3 text-xs">
+    <SelectionBox checked={all} mixed={!all && !!pageCount} disabled={!rows.length}
+      label={t('review.selectAll')} onChange={() => toggle(rows)} />
+    <div className="mr-auto flex items-center gap-1">
+      {selected.length ? <>
+        <Button size="sm" variant="ghost" onClick={() => setInspect(true)}>{t('review.across', { count: selected.length })}</Button>
+        <Button size="sm" variant="ghost" onClick={() => select([])}>{t('review.clear')}</Button>
+      </> : <span className="ml-1">{t('review.selected', { count: 0 })}</span>}
+    </div>
+    <Button size="sm" variant="secondary" disabled={!selected.length && !rows.length}
+      onClick={() => exportReview(selected.length ? selected : rows)}>
       {t(selected.length ? 'review.export' : 'review.page')}
     </Button>
+    <ExportAll filters={filters} total={total} />
+    <Button size="sm" variant="secondary" disabled={!selected.length} onClick={() => setAnalysis(selected)}>{t('review.space')}</Button>
     <Button size="sm" variant="secondary" disabled={!selected.length} onClick={() => open(false)}>{t('review.protect')}</Button>
     <Button size="sm" variant="secondary" disabled={!selected.length} onClick={() => open(true)}>{t('review.preview')}</Button>
-    {dialog && <BatchDialog {...dialog} close={() => setDialog(undefined)} clear={(id) => select(selected.filter((r) => r.repoId !== id))} />}
+    {analysis && <AssetReviewSpace selected={analysis} close={() => setAnalysis(undefined)} />}
+    {dialog && <BatchDialog {...dialog} close={() => setDialog(undefined)} clear={clearRepository} />}
+    {inspect && <Modal open title={t('review.across', { count: selected.length })} description={t('review.snapshot')}
+      onOpenChange={setInspect} size="xl">
+      <div className="divide-y divide-[var(--border-subtle)] text-xs">
+        {selected.map((row) => <div className="flex items-center gap-3 py-2" key={assetKey(row)}>
+          <span className="min-w-0 flex-1 break-all">{row.repoName}/{row.path}</span>
+          <code title={row.sha256}>{row.sha256.slice(0, 12)}…</code>
+          <Button size="sm" variant="ghost" onClick={() => {
+            toggle([row]);
+            if (selected.length === 1) setInspect(false);
+          }}>{t('review.remove')}</Button>
+        </div>)}
+      </div>
+    </Modal>}
   </div>;
 }

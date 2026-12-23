@@ -50,14 +50,15 @@ type SearchAssetList struct {
 }
 
 type AssetReviewInput struct {
-	View     string `query:"view" required:"true" enum:"expiring,idle,duplicates,large"`
-	RepoID   string `query:"repoId" format:"uuid"`
-	Query    string `query:"q" maxLength:"512" doc:"Literal substring of the stored path"`
-	SHA256   string `query:"sha256" doc:"Exact digest, for inspecting matching copies"`
-	Days     int    `query:"days" minimum:"1" maximum:"3650" default:"90" doc:"Idle days since both last download and last update. Unknown download dates are excluded."`
-	MinBytes int64  `query:"minBytes" minimum:"0" maximum:"9007199254740991" default:"0"`
-	Limit    int    `query:"limit" minimum:"1" maximum:"100" default:"20"`
-	Offset   int    `query:"offset" minimum:"0" default:"0"`
+	IncludeRevision bool   `query:"includeRevision" doc:"Return a change fingerprint across all matching rows for paged exports"`
+	View            string `query:"view" required:"true" enum:"expiring,idle,duplicates,large"`
+	RepoID          string `query:"repoId" format:"uuid"`
+	Query           string `query:"q" maxLength:"512" doc:"Literal substring of the stored path"`
+	SHA256          string `query:"sha256" doc:"Exact digest, for inspecting matching copies"`
+	Days            int    `query:"days" minimum:"1" maximum:"3650" default:"90" doc:"Idle days since both last download and last update. Unknown download dates are excluded."`
+	MinBytes        int64  `query:"minBytes" minimum:"0" maximum:"9007199254740991" default:"0"`
+	Limit           int    `query:"limit" minimum:"1" maximum:"1000" default:"20"`
+	Offset          int    `query:"offset" minimum:"0" default:"0"`
 }
 type ReviewedAsset struct {
 	RepoID           string     `json:"repoId"`
@@ -73,8 +74,9 @@ type ReviewedAsset struct {
 	HeldUntil        *time.Time `json:"heldUntil,omitempty"`
 }
 type AssetReviewList struct {
-	Items []ReviewedAsset `json:"items"`
-	Total int64           `json:"total"`
+	Revision string          `json:"revision,omitempty" doc:"Opaque change detector for a nonempty page, not an execution token"`
+	Items    []ReviewedAsset `json:"items"`
+	Total    int64           `json:"total"`
 }
 
 type RepositoryReportInput struct {
@@ -94,4 +96,33 @@ type RepositoryReport struct {
 type RepositoryReportList struct {
 	Items []RepositoryReport `json:"items"`
 	Total int64              `json:"total"`
+}
+
+type ReviewSpaceTarget struct {
+	RepoID       string `json:"repoId" format:"uuid"`
+	Path         string `json:"path" minLength:"1"`
+	SHA256       string `json:"sha256" pattern:"^[a-f0-9]{64}$"`
+	HoldRevision int64  `json:"holdRevision" minimum:"0"`
+}
+
+type ReviewSpaceRequest struct {
+	Targets []ReviewSpaceTarget `json:"targets" minItems:"1" maxItems:"100"`
+}
+
+type ReviewedObject struct {
+	PoolID     string `json:"poolId" format:"uuid"`
+	PoolName   string `json:"poolName"`
+	SHA256     string `json:"sha256"`
+	State      string `json:"state" enum:"shared,protected,recovery,legacy,exclusive"`
+	Selected   int64  `json:"selected"`
+	References int64  `json:"references"`
+	Bytes      int64  `json:"bytes"`
+}
+
+type ReviewSpaceResult struct {
+	Items           []ReviewedObject `json:"items" nullable:"false"`
+	Total           int              `json:"total" doc:"Distinct registered blobs, counted separately across storage pools"`
+	LogicalBytes    int64            `json:"logicalBytes"`
+	RegisteredBytes int64            `json:"registeredBytes"`
+	ExclusiveBytes  int64            `json:"exclusiveBytes" doc:"Upper bound for exclusive generation objects without file holds or recovery. Not a cleanup plan or a GC receipt."`
 }

@@ -27,7 +27,7 @@ func (s *Server) registerInventoryRoutes() {
 		if !ok {
 			return nil, toAPIError(ctx, domain.InvalidState("asset review unavailable"))
 		}
-		f := domain.AssetReviewFilter{View: in.View, Query: in.Query, Days: in.Days, MinBytes: in.MinBytes, Limit: in.Limit, Offset: in.Offset}
+		f := domain.AssetReviewFilter{IncludeRevision: in.IncludeRevision, View: in.View, Query: in.Query, Days: in.Days, MinBytes: in.MinBytes, Limit: in.Limit, Offset: in.Offset}
 		if in.RepoID != "" {
 			id, err := domain.ParseRepoID(in.RepoID)
 			if err != nil || id.IsZero() {
@@ -41,15 +41,49 @@ func (s *Server) registerInventoryRoutes() {
 			}
 			f.SHA256 = strings.ToLower(in.SHA256)
 		}
-		rows, total, err := store.ReviewAssets(ctx, f)
+		page, err := store.ReviewAssets(ctx, f)
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		out := api.AssetReviewList{Items: make([]api.ReviewedAsset, 0, len(rows)), Total: total}
-		for _, r := range rows {
+		out := api.AssetReviewList{Items: make([]api.ReviewedAsset, 0, len(page.Items)), Total: page.Total, Revision: page.Revision}
+		for _, r := range page.Items {
 			out.Items = append(out.Items, api.ReviewedAsset{RepoID: r.RepoID.String(), RepoName: r.RepoName, Path: r.Path, SHA256: r.SHA256, SizeBytes: r.SizeBytes, Copies: r.Copies, LastDownloadedAt: r.LastDownloadedAt, UpdatedAt: r.UpdatedAt, HoldRevision: r.HoldRevision, Held: r.Held, HeldUntil: r.HeldUntil})
 		}
 		return &struct{ Body api.AssetReviewList }{out}, nil
+	})
+	huma.Register(s.humaAPI, huma.Operation{
+		OperationID: "reviewAssetSpace", Method: http.MethodPost, Path: "/api/v1/asset-review/space",
+		Summary: "Estimate storage referenced by reviewed files without modifying them (admin only)", Tags: []string{"Artifacts"},
+	}, func(ctx context.Context, in *struct{ Body api.ReviewSpaceRequest }) (*struct{ Body api.ReviewSpaceResult }, error) {
+		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		store, ok := s.kernel.Store().(spi.AssetReviewStore)
+		if !ok {
+			return nil, toAPIError(ctx, domain.InvalidState("asset review unavailable"))
+		}
+		targets := make([]domain.ReviewTarget, 0, len(in.Body.Targets))
+		for _, t := range in.Body.Targets {
+			id, err := domain.ParseRepoID(t.RepoID)
+			if err != nil || id.IsZero() || !auth.ValidResourcePath(t.Path) || strings.HasPrefix(t.Path, "/") {
+				return nil, toAPIError(ctx, domain.InvalidInput("invalid repository or file path"))
+			}
+			targets = append(targets, domain.ReviewTarget{RepoID: id, Path: t.Path, SHA256: t.SHA256, HoldRevision: t.HoldRevision})
+		}
+		objects, err := store.ReviewSpace(ctx, targets)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		out := api.ReviewSpaceResult{Total: len(objects)}
+		for _, o := range objects {
+			out.LogicalBytes += o.LogicalBytes
+			out.RegisteredBytes += o.Bytes
+			if o.State == "exclusive" {
+				out.ExclusiveBytes += o.Bytes
+			}
+			out.Items = append(out.Items, api.ReviewedObject{PoolID: o.PoolID.String(), PoolName: o.PoolName, SHA256: o.SHA256, State: o.State, Selected: o.Selected, References: o.References, Bytes: o.Bytes})
+		}
+		return &struct{ Body api.ReviewSpaceResult }{out}, nil
 	})
 	huma.Register(s.humaAPI, huma.Operation{
 		OperationID: "listRepositoryReports", Method: http.MethodGet, Path: "/api/v1/repositories/{id}/reports",

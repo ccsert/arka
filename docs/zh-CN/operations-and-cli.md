@@ -21,7 +21,7 @@ arkactl --profile prod ready --json
 | :--- | :--- |
 | **健康、身份与版本** | `health`、`ready`、`auth whoami`、`auth logout`、`auth change-password`、`version`、`overview`、`observability`、`branding get|update|reset` |
 | **格式与仓库** | `formats list`、`repo list`、`repo get <id>`、`repo create`、`repo update <id>`、`repo delete <id>`、`repo snippets <id>`、`repo promote <id>` |
-| **资产、属性与全局搜索** | `asset list|tree|inspect|upload|download`、`properties get|set|delete`、`search --sha256 <hash> --property key=value` |
+| **资产、属性与全局搜索** | `asset list|tree|inspect|upload|download|review|space`、`properties get|set|delete`、`search --sha256 <hash> --property key=value` |
 | **构建与不可变晋级** | `builds list|get|create|delete|promote --dry-run` |
 | **用户、团队与 Workload OIDC** | `users`、`teams`、`grants`、`tokens create --scope read --expires-in-days 30`、`tokens revoke <id>`、`auth workload-providers`、`auth exchange-oidc`、`ldap`、`oidc` |
 | **供应链与许可证门禁** | `security scanner status`、`security policy get|set <repo-id>`、`security licenses get|set|summary <repo-id>`、`security scans list|get|trigger`、`security allowlists`、`security sboms`、`security signatures`、`security signing-keys` |
@@ -110,13 +110,16 @@ arkactl grants explain "$USER_ID" --q releases --path builds/101/index.html --js
 | 重复内容 | 同一 SHA-256 在全库出现至少两次。先按全库统计路径数，再筛选仓库或路径。点击路径数可查看该摘要的所有副本 |
 | 大文件 | 按逻辑大小降序排列，可设置最小字节数 |
 
-勾选本页文件后可以批量操作，每页最多 20 项。更换视图、过滤条件或页码后需重新选择。
+点击「常用筛选」可为当前视图、仓库、路径搜索、闲置天数和大小门槛命名。记录保存在当前浏览器，按登录账号区分。仓库不可用时不能应用该筛选。应用后从第一页开始，不保存文件选择。
 
-- **导出 CSV**　未勾选时导出本页，勾选后只导出所选行。包含仓库、路径、摘要、大小、时间、保护状态与副本数。副本数仅在重复内容视图中提供。
+每页展示 20 项，支持跨页选择最多 100 条路径。表头勾选框仅改变当前页。点击已选数量可核对仓库、路径及摘要，逐条移出或清空。更换视图、筛选条件或展开某个摘要的全部副本时会清空选择。同一路径的摘要或保护版本变化后，需显式重新勾选。
+
+- **导出 CSV**　可导出当前页、勾选时记录的跨页清单或全部筛选结果。完整导出从第一页开始，每次最多读取 1,000 行，支持取消。若总数、分页长度或结果版本不一致，将停止并丢弃本次下载。繁忙仓库可按仓库或路径缩小范围后重试。导出包含仓库、路径、摘要、大小、时间、保护状态及重复视图的副本数。
+- **空间分析**　核对所选文件的逻辑大小、去重后的登记对象大小和预计可释放上限。该操作仅查询元数据。
 - **批量保护**　按托管仓库分别核对路径、摘要、期限并确认。每个仓库独立提交，已永久保护的文件会跳过。页面提交 `extendOnly: true`，数据库拒绝缩短期限。文件摘要或保护版本发生变化时，当前仓库整批失败，请刷新后重新选择。解除保护或缩短期限需在文件或留存设置中另行操作。
 - **整仓清理预演**　所选文件决定要评估的仓库。每个仓库按已保存策略独立生成后台预演，范围包括未选文件。点击任务链接查看候选清单。尚未配置策略的仓库可从提示进入留存设置。
 
-`GET /api/v1/asset-review` 支持 `repoId`、`q`、`sha256`、`limit` 和 `offset`。路径搜索不区分大小写。多个逻辑文件可能共享存储对象，不能将重复文件大小相加当作实际可回收空间。
+`GET /api/v1/asset-review` 支持 `repoId`、`q`、`sha256`、`limit` 和 `offset`。路径搜索不区分大小写。设置 `includeRevision=true` 后，非空页额外返回匹配全集的变化指纹 `revision`，客户端可比较连续请求是否一致。它无法锁定数据或授权执行清理。
 
 ```bash
 arkactl asset review --view expiring --json
@@ -124,6 +127,28 @@ arkactl asset review --view idle --days 90 --json
 arkactl asset review --view duplicates --q release --json
 arkactl asset review --view large --min-bytes 104857600 --json
 ```
+
+### 核对共享对象占用
+
+`POST /api/v1/asset-review/space` 仅允许平台管理员调用。从治理结果中提取 `repoId`、`path`、`sha256` 和 `holdRevision`，每条路径只提交一次。任一文件缺失、摘要或保护版本不匹配时，整批返回 409。刷新清单后重新选择。
+
+```bash
+arkactl asset review --view duplicates --limit 100 --json \
+  | jq '{targets: [.items[] | {repoId, path, sha256, holdRevision}]}' > selected.json
+arkactl asset space --data @selected.json --json
+```
+
+同一份 24 B 文件在同一存储池被两条路径引用，选一条时仍有其他引用，可释放上限为 0 B。全部选中时，逻辑大小为 48 B，登记对象为 24 B。若另一存储池保存了同摘要的独立对象，则按该池单独计算。
+
+| 对象状态 | 判断依据，按表中顺序取首个命中项 |
+| --- | --- |
+| `shared` | 尚有未选路径引用同一对象，包含当前筛选范围以外的引用 |
+| `protected` | 所选路径中至少一条存在有效文件保护 |
+| `recovery` | 回收站仍引用该对象，或对应仓库已配置恢复期 |
+| `legacy` | 旧版存储地址可能被多个存储池共用，需由实际垃圾回收流程核实 |
+| `exclusive` | 仅所选路径引用，且未命中前述条件，计入 `exclusiveBytes` |
+
+估算只覆盖所选对象，未执行留存策略或构建、版本分组检查。整仓预演还可能包含未选择的文件。以实际执行记录和存储池垃圾回收结果核对释放量。
 
 ## 浏览和下载制品
 

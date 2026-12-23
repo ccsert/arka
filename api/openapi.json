@@ -557,6 +557,10 @@
               "null"
             ]
           },
+          "revision": {
+            "description": "Opaque change detector for a nonempty page, not an execution token",
+            "type": "string"
+          },
           "total": {
             "format": "int64",
             "type": "integer"
@@ -8398,6 +8402,110 @@
         },
         "type": "object"
       },
+      "ReviewSpaceRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/ReviewSpaceRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewSpaceTarget"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "targets"
+        ],
+        "type": "object"
+      },
+      "ReviewSpaceResult": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/ReviewSpaceResult.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "exclusiveBytes": {
+            "description": "Upper bound for exclusive generation objects without file holds or recovery. Not a cleanup plan or a GC receipt.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewedObject"
+            },
+            "type": "array"
+          },
+          "logicalBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "registeredBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Distinct registered blobs, counted separately across storage pools",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "logicalBytes",
+          "registeredBytes",
+          "exclusiveBytes"
+        ],
+        "type": "object"
+      },
+      "ReviewSpaceTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "holdRevision": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "repoId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repoId",
+          "path",
+          "sha256",
+          "holdRevision"
+        ],
+        "type": "object"
+      },
       "ReviewedAsset": {
         "additionalProperties": false,
         "properties": {
@@ -8453,6 +8561,53 @@
           "updatedAt",
           "holdRevision",
           "held"
+        ],
+        "type": "object"
+      },
+      "ReviewedObject": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "poolId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "poolName": {
+            "type": "string"
+          },
+          "references": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "selected": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "shared",
+              "protected",
+              "recovery",
+              "legacy",
+              "exclusive"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "poolId",
+          "poolName",
+          "sha256",
+          "state",
+          "selected",
+          "references",
+          "bytes"
         ],
         "type": "object"
       },
@@ -12230,6 +12385,16 @@
         "operationId": "reviewAssets",
         "parameters": [
           {
+            "description": "Return a change fingerprint across all matching rows for paged exports",
+            "explode": false,
+            "in": "query",
+            "name": "includeRevision",
+            "schema": {
+              "description": "Return a change fingerprint across all matching rows for paged exports",
+              "type": "boolean"
+            }
+          },
+          {
             "explode": false,
             "in": "query",
             "name": "view",
@@ -12307,7 +12472,7 @@
             "schema": {
               "default": 20,
               "format": "int64",
-              "maximum": 100,
+              "maximum": 1000,
               "minimum": 1,
               "type": "integer"
             }
@@ -12347,6 +12512,47 @@
           }
         },
         "summary": "Review expiring holds, idle files, duplicate content or large files across repositories (admin only)",
+        "tags": [
+          "Artifacts"
+        ]
+      }
+    },
+    "/api/v1/asset-review/space": {
+      "post": {
+        "operationId": "reviewAssetSpace",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewSpaceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewSpaceResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Estimate storage referenced by reviewed files without modifying them (admin only)",
         "tags": [
           "Artifacts"
         ]

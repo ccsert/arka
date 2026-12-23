@@ -160,6 +160,10 @@ export type AssetReviewList = {
      */
     readonly $schema?: string;
     items: Array<ReviewedAsset> | null;
+    /**
+     * Opaque change detector for a nonempty page, not an execution token
+     */
+    revision?: string;
     total: number;
 };
 
@@ -2637,6 +2641,39 @@ export type RetryFailedMigrationRequest = {
     repository?: string;
 };
 
+export type ReviewSpaceRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    targets: Array<ReviewSpaceTarget> | null;
+};
+
+export type ReviewSpaceResult = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Upper bound for exclusive generation objects without file holds or recovery. Not a cleanup plan or a GC receipt.
+     */
+    exclusiveBytes: number;
+    items: Array<ReviewedObject>;
+    logicalBytes: number;
+    registeredBytes: number;
+    /**
+     * Distinct registered blobs, counted separately across storage pools
+     */
+    total: number;
+};
+
+export type ReviewSpaceTarget = {
+    holdRevision: number;
+    path: string;
+    repoId: string;
+    sha256: string;
+};
+
 export type ReviewedAsset = {
     /**
      * Catalog-wide count of paths with this digest in duplicate view
@@ -2658,6 +2695,16 @@ export type ReviewedAsset = {
     sha256: string;
     sizeBytes: number;
     updatedAt: string;
+};
+
+export type ReviewedObject = {
+    bytes: number;
+    poolId: string;
+    poolName: string;
+    references: number;
+    selected: number;
+    sha256: string;
+    state: 'shared' | 'protected' | 'recovery' | 'legacy' | 'exclusive';
 };
 
 export type RoutingRule = {
@@ -3898,6 +3945,10 @@ export type AssetListWritable = {
 
 export type AssetReviewListWritable = {
     items: Array<ReviewedAsset> | null;
+    /**
+     * Opaque change detector for a nonempty page, not an execution token
+     */
+    revision?: string;
     total: number;
 };
 
@@ -5249,6 +5300,24 @@ export type RetryFailedMigrationRequestWritable = {
     repository?: string;
 };
 
+export type ReviewSpaceRequestWritable = {
+    targets: Array<ReviewSpaceTarget> | null;
+};
+
+export type ReviewSpaceResultWritable = {
+    /**
+     * Upper bound for exclusive generation objects without file holds or recovery. Not a cleanup plan or a GC receipt.
+     */
+    exclusiveBytes: number;
+    items: Array<ReviewedObject>;
+    logicalBytes: number;
+    registeredBytes: number;
+    /**
+     * Distinct registered blobs, counted separately across storage pools
+     */
+    total: number;
+};
+
 export type RoutingRuleWritable = {
     createdAt: string;
     description?: string;
@@ -6120,6 +6189,10 @@ export type ReviewAssetsData = {
     body?: never;
     path?: never;
     query: {
+        /**
+         * Return a change fingerprint across all matching rows for paged exports
+         */
+        includeRevision?: boolean;
         view: 'expiring' | 'idle' | 'duplicates' | 'large';
         repoId?: string;
         /**
@@ -6158,6 +6231,31 @@ export type ReviewAssetsResponses = {
 };
 
 export type ReviewAssetsResponse = ReviewAssetsResponses[keyof ReviewAssetsResponses];
+
+export type ReviewAssetSpaceData = {
+    body: ReviewSpaceRequestWritable;
+    path?: never;
+    query?: never;
+    url: '/api/v1/asset-review/space';
+};
+
+export type ReviewAssetSpaceErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ReviewAssetSpaceError = ReviewAssetSpaceErrors[keyof ReviewAssetSpaceErrors];
+
+export type ReviewAssetSpaceResponses = {
+    /**
+     * OK
+     */
+    200: ReviewSpaceResult;
+};
+
+export type ReviewAssetSpaceResponse = ReviewAssetSpaceResponses[keyof ReviewAssetSpaceResponses];
 
 export type GetAssetSbomData = {
     body?: never;

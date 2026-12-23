@@ -186,6 +186,7 @@ type GrantBatch struct {
 }
 
 type AssetReviewFilter struct {
+	IncludeRevision     bool
 	View, Query, SHA256 string
 	RepoID              *RepoID
 	Days, Limit, Offset int
@@ -200,4 +201,22 @@ type AssetReview struct {
 	LastDownloadedAt, HeldUntil *time.Time
 	Held                        bool
 	HoldRevision                int64
+}
+
+type AssetReviewPage struct {
+	Items    []AssetReview
+	Total    int64
+	Revision string
+}
+
+type ReviewTarget struct {
+	RepoID       RepoID
+	Path, SHA256 string
+	HoldRevision int64
+}
+
+type ReviewedObject struct {
+	PoolID                                    PoolID
+	PoolName, SHA256, State                   string
+	Selected, References, Bytes, LogicalBytes int64
 }
