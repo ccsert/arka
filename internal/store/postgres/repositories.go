@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/ccsert/arka/internal/domain"
@@ -471,4 +473,27 @@ func (s *Store) SortRepositoryDirectory(ctx context.Context, visible, readableUs
 		return nil, domain.Internal("sort repository directory", err)
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[domain.RepoID])
+}
+
+// Acquire locks in stable order. Recheck usage under the same row lock
+// taken by asset publication, including writes since the review screen.
+func (s *Store) SetRepositoryQuotas(ctx context.Context, change domain.RepositoryQuotas) error {
+	targets := slices.Clone(change.Targets)
+	slices.SortFunc(targets, func(a, b domain.RepositoryQuotaTarget) int {
+		return strings.Compare(a.RepoID.String(), b.RepoID.String())
+	})
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		for _, target := range targets {
+			tag, err := tx.Exec(ctx, `UPDATE repositories SET quota_bytes=$3,quota_warn_percent=$4,
+ updated_at=greatest(clock_timestamp(),updated_at+interval '1 microsecond')
+ WHERE id=$1 AND updated_at=$2 AND repo_type<>'group' AND ($3::bigint=0 OR used_bytes<=$3)`, target.RepoID, target.ExpectedUpdatedAt, change.Bytes, change.WarnPercent)
+			if err != nil {
+				return domain.Internal("set repository quotas", err)
+			}
+			if tag.RowsAffected() != 1 {
+				return domain.Conflict("repository changed, is a group or exceeds the new quota; reload and review the batch")
+			}
+		}
+		return nil
+	})
 }

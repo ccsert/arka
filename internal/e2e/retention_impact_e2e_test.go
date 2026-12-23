@@ -203,6 +203,25 @@ func TestLiveGroupedProtection(t *testing.T) {
 		if !slices.Contains(old.DeletedPaths, sibling) {
 			t.Fatalf("baseline: %v", old.DeletedPaths)
 		}
+		detail, err := c.GetRepositoryAssetDetail(ctx, repo.ID, &client.GetRepositoryAssetDetailParams{Path: anchor})
+		mustV10(t, err)
+		target := api.RetentionHoldTarget{Path: anchor, SHA256: detail.Asset.SHA256}
+		mustV10(t, c.ChangeRetentionHolds(ctx, repo.ID, api.ChangeRetentionHoldsRequest{Action: "protect", Targets: []api.RetentionHoldTarget{target}}))
+		held, err := c.RunRepositoryRetention(ctx, repo.ID, api.RetentionRunRequest{DryRun: true})
+		mustV10(t, err)
+		if held.GuardedFiles < 2 || slices.Contains(held.DeletedPaths, sibling) || !slices.Contains(held.DeletedPaths, discard) {
+			t.Fatal(held)
+		}
+		why, err := c.ExplainRetention(ctx, repo.ID, &client.ExplainRetentionParams{Path: sibling})
+		mustV10(t, err)
+		if !why.Held || why.Reason != "unit" || why.GuardPath != anchor || why.Build != "" {
+			t.Fatal(why)
+		}
+		holds, err := c.ListRetentionHolds(ctx, repo.ID, nil)
+		mustV10(t, err)
+		mustV10(t, c.ChangeRetentionHolds(ctx, repo.ID, api.ChangeRetentionHoldsRequest{Action: "release", Targets: []api.RetentionHoldTarget{holds.Items[0].RetentionHoldTarget}}))
+		old, err = c.RunRepositoryRetention(ctx, repo.ID, api.RetentionRunRequest{DryRun: true})
+		mustV10(t, err)
 		_, err = c.CreateBuild(ctx, api.CreateBuildRequest{Name: repo.Name, Number: "1", Status: "success", Artifacts: []api.BuildArtifactReference{{RepositoryID: repo.ID, Path: anchor}}})
 		mustV10(t, err)
 		_, err = c.RunRepositoryRetention(ctx, repo.ID, api.RetentionRunRequest{PlanID: old.PlanID})

@@ -41,15 +41,12 @@ func (s *Store) StreamBindingAssets(ctx context.Context, id domain.RepoID, mode 
 }
 
 func (s *Store) streamRetentionRows(ctx context.Context, id domain.RepoID, mode string, visit func(domain.Asset, string) error) error {
-	query := `SELECT path,size_bytes,created_at,updated_at,last_downloaded_at,role_override,'' FROM assets a WHERE repo_id=$1`
-	args := []any{id}
-	if mode != "" && mode != "off" {
-		query = `WITH refs AS (` + buildReferences + `)
-  SELECT a.path,a.size_bytes,a.created_at,a.updated_at,a.last_downloaded_at,a.role_override,coalesce(r.reason,'')
-  FROM assets a LEFT JOIN refs r ON r.path=a.path AND r.sha256=a.sha256 WHERE a.repo_id=$1`
-		args = append(args, mode)
-	}
-	rows, err := s.readQueries(ctx).Query(ctx, query+` ORDER BY updated_at DESC,created_at DESC,a.path COLLATE "C"`, args...)
+	refs, args := retentionReferences(id, mode)
+	query := `WITH refs AS (` + refs + `)
+ SELECT a.path,a.size_bytes,a.created_at,a.updated_at,a.last_downloaded_at,a.role_override,coalesce(r.reason,'')
+ FROM assets a LEFT JOIN refs r ON r.path=a.path AND r.sha256=a.sha256 WHERE a.repo_id=$1
+ ORDER BY a.updated_at DESC,a.created_at DESC,a.path COLLATE "C"`
+	rows, err := s.readQueries(ctx).Query(ctx, query, args...)
 	if err != nil {
 		return domain.Internal("read retention assets", err)
 	}

@@ -1440,6 +1440,11 @@ export const zRepositoryFormatConfig = z.object({
     repodataDepth: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(5)).optional()
 });
 
+export const zRepositoryQuotaTarget = z.object({
+    expectedUpdatedAt: z.string().datetime(),
+    repoId: z.string().uuid()
+});
+
 export const zRestoreRetentionRequest = z.object({
     $schema: z.string().url().readonly().optional(),
     action: z.enum(['preview', 'restore']),
@@ -1538,6 +1543,7 @@ export const zRetentionExplanation = z.object({
     evaluatedAt: z.string().datetime(),
     groups: z.array(z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })).nullish(),
     guardPath: z.string().optional(),
+    held: z.boolean().optional(),
     keptBy: z.array(z.string()).nullish(),
     matches: z.array(z.string()).nullish(),
     path: z.string(),
@@ -1550,6 +1556,7 @@ export const zRetentionExplanation = z.object({
         'protected',
         'latest',
         'release',
+        'hold',
         'build',
         'promoted',
         'age',
@@ -1568,6 +1575,40 @@ export const zRetentionHistoryItemList = z.object({
     $schema: z.string().url().readonly().optional(),
     items: z.array(zRetentionCandidate).nullable(),
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
+});
+
+export const zRetentionHold = z.object({
+    expiresAt: z.string().datetime().optional(),
+    path: z.string().min(1),
+    revision: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    state: z.enum([
+        'active',
+        'expiring',
+        'expired',
+        'unmatched'
+    ]),
+    updatedAt: z.string().datetime()
+});
+
+export const zRetentionHoldList = z.object({
+    $schema: z.string().url().readonly().optional(),
+    expiring: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    items: z.array(zRetentionHold).nullable(),
+    total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
+});
+
+export const zRetentionHoldTarget = z.object({
+    path: z.string().min(1),
+    revision: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/)
+});
+
+export const zChangeRetentionHoldsRequest = z.object({
+    $schema: z.string().url().readonly().optional(),
+    action: z.enum(['protect', 'release']),
+    days: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(3650)),
+    targets: z.array(zRetentionHoldTarget).min(1).max(100).nullable()
 });
 
 export const zRetentionInventory = z.object({
@@ -1972,6 +2013,13 @@ export const zSetRecoveryDaysRequest = z.object({
     $schema: z.string().url().readonly().optional(),
     days: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(30)),
     expectedUpdatedAt: z.string().datetime()
+});
+
+export const zSetRepositoryQuotasRequest = z.object({
+    $schema: z.string().url().readonly().optional(),
+    quotaBytes: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(9007199254740991)),
+    quotaWarnPercent: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(100)),
+    targets: z.array(zRepositoryQuotaTarget).min(1).max(100).nullable()
 });
 
 export const zSetRetentionArchiveRequest = z.object({
@@ -2921,6 +2969,12 @@ export const zChangeRetentionBindingsRequestWritable = z.object({
     repoIds: z.array(z.string()).min(1).max(100).nullable()
 });
 
+export const zChangeRetentionHoldsRequestWritable = z.object({
+    action: z.enum(['protect', 'release']),
+    days: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(3650)),
+    targets: z.array(zRetentionHoldTarget).min(1).max(100).nullable()
+});
+
 export const zClientSnippetListWritable = z.object({
     items: z.array(zClientSnippet).nullable(),
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
@@ -3709,6 +3763,7 @@ export const zRetentionExplanationWritable = z.object({
     evaluatedAt: z.string().datetime(),
     groups: z.array(z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })).nullish(),
     guardPath: z.string().optional(),
+    held: z.boolean().optional(),
     keptBy: z.array(z.string()).nullish(),
     matches: z.array(z.string()).nullish(),
     path: z.string(),
@@ -3721,6 +3776,7 @@ export const zRetentionExplanationWritable = z.object({
         'protected',
         'latest',
         'release',
+        'hold',
         'build',
         'promoted',
         'age',
@@ -3742,6 +3798,12 @@ export const zRetentionHistoryItemListWritable = z.object({
 
 export const zRetentionHistoryListWritable = z.object({
     items: z.array(zRetentionHistoryEntry).nullable(),
+    total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
+});
+
+export const zRetentionHoldListWritable = z.object({
+    expiring: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }),
+    items: z.array(zRetentionHold).nullable(),
     total: z.coerce.bigint().min(BigInt('-9223372036854775808'), { message: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
@@ -3944,6 +4006,12 @@ export const zSetAssetPropertiesRequestWritable = z.object({
 export const zSetRecoveryDaysRequestWritable = z.object({
     days: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(30)),
     expectedUpdatedAt: z.string().datetime()
+});
+
+export const zSetRepositoryQuotasRequestWritable = z.object({
+    quotaBytes: z.coerce.bigint().gte(BigInt(0)).lte(BigInt(9007199254740991)),
+    quotaWarnPercent: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(100)),
+    targets: z.array(zRepositoryQuotaTarget).min(1).max(100).nullable()
 });
 
 export const zSetRetentionArchiveRequestWritable = z.object({
@@ -5449,6 +5517,32 @@ export const zRestoreRetentionPath = z.object({
  */
 export const zRestoreRetentionResponse = zRestoreSummary;
 
+export const zListRetentionHoldsPath = z.object({
+    id: z.string().uuid()
+});
+
+export const zListRetentionHoldsQuery = z.object({
+    limit: z.coerce.bigint().gte(BigInt(1)).lte(BigInt(100)).optional().default(BigInt(20)),
+    offset: z.coerce.bigint().gte(BigInt(0)).max(BigInt('9223372036854775807'), { message: 'Invalid value: Expected int64 to be <= 9223372036854775807' }).optional().default(BigInt(0)),
+    path: z.string().optional()
+});
+
+/**
+ * OK
+ */
+export const zListRetentionHoldsResponse = zRetentionHoldList;
+
+export const zChangeRetentionHoldsBody = zChangeRetentionHoldsRequestWritable;
+
+export const zChangeRetentionHoldsPath = z.object({
+    id: z.string().uuid()
+});
+
+/**
+ * No Content
+ */
+export const zChangeRetentionHoldsResponse = z.void();
+
 export const zSetRetentionProtectionBody = zSetRetentionProtectionRequestWritable;
 
 export const zSetRetentionProtectionPath = z.object({
@@ -5681,6 +5775,13 @@ export const zGetRepositorySnippetsPath = z.object({
  * OK
  */
 export const zGetRepositorySnippetsResponse = zClientSnippetList;
+
+export const zSetRepositoryQuotasBody = zSetRepositoryQuotasRequestWritable;
+
+/**
+ * No Content
+ */
+export const zSetRepositoryQuotasResponse = z.void();
 
 /**
  * OK

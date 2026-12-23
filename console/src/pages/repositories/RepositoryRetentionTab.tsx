@@ -21,6 +21,7 @@ import { useI18n } from '../../lib/i18n';
 import { hasSemanticRetentionSummary, resolveRetentionVersionGrouping } from '../../lib/m4Payloads';
 import type { Repository, RetentionRule, RetentionRunRequest, UpsertRetentionPolicyRequest } from '../../client/types.gen';
 import { retentionTemplates, type RetentionTemplate } from '../../lib/retentionTemplates';
+import { HoldManager } from '../../components/RetentionHolds';
 import { BackgroundPreview } from './BackgroundPreview';
 import { RetentionProtection } from './RetentionProtection';
 import { RecoverySettings } from './RetentionRecovery';
@@ -65,7 +66,11 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
   const dirty = !managed && (!saved || changedElsewhere || JSON.stringify(rule) !== JSON.stringify(baseline));
   const mode = !enabled ? 'off' : manualOnly ? 'manual' : 'scheduled';
   const savedMode = !saved?.enabled ? 'off' : saved.manualOnly ? 'manual' : 'scheduled';
-  const previewKey = JSON.stringify([saved?.updatedAt, rule]);
+  // This tab stays mounted while holds are edited in the file inspector or HTML directory.
+  const { data: holdChanges } = useQuery({
+    queryKey: ['repository', id, 'hold-changes'], enabled: false, initialData: 0, queryFn: () => 0,
+  });
+  const previewKey = JSON.stringify([saved?.updatedAt, rule, holdChanges]);
   const body: UpsertRetentionPolicyRequest = {
     ...rule, includeRegex: includeRegex.trim(), excludeRegex: excludeRegex.trim(),
     rules: repo.type === 'hosted' ? rules.map((group) => ({
@@ -203,6 +208,8 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
                     </div>
                   )}
                 </div>
+                {repo.type === 'hosted' && (notConfigured || saved?.fileProtectionSupported) &&
+                  <HoldManager key={id} id={id} name={repo.name} busy={busy} changed={() => runRetentionMut.reset()} />}
                 <RetentionHistory key={id} id={id} name={repo.name} />
                 {repo.type === 'hosted' && <Link to={`/retention?repo=${id}`} className="inline-flex items-center gap-1 text-xs text-[var(--accent)] hover:underline">
                   {t('nav.retention')} <ArrowRight className="size-3" />

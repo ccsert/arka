@@ -56,15 +56,12 @@ func (s *Service) SetProtection(ctx context.Context, actor domain.Principal, id 
 	return store.SetRetentionProtection(ctx, id, expected, p)
 }
 
-func (s *Service) buildPaths(ctx context.Context, id domain.RepoID, mode string) (map[string]string, error) {
-	if mode == "" || mode == "off" {
-		return nil, nil
-	}
-	store, ok := s.retention.(spi.RetentionProtectionStore)
+func (s *Service) protectedPaths(ctx context.Context, id domain.RepoID, mode string) (map[string]string, error) {
+	store, ok := s.retention.(spi.RetentionGuardStore)
 	if !ok {
-		return nil, domain.InvalidState("build protection unavailable")
+		return nil, domain.InvalidState("retention guards unavailable")
 	}
-	return store.ProtectedBuildPaths(ctx, id, mode)
+	return store.ProtectedRetentionPaths(ctx, id, mode)
 }
 
 type Condition struct {
@@ -73,6 +70,7 @@ type Condition struct {
 }
 
 type Explanation struct {
+	Held                                 bool
 	GuardPath                            string
 	Conditions                           []Condition
 	Path, Reason, Build, ProtectedPrefix string
@@ -140,7 +138,7 @@ func (s retentionSelection) fileSequence(pol domain.RetentionPolicy) func(domain
 		protected := s.protected(a)
 		locked := pol.ProtectedPrefix != "" && strings.HasPrefix(a.Path, pol.ProtectedPrefix)
 		if detail != nil {
-			detail.Build = build
+			detail.setGuard(build)
 			if locked {
 				detail.ProtectedPrefix = pol.ProtectedPrefix
 			}
@@ -193,5 +191,13 @@ func (s retentionSelection) fileSequence(pol domain.RetentionPolicy) func(domain
 			return build
 		}
 		return "candidate"
+	}
+}
+
+func (e *Explanation) setGuard(reason string) {
+	e.Held = reason == "hold"
+	e.Build = ""
+	if !e.Held {
+		e.Build = reason
 	}
 }

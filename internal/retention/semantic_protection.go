@@ -87,7 +87,7 @@ func planWithGuards(ctx context.Context, planner spi.SemanticRetentionPlanner, i
 		switch {
 		case anchor != "" && anchor != focus.Path:
 			focus.GuardPath = anchor
-			focus.Build = builds[anchor]
+			focus.setGuard(builds[anchor])
 			if pol.ProtectedPrefix != "" && strings.HasPrefix(anchor, pol.ProtectedPrefix) {
 				focus.ProtectedPrefix = pol.ProtectedPrefix
 			}

@@ -530,3 +530,7 @@ func TestSharedAliasRetirementDoesNotReportPhysicalSavings(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func (*fakeRetentionStore) ProtectedRetentionPaths(context.Context, domain.RepoID, string) (map[string]string, error) {
+	return nil, nil
+}

@@ -75,3 +75,24 @@ type RetentionOverview struct {
 	Total  int64
 	Totals RetentionTotals
 }
+
+type RetentionHoldTarget struct {
+	Path, SHA256 string
+	Revision     int64
+}
+type RetentionHold struct {
+	RetentionHoldTarget
+	UpdatedAt time.Time
+	ExpiresAt *time.Time
+	State     string
+}
+type RetentionHoldChange struct {
+	RepoID  RepoID
+	Targets []RetentionHoldTarget
+	Release bool
+	Days    int
+}
+type RetentionHoldPage struct {
+	Items           []RetentionHold
+	Total, Expiring int64
+}

@@ -1974,6 +1974,51 @@
         ],
         "type": "object"
       },
+      "ChangeRetentionHoldsRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/ChangeRetentionHoldsRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "protect",
+              "release"
+            ],
+            "type": "string"
+          },
+          "days": {
+            "description": "Whole 24-hour periods from now, zero for permanent protection or release",
+            "format": "int64",
+            "maximum": 3650,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/RetentionHoldTarget"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action",
+          "days",
+          "targets"
+        ],
+        "type": "object"
+      },
       "ClientSnippet": {
         "additionalProperties": false,
         "properties": {
@@ -6628,6 +6673,24 @@
         ],
         "type": "object"
       },
+      "RepositoryQuotaTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "expectedUpdatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "repoId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repoId",
+          "expectedUpdatedAt"
+        ],
+        "type": "object"
+      },
       "RepositoryRetentionTotals": {
         "additionalProperties": false,
         "properties": {
@@ -7059,6 +7122,9 @@
             "description": "Protected member retaining this group",
             "type": "string"
           },
+          "held": {
+            "type": "boolean"
+          },
           "keptBy": {
             "items": {
               "type": "string"
@@ -7104,6 +7170,7 @@
               "protected",
               "latest",
               "release",
+              "hold",
               "build",
               "promoted",
               "age",
@@ -7266,6 +7333,113 @@
         "required": [
           "items",
           "total"
+        ],
+        "type": "object"
+      },
+      "RetentionHold": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "path": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "revision": {
+            "description": "Zero for creation, otherwise the last reviewed hold revision",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "expiring",
+              "expired",
+              "unmatched"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "updatedAt",
+          "path",
+          "sha256",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "RetentionHoldList": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RetentionHoldList.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "expiring": {
+            "description": "Matching files whose protection ends in the next seven days",
+            "format": "int64",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RetentionHold"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "expiring"
+        ],
+        "type": "object"
+      },
+      "RetentionHoldTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "revision": {
+            "description": "Zero for creation, otherwise the last reviewed hold revision",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "sha256",
+          "revision"
         ],
         "type": "object"
       },
@@ -7489,7 +7663,7 @@
             "type": "string"
           },
           "guardedFiles": {
-            "description": "Otherwise eligible files spared by build or release protection",
+            "description": "Otherwise eligible files spared by a file hold, build reference or protected directory",
             "format": "int64",
             "type": "integer"
           },
@@ -7725,7 +7899,7 @@
             "type": "string"
           },
           "guardedFiles": {
-            "description": "Otherwise eligible files spared by build or release protection",
+            "description": "Otherwise eligible files spared by a file hold, build reference or protected directory",
             "format": "int64",
             "type": "integer"
           },
@@ -8691,6 +8865,50 @@
         "required": [
           "expectedUpdatedAt",
           "days"
+        ],
+        "type": "object"
+      },
+      "SetRepositoryQuotasRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/SetRepositoryQuotasRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "quotaBytes": {
+            "description": "Per-repository hard quota in bytes. Zero removes the cap.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "quotaWarnPercent": {
+            "format": "int64",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/RepositoryQuotaTarget"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "targets",
+          "quotaBytes",
+          "quotaWarnPercent"
         ],
         "type": "object"
       },
@@ -16082,6 +16300,124 @@
         ]
       }
     },
+    "/api/v1/repositories/{id}/retention/holds": {
+      "get": {
+        "operationId": "listRetentionHolds",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 20,
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Optional exact stored path",
+            "explode": false,
+            "in": "query",
+            "name": "path",
+            "schema": {
+              "description": "Optional exact stored path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionHoldList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List file holds and upcoming expirations (admin only)",
+        "tags": [
+          "Retention"
+        ]
+      },
+      "put": {
+        "operationId": "changeRetentionHolds",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeRetentionHoldsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Protect or release reviewed files atomically for retention only (admin only)",
+        "tags": [
+          "Retention"
+        ]
+      }
+    },
     "/api/v1/repositories/{id}/retention/protection": {
       "put": {
         "operationId": "setRetentionProtection",
@@ -17121,6 +17457,40 @@
           }
         },
         "summary": "Get format-specific client configuration snippets",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/v1/repository-quotas": {
+      "put": {
+        "operationId": "setRepositoryQuotas",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetRepositoryQuotasRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Set quotas on reviewed hosted or proxy repositories atomically (admin only)",
         "tags": [
           "Repositories"
         ]

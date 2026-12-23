@@ -27,6 +27,7 @@ import {
 import type { Repository } from '../client/types.gen';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { RepositoryBatch } from '../components/RepositoryBatch';
 import { RepositoryClientEndpoint } from '../components/RepositoryClientEndpoint';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ErrorState } from '../components/ui/ErrorState';
@@ -321,6 +322,7 @@ export function RepositoriesPage() {
       {isAdmin && selected.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-6 py-2 text-xs">
           <span className="mr-1 font-medium tabular-nums" role="status">{t('repos.bulkSelected', { count: selected.length })}</span>
+          <RepositoryBatch selected={selected} />
           <Button size="sm" variant="secondary" disabled={selected.every((repo) => repo.anonymousRead)}
             onClick={() => openAccessChange(true)}>{t('repos.bulkEnable')}</Button>
           <Button size="sm" variant="secondary" disabled={selected.every((repo) => !repo.anonymousRead)}

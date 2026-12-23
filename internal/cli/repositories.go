@@ -109,7 +109,7 @@ func (o *options) repositories() *cobra.Command {
 	updateConfig.bind(update)
 
 	cmd := group("repo", "Manage repositories", o.operation("list", "listRepositories"),
-		o.operation("get", "getRepository"), create, update, o.operation("delete", "deleteRepository"),
+		o.operation("get", "getRepository"), create, update, o.operation("quotas", "setRepositoryQuotas"), o.operation("delete", "deleteRepository"),
 		o.operation("promote", "promoteRepository"), o.operation("snippets", "getRepositorySnippets"),
 		o.operation("artifacts", "listRepositoryArtifacts"), o.directoryDelete())
 	cmd.Aliases = []string{"repos"}
@@ -208,6 +208,7 @@ func (o *options) retention() *cobra.Command {
 		o.operation("archive", "setRetentionArchive"), o.operation("impact-job", "enqueueRetentionImpact"), o.operation("overview", "getRetentionOverview"))
 	return group("retention", "Manage repository retention", library,
 		o.operation("recovery", "setRecoveryDays"),
+		o.operation("holds", "listRetentionHolds"), o.operation("hold", "changeRetentionHolds"),
 		o.operation("protection", "setRetentionProtection"), o.operation("explain", "explainRetention"),
 		o.operation("restore", "restoreRetention"),
 		o.operation("schedule", "setRetentionSchedule"),

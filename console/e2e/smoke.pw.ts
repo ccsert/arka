@@ -1428,3 +1428,110 @@ test('retention version history compares rules, archives and restores without re
   await row(3).getByRole('button', { name: '版本详情' }).click();
   await expect(dialog).toContainText('恢复策略版本');
 });
+
+test('repository batches apply quotas and require impact review for retention', async ({ page }, testInfo) => {
+  const headers = await signIn(page);
+  const repos: Repository[] = [];
+  for (const name of ['aa-batch-ci', 'aa-batch-docs']) {
+    const response = await page.request.post('/api/v1/repositories', { headers, data: { name, type: 'hosted', format: 'raw' } });
+    expect(response.status()).toBe(201);
+    repos.push(await response.json());
+  }
+  const version = await page.request.post('/api/v1/retention-policies', { headers, data: {
+    name: 'Keep release packages', pathPrefix: 'release/', protectOnly: true,
+  } });
+  expect(version.status()).toBe(201);
+  const id = (await version.json()).id;
+  await page.goto('/repositories');
+  for (const r of repos) await page.getByRole('checkbox', { name: 'Select repository ' + r.name }).click();
+  await page.getByRole('button', { name: 'Set quotas', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const save = dialog.getByRole('button', { name: 'Update quotas (2)' });
+  await expect(save).toBeDisabled();
+  await dialog.getByRole('switch').click();
+  await dialog.getByRole('spinbutton').first().fill('2048');
+  await expect(save).toBeDisabled();
+  await dialog.getByRole('switch').click();
+  await page.screenshot({ path: testInfo.outputPath('quotas.png') });
+  const changed = responseFor(page, 'PUT', '/api/v1/repository-quotas');
+  await save.click();
+  expect((await changed).status()).toBe(204);
+  for (const r of repos) {
+    expect(await (await page.request.get('/api/v1/repositories/' + r.id, { headers })).json()).toMatchObject({
+      quotaBytes: 2147483648, quotaWarnPercent: 80, anonymousRead: false,
+    });
+  }
+  await page.getByRole('button', { name: 'Bind retention policy' }).click();
+  await dialog.getByRole('combobox').click();
+  await page.getByRole('option', { name: /Keep release packages/ }).click();
+  await dialog.getByRole('button', { name: 'Review repositories' }).click();
+  const bind = dialog.getByRole('button', { name: 'Bind repositories (2)' });
+  await expect(bind).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Analyze impact' }).click();
+  await expect(bind).toBeEnabled();
+  await page.screenshot({ path: testInfo.outputPath('batch-policy.png') });
+  await bind.click();
+  await expect(dialog).not.toBeVisible();
+  for (const r of repos) {
+    const policy = await page.request.get('/api/v1/repositories/' + r.id + '/retention', { headers });
+    expect((await policy.json()).bindings[0]).toMatchObject({ id, protectOnly: true });
+  }
+});
+
+test('HTML report links survive reload and reviewed files support expiring and indefinite holds', async ({ page }, testInfo) => {
+  const headers = await signIn(page);
+  const repo = await createRawRepository(page, 'report-holds');
+  const root = '/repositories/' + repo.id;
+  const api = '/api/v1' + root + '/retention';
+  const paths = ['reports/a + 1.html', 'reports/b.html', 'reports/c.log'];
+  for (const path of paths) {
+    const uploaded = await page.request.put('/repository/' + repo.name + '/' + path.split('/').map(encodeURIComponent).join('/'), {
+      headers, data: '<h1>' + path + '</h1><script>window.close()</script>',
+    });
+    expect(uploaded.status()).toBe(201);
+  }
+  const saved = await page.request.put(api, { headers, data: { enabled: true, manualOnly: true, maxAgeDays: 0, keepLastVersions: 0, minSizeBytes: 1 } });
+  expect(saved.ok()).toBe(true);
+  await page.goto(root + '?tab=html&dir=reports%2F');
+  const dialog = page.getByRole('dialog');
+  const heading = page.frameLocator('iframe').getByRole('heading');
+  await page.getByRole('button', { name: 'Preview report' }).first().click();
+  await expect(heading).toHaveText(paths[0]!);
+  await page.reload();
+  await expect(heading).toHaveText(paths[0]!);
+  await dialog.getByRole('button', { name: 'Next report' }).click();
+  await expect(heading).toHaveText(paths[1]!);
+  await expect(page.locator('iframe')).toHaveAttribute('sandbox', '');
+  await page.screenshot({ path: testInfo.outputPath('reports.png') });
+  await page.keyboard.press('Escape');
+  await expect(page).not.toHaveURL(/report=/);
+  await page.getByRole('button', { name: 'Protect files' }).click();
+  for (const path of paths.slice(0, 2)) await page.getByRole('switch', { name: 'Select file ' + path }).click();
+  await selectOption(page, 'Hold duration', '7 days');
+  await page.getByRole('button', { name: 'Set file hold' }).click();
+  await page.screenshot({ path: testInfo.outputPath('batch-holds.png') });
+  const protect = responseFor(page, 'PUT', api + '/holds');
+  await page.getByRole('button', { name: 'Confirm hold' }).click();
+  expect((await protect).status()).toBe(204);
+  const preview = async () => (await page.request.post(api + '/run', { headers, data: { dryRun: true } })).json();
+  expect(await preview()).toMatchObject({ deletedAssets: 1, guardedFiles: 2, deletedPaths: ['reports/c.log'] });
+  await page.goto(root + '?' + new URLSearchParams({ view: 'tree', path: paths[0]! }));
+  await page.getByRole('button', { name: 'Explain a file', exact: true }).click();
+  await expect(dialog).toContainText('The path and digest match a retention hold.');
+  await selectOption(page, 'Hold duration', 'Indefinite');
+  await dialog.getByRole('button', { name: 'Change duration' }).click();
+  await dialog.getByRole('button', { name: 'Confirm hold' }).click();
+  await expect(dialog).toContainText('Protected · Indefinite');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'System Theme', exact: true }).click();
+  await page.getByRole('button', { name: 'Light Theme', exact: true }).click();
+  await page.getByRole('button', { name: '切换为简体中文' }).click();
+  await page.goto(root + '?tab=retention');
+  await page.getByRole('button', { name: /7 天内到期 1 个/ }).click();
+  for (const path of paths.slice(0, 2)) await dialog.getByRole('switch', { name: path }).click();
+  await dialog.getByRole('button', { name: '解除保护' }).click();
+  await page.screenshot({ path: testInfo.outputPath('holds.png') });
+  await dialog.getByRole('button', { name: '确认解除' }).click();
+  await expect(dialog).toContainText('暂无文件保护记录');
+  expect(await preview()).toMatchObject({ deletedAssets: 3 });
+});

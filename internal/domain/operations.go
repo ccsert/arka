@@ -159,3 +159,13 @@ type PoolUsageDetail struct {
 	BlobCount, PhysicalBytes, ReclaimableBlobCount, ReclaimableBytes                                     int64
 	Repositories                                                                                         []PoolRepositoryUsage
 }
+
+type RepositoryQuotaTarget struct {
+	RepoID            RepoID
+	ExpectedUpdatedAt time.Time
+}
+type RepositoryQuotas struct {
+	Targets     []RepositoryQuotaTarget
+	Bytes       int64
+	WarnPercent int
+}

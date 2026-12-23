@@ -12,6 +12,7 @@ import (
 
 func (s *Server) registerRetentionProtection() {
 	const path = "/api/v1/repositories/{id}/retention"
+	s.registerRetentionHolds(path + "/holds")
 	huma.Register(s.humaAPI, huma.Operation{OperationID: "setRetentionProtection", Method: http.MethodPut, Path: path + "/protection", Summary: "Protect build outputs and a release directory while automatic cleanup is paused", Tags: []string{"Retention"}}, func(ctx context.Context, in *struct {
 		ID   string `path:"id" format:"uuid"`
 		Body api.SetRetentionProtectionRequest
@@ -50,6 +51,6 @@ func (s *Server) registerRetentionProtection() {
 		for _, outcome := range v.Conditions {
 			conditions = append(conditions, api.RetentionCondition{Policy: outcome.Policy, Outcome: outcome.Outcome, Group: outcome.Group})
 		}
-		return &struct{ Body api.RetentionExplanation }{api.RetentionExplanation{GuardPath: v.GuardPath, Conditions: conditions, Path: v.Path, Reason: v.Reason, Build: v.Build, ProtectedPrefix: v.ProtectedPrefix, PolicyUpdatedAt: v.PolicyUpdatedAt, EvaluatedAt: v.EvaluatedAt, Matches: v.Matches, ProtectedBy: v.ProtectedBy, KeptBy: v.KeptBy, Groups: v.Groups}}, nil
+		return &struct{ Body api.RetentionExplanation }{api.RetentionExplanation{Held: v.Held, GuardPath: v.GuardPath, Conditions: conditions, Path: v.Path, Reason: v.Reason, Build: v.Build, ProtectedPrefix: v.ProtectedPrefix, PolicyUpdatedAt: v.PolicyUpdatedAt, EvaluatedAt: v.EvaluatedAt, Matches: v.Matches, ProtectedBy: v.ProtectedBy, KeptBy: v.KeptBy, Groups: v.Groups}}, nil
 	})
 }

@@ -63,6 +63,35 @@ func TestLiveRetentionLibrary(t *testing.T) {
 		}
 	}
 	a, b, c := targets[0], targets[1], targets[2]
+	_, err = member.ListRetentionHolds(f.ctx, a, nil)
+	expectArkaStatus(t, err, 403)
+	expectArkaStatus(t, member.ChangeRetentionHolds(f.ctx, a, api.ChangeRetentionHoldsRequest{Action: "protect", Targets: []api.RetentionHoldTarget{{Path: "ci/old", SHA256: sha256Hex([]byte("contents"))}}}), 403)
+	first, err := cli.GetRepository(f.ctx, a)
+	mustV10(t, err)
+	second, err := cli.GetRepository(f.ctx, b)
+	mustV10(t, err)
+	quota := api.SetRepositoryQuotasRequest{QuotaBytes: 1 << 20, QuotaWarnPercent: 75, Targets: []api.RepositoryQuotaTarget{{RepoID: a, ExpectedUpdatedAt: first.UpdatedAt}, {RepoID: b, ExpectedUpdatedAt: second.UpdatedAt}}}
+	expectArkaStatus(t, member.SetRepositoryQuotas(f.ctx, quota), 403)
+	quota.QuotaBytes = 1
+	expectArkaStatus(t, cli.SetRepositoryQuotas(f.ctx, quota), 409)
+	quota.QuotaBytes = 1 << 20
+	quota.Targets[1].ExpectedUpdatedAt = second.UpdatedAt.Add(time.Second)
+	expectArkaStatus(t, cli.SetRepositoryQuotas(f.ctx, quota), 409)
+	unchanged, err := cli.GetRepository(f.ctx, a)
+	mustV10(t, err)
+	if unchanged.QuotaBytes != first.QuotaBytes || !unchanged.UpdatedAt.Equal(first.UpdatedAt) {
+		t.Fatal(unchanged)
+	}
+	quota.Targets[1].ExpectedUpdatedAt = second.UpdatedAt
+	mustV10(t, cli.SetRepositoryQuotas(f.ctx, quota))
+	expectArkaStatus(t, cli.SetRepositoryQuotas(f.ctx, quota), 409)
+	for _, id := range []string{a, b} {
+		saved, err := cli.GetRepository(f.ctx, id)
+		mustV10(t, err)
+		if saved.QuotaBytes != quota.QuotaBytes || saved.QuotaWarnPercent != 75 {
+			t.Fatal(saved)
+		}
+	}
 	single := api.UpsertRetentionPolicyRequest{Enabled: true, MaxAgeDays: 30}
 	_, err = cli.UpsertRepositoryRetention(f.ctx, c, single)
 	mustV10(t, err)

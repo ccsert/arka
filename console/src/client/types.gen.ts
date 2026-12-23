@@ -577,6 +577,19 @@ export type ChangeRetentionBindingsRequest = {
     repoIds: Array<string> | null;
 };
 
+export type ChangeRetentionHoldsRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    action: 'protect' | 'release';
+    /**
+     * Whole 24-hour periods from now, zero for permanent protection or release
+     */
+    days: number;
+    targets: Array<RetentionHoldTarget> | null;
+};
+
 export type ClientSnippet = {
     content: string;
     description: string;
@@ -2082,6 +2095,11 @@ export type RepositoryPublishKey = {
     userId: string;
 };
 
+export type RepositoryQuotaTarget = {
+    expectedUpdatedAt: string;
+    repoId: string;
+};
+
 export type RepositoryRetentionTotals = {
     name: string;
     repoId: string;
@@ -2205,6 +2223,7 @@ export type RetentionExplanation = {
      * Protected member retaining this group
      */
     guardPath?: string;
+    held?: boolean;
     keptBy?: Array<string> | null;
     /**
      * Cleanup policies meeting all conditions before protection
@@ -2214,7 +2233,7 @@ export type RetentionExplanation = {
     policyUpdatedAt: string;
     protectedBy?: Array<string> | null;
     protectedPrefix?: string;
-    reason: 'candidate' | 'excluded' | 'protected' | 'latest' | 'release' | 'build' | 'promoted' | 'age' | 'unknownDownload' | 'recent' | 'outside' | 'unit' | 'dependency' | 'derived' | 'metadata' | 'format';
+    reason: 'candidate' | 'excluded' | 'protected' | 'latest' | 'release' | 'hold' | 'build' | 'promoted' | 'age' | 'unknownDownload' | 'recent' | 'outside' | 'unit' | 'dependency' | 'derived' | 'metadata' | 'format';
 };
 
 export type RetentionHistoryEntry = {
@@ -2262,6 +2281,40 @@ export type RetentionHistoryList = {
     readonly $schema?: string;
     items: Array<RetentionHistoryEntry> | null;
     total: number;
+};
+
+export type RetentionHold = {
+    expiresAt?: string;
+    path: string;
+    /**
+     * Zero for creation, otherwise the last reviewed hold revision
+     */
+    revision: number;
+    sha256: string;
+    state: 'active' | 'expiring' | 'expired' | 'unmatched';
+    updatedAt: string;
+};
+
+export type RetentionHoldList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Matching files whose protection ends in the next seven days
+     */
+    expiring: number;
+    items: Array<RetentionHold> | null;
+    total: number;
+};
+
+export type RetentionHoldTarget = {
+    path: string;
+    /**
+     * Zero for creation, otherwise the last reviewed hold revision
+     */
+    revision: number;
+    sha256: string;
 };
 
 export type RetentionInventory = {
@@ -2339,7 +2392,7 @@ export type RetentionPreview = {
     evaluatedCount: number;
     expiresAt?: string;
     /**
-     * Otherwise eligible files spared by build or release protection
+     * Otherwise eligible files spared by a file hold, build reference or protected directory
      */
     guardedFiles?: number;
     logicalBytes: number;
@@ -2413,7 +2466,7 @@ export type RetentionRunResult = {
     evaluatedCount: number;
     expiresAt?: string;
     /**
-     * Otherwise eligible files spared by build or release protection
+     * Otherwise eligible files spared by a file hold, build reference or protected directory
      */
     guardedFiles?: number;
     /**
@@ -2696,6 +2749,19 @@ export type SetRecoveryDaysRequest = {
      */
     days: number;
     expectedUpdatedAt: string;
+};
+
+export type SetRepositoryQuotasRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Per-repository hard quota in bytes. Zero removes the cap.
+     */
+    quotaBytes: number;
+    quotaWarnPercent: number;
+    targets: Array<RepositoryQuotaTarget> | null;
 };
 
 export type SetRetentionArchiveRequest = {
@@ -3905,6 +3971,15 @@ export type ChangeRetentionBindingsRequestWritable = {
     repoIds: Array<string> | null;
 };
 
+export type ChangeRetentionHoldsRequestWritable = {
+    action: 'protect' | 'release';
+    /**
+     * Whole 24-hour periods from now, zero for permanent protection or release
+     */
+    days: number;
+    targets: Array<RetentionHoldTarget> | null;
+};
+
 export type ClientSnippetListWritable = {
     items: Array<ClientSnippet> | null;
     total: number;
@@ -4850,6 +4925,7 @@ export type RetentionExplanationWritable = {
      * Protected member retaining this group
      */
     guardPath?: string;
+    held?: boolean;
     keptBy?: Array<string> | null;
     /**
      * Cleanup policies meeting all conditions before protection
@@ -4859,7 +4935,7 @@ export type RetentionExplanationWritable = {
     policyUpdatedAt: string;
     protectedBy?: Array<string> | null;
     protectedPrefix?: string;
-    reason: 'candidate' | 'excluded' | 'protected' | 'latest' | 'release' | 'build' | 'promoted' | 'age' | 'unknownDownload' | 'recent' | 'outside' | 'unit' | 'dependency' | 'derived' | 'metadata' | 'format';
+    reason: 'candidate' | 'excluded' | 'protected' | 'latest' | 'release' | 'hold' | 'build' | 'promoted' | 'age' | 'unknownDownload' | 'recent' | 'outside' | 'unit' | 'dependency' | 'derived' | 'metadata' | 'format';
 };
 
 export type RetentionHistoryItemListWritable = {
@@ -4869,6 +4945,15 @@ export type RetentionHistoryItemListWritable = {
 
 export type RetentionHistoryListWritable = {
     items: Array<RetentionHistoryEntry> | null;
+    total: number;
+};
+
+export type RetentionHoldListWritable = {
+    /**
+     * Matching files whose protection ends in the next seven days
+     */
+    expiring: number;
+    items: Array<RetentionHold> | null;
     total: number;
 };
 
@@ -4958,7 +5043,7 @@ export type RetentionRunResultWritable = {
     evaluatedCount: number;
     expiresAt?: string;
     /**
-     * Otherwise eligible files spared by build or release protection
+     * Otherwise eligible files spared by a file hold, build reference or protected directory
      */
     guardedFiles?: number;
     /**
@@ -5115,6 +5200,15 @@ export type SetRecoveryDaysRequestWritable = {
      */
     days: number;
     expectedUpdatedAt: string;
+};
+
+export type SetRepositoryQuotasRequestWritable = {
+    /**
+     * Per-repository hard quota in bytes. Zero removes the cap.
+     */
+    quotaBytes: number;
+    quotaWarnPercent: number;
+    targets: Array<RepositoryQuotaTarget> | null;
 };
 
 export type SetRetentionArchiveRequestWritable = {
@@ -8369,6 +8463,67 @@ export type RestoreRetentionResponses = {
 
 export type RestoreRetentionResponse = RestoreRetentionResponses[keyof RestoreRetentionResponses];
 
+export type ListRetentionHoldsData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        limit?: number;
+        offset?: number;
+        /**
+         * Optional exact stored path
+         */
+        path?: string;
+    };
+    url: '/api/v1/repositories/{id}/retention/holds';
+};
+
+export type ListRetentionHoldsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListRetentionHoldsError = ListRetentionHoldsErrors[keyof ListRetentionHoldsErrors];
+
+export type ListRetentionHoldsResponses = {
+    /**
+     * OK
+     */
+    200: RetentionHoldList;
+};
+
+export type ListRetentionHoldsResponse = ListRetentionHoldsResponses[keyof ListRetentionHoldsResponses];
+
+export type ChangeRetentionHoldsData = {
+    body: ChangeRetentionHoldsRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/retention/holds';
+};
+
+export type ChangeRetentionHoldsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ChangeRetentionHoldsError = ChangeRetentionHoldsErrors[keyof ChangeRetentionHoldsErrors];
+
+export type ChangeRetentionHoldsResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type ChangeRetentionHoldsResponse = ChangeRetentionHoldsResponses[keyof ChangeRetentionHoldsResponses];
+
 export type SetRetentionProtectionData = {
     body: SetRetentionProtectionRequestWritable;
     path: {
@@ -8930,6 +9085,31 @@ export type GetRepositorySnippetsResponses = {
 };
 
 export type GetRepositorySnippetsResponse = GetRepositorySnippetsResponses[keyof GetRepositorySnippetsResponses];
+
+export type SetRepositoryQuotasData = {
+    body: SetRepositoryQuotasRequestWritable;
+    path?: never;
+    query?: never;
+    url: '/api/v1/repository-quotas';
+};
+
+export type SetRepositoryQuotasErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type SetRepositoryQuotasError = SetRepositoryQuotasErrors[keyof SetRepositoryQuotasErrors];
+
+export type SetRepositoryQuotasResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type SetRepositoryQuotasResponse = SetRepositoryQuotasResponses[keyof SetRepositoryQuotasResponses];
 
 export type ListRetentionDefinitionsData = {
     body?: never;

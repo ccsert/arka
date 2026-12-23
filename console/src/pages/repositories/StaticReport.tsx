@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { getRepositoryHtmlReport } from '../../client/sdk.gen';
+import { Button } from '../../components/ui/Button';
 import { CopyButton } from '../../components/ui/CopyButton';
 import { ErrorState } from '../../components/ui/ErrorState';
 import { Modal } from '../../components/ui/Modal';
@@ -7,8 +8,8 @@ import { unwrap } from '../../lib/api';
 import { useI18n } from '../../lib/i18n';
 import { useTheme } from '../../lib/theme';
 
-export function StaticReport({ repoId, path, index, close }: {
-  repoId: string; path: string; index: string; close: () => void;
+export function StaticReport({ repoId, path, index, reports, show, close }: {
+  repoId: string; path: string; index: string; reports: string[]; show: (path: string) => void; close: () => void;
 }) {
   const { t, locale } = useI18n();
   const { resolved } = useTheme();
@@ -21,11 +22,22 @@ export function StaticReport({ repoId, path, index, close }: {
   });
   const share = new URL(index, window.location.origin);
   share.searchParams.set('report', path.slice(path.lastIndexOf('/') + 1));
+  const position = reports.indexOf(path);
+  const previous = reports[position - 1];
+  const next = position >= 0 ? reports[position + 1] : undefined;
+  const consoleURL = new URL(window.location.pathname, window.location.origin);
+  consoleURL.searchParams.set('tab', 'html');
+  const dir = path.slice(0, path.lastIndexOf('/') + 1);
+  if (dir) consoleURL.searchParams.set('dir', dir);
+  consoleURL.searchParams.set('report', path.slice(dir.length));
   return <Modal open size="2xl" title={t('directory.report')} description={path}
     onOpenChange={(open) => { if (!open) close(); }}>
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
-      {t('directory.static')}
-      <CopyButton value={share.href} label={t('directory.copyReport')} />
+      <span>{t('directory.static')}</span>
+      <div className="flex flex-wrap gap-3">
+        <CopyButton value={consoleURL.href} label={t('directory.copyPreview')} />
+        <CopyButton value={share.href} label={t('directory.copyReport')} />
+      </div>
     </div>
     {report.isPending && <p role="status">{t('common.loading')}</p>}
     {report.isError && <ErrorState compact error={report.error} onRetry={() => void report.refetch()} />}
@@ -39,5 +51,10 @@ export function StaticReport({ repoId, path, index, close }: {
         td,th{border:1px solid color-mix(in srgb,CanvasText 18%,transparent);padding:8px;text-align:left}
         th,pre{background:color-mix(in srgb,CanvasText 6%,Canvas)}pre{padding:12px;overflow:auto}</style>
       </head><body>${report.data.fragment}</body></html>`} />}
+    {reports.length > 1 && position >= 0 && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <Button size="sm" variant="secondary" disabled={!previous} onClick={() => previous && show(previous)}>{t('directory.previous')}</Button>
+      <span>{t('directory.reportPosition', { position: position + 1, count: reports.length })}</span>
+      <Button size="sm" variant="secondary" disabled={!next} onClick={() => next && show(next)}>{t('directory.next')}</Button>
+    </div>}
   </Modal>;
 }

@@ -81,6 +81,8 @@ export const AUDIT_ACTION_CATALOG: readonly AuditActionMeta[] = [
   { action: 'retention.archive', category: 'repository', labelKey: 'auditAction.retention.archive', risk: 'sensitive' },
   { action: 'retention.reactivate', category: 'repository', labelKey: 'auditAction.retention.reactivate', risk: 'sensitive' },
   { action: 'retention.blocked', category: 'repository', labelKey: 'auditAction.retention.blocked', risk: 'sensitive' },
+  { action: 'retention.holds', category: 'repository', labelKey: 'auditAction.retention.holds', risk: 'sensitive' },
+  { action: 'repository.quotas', category: 'repository', labelKey: 'auditAction.repository.quotas', risk: 'sensitive' },
   { action: 'retention.run', category: 'repository', labelKey: 'auditAction.retention.run', risk: 'sensitive' },
 
   // Artifacts & Builds

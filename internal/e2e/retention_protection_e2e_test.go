@@ -204,3 +204,94 @@ func TestLiveRetentionExplainOverlap(t *testing.T) {
 	_, err = anon.ExplainRetention(ctx, repo.ID, &client.ExplainRetentionParams{Path: "ci/old"})
 	expectArkaStatus(t, err, 401)
 }
+
+func TestLiveRetentionHolds(t *testing.T) {
+	f := newOperationsFixture(t)
+	ctx, c := f.ctx, f.auth
+	r, err := c.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "file-holds", Type: "hosted", Format: "raw", WritePolicy: "allow"})
+	mustOperations(t, err)
+	var targets []api.RetentionHoldTarget
+	for _, path := range []string{"a", "b", "c", "d"} {
+		if f.put(t, r.Name, path, []byte(path), "text/plain") != 201 {
+			t.Fatal(path)
+		}
+		targets = append(targets, api.RetentionHoldTarget{Path: path, SHA256: sha256Hex([]byte(path))})
+	}
+	list := func() api.RetentionHoldList {
+		page, err := c.ListRetentionHolds(ctx, r.ID, nil)
+		mustOperations(t, err)
+		return page
+	}
+	change := func(action string, days int, items ...api.RetentionHoldTarget) error {
+		return c.ChangeRetentionHolds(ctx, r.ID, api.ChangeRetentionHoldsRequest{Action: action, Days: days, Targets: items})
+	}
+	preview := func() api.RetentionRunResult {
+		res, err := c.RunRepositoryRetention(ctx, r.ID, api.RetentionRunRequest{DryRun: true})
+		mustOperations(t, err)
+		return res
+	}
+	stale := targets[1]
+	stale.SHA256 = targets[0].SHA256
+	expectArkaStatus(t, change("protect", 0, targets[0], stale), 409)
+	expectArkaStatus(t, change("protect", 0, targets[0], targets[0]), 400)
+	if list().Total != 0 {
+		t.Fatal("partial change")
+	}
+	mustOperations(t, change("protect", 0, targets[0]))
+	_, err = c.UpsertRepositoryRetention(ctx, r.ID, api.UpsertRetentionPolicyRequest{Enabled: true, ManualOnly: true, MinSizeBytes: 1})
+	mustOperations(t, err)
+	old := preview()
+	if old.DeletedAssets != 3 || old.GuardedFiles != 1 {
+		t.Fatal(old)
+	}
+	mustOperations(t, change("protect", 3, targets[1], targets[2]))
+	_, err = c.RunRepositoryRetention(ctx, r.ID, api.RetentionRunRequest{PlanID: old.PlanID})
+	expectArkaStatus(t, err, 409)
+	page := list()
+	if page.Total != 3 || page.Expiring != 2 || page.Items[2].ExpiresAt != nil || page.Items[0].State != "expiring" {
+		t.Fatal(page)
+	}
+	for _, h := range page.Items {
+		for i, target := range targets {
+			if h.Path == target.Path {
+				targets[i] = h.RetentionHoldTarget
+			}
+		}
+	}
+	mustOperations(t, change("protect", 0, targets[1]))
+	expectArkaStatus(t, change("release", 0, targets[0], targets[1]), 409)
+	if list().Total != 3 {
+		t.Fatal("partial release")
+	}
+	why, err := c.ExplainRetention(ctx, r.ID, &client.ExplainRetentionParams{Path: "a"})
+	mustOperations(t, err)
+	if !why.Held || why.Reason != "hold" || why.Build != "" {
+		t.Fatal(why)
+	}
+	if f.put(t, r.Name, "b", []byte("new"), "text/plain") != 201 {
+		t.Fatal("replace")
+	}
+	_, err = f.db.Pool().Exec(ctx, `UPDATE retention_holds SET expires_at=now()-interval '1 minute' WHERE repo_id=$1 AND path='c'`, r.ID)
+	mustOperations(t, err)
+	page = list()
+	if page.Expiring != 0 || !slices.ContainsFunc(page.Items, func(h api.RetentionHold) bool { return h.Path == "b" && h.State == "unmatched" }) || !slices.ContainsFunc(page.Items, func(h api.RetentionHold) bool { return h.Path == "c" && h.State == "expired" }) {
+		t.Fatal(page)
+	}
+	result := preview()
+	if result.GuardedFiles != 1 || result.DeletedAssets != 3 || slices.Contains(result.DeletedPaths, "a") {
+		t.Fatal(result)
+	}
+	_, err = f.db.Pool().Exec(ctx, `UPDATE retention_run_plans SET result='{"DeletedAssets":3}' WHERE id=$1`, result.PlanID)
+	if err == nil {
+		t.Fatal("old worker accepted")
+	}
+	live, err := c.RunRepositoryRetention(ctx, r.ID, api.RetentionRunRequest{PlanID: result.PlanID})
+	mustOperations(t, err)
+	if live.DeletedAssets != 3 {
+		t.Fatal(live)
+	}
+	mustOperations(t, change("release", 0, targets[0]))
+	if preview().DeletedAssets != 1 {
+		t.Fatal("hold did not release")
+	}
+}

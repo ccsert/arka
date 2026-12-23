@@ -33,11 +33,19 @@ type RetentionPreviewItem struct {
 
 type RetentionProtectionStore interface {
 	SetRetentionProtection(context.Context, domain.RepoID, time.Time, domain.RetentionProtection) error
-	ProtectedBuildPaths(context.Context, domain.RepoID, string) (map[string]string, error)
+}
+
+type RetentionGuardStore interface {
+	ProtectedRetentionPaths(context.Context, domain.RepoID, string) (map[string]string, error)
 }
 
 type RetentionPreviewStore interface {
 	StreamRetentionAssets(context.Context, domain.RepoID, string, func(domain.Asset, string) error) error
 	WritePreviewBatch(context.Context, domain.AsyncJobID, RetentionPreviewProgress, []RetentionPreviewItem, bool) error
 	PreviewItems(context.Context, domain.AsyncJobID, int, int) ([]RetentionPreviewItem, int64, error)
+}
+
+type RetentionHoldStore interface {
+	ChangeRetentionHolds(context.Context, domain.RetentionHoldChange) error
+	ListRetentionHolds(context.Context, domain.RepoID, string, int, int) (domain.RetentionHoldPage, error)
 }

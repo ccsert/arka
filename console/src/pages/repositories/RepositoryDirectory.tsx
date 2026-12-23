@@ -4,7 +4,9 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { ArrowUp, ExternalLink, File, Folder } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { browseRepositoryTree } from '../../client/sdk.gen';
-import type { Repository } from '../../client/types.gen';
+import type { Repository, RetentionHoldTarget } from '../../client/types.gen';
+import { HoldActions } from '../../components/RetentionHolds';
+import { AppSwitch } from '../../components/ui/Switch';
 import { AssetDownloadLink } from '../../components/AssetDownloadLink';
 import { Button } from '../../components/ui/Button';
 import { CopyButton } from '../../components/ui/CopyButton';
@@ -21,10 +23,11 @@ function directoryLink(prefix: string) {
 const row = 'border-b border-[var(--border-subtle)] hover:bg-[var(--bg-hover)]';
 const link = 'flex items-center gap-2 py-2.5 text-[var(--accent)] hover:underline [overflow-wrap:anywhere]';
 
-export function RepositoryDirectory({ repo, publicMode }: { repo: Repository; publicMode: boolean }) {
+export function RepositoryDirectory({ repo, publicMode, manageHolds }: { repo: Repository; publicMode: boolean; manageHolds: boolean }) {
   const { t } = useI18n();
-  const [report, setReport] = useState<string>();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const [targets, setTargets] = useState<RetentionHoldTarget[]>();
+  const filename = params.get('report') ?? '';
   const prefix = params.get('dir') ?? '';
   const query = useInfiniteQuery({
     queryKey: ['repository', repo.id, 'directory', prefix],
@@ -46,6 +49,14 @@ export function RepositoryDirectory({ repo, publicMode }: { repo: Repository; pu
   const parent = parts.slice(0, -1).map((part) => part + '/').join('');
   const index = '/browse/' + [repo.name, ...parts].map(encodeURIComponent).join('/') + '/';
   const share = new URL(directoryLink(current), window.location.href).href;
+  const files = pages.flatMap((page) => page.files ?? []);
+  const reports = pages[0]?.htmlReports ? files.filter((a) => /\.html?$/i.test(a.path) && a.sizeBytes <= 1024 * 1024) : [];
+  const report = pages[0]?.htmlReports && /^[^/\\]+\.html?$/i.test(filename) ? current + filename : '';
+  function showReport(path?: string) {
+    const next = new URLSearchParams(directoryLink(current));
+    if (path) next.set('report', path.slice(current.length));
+    setParams(next, { replace: Boolean(report) });
+  }
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-4 text-xs text-[var(--text-secondary)] sm:px-6">
@@ -58,6 +69,8 @@ export function RepositoryDirectory({ repo, publicMode }: { repo: Repository; pu
           ))}
         </nav>
         {query.data && <div className="flex flex-wrap items-center gap-3">
+          {manageHolds && files.length > 0 && <Button size="sm" variant="secondary"
+            onClick={() => setTargets(targets ? undefined : [])}>{t(targets ? 'common.cancel' : 'holds.batch')}</Button>}
           <CopyButton value={share} label={t('directory.copy')} />
           <a href={index} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline">
             <ExternalLink className="size-3.5" />{t('directory.standalone')}
@@ -66,6 +79,10 @@ export function RepositoryDirectory({ repo, publicMode }: { repo: Repository; pu
       </div>
       {query.data && !repo.anonymousRead && <p className="pb-3">{t('directory.auth')}</p>}
       {repo.type === 'proxy' && <p className="pb-3">{t('directory.proxy')}</p>}
+      {targets && <div className="mb-3 space-y-2 rounded-md border border-[var(--border-subtle)] p-3">
+        <p>{t('holds.choose', { count: targets.length })}</p>
+        {targets.length > 0 && <HoldActions key={JSON.stringify(targets)} id={repo.id} targets={targets} done={() => setTargets(undefined)} />}
+      </div>}
       {query.isPending && <p role="status">{t('common.loading')}</p>}
       {query.isError && <ErrorState compact error={query.error}
         onRetry={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())} />}
@@ -136,14 +153,19 @@ export function RepositoryDirectory({ repo, publicMode }: { repo: Repository; pu
               </tr>;
             })}
             {/* The detail endpoint resolves the native download route, including OCI and Swift. */}
-            {pages.flatMap((page) => page.files ?? []).map((asset) => (
+            {files.map((asset) => (
               <tr key={asset.id} className={row}>
-                <td className="px-2"><div className="flex flex-wrap items-center gap-x-2"><Link to={'?' + new URLSearchParams({ view: 'tree', path: asset.path })} className={link}>
+                <td className="px-2"><div className="flex flex-wrap items-center gap-x-2">
+                {targets && <AppSwitch ariaLabel={t('holds.select', { path: asset.path })} checked={targets.some((v) => v.path === asset.path)}
+                  disabled={targets.length >= 100 && !targets.some((v) => v.path === asset.path)}
+                  onCheckedChange={(on) => setTargets(on ? [...targets, { path: asset.path, sha256: asset.sha256, revision: 0 }]
+                    : targets.filter((v) => v.path !== asset.path))} />}
+                <Link to={'?' + new URLSearchParams({ view: 'tree', path: asset.path })} className={link}>
                   <File aria-hidden className="size-4 shrink-0 text-[var(--text-muted)]" />
                   <bdi>{asset.path.slice(current.length)}</bdi>
                 </Link>
                 {pages[0]?.htmlReports && /\.html?$/i.test(asset.path) && (asset.sizeBytes <= 1024 * 1024
-                  ? <Button variant="secondary" size="sm" onClick={() => setReport(asset.path)}>{t('directory.preview')}</Button>
+                  ? <Button variant="secondary" size="sm" onClick={() => showReport(asset.path)}>{t('directory.preview')}</Button>
                   : <span className="text-[var(--text-muted)]">{t('directory.tooLarge')}</span>)}
                 </div></td>
                 <td className="hidden sm:table-cell">{formatDate(asset.updatedAt)}</td>
@@ -155,7 +177,7 @@ export function RepositoryDirectory({ repo, publicMode }: { repo: Repository; pu
         </table>
       )}
       {report && query.data && <StaticReport key={report} repoId={repo.id} path={report}
-        index={index} close={() => setReport(undefined)} />}
+        index={index} reports={reports.map((file) => file.path)} show={showReport} close={() => showReport()} />}
       {query.hasNextPage && !query.isError && (
         <Button className="mt-3" variant="secondary" size="sm" disabled={query.isFetching}
           onClick={() => void query.fetchNextPage()}>{t(query.isFetching ? 'common.loading' : 'browser.loadMore')}</Button>

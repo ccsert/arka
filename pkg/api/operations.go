@@ -198,3 +198,13 @@ type JobAcknowledgementRequest struct {
 	Reason            string    `json:"reason,omitempty" maxLength:"500" doc:"Required when acknowledging a failure"`
 	ExpectedUpdatedAt time.Time `json:"expectedUpdatedAt" doc:"Last updatedAt observed by the caller"`
 }
+
+type RepositoryQuotaTarget struct {
+	RepoID            string    `json:"repoId" format:"uuid"`
+	ExpectedUpdatedAt time.Time `json:"expectedUpdatedAt"`
+}
+type SetRepositoryQuotasRequest struct {
+	Targets          []RepositoryQuotaTarget `json:"targets" minItems:"1" maxItems:"100"`
+	QuotaBytes       int64                   `json:"quotaBytes" minimum:"0" maximum:"9007199254740991" doc:"Per-repository hard quota in bytes. Zero removes the cap."`
+	QuotaWarnPercent int                     `json:"quotaWarnPercent" minimum:"1" maximum:"100"`
+}

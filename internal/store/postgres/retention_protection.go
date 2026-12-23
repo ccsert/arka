@@ -24,6 +24,9 @@ func (s *Store) SetRetentionProtection(ctx context.Context, id domain.RepoID, ex
 	return nil
 }
 
+const holdReferences = `SELECT path,sha256,'hold'::text AS reason FROM retention_holds
+ WHERE repo_id=$1 AND (expires_at IS NULL OR expires_at>now())`
+
 // Each completed promotion covers all recorded outputs from its source,
 // including identical files skipped at the destination. A reused path with
 // different bytes is a different artifact. Dependencies are not outputs.
@@ -38,18 +41,28 @@ const buildReferences = `
   WHERE p.status='completed' AND (p.source_repository_id=$1 OR p.target_repository_id=$1)
  ) output GROUP BY path,sha256`
 
-func (s *Store) ProtectedBuildPaths(ctx context.Context, id domain.RepoID, mode string) (map[string]string, error) {
-	rows, err := s.readQueries(ctx).Query(ctx, `WITH refs AS (`+buildReferences+`)
- SELECT a.path,r.reason FROM assets a JOIN refs r ON r.path=a.path AND r.sha256=a.sha256 WHERE a.repo_id=$1`, id, mode)
+// Select at most one veto per path and digest, even if a held file also
+// appears in builds. Duplicating a row would consume a keep floor twice.
+func retentionReferences(id domain.RepoID, mode string) (string, []any) {
+	if mode == "" || mode == "off" {
+		return holdReferences, []any{id}
+	}
+	return `SELECT DISTINCT ON (path,sha256) path,sha256,reason FROM (` + holdReferences + ` UNION ALL ` + buildReferences + `) refs ORDER BY path,sha256,(reason='hold') DESC`, []any{id, mode}
+}
+
+func (s *Store) ProtectedRetentionPaths(ctx context.Context, id domain.RepoID, mode string) (map[string]string, error) {
+	refs, args := retentionReferences(id, mode)
+	rows, err := s.readQueries(ctx).Query(ctx, `WITH refs AS (`+refs+`)
+ SELECT a.path,r.reason FROM assets a JOIN refs r ON r.path=a.path AND r.sha256=a.sha256 WHERE a.repo_id=$1`, args...)
 	if err != nil {
-		return nil, domain.Internal("read protected build outputs", err)
+		return nil, domain.Internal("read protected retention guards", err)
 	}
 	defer rows.Close()
 	out := make(map[string]string)
 	for rows.Next() {
 		var path, reason string
 		if err := rows.Scan(&path, &reason); err != nil {
-			return nil, domain.Internal("decode protected build output", err)
+			return nil, domain.Internal("decode protected retention guard", err)
 		}
 		out[path] = reason
 	}

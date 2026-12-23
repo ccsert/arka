@@ -118,7 +118,7 @@ func (s *Service) PreviewJob(ctx context.Context, actor domain.Principal, job do
 				p.EvaluatedCount++
 			}
 			switch next(a, build, nil) {
-			case "build", "promoted", "release":
+			case "build", "promoted", "release", "hold":
 				p.GuardedFiles++
 			case "candidate":
 				explanation, err := selection.explain([]domain.Asset{a})

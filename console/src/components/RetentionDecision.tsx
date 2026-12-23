@@ -1,3 +1,4 @@
+import { AssetHold } from './RetentionHolds';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -45,6 +46,7 @@ export function DecisionResult({ policy, data }: { policy: RetentionPolicy; data
         {data.guardPath && <div className="space-y-1 py-2">
           <dt>{t('guard.anchor')}</dt><dd className="break-all font-mono text-[var(--text-secondary)]">{data.guardPath}</dd>
         </div>}
+        {data.held && <div className="py-2">{t('holds.matched')}</div>}
         {data.build && <div className="flex justify-between gap-4 py-2">
           <dt>{t('guard.builds')}</dt><dd>{t(data.build === 'promoted' ? 'guard.promoted' : 'guard.build')}</dd>
         </div>}
@@ -56,7 +58,7 @@ export function DecisionResult({ policy, data }: { policy: RetentionPolicy; data
     </div>;
 }
 
-function CurrentDecision({ id, path }: { id: string; path: string }) {
+function CurrentDecision({ id, path, sha256 }: { id: string; path: string; sha256: string }) {
   const { t } = useI18n();
   const current = useQuery({
     queryKey: ['repository', id, 'file-decision', path],
@@ -75,13 +77,15 @@ function CurrentDecision({ id, path }: { id: string; path: string }) {
       : current.isError ? <p role="alert" className={muted}>{t(current.error instanceof ApiError && current.error.status === 404
         ? 'guard.notFound' : 'guard.failed')}</p>
       : current.data ? <DecisionResult {...current.data} /> : <p className={muted}>{t('guard.noPolicy')}</p>}
+    {!current.isPending && !current.isError && (!current.data || current.data.policy.fileProtectionSupported) &&
+      <AssetHold id={id} path={path} sha256={sha256} />}
     <Link to={`/repositories/${id}?tab=retention`} className="inline-block text-xs text-[var(--accent)] hover:underline">
       {t('guard.open')}
     </Link>
   </div>;
 }
 
-export function AssetRetentionDecision({ id, path, name }: { id: string; path: string; name: string }) {
+export function AssetRetentionDecision({ id, path, name, sha256 }: { id: string; path: string; name: string; sha256: string }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   return <>
@@ -89,7 +93,7 @@ export function AssetRetentionDecision({ id, path, name }: { id: string; path: s
       <ShieldCheck className="size-3.5" />{t('guard.explain')}
     </Button>
     {open && <Modal open size="lg" title={t('guard.explain')} description={name} onOpenChange={setOpen}>
-      <CurrentDecision id={id} path={path} />
+      <CurrentDecision id={id} path={path} sha256={sha256} />
     </Modal>}
   </>;
 }

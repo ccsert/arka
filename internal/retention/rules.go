@@ -168,7 +168,7 @@ func (s retentionSelection) candidates(assets []domain.Asset, pol domain.Retenti
 		switch reason {
 		case "candidate":
 			out = append(out, a)
-		case "build", "promoted", "release":
+		case "build", "promoted", "release", "hold":
 			guarded++
 		}
 	}

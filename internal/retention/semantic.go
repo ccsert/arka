@@ -70,14 +70,14 @@ func (s *Service) evaluateSnapshot(ctx context.Context, repo domain.Repository, 
 	planner, semantic := driver.(spi.SemanticRetentionPlanner)
 	combined := len(pol.Rules) > 0 || len(pol.Bindings) > 0
 
-	guarded := pol.ProtectedPrefix != "" || (pol.BuildProtection != "" && pol.BuildProtection != "off")
+	guarded := len(builds) > 0 || pol.ProtectedPrefix != "" || (pol.BuildProtection != "" && pol.BuildProtection != "off")
 	if guarded && !SupportsFileProtection(registry, repo) {
 		return out, domain.InvalidState("file protection unsupported for this repository")
 	}
 	out.buildRefs = builds
 	out.revision = revision
 	out.scanned = int64(len(assets))
-	res := domain.RetentionRunResult{ProtectionChecked: guarded, RepoID: repo.ID, DryRun: true, DeletedPaths: []string{}}
+	res := domain.RetentionRunResult{HoldsChecked: true, ProtectionChecked: guarded, RepoID: repo.ID, DryRun: true, DeletedPaths: []string{}}
 	if len(pol.Bindings) > 0 {
 		res.RepositoryFiles = int64(len(assets))
 		for _, d := range pol.Bindings {
@@ -172,7 +172,7 @@ func (s *Service) semanticSnapshot(ctx context.Context, repoID domain.RepoID, pr
 		if err != nil {
 			return err
 		}
-		builds, err = s.buildPaths(ctx, repoID, mode)
+		builds, err = s.protectedPaths(ctx, repoID, mode)
 		if err != nil {
 			return err
 		}

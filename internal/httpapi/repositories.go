@@ -13,6 +13,7 @@ import (
 )
 
 func (s *Server) registerRepositoryRoutes() {
+	s.registerRepositoryQuotas()
 	huma.Register(s.humaAPI, huma.Operation{
 		OperationID: "listFormats",
 		Method:      http.MethodGet,
@@ -572,4 +573,33 @@ func parseRepoIDs(raw []string) ([]domain.RepoID, error) {
 		out = append(out, id)
 	}
 	return out, nil
+}
+
+func (s *Server) registerRepositoryQuotas() {
+	huma.Register(s.humaAPI, huma.Operation{OperationID: "setRepositoryQuotas", Method: http.MethodPut, Path: "/api/v1/repository-quotas", Summary: "Set quotas on reviewed hosted or proxy repositories atomically (admin only)", Tags: []string{"Repositories"}, DefaultStatus: http.StatusNoContent}, func(ctx context.Context, in *struct {
+		Body api.SetRepositoryQuotasRequest
+	}) (*struct{}, error) {
+		if err := auth.RequireAdmin(auth.PrincipalFrom(ctx)); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		store, ok := s.kernel.Store().(spi.RepositoryQuotaStore)
+		if !ok {
+			return nil, toAPIError(ctx, domain.InvalidState("repository quotas unavailable"))
+		}
+		change := domain.RepositoryQuotas{Bytes: in.Body.QuotaBytes, WarnPercent: in.Body.QuotaWarnPercent}
+		seen := make(map[domain.RepoID]bool)
+		for _, target := range in.Body.Targets {
+			id, err := domain.ParseRepoID(target.RepoID)
+			if err != nil || id.IsZero() || seen[id] || target.ExpectedUpdatedAt.IsZero() {
+				return nil, toAPIError(ctx, domain.InvalidInput("provide distinct repositories and their current versions"))
+			}
+			seen[id] = true
+			change.Targets = append(change.Targets, domain.RepositoryQuotaTarget{RepoID: id, ExpectedUpdatedAt: target.ExpectedUpdatedAt})
+		}
+		if err := store.SetRepositoryQuotas(ctx, change); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		s.recordPrincipalAudit(ctx, "repository.quotas", "repository", "batch", "success", in.Body)
+		return &struct{}{}, nil
+	})
 }

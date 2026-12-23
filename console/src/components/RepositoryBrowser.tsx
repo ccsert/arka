@@ -1183,7 +1183,7 @@ function AssetInspectorPane({
         </div>
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-secondary)]">
-          {canExplainRetention && <AssetRetentionDecision key={detail.asset.id} id={repo.id} path={detail.asset.path} name={detail.repoName} />}
+          {canExplainRetention && <AssetRetentionDecision sha256={detail.asset.sha256} key={detail.asset.id} id={repo.id} path={detail.asset.path} name={detail.repoName} />}
           <span className="font-medium">{formatBytes(detail.asset.sizeBytes)}</span>
           <span>{t('inspector.updatedAt')} {formatDate(detail.asset.updatedAt)}</span>
           {detail.asset.role && !fileOnly(detail.format) && <span>{t(`role.${detail.asset.role}`)}</span>}

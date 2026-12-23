@@ -117,3 +117,7 @@ type Store interface {
 	Health(ctx context.Context) error
 	Close()
 }
+
+type RepositoryQuotaStore interface {
+	SetRepositoryQuotas(context.Context, domain.RepositoryQuotas) error
+}

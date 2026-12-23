@@ -182,7 +182,7 @@ type RetentionCandidate struct {
 }
 
 type RetentionRunResult struct {
-	GuardedFiles    int64                     `json:"guardedFiles,omitempty" doc:"Otherwise eligible files spared by build or release protection"`
+	GuardedFiles    int64                     `json:"guardedFiles,omitempty" doc:"Otherwise eligible files spared by a file hold, build reference or protected directory"`
 	RepositoryFiles int64                     `json:"repositoryFiles,omitempty" doc:"All files in the shared policy repository snapshot"`
 	PlanID          string                    `json:"planId,omitempty" doc:"Opaque, single-use confirmation bound to the administrator, repository and preview"`
 	ExpiresAt       *time.Time                `json:"expiresAt,omitempty"`

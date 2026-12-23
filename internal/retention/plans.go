@@ -254,7 +254,7 @@ func (s *Service) commit(ctx context.Context, actor domain.Principal, id domain.
 		// Build creation and promotion lock the same repository row. Recheck
 		// under the publication lock after planning and before the first write.
 		if result.ProtectionChecked && (len(e.deleted) > 0 || len(e.replacements) > 0) {
-			refs, err := s.buildPaths(tx, id, pol.BuildProtection)
+			refs, err := s.protectedPaths(tx, id, pol.BuildProtection)
 			if err != nil {
 				return err
 			}

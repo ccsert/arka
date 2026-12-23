@@ -154,6 +154,7 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
     if (nextTab === 'assets' && !groupDirectory) next.delete('tab');
     else next.set('tab', nextTab);
     next.delete('action');
+    next.delete('report');
     if (nextTab === 'html') {
       const path = next.get('path') ?? '';
       if (path.includes('/')) next.set('dir', path.slice(0, path.lastIndexOf('/') + 1));
@@ -356,7 +357,8 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
         </Tabs.Content>
 
         <Tabs.Content value="html" className="min-h-0 flex-1 overflow-y-auto" key={searchParams.get('dir')}>
-          <RepositoryDirectory repo={repo} publicMode={publicMode} />
+          <RepositoryDirectory key={JSON.stringify([repo.id, searchParams.get('dir')])} repo={repo}
+            publicMode={publicMode} manageHolds={!publicMode && isAdmin && repo.type === 'hosted'} />
         </Tabs.Content>
         <RepositorySnippetsTab id={id} active={tab === 'snippets'} />
 

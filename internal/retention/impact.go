@@ -202,7 +202,7 @@ func streamImpact(ctx context.Context, store bindingAssetStream, current, propos
 			item.Before++
 		}
 		switch reason {
-		case "build", "promoted", "release":
+		case "build", "promoted", "release", "hold":
 			item.Guarded++
 		case "candidate":
 			if a.SizeBytes < 0 || a.SizeBytes > math.MaxInt64-item.Bytes {
