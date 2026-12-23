@@ -3,11 +3,12 @@ package api
 import "time"
 
 type RetentionSchedule struct {
-	Zone       string `json:"zone" minLength:"1" maxLength:"128" doc:"IANA time zone"`
-	Hour       int    `json:"hour" minimum:"0" maximum:"23" doc:"Daily one-hour local window starting at this hour"`
-	MaxFiles   int64  `json:"maxFiles" minimum:"1" maximum:"1000000000"`
-	MaxBytes   int64  `json:"maxBytes" minimum:"1" maximum:"9007199254740991" doc:"Logical bytes in the full deletion plan"`
-	MaxPercent int64  `json:"maxPercent" minimum:"1" maximum:"100" doc:"Percentage of all repository files before deletion"`
+	PauseOnBlock bool   `json:"pauseOnBlock,omitempty" doc:"Pause daily cleanup after a blocked plan until explicitly re-enabled"`
+	Zone         string `json:"zone" minLength:"1" maxLength:"128" doc:"IANA time zone"`
+	Hour         int    `json:"hour" minimum:"0" maximum:"23" doc:"Daily one-hour local window starting at this hour"`
+	MaxFiles     int64  `json:"maxFiles" minimum:"1" maximum:"1000000000"`
+	MaxBytes     int64  `json:"maxBytes" minimum:"1" maximum:"9007199254740991" doc:"Logical bytes in the full deletion plan"`
+	MaxPercent   int64  `json:"maxPercent" minimum:"1" maximum:"100" doc:"Percentage of all repository files before deletion"`
 }
 
 type SetRetentionScheduleRequest struct {

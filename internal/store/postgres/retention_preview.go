@@ -27,6 +27,20 @@ func (s *Store) StreamRetentionAssets(ctx context.Context, id domain.RepoID, mod
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	return s.streamRetentionRows(ctx, id, mode, visit)
+}
+
+// StreamBindingAssets uses the same transaction as the binding read. Taking
+// a preview slot after acquiring that connection could starve progress writers.
+func (s *Store) StreamBindingAssets(ctx context.Context, id domain.RepoID, mode string, visit func(domain.Asset, string) error) error {
+	snap, ok := ctx.Value(snapshotKey{}).(readSnapshot)
+	if !ok || snap.store != s {
+		return domain.InvalidState("binding comparison requires a read snapshot")
+	}
+	return s.streamRetentionRows(ctx, id, mode, visit)
+}
+
+func (s *Store) streamRetentionRows(ctx context.Context, id domain.RepoID, mode string, visit func(domain.Asset, string) error) error {
 	query := `SELECT path,size_bytes,created_at,updated_at,last_downloaded_at,role_override,'' FROM assets a WHERE repo_id=$1`
 	args := []any{id}
 	if mode != "" && mode != "off" {
@@ -35,7 +49,7 @@ func (s *Store) StreamRetentionAssets(ctx context.Context, id domain.RepoID, mod
   FROM assets a LEFT JOIN refs r ON r.path=a.path AND r.sha256=a.sha256 WHERE a.repo_id=$1`
 		args = append(args, mode)
 	}
-	rows, err := s.pool.Query(ctx, query+` ORDER BY updated_at DESC,created_at DESC,a.path COLLATE "C"`, args...)
+	rows, err := s.readQueries(ctx).Query(ctx, query+` ORDER BY updated_at DESC,created_at DESC,a.path COLLATE "C"`, args...)
 	if err != nil {
 		return domain.Internal("read retention assets", err)
 	}

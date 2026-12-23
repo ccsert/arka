@@ -205,7 +205,7 @@ func (o *options) retention() *cobra.Command {
 	set.Flags().StringVar(&policy.ExcludeRegex, "exclude-regex", "", "Protect paths matching this expression")
 	set.Flags().Int64Var(&policy.MinSizeBytes, "min-size-bytes", 0, "Minimum eligible asset size in bytes")
 	library := group("library", "Manage reusable retention policies", o.operation("list", "listRetentionDefinitions"), o.operation("publish", "publishRetentionDefinition"), o.operation("bind", "changeRetentionBindings"), o.operation("impact", "previewRetentionBindings"),
-		o.operation("impact-job", "enqueueRetentionImpact"), o.operation("overview", "getRetentionOverview"))
+		o.operation("archive", "setRetentionArchive"), o.operation("impact-job", "enqueueRetentionImpact"), o.operation("overview", "getRetentionOverview"))
 	return group("retention", "Manage repository retention", library,
 		o.operation("recovery", "setRecoveryDays"),
 		o.operation("protection", "setRetentionProtection"), o.operation("explain", "explainRetention"),

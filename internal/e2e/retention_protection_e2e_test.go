@@ -173,6 +173,33 @@ func TestLiveRetentionExplainOverlap(t *testing.T) {
 	if !slices.Equal(result.DeletedPaths, []string{"ci/old"}) {
 		t.Fatal(result)
 	}
+	// The streaming comparison must use independent keep floors and preserve
+	// the original protected path even when other rules overlap.
+	policy, err := c.GetRepositoryRetention(ctx, repo.ID)
+	mustOperations(t, err)
+	_, err = c.SetRetentionProtection(ctx, repo.ID, api.SetRetentionProtectionRequest{ExpectedUpdatedAt: policy.UpdatedAt, BuildProtection: "all", ProtectedPrefix: "release/"})
+	mustOperations(t, err)
+	_, err = c.CreateBuild(ctx, api.CreateBuildRequest{Name: "ci-test", Number: "1", Status: "success", Artifacts: []api.BuildArtifactReference{{RepositoryID: repo.ID, Path: "ci/old"}}})
+	mustOperations(t, err)
+	for _, path := range []string{"ci/later", "ci/latest"} {
+		if f.put(t, repo.Name, path, []byte("sample"), "text/plain") != 201 {
+			t.Fatal(path)
+		}
+	}
+	before, err := c.RunRepositoryRetention(ctx, repo.ID, api.RetentionRunRequest{DryRun: true})
+	mustOperations(t, err)
+	d, err := c.PublishRetentionDefinition(ctx, api.PublishRetentionDefinitionRequest{Name: "other" + repo.ID, PathPrefix: "ci/", KeepLatest: 2})
+	mustOperations(t, err)
+	change := api.ChangeRetentionBindingsRequest{Action: "attach", RepoIDs: []string{repo.ID}}
+	impact, err := c.PreviewRetentionBindings(ctx, d.ID, change)
+	mustOperations(t, err)
+	mustOperations(t, c.ChangeRetentionBindings(ctx, d.ID, change))
+	after, err := c.RunRepositoryRetention(ctx, repo.ID, api.RetentionRunRequest{DryRun: true})
+	mustOperations(t, err)
+	row := impact.Items[0]
+	if row.Before != before.DeletedAssets || row.After != after.DeletedAssets || row.Bytes != after.ReclaimedBytes || row.Guarded != 2 || row.Guarded != after.GuardedFiles || !slices.Equal(row.RemovedSample, []string{"ci/later"}) {
+		t.Fatal(row, before, after)
+	}
 	anon := client.New(c.BaseURL, "")
 	_, err = anon.ExplainRetention(ctx, repo.ID, &client.ExplainRetentionParams{Path: "ci/old"})
 	expectArkaStatus(t, err, 401)

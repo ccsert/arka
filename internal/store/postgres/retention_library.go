@@ -14,7 +14,7 @@ import (
 
 var _ spi.RetentionLibrary = (*Store)(nil)
 
-const definitionColumns = "d.id,d.name,d.version,d.path_prefix,d.protect_only,d.keep_latest,d.max_age_days,d.created_at"
+const definitionColumns = "d.id,d.name,d.version,d.path_prefix,d.protect_only,d.keep_latest,d.max_age_days,d.created_at,d.archived,d.state_revision"
 
 func (s *Store) ListRetentionDefinitions(ctx context.Context) ([]domain.RetentionDefinition, error) {
 	return s.retentionDefinitions(ctx, domain.RepoID{})
@@ -35,7 +35,7 @@ func (s *Store) retentionDefinitions(ctx context.Context, id domain.RepoID) ([]d
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.RetentionDefinition, error) {
 		var d domain.RetentionDefinition
 		var repos []uuid.UUID
-		err := row.Scan(&d.ID, &d.Name, &d.Version, &d.PathPrefix, &d.ProtectOnly, &d.KeepLatest, &d.MaxAgeDays, &d.CreatedAt, &repos)
+		err := row.Scan(&d.ID, &d.Name, &d.Version, &d.PathPrefix, &d.ProtectOnly, &d.KeepLatest, &d.MaxAgeDays, &d.CreatedAt, &d.Archived, &d.StateRevision, &repos)
 		for _, r := range repos {
 			d.Repositories = append(d.Repositories, domain.RepoID{UUID: r})
 		}
@@ -68,12 +68,16 @@ func (s *Store) ChangeRetentionBindings(ctx context.Context, c domain.RetentionB
 	slices.SortFunc(ids, func(a, b domain.RepoID) int { return strings.Compare(a.String(), b.String()) })
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var name string
-		err := tx.QueryRow(ctx, "SELECT name FROM retention_definitions WHERE id=$1", c.DefinitionID).Scan(&name)
+		var archived bool
+		err := tx.QueryRow(ctx, "SELECT name,archived FROM retention_definitions WHERE id=$1 FOR SHARE", c.DefinitionID).Scan(&name, &archived)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.NotFound("retention definition not found")
 		}
 		if err != nil {
 			return domain.Internal("read retention definition", err)
+		}
+		if archived && !c.Detach {
+			return domain.Conflict("restore this archived version before binding")
 		}
 		for _, id := range ids {
 			if err := changeRetentionBinding(ctx, tx, id, name, c); err != nil {
@@ -141,4 +145,29 @@ func changeRetentionBinding(ctx context.Context, tx pgx.Tx, id domain.RepoID, na
 		return domain.Internal("advance retention binding version", err)
 	}
 	return nil
+}
+
+func (s *Store) SetRetentionArchive(ctx context.Context, id domain.RetentionDefinitionID, archived bool, expected int64) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var revision int64
+		err := tx.QueryRow(ctx, "SELECT state_revision FROM retention_definitions WHERE id=$1 FOR UPDATE", id).Scan(&revision)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.NotFound("retention definition not found")
+		}
+		if err != nil {
+			return domain.Internal("lock retention version", err)
+		}
+		if revision != expected {
+			return domain.Conflict("version status changed; reload the library")
+		}
+		tag, err := tx.Exec(ctx, `UPDATE retention_definitions SET archived=$2,state_revision=state_revision+1
+ WHERE id=$1 AND archived<>$2 AND NOT EXISTS(SELECT 1 FROM retention_bindings WHERE definition_id=$1)`, id, archived)
+		if err != nil {
+			return domain.Internal("change retention archive status", err)
+		}
+		if tag.RowsAffected() != 1 {
+			return domain.Conflict("version already in requested state or still bound")
+		}
+		return nil
+	})
 }

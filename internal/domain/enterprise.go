@@ -208,15 +208,17 @@ type RetentionRunPlan struct {
 }
 
 type RetentionDefinition struct {
-	ID           RetentionDefinitionID
-	Name         string
-	Version      int
-	PathPrefix   string
-	ProtectOnly  bool
-	KeepLatest   int
-	MaxAgeDays   int
-	CreatedAt    time.Time
-	Repositories []RepoID
+	Archived      bool
+	StateRevision int64
+	ID            RetentionDefinitionID
+	Name          string
+	Version       int
+	PathPrefix    string
+	ProtectOnly   bool
+	KeepLatest    int
+	MaxAgeDays    int
+	CreatedAt     time.Time
+	Repositories  []RepoID
 }
 
 type RetentionBindingChange struct {

@@ -3,15 +3,17 @@ package api
 import "time"
 
 type RetentionDefinition struct {
-	ID          string    `json:"id" format:"uuid"`
-	Name        string    `json:"name"`
-	Version     int       `json:"version"`
-	PathPrefix  string    `json:"pathPrefix"`
-	ProtectOnly bool      `json:"protectOnly"`
-	KeepLatest  int       `json:"keepLatest"`
-	MaxAgeDays  int       `json:"maxAgeDays"`
-	CreatedAt   time.Time `json:"createdAt"`
-	RepoIDs     []string  `json:"repoIds"`
+	Archived      bool      `json:"archived"`
+	StateRevision int64     `json:"stateRevision"`
+	ID            string    `json:"id" format:"uuid"`
+	Name          string    `json:"name"`
+	Version       int       `json:"version"`
+	PathPrefix    string    `json:"pathPrefix"`
+	ProtectOnly   bool      `json:"protectOnly"`
+	KeepLatest    int       `json:"keepLatest"`
+	MaxAgeDays    int       `json:"maxAgeDays"`
+	CreatedAt     time.Time `json:"createdAt"`
+	RepoIDs       []string  `json:"repoIds"`
 }
 
 type RetentionDefinitionList struct {
@@ -77,4 +79,9 @@ type RetentionOverview struct {
 	Items  []RepositoryRetentionTotals `json:"items"`
 	Total  int64                       `json:"total"`
 	Totals RetentionTotals             `json:"totals" doc:"All matching receipts including subsequent restores of those batches. Excludes blocked candidates from removed bytes."`
+}
+
+type SetRetentionArchiveRequest struct {
+	Archived         bool  `json:"archived"`
+	ExpectedRevision int64 `json:"expectedRevision" minimum:"0" doc:"Current stateRevision of the immutable definition"`
 }

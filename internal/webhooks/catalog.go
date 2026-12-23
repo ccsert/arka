@@ -96,6 +96,7 @@ func Catalog() []EventCatalogEntry {
 	add("repository", "repository.grant.delete", "A repository grant was deleted.", true, repoDetail{repo})
 	add("repository", "repository.publish.login", "A package client authenticated to publish.", true, nil)
 	add("security", "security.scan.completed", "An asset vulnerability scan completed.", true, assetDetail{RepoID: repo, Path: path, Scanner: "builtin"})
+	add("maintenance", "retention.blocked", "Daily cleanup exceeded a deletion limit. No files were deleted.", true, spi.RetentionBlockedEvent{PlanID: target, RepoName: "packages", Reason: "percent", Paused: true, CandidateFiles: 30, CandidateBytes: 1024, RepositoryFiles: 100})
 	add("maintenance", "retention.run", "A repository retention run finished.", true, struct {
 		DryRun bool `json:"dryRun"`
 	}{false})

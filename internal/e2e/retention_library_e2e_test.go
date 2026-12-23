@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/events"
 	"github.com/ccsert/arka/internal/formats/raw"
 	"github.com/ccsert/arka/internal/httpapi"
 	"github.com/ccsert/arka/internal/retention"
@@ -19,7 +21,14 @@ import (
 
 func TestLiveRetentionLibrary(t *testing.T) {
 	f := newV10Fixture(t, "arka-retention-library", raw.New())
-	svc := retention.NewService(f.store, f.store, f.store, f.kernel.ResolveBlobStore, nil)
+	bus := events.NewBus()
+	var alerts []spi.Event
+	bus.Subscribe(func(_ context.Context, event spi.Event) {
+		if event.Action == "retention.blocked" {
+			alerts = append(alerts, event)
+		}
+	})
+	svc := retention.NewService(f.store, f.store, f.store, f.kernel.ResolveBlobStore, bus)
 	svc.SetSemanticRuntime(f.kernel)
 	srv := httptest.NewServer(httpapi.NewServer(httpapi.ServerOptions{Kernel: f.kernel, Retention: svc, Enterprise: f.store, RetentionInterval: time.Hour}).Handler())
 	t.Cleanup(srv.Close)
@@ -110,6 +119,25 @@ func TestLiveRetentionLibrary(t *testing.T) {
 		if !slices.Equal(result.DeletedPaths, []string{"ci/old", "release/old"}) || len(result.Candidates[0].Policies) != 1 {
 			t.Fatal(result)
 		}
+	}
+	archive := api.SetRetentionArchiveRequest{Archived: true}
+	expectArkaStatus(t, member.SetRetentionArchive(f.ctx, next.ID, archive), 403)
+	expectArkaStatus(t, cli.SetRetentionArchive(f.ctx, pin.ID, archive), 409)
+	mustV10(t, cli.SetRetentionArchive(f.ctx, next.ID, archive))
+	archived, err := cli.ListRetentionDefinitions(f.ctx)
+	mustV10(t, err)
+	if !slices.ContainsFunc(archived.Items, func(d api.RetentionDefinition) bool { return d.ID == next.ID && d.Archived && d.StateRevision == 1 }) {
+		t.Fatal(archived)
+	}
+	change := api.ChangeRetentionBindingsRequest{RepoIDs: []string{a}, PreviousID: ci.ID, Action: "attach"}
+	expectArkaStatus(t, cli.ChangeRetentionBindings(f.ctx, next.ID, change), 409)
+	_, err = cli.PreviewRetentionBindings(f.ctx, next.ID, change)
+	expectArkaStatus(t, err, 409)
+	expectArkaStatus(t, cli.SetRetentionArchive(f.ctx, next.ID, api.SetRetentionArchiveRequest{}), 409)
+	mustV10(t, cli.SetRetentionArchive(f.ctx, next.ID, api.SetRetentionArchiveRequest{ExpectedRevision: 1}))
+	expectArkaStatus(t, cli.SetRetentionArchive(f.ctx, next.ID, archive), 409)
+	if !slices.Equal(preview(a).DeletedPaths, []string{"ci/old", "release/old"}) {
+		t.Fatal("archive or restore changed pinned rules")
 	}
 	old := preview(a)
 	mustV10(t, cli.ChangeRetentionBindings(f.ctx, next.ID, api.ChangeRetentionBindingsRequest{RepoIDs: []string{a}, PreviousID: ci.ID, Action: "attach"}))
@@ -217,6 +245,14 @@ func TestLiveRetentionLibrary(t *testing.T) {
 			t.Fatalf("expected blocked schedule: %v", err)
 		}
 	}
+	if len(alerts) != 1 {
+		t.Fatal(alerts)
+	}
+	var alarm spi.RetentionBlockedEvent
+	mustV10(t, json.Unmarshal(alerts[0].Detail, &alarm))
+	if alarm.Paused || alarm.CandidateFiles != 1 || alarm.Reason != "percent" || alarm.PlanID != blocked.ID.String() {
+		t.Fatal(alarm)
+	}
 	if preview(a).DeletedAssets != 1 {
 		t.Fatal("blocked plan changed assets")
 	}
@@ -297,5 +333,43 @@ func TestLiveRetentionLibrary(t *testing.T) {
 	mustV10(t, err)
 	if _, err = run(pending); !domain.IsCode(err, domain.ErrCodeConflict) || preview(c).DeletedAssets != 1 {
 		t.Fatalf("paused job was not rejected: %v", err)
+	}
+	d, err := cli.CreateRepository(f.ctx, api.CreateRepositoryRequest{Name: "auto-pause", Format: "raw", Type: "hosted"})
+	mustV10(t, err)
+	for _, path := range []string{"ci/one", "ci/two"} {
+		mustV10(t, cli.UploadAsset(f.ctx, d.Name, path, bytes.NewReader(payload), ""))
+	}
+	mustV10(t, attach(ci, d.ID))
+	limits.MaxPercent = 10
+	limits.PauseOnBlock = true
+	enabled, err = cli.SetRetentionSchedule(f.ctx, d.ID, daily(d.ID))
+	mustV10(t, err)
+	job = jobFor(d.ID)
+	for range 2 {
+		if _, err = run(job); !domain.IsCode(err, domain.ErrCodeConflict) {
+			t.Fatal(err)
+		}
+	}
+	if len(alerts) != 2 {
+		t.Fatal(alerts)
+	}
+	mustV10(t, json.Unmarshal(alerts[1].Detail, &alarm))
+	if !alarm.Paused || alarm.RepoName != d.Name || alarm.RepositoryFiles != 2 || alarm.CandidateFiles != 1 || alerts[1].Outcome != "denied" {
+		t.Fatal(alarm)
+	}
+	paused, err = cli.GetRepositoryRetention(f.ctx, d.ID)
+	mustV10(t, err)
+	if !paused.ManualOnly || paused.Schedule != nil || !paused.UpdatedAt.After(enabled.UpdatedAt) || preview(d.ID).DeletedAssets != 1 {
+		t.Fatal(paused)
+	}
+	history, err = cli.ListRetentionHistory(f.ctx, d.ID, nil)
+	mustV10(t, err)
+	if history.Total != 1 || history.Items[0].Limits == nil || !history.Items[0].Limits.PauseOnBlock {
+		t.Fatal(history)
+	}
+	_, err = cli.SetRetentionSchedule(f.ctx, d.ID, daily(d.ID))
+	mustV10(t, err)
+	if jobFor(d.ID).ID != job.ID {
+		t.Fatal("new daily claim after automatic pause")
 	}
 }

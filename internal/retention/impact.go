@@ -2,6 +2,7 @@ package retention
 
 import (
 	"context"
+	"math"
 	"slices"
 	"time"
 
@@ -48,6 +49,9 @@ func (s *Service) previewBindings(ctx context.Context, actor domain.Principal, c
 	if index < 0 {
 		return nil, domain.NotFound("retention definition not found")
 	}
+	if defs[index].Archived && !c.Detach {
+		return nil, domain.Conflict("restore this archived version before analysis")
+	}
 	now := s.now().UTC().Truncate(time.Microsecond)
 	items := make([]spi.BindingImpact, 0, len(c.Repositories))
 	for _, id := range c.Repositories {
@@ -75,6 +79,7 @@ func (s *Service) bindingImpact(ctx context.Context, id domain.RepoID, def domai
 	var assets []domain.Asset
 	var revision int64
 	var builds map[string]string
+	var streamed bool
 	// Pin rules, build references and paths together, release the SQL snapshot
 	// before format planners open manifests from object storage.
 	err := s.artifacts.WithReadSnapshot(ctx, func(ctx context.Context) error {
@@ -111,10 +116,18 @@ func (s *Service) bindingImpact(ctx context.Context, id domain.RepoID, def domai
 			proposed.Bindings = append(proposed.Bindings, def)
 		}
 		item.PausesSchedule = current.Schedule != nil
+		if stream, ok := s.artifacts.(bindingAssetStream); ok && s.semantic != nil && s.semantic.Formats() != nil {
+			driver, found := s.semantic.Formats().Get(repo.Format)
+			_, grouped := driver.(spi.SemanticRetentionPlanner)
+			if found && !grouped {
+				streamed = true
+				return streamImpact(ctx, stream, current, proposed, now, &item)
+			}
+		}
 		assets, revision, builds, err = s.semanticSnapshot(ctx, id, "", current.BuildProtection)
 		return err
 	})
-	if err != nil || item.Status != "ready" {
+	if err != nil || streamed || item.Status != "ready" {
 		return item, err
 	}
 	assess := func(p domain.RetentionPolicy) (domain.RetentionRunResult, error) {
@@ -155,4 +168,61 @@ func impactDifference(paths, exclude []string) (int64, []string) {
 		}
 	}
 	return count, sample
+}
+
+type bindingAssetStream interface {
+	StreamBindingAssets(context.Context, domain.RepoID, string, func(domain.Asset, string) error) error
+}
+
+// Run the two independent keep counters over one newest-first stream.
+// Only grouped drivers need the entire catalog to reason about dependencies.
+func streamImpact(ctx context.Context, store bindingAssetStream, current, proposed domain.RetentionPolicy, now time.Time, item *spi.BindingImpact) error {
+	sequence := func(p domain.RetentionPolicy) (func(domain.Asset, string, *Explanation) string, error) {
+		if len(p.Bindings) == 0 {
+			return func(domain.Asset, string, *Explanation) string { return "outside" }, nil
+		}
+		selection, err := compileRetentionRules(p, now)
+		if err != nil {
+			return nil, err
+		}
+		return selection.fileSequence(p), nil
+	}
+	before, err := sequence(current)
+	if err != nil {
+		return err
+	}
+	after, err := sequence(proposed)
+	if err != nil {
+		return err
+	}
+	return store.StreamBindingAssets(ctx, item.RepoID, current.BuildProtection, func(a domain.Asset, build string) error {
+		was := before(a, build, nil) == "candidate"
+		reason := after(a, build, nil)
+		if was {
+			item.Before++
+		}
+		switch reason {
+		case "build", "promoted", "release":
+			item.Guarded++
+		case "candidate":
+			if a.SizeBytes < 0 || a.SizeBytes > math.MaxInt64-item.Bytes {
+				return domain.InvalidState("invalid retention plan size")
+			}
+			item.Bytes += a.SizeBytes
+			item.After++
+			if !was {
+				item.Added++
+				if len(item.AddedSample) < 3 {
+					item.AddedSample = append(item.AddedSample, a.Path)
+				}
+			}
+		}
+		if was && reason != "candidate" {
+			item.Removed++
+			if len(item.RemovedSample) < 3 {
+				item.RemovedSample = append(item.RemovedSample, a.Path)
+			}
+		}
+		return ctx.Err()
+	})
 }

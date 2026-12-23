@@ -7,11 +7,12 @@ import (
 
 // All three ceilings apply to the combined plan, including derived paths.
 type RetentionSchedule struct {
-	Zone       string
-	Hour       int
-	MaxFiles   int64
-	MaxBytes   int64
-	MaxPercent int64
+	PauseOnBlock bool
+	Zone         string
+	Hour         int
+	MaxFiles     int64
+	MaxBytes     int64
+	MaxPercent   int64
 }
 
 func (s RetentionSchedule) Location() (*time.Location, error) {

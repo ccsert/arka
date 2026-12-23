@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, ArrowUpRight, Plus, Search, ShieldCheck } from 'lucide-react';
 import { enqueueRetentionImpact, changeRetentionBindings, previewRetentionBindings, listRetentionDefinitions, publishRetentionDefinition } from '../client/sdk.gen';
 import type { Repository, RetentionDefinition, BindingImpactJob } from '../client/types.gen';
+import { RetentionVersionDialog } from '../components/RetentionVersionDialog';
 import { ImpactJobDialog } from '../components/ImpactJobDialog';
 import { RetentionOverviewDialog } from '../components/RetentionOverviewDialog';
 import { BindingImpact } from '../components/BindingImpact';
@@ -23,12 +24,12 @@ import { useI18n } from '../lib/i18n';
 import { useRepositoryDirectory } from '../lib/repositoryQueries';
 
 type Binding = { policy: RetentionDefinition; action: 'attach' | 'detach'; previous?: RetentionDefinition; analysis?: BindingImpactJob; analyzedAt?: string };
-type Editor = { kind: 'publish'; source?: RetentionDefinition } | { kind: 'bind'; binding: Binding };
+type Editor = { kind: 'version'; policy: RetentionDefinition } | { kind: 'publish'; source?: RetentionDefinition; previousVersion?: number } | { kind: 'bind'; binding: Binding };
 const libraryKey = ['retention-library'];
 const muted = 'text-xs text-[var(--text-muted)]';
 const link = 'inline-flex items-center gap-1 text-xs text-[var(--accent)] hover:underline';
 
-function PublishForm({ source, close }: { source?: RetentionDefinition; close: () => void }) {
+function PublishForm({ source, previousVersion, close }: { source?: RetentionDefinition; previousVersion?: number; close: () => void }) {
   const { t } = useI18n();
   const toast = useToast();
   const qc = useQueryClient();
@@ -40,7 +41,7 @@ function PublishForm({ source, close }: { source?: RetentionDefinition; close: (
   const [age, setAge] = useState(source?.maxAgeDays ?? 30);
   const publish = useMutation({
     mutationFn: async () => unwrap(await publishRetentionDefinition({ body: {
-      name: name.trim(), previousVersion: source?.version, pathPrefix: all ? '' : path.trim(), allPaths: all,
+      name: name.trim(), previousVersion, pathPrefix: all ? '' : path.trim(), allPaths: all,
       protectOnly: protect, keepLatest: protect ? 0 : keep, maxAgeDays: protect ? 0 : age,
     } })),
     onSuccess: () => {
@@ -67,7 +68,7 @@ function PublishForm({ source, close }: { source?: RetentionDefinition; close: (
       <div className="flex justify-end gap-2">
         <Button size="sm" variant="secondary" disabled={publish.isPending} onClick={close}>{t('common.cancel')}</Button>
         <Button size="sm" disabled={publish.isPending || !name.trim() || (!all && !path.trim()) || (!protect && !age && !keep)}
-          onClick={() => publish.mutate()}>{t('library.publish', { version: (source?.version ?? 0) + 1 })}</Button>
+          onClick={() => publish.mutate()}>{t('library.publish', { version: (previousVersion ?? 0) + 1 })}</Button>
       </div>
     </div>
   </Modal>;
@@ -191,6 +192,7 @@ export function RetentionLibraryPage() {
   const { t } = useI18n();
   const [params, setParams] = useSearchParams();
   const jobId = params.get('impactJob');
+  const [includeArchived, setIncludeArchived] = useState(false);
   const [overview, setOverview] = useState(false);
   const showJob = (id: string) => {
     setEditor(undefined);
@@ -217,7 +219,8 @@ export function RetentionLibraryPage() {
     bound.set(def.name, ids);
   }
   for (const group of versions.values()) group.sort((a, b) => b.version - a.version);
-  const listed = definitions.filter((d) => (d.name + ' ' + d.pathPrefix).toLowerCase().includes(filter.toLowerCase()));
+  const archivedCount = definitions.filter((d) => d.archived).length;
+  const listed = definitions.filter((d) => (includeArchived || !d.archived) && (d.name + ' ' + d.pathPrefix).toLowerCase().includes(filter.toLowerCase()));
   const bind = (binding: Binding) => setEditor({ kind: 'bind', binding });
   const close = () => setEditor(undefined);
   const newButton = <Button size="sm" onClick={() => setEditor({ kind: 'publish' })}>
@@ -228,13 +231,13 @@ export function RetentionLibraryPage() {
       ? policy.repoIds?.includes(r.id) : !bound.get(policy.name)?.has(r.id));
   }
   function older(source?: RetentionDefinition) {
-    return source ? versions.get(source.name)?.filter((d) => d.version < source.version) ?? [] : [];
+    return source ? versions.get(source.name)?.filter((d) => !d.archived && d.version < source.version) ?? [] : [];
   }
   function resume(analysis: BindingImpactJob, analyzedAt?: string) {
     const { action, previousId, repoIds } = analysis.change;
     const policy = definitions.find((d) => d.id === analysis.definitionId);
     const previous = definitions.find((d) => d.id === previousId);
-    if (!policy || (previousId && !previous) || !repoIds?.length) return;
+    if (!policy || policy.archived || (previousId && !previous) || !repoIds?.length) return;
     const binding = { policy, previous, action, analysis, analyzedAt };
     const eligible = new Set(targets(binding).map((r) => r.id));
     if (repoIds.every((id) => eligible.has(id))) return () => { showJob(''); bind(binding); };
@@ -251,14 +254,19 @@ export function RetentionLibraryPage() {
       : library.isLoading || repos.isLoading ? <p className="p-6 text-xs">{t('common.loading')}</p>
       : !definitions.length ? <EmptyState icon={<Archive className="size-4" />} title={t('library.empty')} description={t('library.emptyHint')} />
       : <>
-        <div className="max-w-md px-6 py-3">
-          <TextInput value={filter} onChange={setFilter} inputLabel={t('library.filter')} placeholder={t('library.filter')}
-            leftIcon={<Search className="size-3.5" />} clearable />
+        <div className="flex flex-wrap items-center gap-3 px-6 py-3">
+          <div className="min-w-0 max-w-md flex-1 basis-64">
+            <TextInput value={filter} onChange={setFilter} inputLabel={t('library.filter')} placeholder={t('library.filter')}
+              leftIcon={<Search className="size-3.5" />} clearable />
+          </div>
+          {archivedCount > 0 && <AppSwitch checked={includeArchived} onCheckedChange={setIncludeArchived}
+            label={t('versions.include', { count: archivedCount })} />}
         </div>
         {!listed.length && <EmptyState compact title={t('library.noMatches')} />}
         <div aria-live="polite">
         {listed.map((d) => {
-          const current = versions.get(d.name)?.[0];
+          const family = versions.get(d.name) ?? [];
+          const current = family.find((v) => !v.archived);
           const assigned = hosted.filter((r) => d.repoIds?.includes(r.id));
           const prior = assigned.length ? older(d)[0] : undefined;
           return <section key={d.id} className="flex flex-wrap items-start justify-between gap-3 border-t border-[var(--border-subtle)] px-6 py-4">
@@ -267,6 +275,7 @@ export function RetentionLibraryPage() {
                 {d.protectOnly ? <ShieldCheck className="size-4" /> : <Archive className="size-4" />}
                 <h2 className="break-all text-sm font-semibold">{d.name}</h2>
                 <StatusBadge tone="neutral">v{d.version}</StatusBadge>
+                {d.archived && <StatusBadge tone="neutral">{t('versions.archived')}</StatusBadge>}
                 <code className="break-all text-xs">{d.pathPrefix || t('library.all')}</code>
               </div>
               <p className={muted}>{d.protectOnly ? t('library.protect') : t(d.keepLatest && d.maxAgeDays ? 'library.summary' : d.keepLatest ? 'library.countOnly' : 'library.ageOnly', { keep: d.keepLatest, age: d.maxAgeDays })}</p>
@@ -276,13 +285,14 @@ export function RetentionLibraryPage() {
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
-              {current === d && <Button size="sm" variant="ghost" onClick={() => setEditor({ kind: 'publish', source: d })}>{t('library.revise')}</Button>}
+              <Button size="sm" variant="ghost" onClick={() => setEditor({ kind: 'version', policy: d })}>{t('versions.details')}</Button>
+              {(current ?? family[0]) === d && <Button size="sm" variant="ghost" onClick={() => setEditor({ kind: 'publish', source: d, previousVersion: family[0]?.version })}>{t('library.revise')}</Button>}
               {current && current !== d && assigned.length > 0 && <Button size="sm" variant="secondary"
                 onClick={() => bind({ policy: current, previous: d, action: 'attach' })}>{t('library.upgrade', { version: current.version })}</Button>}
               {prior && <Button size="sm" variant="secondary"
                 onClick={() => bind({ policy: prior, previous: d, action: 'attach' })}>{t('library.rollback')}</Button>}
               {assigned.length > 0 && <Button size="sm" variant="ghost" onClick={() => bind({ policy: d, action: 'detach' })}>{t('library.detach')}</Button>}
-              <Button size="sm" variant="secondary" onClick={() => bind({ policy: d, action: 'attach' })}>{t('library.attach')}</Button>
+              {!d.archived && <Button size="sm" variant="secondary" onClick={() => bind({ policy: d, action: 'attach' })}>{t('library.attach')}</Button>}
             </div>
           </section>;
         })}
@@ -290,7 +300,8 @@ export function RetentionLibraryPage() {
       </>}
     {overview && <RetentionOverviewDialog close={() => setOverview(false)} />}
     {jobId && <ImpactJobDialog id={jobId} definitions={definitions} repos={hosted} resume={resume} close={() => showJob('')} />}
-    {editor?.kind === 'publish' && <PublishForm source={editor.source} close={close} />}
+    {editor?.kind === 'version' && <RetentionVersionDialog policy={editor.policy} versions={versions.get(editor.policy.name) ?? []} close={close} />}
+    {editor?.kind === 'publish' && <PublishForm source={editor.source} previousVersion={editor.previousVersion} close={close} />}
     {editor?.kind === 'bind' && <BindingForm earlier={older(editor.binding.previous)} choose={bind} showJob={showJob}
       binding={editor.binding} repos={targets(editor.binding)} focus={focus?.id ?? ''} close={close} />}
   </div>;

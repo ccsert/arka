@@ -534,6 +534,7 @@ test('publish and bind two independent retention policies then inspect their com
   await page.screenshot({ path: testInfo.outputPath('merged-preview.png') });
   await page.getByRole('button', { name: '设置每日清理' }).click();
   await expect(dialog).toContainText('当前清单超限');
+  await expect(dialog.getByRole('combobox', { name: '超出任一上限时' })).toContainText('拦截并暂停');
   const enable = dialog.getByRole('button', { name: '启用每日清理' });
   await expect(enable).toBeDisabled();
   await dialog.getByRole('spinbutton').last().fill('50');
@@ -552,14 +553,17 @@ test('publish and bind two independent retention policies then inspect their com
   const endpoint = '/api/v1/repositories/' + repo.id + '/retention';
   const saved = responseFor(page, 'PUT', endpoint + '/schedule');
   await enable.click();
-  expect(await (await saved).json()).toMatchObject({ schedule: { zone, hour: start, maxPercent: 10 } });
+  expect(await (await saved).json()).toMatchObject({ schedule: { zone, hour: start, maxPercent: 10, pauseOnBlock: true } });
   await page.reload();
-  await expect(page.getByRole('button', { name: '暂停自动清理' })).toBeVisible();
   if (live) {
     test.setTimeout(120_000);
     await expect.poll(async () => (await (await page.request.get(endpoint + '/history', { headers })).json()).total,
       { timeout: 85_000, intervals: [2000] }).toBe(1);
+    await page.reload();
+    await expect(page.getByRole('button', { name: '暂停自动清理' })).toHaveCount(0);
+    expect(await (await page.request.get(endpoint, { headers })).json()).toMatchObject({ manualOnly: true });
     await page.getByRole('button', { name: '清理记录' }).click();
+    await expect(dialog).toContainText('本次拦截已触发自动暂停');
     await expect(dialog).toContainText('实际删除 0 个');
     await expect(dialog).toContainText('超出全仓文件占比上限');
     await dialog.getByRole('button', { name: '查看文件与原因' }).click();
@@ -567,10 +571,11 @@ test('publish and bind two independent retention policies then inspect their com
     await expect(dialog).toContainText('release/old');
     await page.screenshot({ path: testInfo.outputPath('blocked.png') });
     await page.keyboard.press('Escape');
+  } else {
+    const paused = responseFor(page, 'PUT', endpoint + '/schedule');
+    await page.getByRole('button', { name: '暂停自动清理' }).click();
+    expect(await (await paused).json()).toMatchObject({ manualOnly: true });
   }
-  const paused = responseFor(page, 'PUT', endpoint + '/schedule');
-  await page.getByRole('button', { name: '暂停自动清理' }).click();
-  expect(await (await paused).json()).toMatchObject({ manualOnly: true });
   await expect(page.getByRole('button', { name: '设置每日清理' })).toBeDisabled();
   expect((await page.request.get('/repository/' + repo.name + '/ci/old', { headers })).status()).toBe(200);
 });
@@ -1372,4 +1377,54 @@ test('background impact survives navigation, rolls back selected bindings and li
   await page.keyboard.press('Escape');
   await expect(page).toHaveURL('/repositories/' + ids[0] + '?tab=retention');
   await expect(dialog).not.toBeVisible();
+});
+
+test('retention version history compares rules, archives and restores without rebinding', async ({ page }, testInfo) => {
+  const headers = await signIn(page);
+  const name = 'Release snapshots';
+  const repo = await createRawRepository(page, 'version-audit');
+  const path = '/api/v1/retention-policies';
+  const versions: string[] = [];
+  for (const keepLatest of [3, 7, 10]) {
+    const response = await page.request.post(path, { headers, data: {
+      name, pathPrefix: keepLatest === 3 ? 'ci/' : 'release/', keepLatest, previousVersion: versions.length,
+    } });
+    expect(response.status()).toBe(201);
+    versions.push((await response.json()).id);
+  }
+  const assigned = await page.request.post(path + '/' + versions[0] + '/bindings', { headers, data: { action: 'attach', repoIds: [repo.id] } });
+  expect(assigned.status()).toBe(204);
+  await page.goto('/retention');
+  const row = (n: number) => page.locator('section').filter({ hasText: name }).filter({ has: page.getByText('v' + n, { exact: true }) });
+  const dialog = page.getByRole('dialog');
+  await row(1).getByRole('button', { name: 'Version details' }).click();
+  await expect(dialog).toContainText('Repositories bound · 1');
+  await expect(dialog.getByRole('button', { name: 'Archive version' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await row(3).getByRole('button', { name: 'Version details' }).click();
+  await selectOption(page, 'Compare against', 'v1 · ci/');
+  await expect(dialog).toContainText('→ release/');
+  await expect(dialog).toContainText('→ 10');
+  await expect(dialog).toContainText('Published version');
+  await page.screenshot({ path: testInfo.outputPath('compare.png') });
+  await dialog.getByRole('button', { name: 'Archive version' }).click();
+  await dialog.getByRole('button', { name: 'Confirm archive' }).click();
+  await expect(row(3)).toHaveCount(0);
+  await expect(row(1).getByRole('button', { name: 'Upgrade to v2' })).toBeVisible();
+  await row(2).getByRole('button', { name: 'New version' }).click();
+  await expect(dialog.getByRole('button', { name: 'Publish v4' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('switch', { name: 'Show archived (1)' }).click();
+  await expect(row(3).getByRole('button', { name: 'Bind repositories' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'System Theme', exact: true }).click();
+  await page.getByRole('button', { name: 'Light Theme', exact: true }).click();
+  await page.getByRole('button', { name: '切换为简体中文' }).click();
+  await row(3).getByRole('button', { name: '版本详情' }).click();
+  await expect(dialog).toContainText('归档策略版本');
+  await page.screenshot({ path: testInfo.outputPath('archive.png') });
+  await dialog.getByRole('button', { name: '恢复版本' }).click();
+  await expect(row(3).getByRole('button', { name: '绑定仓库' })).toBeVisible();
+  await expect(row(1).getByRole('link', { name: repo.name })).toBeVisible();
+  await row(3).getByRole('button', { name: '版本详情' }).click();
+  await expect(dialog).toContainText('恢复策略版本');
 });

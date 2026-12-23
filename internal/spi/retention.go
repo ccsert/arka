@@ -67,6 +67,7 @@ type RetentionOperations interface {
 }
 
 type RetentionLibrary interface {
+	SetRetentionArchive(context.Context, domain.RetentionDefinitionID, bool, int64) error
 	ListRetentionDefinitions(context.Context) ([]domain.RetentionDefinition, error)
 	PublishRetentionDefinition(context.Context, domain.RetentionDefinition) (domain.RetentionDefinition, error)
 	ChangeRetentionBindings(context.Context, domain.RetentionBindingChange) error
@@ -107,4 +108,15 @@ type BindingImpactResult struct {
 
 type BindingImpactStore interface {
 	RecordImpactProgress(context.Context, domain.AsyncJobID, int) error
+}
+
+type RetentionBlockedEvent struct {
+	PlanID          string   `json:"planId"`
+	RepoName        string   `json:"repoName"`
+	Reason          string   `json:"reason"`
+	Paused          bool     `json:"paused"`
+	CandidateFiles  int64    `json:"candidateFiles"`
+	CandidateBytes  int64    `json:"candidateBytes"`
+	RepositoryFiles int64    `json:"repositoryFiles"`
+	Versions        []string `json:"versions,omitempty"`
 }

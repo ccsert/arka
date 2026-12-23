@@ -2170,6 +2170,7 @@ export type RetentionDefinition = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    archived: boolean;
     createdAt: string;
     id: string;
     keepLatest: number;
@@ -2178,6 +2179,7 @@ export type RetentionDefinition = {
     pathPrefix: string;
     protectOnly: boolean;
     repoIds: Array<string> | null;
+    stateRevision: number;
     version: number;
 };
 
@@ -2442,6 +2444,10 @@ export type RetentionSchedule = {
      */
     maxPercent: number;
     /**
+     * Pause daily cleanup after a blocked plan until explicitly re-enabled
+     */
+    pauseOnBlock?: boolean;
+    /**
      * IANA time zone
      */
     zone: string;
@@ -2690,6 +2696,18 @@ export type SetRecoveryDaysRequest = {
      */
     days: number;
     expectedUpdatedAt: string;
+};
+
+export type SetRetentionArchiveRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    archived: boolean;
+    /**
+     * Current stateRevision of the immutable definition
+     */
+    expectedRevision: number;
 };
 
 export type SetRetentionProtectionRequest = {
@@ -4805,6 +4823,7 @@ export type RetentionBindingImpactListWritable = {
 };
 
 export type RetentionDefinitionWritable = {
+    archived: boolean;
     createdAt: string;
     id: string;
     keepLatest: number;
@@ -4813,6 +4832,7 @@ export type RetentionDefinitionWritable = {
     pathPrefix: string;
     protectOnly: boolean;
     repoIds: Array<string> | null;
+    stateRevision: number;
     version: number;
 };
 
@@ -5095,6 +5115,14 @@ export type SetRecoveryDaysRequestWritable = {
      */
     days: number;
     expectedUpdatedAt: string;
+};
+
+export type SetRetentionArchiveRequestWritable = {
+    archived: boolean;
+    /**
+     * Current stateRevision of the immutable definition
+     */
+    expectedRevision: number;
 };
 
 export type SetRetentionProtectionRequestWritable = {
@@ -8981,6 +9009,33 @@ export type GetRetentionOverviewResponses = {
 };
 
 export type GetRetentionOverviewResponse = GetRetentionOverviewResponses[keyof GetRetentionOverviewResponses];
+
+export type SetRetentionArchiveData = {
+    body: SetRetentionArchiveRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/retention-policies/{id}/archive';
+};
+
+export type SetRetentionArchiveErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type SetRetentionArchiveError = SetRetentionArchiveErrors[keyof SetRetentionArchiveErrors];
+
+export type SetRetentionArchiveResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type SetRetentionArchiveResponse = SetRetentionArchiveResponses[keyof SetRetentionArchiveResponses];
 
 export type ChangeRetentionBindingsData = {
     body: ChangeRetentionBindingsRequestWritable;

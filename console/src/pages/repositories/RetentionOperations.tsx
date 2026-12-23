@@ -40,7 +40,7 @@ export function DailyRetention({ policy, preview, busy, name }: {
   const [confirmed, setConfirmed] = useState(false);
   const current = policy.schedule;
   const [draft, setDraft] = useState<RetentionSchedule>(current ?? {
-    zone: localZone, hour: 2, maxFiles: 100, maxBytes: 1024 * mib, maxPercent: 10,
+    zone: localZone, hour: 2, maxFiles: 100, maxBytes: 1024 * mib, maxPercent: 10, pauseOnBlock: true,
   });
   const change = (patch: Partial<RetentionSchedule>) => {
     setConfirmed(false);
@@ -75,7 +75,7 @@ export function DailyRetention({ policy, preview, busy, name }: {
   return <div className="flex flex-wrap items-center justify-between gap-3">
     <div className="min-w-0 space-y-1">
       <div className="flex items-center gap-2 text-sm font-medium"><CalendarClock className="size-4" />{t('daily.title')}</div>
-      {current && <Limits value={current} />}
+      {current && <><Limits value={current} /><p className={muted}>{t(current.pauseOnBlock ? 'daily.autoPause' : 'daily.tryNext')}</p></>}
       {!policy.scheduleIntervalSeconds ? <p className={muted}>{t('retention.schedulerOff')}</p>
         : !ready && <p className={muted}>{t(current ? 'daily.editHint' : 'daily.preview')}</p>}
     </div>
@@ -104,6 +104,9 @@ export function DailyRetention({ policy, preview, busy, name }: {
           <NumberInput label={t('daily.percent')} value={draft.maxPercent} min={1} max={100}
             disabled={disabled} onChange={(maxPercent) => change({ maxPercent })} />
         </div>
+        <AppSelect label={t('daily.onBlock')} value={draft.pauseOnBlock ? 'pause' : 'skip'} disabled={disabled}
+          options={[{ value: 'pause', label: t('daily.autoPause') }, { value: 'skip', label: t('daily.tryNext') }]}
+          onValueChange={(v) => change({ pauseOnBlock: v === 'pause' })} />
         <p className={muted}>{t('daily.help')}</p>
         {preview && <div className="space-y-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs">
           <p>{t('daily.estimate', { count: preview.deletedAssets, total: preview.repositoryFiles ?? 0, size: formatBytes(preview.reclaimedBytes), percent: percent.toFixed(2) })}</p>
@@ -193,6 +196,7 @@ export function RetentionHistory({ id, name }: { id: string; name: string }) {
               <span>{t('cleanupOverview.inventory', { before: row.inventory.beforeFiles, after: row.inventory.afterFiles })}</span>
               <span>{formatBytes(row.inventory.beforeBytes)} → {formatBytes(row.inventory.afterBytes)}</span>
             </div>}
+            {row.blockedBy && row.limits?.pauseOnBlock && <p className={muted}>{t('daily.pausedAtBlock')}</p>}
             {row.blockedBy && <p className="text-xs text-[var(--status-warning-text)]">{t(`daily.block.${row.blockedBy}`)}</p>}
             {row.limits && <Limits value={row.limits} />}
             {!!row.versions?.length && <p className={muted}>{row.versions.join(' · ')}</p>}

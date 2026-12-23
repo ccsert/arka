@@ -15,6 +15,26 @@ var _ spi.RetentionPlanStore = (*Store)(nil)
 
 func (s *Store) SaveRetentionPlan(ctx context.Context, plan domain.RetentionRunPlan) error {
 	// Blocked plans are terminal. A retry can never turn them into a delete.
+	if plan.Result != nil && plan.Result.Limit != nil && plan.Result.Limit.PauseOnBlock {
+		return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			// Record and pause atomically. Never revoke a newer configuration or a later daily claim.
+			tag, err := tx.Exec(ctx, `UPDATE retention_policies SET shared_job=NULL,shared_schedule=NULL,
+ updated_at=greatest(clock_timestamp(),updated_at+interval '1 microsecond')
+ WHERE id=$1 AND repo_id=$2 AND updated_at=$3 AND shared_job=$4 AND shared_schedule->'PauseOnBlock'='true'::jsonb`,
+				plan.PolicyID, plan.RepoID, plan.PolicyUpdatedAt, plan.ID)
+			if err != nil {
+				return domain.Internal("pause blocked schedule", err)
+			}
+			if tag.RowsAffected() != 1 {
+				return domain.Conflict("retention schedule changed before pause")
+			}
+			return saveRetentionPlan(ctx, tx, plan)
+		})
+	}
+	return saveRetentionPlan(ctx, s.pool, plan)
+}
+
+func saveRetentionPlan(ctx context.Context, db rowExecer, plan domain.RetentionRunPlan) error {
 	var blocked []byte
 	if plan.Result != nil {
 		if !plan.ActorID.IsZero() || !plan.Result.DryRun || plan.Result.BlockedBy == "" {
@@ -26,7 +46,7 @@ func (s *Store) SaveRetentionPlan(ctx context.Context, plan domain.RetentionRunP
 			return domain.Internal("encode blocked plan", err)
 		}
 	}
-	tag, err := s.pool.Exec(ctx, `WITH expired AS (
+	tag, err := db.Exec(ctx, `WITH expired AS (
  DELETE FROM retention_run_plans WHERE id IN (
  SELECT id FROM retention_run_plans WHERE ((recorded_at IS NULL AND expires_at < now()-interval '1 day') OR recorded_at < now()-interval '30 days')
  AND NOT EXISTS(SELECT 1 FROM retention_recovery_files f WHERE f.plan_id=retention_run_plans.id)

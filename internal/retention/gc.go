@@ -81,12 +81,14 @@ func withMaintenanceLock[T any](ctx context.Context, locker spi.LeaseStore, key 
 }
 
 type retentionAuditDetail struct {
-	PlanID         string `json:"planId,omitempty"`
-	RepoName       string `json:"repoName"`
-	DryRun         bool   `json:"dryRun"`
-	EvaluatedCount int64  `json:"evaluatedCount"`
-	DeletedAssets  int64  `json:"deletedAssets"`
-	ReclaimedBytes int64  `json:"reclaimedBytes"`
+	Scheduled      bool     `json:"scheduled"`
+	Versions       []string `json:"versions,omitempty"`
+	PlanID         string   `json:"planId,omitempty"`
+	RepoName       string   `json:"repoName"`
+	DryRun         bool     `json:"dryRun"`
+	EvaluatedCount int64    `json:"evaluatedCount"`
+	DeletedAssets  int64    `json:"deletedAssets"`
+	ReclaimedBytes int64    `json:"reclaimedBytes"`
 }
 
 type blobGCAuditDetail struct {
@@ -119,8 +121,15 @@ func (s *Service) auditRetention(ctx context.Context, actor domain.Principal, re
 	if !res.PlanID.IsZero() {
 		planID = res.PlanID.String()
 	}
+	if res.BlockedBy != "" {
+		s.emit(ctx, actor, repo, "retention.blocked", "repository", repo.ID.String(), "denied", spi.RetentionBlockedEvent{
+			PlanID: planID, RepoName: repo.Name, Reason: res.BlockedBy, Paused: res.Limit != nil && res.Limit.PauseOnBlock,
+			CandidateFiles: res.DeletedAssets, CandidateBytes: res.ReclaimedBytes, RepositoryFiles: res.RepositoryFiles, Versions: res.Versions,
+		})
+		return
+	}
 	s.emit(ctx, actor, repo, "retention.run", "repository", repo.ID.String(), "success", retentionAuditDetail{
-		PlanID:         planID,
+		PlanID: planID, Scheduled: res.Limit != nil, Versions: res.Versions,
 		RepoName:       repo.Name,
 		DryRun:         res.DryRun,
 		EvaluatedCount: res.EvaluatedCount,

@@ -19,7 +19,7 @@ func definitionDTO(d domain.RetentionDefinition) api.RetentionDefinition {
 	for _, id := range d.Repositories {
 		ids = append(ids, id.String())
 	}
-	return api.RetentionDefinition{ID: d.ID.String(), Name: d.Name, Version: d.Version, PathPrefix: d.PathPrefix, ProtectOnly: d.ProtectOnly, MaxAgeDays: d.MaxAgeDays, KeepLatest: d.KeepLatest, RepoIDs: ids, CreatedAt: d.CreatedAt}
+	return api.RetentionDefinition{Archived: d.Archived, StateRevision: d.StateRevision, ID: d.ID.String(), Name: d.Name, Version: d.Version, PathPrefix: d.PathPrefix, ProtectOnly: d.ProtectOnly, MaxAgeDays: d.MaxAgeDays, KeepLatest: d.KeepLatest, RepoIDs: ids, CreatedAt: d.CreatedAt}
 }
 
 func (s *Server) retentionLibrary(ctx context.Context) (spi.RetentionLibrary, error) {
@@ -152,6 +152,28 @@ func (s *Server) registerRetentionLibrary() {
 		}
 		job, err := s.operations.EnqueueAsyncJob(ctx, domain.AsyncJob{Kind: domain.JobKindRetentionImpact, Payload: raw, CreatedBy: auth.PrincipalFrom(ctx).Username, MaxAttempts: 1})
 		return asyncJobOutput(ctx, job, err)
+	})
+	huma.Register(s.humaAPI, huma.Operation{OperationID: "setRetentionArchive", Method: http.MethodPut, Path: path + "/{id}/archive", Summary: "Archive an unbound retention version or restore it (admin only)", Tags: []string{"Retention"}, DefaultStatus: http.StatusNoContent}, func(ctx context.Context, in *struct {
+		ID   string `path:"id" format:"uuid"`
+		Body api.SetRetentionArchiveRequest
+	}) (*struct{}, error) {
+		lib, err := s.retentionLibrary(ctx)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		id, err := domain.ParseRetentionDefinitionID(in.ID)
+		if err != nil || id.IsZero() {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid retention definition"))
+		}
+		if err := lib.SetRetentionArchive(ctx, id, in.Body.Archived, in.Body.ExpectedRevision); err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		action := "retention.archive"
+		if !in.Body.Archived {
+			action = "retention.reactivate"
+		}
+		s.recordPrincipalAudit(ctx, action, "retention_definition", id.String(), "success", in.Body)
+		return &struct{}{}, nil
 	})
 	s.registerRetentionOverview(path)
 }
