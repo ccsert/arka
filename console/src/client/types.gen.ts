@@ -2135,6 +2135,59 @@ export type ReadinessResponse = {
     version: string;
 };
 
+export type RecoveryConflict = {
+    currentSha256?: string;
+    kind: 'occupied' | 'index_changed' | 'index_missing';
+    path: string;
+    /**
+     * Deleted file digest or expected post-cleanup index digest
+     */
+    savedSha256: string;
+};
+
+export type RecoveryEntry = {
+    files: number;
+    format: string;
+    logicalBytes: number;
+    /**
+     * First path containing the search text. Restoration always covers the entire batch.
+     */
+    matchedPath?: string;
+    name: string;
+    planId: string;
+    recordedAt: string;
+    recoverUntil: string;
+    repoId: string;
+    source: 'scheduled' | 'manual' | 'file' | 'directory' | 'tags';
+    target?: string;
+};
+
+export type RecoveryPage = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Matching batches expiring within 24 hours
+     */
+    expiring: number;
+    files: number;
+    /**
+     * Unique matching blob bytes without live assets. Other batches may also hold them. Not a GC estimate.
+     */
+    heldBytes: number;
+    items: Array<RecoveryEntry> | null;
+    /**
+     * Sum across all files in all matching batches
+     */
+    logicalBytes: number;
+    /**
+     * Unique matching blob bytes still referenced by live assets
+     */
+    sharedBytes: number;
+    total: number;
+};
+
 export type ReferenceGraph = {
     /**
      * Distinct configuration and other non-layer blobs
@@ -2447,6 +2500,10 @@ export type RestoreSummary = {
      */
     readonly $schema?: string;
     bytes: number;
+    /**
+     * Up to 10 conflicts, occupied paths before index changes
+     */
+    conflictItems?: Array<RecoveryConflict> | null;
     conflicts: number;
     dependencies?: ReferenceGraph;
     expiresAt?: string;
@@ -5356,6 +5413,28 @@ export type ReadinessResponseWritable = {
     version: string;
 };
 
+export type RecoveryPageWritable = {
+    /**
+     * Matching batches expiring within 24 hours
+     */
+    expiring: number;
+    files: number;
+    /**
+     * Unique matching blob bytes without live assets. Other batches may also hold them. Not a GC estimate.
+     */
+    heldBytes: number;
+    items: Array<RecoveryEntry> | null;
+    /**
+     * Sum across all files in all matching batches
+     */
+    logicalBytes: number;
+    /**
+     * Unique matching blob bytes still referenced by live assets
+     */
+    sharedBytes: number;
+    total: number;
+};
+
 export type RemoteRepositoryListWritable = {
     items: Array<RemoteRepository> | null;
     total: number;
@@ -5497,6 +5576,10 @@ export type RestoreRetentionRequestWritable = {
 
 export type RestoreSummaryWritable = {
     bytes: number;
+    /**
+     * Up to 10 conflicts, occupied paths before index changes
+     */
+    conflictItems?: Array<RecoveryConflict> | null;
     conflicts: number;
     dependencies?: ReferenceGraph;
     expiresAt?: string;
@@ -10210,6 +10293,44 @@ export type GetRetentionOverviewResponses = {
 };
 
 export type GetRetentionOverviewResponse = GetRetentionOverviewResponses[keyof GetRetentionOverviewResponses];
+
+export type ListRecoveryBatchesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Literal substring of repository, plan ID, target or deleted path
+         */
+        q?: string;
+        repoId?: string;
+        source?: 'scheduled' | 'manual' | 'file' | 'directory' | 'tags';
+        /**
+         * Zero includes all active batches
+         */
+        expiresWithinHours?: number;
+        limit?: number;
+        offset?: number;
+    };
+    url: '/api/v1/retention-policies/recycle-bin';
+};
+
+export type ListRecoveryBatchesErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListRecoveryBatchesError = ListRecoveryBatchesErrors[keyof ListRecoveryBatchesErrors];
+
+export type ListRecoveryBatchesResponses = {
+    /**
+     * OK
+     */
+    200: RecoveryPage;
+};
+
+export type ListRecoveryBatchesResponse = ListRecoveryBatchesResponses[keyof ListRecoveryBatchesResponses];
 
 export type SetRetentionArchiveData = {
     body: SetRetentionArchiveRequestWritable;

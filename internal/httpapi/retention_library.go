@@ -176,6 +176,7 @@ func (s *Server) registerRetentionLibrary() {
 		return &struct{}{}, nil
 	})
 	s.registerRetentionOverview(path)
+	s.registerRecoveryBin(path)
 }
 
 func impactDTO(result []spi.BindingImpact) api.RetentionBindingImpactList {

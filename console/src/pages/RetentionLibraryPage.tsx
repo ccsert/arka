@@ -128,6 +128,7 @@ export function RetentionLibraryPage() {
   }
   return <div>
     <PageHeader title={t('nav.retention')} subtitle={t('library.subtitle')} actions={<>
+      <Link className={link} to="/recycle-bin">{t('bin.title')} <ArrowUpRight className="size-3" /></Link>
       <Button size="sm" variant="secondary" onClick={() => setOverview(true)}>{t('cleanupOverview.title')}</Button>
       {newButton}
     </>} />

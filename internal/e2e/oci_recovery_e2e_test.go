@@ -98,6 +98,12 @@ func TestLiveOCIRecovery(t *testing.T) {
 		t.Fatal(history)
 	}
 	plan := history.Items[0].PlanID
+	source, target := "tags", image
+	matches, err := admin.ListRecoveryBatches(ctx, &client.ListRecoveryBatchesParams{Source: &source, Q: &target})
+	mustV10(t, err)
+	if matches.Total != 1 || matches.Items[0].PlanID != plan || matches.Items[0].Target != image || matches.Files != 2 {
+		t.Fatal(matches)
+	}
 	preview := func(id string) api.RestoreSummary {
 		summary, err := admin.RestoreRetention(ctx, repo.ID, id, api.RestoreRetentionRequest{Action: "preview"})
 		mustV10(t, err)

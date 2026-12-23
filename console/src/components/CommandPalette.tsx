@@ -17,6 +17,7 @@ import {
   ListChecks,
   ScanSearch,
   Archive,
+  ArchiveRestore,
   Moon,
   Search,
   Sliders,
@@ -123,6 +124,7 @@ export function CommandPalette({
                 { id: 'nav-pools', group: gNav, label: t('nav.storagePools'), icon: <HardDrive className="h-3.5 w-3.5" />, run: () => go('/storage-pools') },
                 { id: 'nav-asset-review', group: gNav, label: t('nav.assetReview'), icon: <ScanSearch className="h-3.5 w-3.5" />, run: () => go('/asset-review') },
                 { id: 'nav-retention', group: gNav, label: t('nav.retention'), icon: <Archive className="h-3.5 w-3.5" />, run: () => go('/retention') },
+                { id: 'nav-recovery', group: gNav, label: t('bin.title'), icon: <ArchiveRestore className="h-3.5 w-3.5" />, run: () => go('/recycle-bin') },
                 { id: 'nav-jobs', group: gNav, label: t('nav.jobs'), icon: <ListChecks className="h-3.5 w-3.5" />, run: () => go('/jobs') },
                 { id: 'nav-mig', group: gNav, label: t('nav.migrations'), icon: <ArrowLeftRight className="h-3.5 w-3.5" />, run: () => go('/migrations') },
               ]

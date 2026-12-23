@@ -16,6 +16,7 @@ import {
   ListChecks,
   ScanSearch,
   Archive,
+  ArchiveRestore,
   LogOut,
   Menu,
   PanelLeftClose,
@@ -186,6 +187,7 @@ function LayoutShell() {
             items: [
               { to: '/storage-pools', label: t('nav.storagePools'), icon: HardDrive, end: false },
               { to: '/retention', label: t('nav.retention'), icon: Archive, end: false },
+              { to: '/recycle-bin', label: t('bin.title'), icon: ArchiveRestore, end: false },
               { to: '/jobs', label: t('nav.jobs'), icon: ListChecks, end: false },
               { to: '/migrations', label: t('nav.migrations'), icon: ArrowLeftRight, end: false },
             ],
@@ -243,6 +245,7 @@ function LayoutShell() {
     if (p.startsWith('/storage-pools')) return [{ label: t('nav.groupOperations') }, { label: t('nav.storagePools') }];
     if (p.startsWith('/asset-review')) return [{ label: t('nav.groupGovernance') }, { label: t('nav.assetReview') }];
     if (p.startsWith('/retention')) return [{ label: t('nav.groupOperations') }, { label: t('nav.retention') }];
+    if (p.startsWith('/recycle-bin')) return [{ label: t('nav.groupOperations') }, { label: t('bin.title') }];
     if (p.startsWith('/jobs')) return [{ label: t('nav.groupOperations') }, { label: t('nav.jobs') }];
     if (p.startsWith('/migrations')) return [{ label: t('nav.groupOperations') }, { label: t('nav.migrations') }];
     if (p.startsWith('/platform')) return [{ label: t('nav.groupGovernance') }, { label: t('nav.platform') }];

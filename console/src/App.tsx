@@ -20,6 +20,7 @@ export const ROUTE_LOADERS = {
   assetReview: () => import('./pages/AssetReviewPage').then((m) => ({ default: m.AssetReviewPage })),
   audits: () => import('./pages/AuditsPage').then((m) => ({ default: m.AuditsPage })),
   builds: () => import('./pages/BuildsPage').then((m) => ({ default: m.BuildsPage })),
+  recovery: () => import('./pages/RecoveryPage').then((m) => ({ default: m.RecoveryPage })),
   retention: () => import('./pages/RetentionLibraryPage').then((m) => ({ default: m.RetentionLibraryPage })),
   jobs: () => import('./pages/JobsPage').then((m) => ({ default: m.JobsPage })),
   login: () => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })),
@@ -43,6 +44,7 @@ const AccessPage = lazy(ROUTE_LOADERS.access);
 const AssetReviewPage = lazy(ROUTE_LOADERS.assetReview);
 const AuditsPage = lazy(ROUTE_LOADERS.audits);
 const BuildsPage = lazy(ROUTE_LOADERS.builds);
+const RecoveryPage = lazy(ROUTE_LOADERS.recovery);
 const RetentionLibraryPage = lazy(ROUTE_LOADERS.retention);
 const JobsPage = lazy(ROUTE_LOADERS.jobs);
 const LoginPage = lazy(ROUTE_LOADERS.login);
@@ -103,6 +105,7 @@ export function App() {
                   }
                 />
                 <Route path="/asset-review" element={<GuardedRoute allowed={isAdmin}><AssetReviewPage /></GuardedRoute>} />
+                <Route path="/recycle-bin" element={<GuardedRoute allowed={isAdmin}><RecoveryPage /></GuardedRoute>} />
                 <Route path="/retention" element={<GuardedRoute allowed={isAdmin}><RetentionLibraryPage /></GuardedRoute>} />
                 <Route
                   path="/jobs"

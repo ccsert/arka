@@ -9,7 +9,10 @@ type RestoreRequest struct {
 	Token   RetentionPlanID
 }
 
+type RecoveryConflict struct{ Path, Kind, SavedSHA256, CurrentSHA256 string }
+
 type RestoreSummary struct {
+	ConflictItems                       []RecoveryConflict
 	Dependencies                        *ReferenceGraph
 	MetadataBytesDelta                  int64
 	MetadataFiles                       int

@@ -57,6 +57,9 @@ func (s *Server) registerRecovery() {
 			return nil, toAPIError(ctx, err)
 		}
 		out := api.RestoreSummary{Dependencies: referenceGraphDTO(res.Dependencies), MetadataBytesDelta: res.MetadataBytesDelta, MetadataFiles: res.MetadataFiles, RecoverUntil: res.RecoverUntil, RestoredAt: res.RestoredAt, Files: res.Files, Bytes: res.Bytes, UsedBytes: res.UsedBytes, QuotaBytes: res.QuotaBytes, Conflicts: res.Conflicts, FirstConflict: res.FirstConflict}
+		for _, c := range res.ConflictItems {
+			out.ConflictItems = append(out.ConflictItems, api.RecoveryConflict(c))
+		}
 		if !res.Token.IsZero() && res.RestoredAt == nil {
 			out.Token = res.Token.String()
 			out.ExpiresAt = &res.ExpiresAt

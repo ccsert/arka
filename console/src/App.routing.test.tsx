@@ -55,6 +55,7 @@ describe('Route-level code splitting & Suspense fallback', () => {
     'builds',
     'jobs',
     'retention',
+    'recovery',
     'login',
     'migrations',
     'oidcCallback',

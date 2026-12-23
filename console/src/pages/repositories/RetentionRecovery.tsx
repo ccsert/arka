@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ReferenceGraphSummary } from '../../components/ReferenceGraphSummary';
 import { ArchiveRestore } from 'lucide-react';
 import { restoreRetention, setRecoveryDays } from '../../client/sdk.gen';
-import type { RetentionHistoryEntry, RetentionPolicy } from '../../client/types.gen';
+import type { RecoveryConflict, RetentionHistoryEntry, RetentionPolicy } from '../../client/types.gen';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
 import { NumberInput } from '../../components/ui/NumberInput';
@@ -74,7 +74,24 @@ export function RecoverySettings({ policy, name, busy }: {
   </div>;
 }
 
-export function RestoreAction({ id, name, row, showFiles }: { id: string; name: string; row: RetentionHistoryEntry; showFiles: () => void }) {
+function ConflictDetails({ items, total }: { items: RecoveryConflict[]; total: number }) {
+  const { t } = useI18n();
+  return <div className="space-y-2 text-xs">
+    {items.map((item) => <div key={item.kind + item.path} className="space-y-1 border-t border-[var(--border-subtle)] pt-2">
+      <p className="break-all font-mono">{item.path}</p>
+      <p>{t(item.kind === 'index_missing' ? 'bin.missing' : item.kind === 'index_changed' ? 'bin.changed'
+        : item.savedSha256 === item.currentSha256 ? 'bin.same' : 'bin.different')}</p>
+      <p className={muted}>{t(item.kind === 'occupied' ? 'bin.saved' : 'bin.expected')} <code className="break-all select-all">{item.savedSha256}</code></p>
+      {item.currentSha256 && <p className={muted}>{t('bin.current')} <code className="break-all select-all">{item.currentSha256}</code></p>}
+    </div>)}
+    {total > items.length && <p className={muted}>{t('bin.sample', { count: items.length, total })}</p>}
+  </div>;
+}
+
+export function RestoreAction({ id, name, row, showFiles, onRestored }: {
+  id: string; name: string; row: Pick<RetentionHistoryEntry, 'planId' | 'recoverUntil' | 'restoredAt'>;
+  showFiles?: () => void; onRestored?: () => void;
+}) {
   const { t } = useI18n();
   const toast = useToast();
   const qc = useQueryClient();
@@ -93,14 +110,16 @@ export function RestoreAction({ id, name, row, showFiles }: { id: string; name: 
           void qc.invalidateQueries({ queryKey: [key, name] });
         }
       }
-      for (const key of [['repository', id], ['repositories'], ['overview'], ['search']]) {
+      for (const key of [['repository', id], ['repositories'], ['overview'], ['search'], ['retention-overview'], ['storage-pools'], ['recovery-bin']]) {
         void qc.invalidateQueries({ queryKey: key });
       }
+      onRestored?.();
     },
     onError: (error) => {
       setConfirmed(false);
       if (error instanceof ApiError && error.status === 409) {
         toast.error(t('recovery.stale'));
+        void qc.invalidateQueries({ queryKey: ['recovery-bin'] });
         void qc.invalidateQueries({ queryKey: ['repository', id] });
       } else toast.apiError(error);
     },
@@ -124,13 +143,13 @@ export function RestoreAction({ id, name, row, showFiles }: { id: string; name: 
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className={muted}>{t('recovery.until', { time: formatDate(row.recoverUntil) })}</span>
       {!valid && <Button variant="secondary" size="sm" disabled={action.isPending} onClick={() => {
-        showFiles();
+        showFiles?.();
         setConfirmed(false);
         action.mutate(undefined);
       }}>{t(action.isPending ? 'common.loading' : 'recovery.preview')}</Button>}
     </div>
     {result && <>
-      {(!result.metadataFiles || result.token) && <p className="text-xs">{result.metadataFiles
+      {result.token && <p className="text-xs">{result.metadataFiles
         ? t('recovery.rebuild', { count: result.files, size: formatBytes(result.bytes), indexes: result.metadataFiles,
           after: formatBytes(used + result.bytes + (result.metadataBytesDelta ?? 0)) })
         : t('recovery.estimate', { count: result.files, size: formatBytes(result.bytes),
@@ -138,8 +157,10 @@ export function RestoreAction({ id, name, row, showFiles }: { id: string; name: 
       {result.dependencies && <ReferenceGraphSummary graph={result.dependencies} />}
       {result.dependencies && !result.dependencies.complete
         ? <p role="alert" className="text-xs text-[var(--status-warning-text)]">{t('graph.blocked')}</p>
-        : result.conflicts > 0 ? <p role="alert" className="break-all text-xs text-[var(--status-warning-text)]">
+        : result.conflicts > 0 ? <><p role="alert" className="break-all text-xs text-[var(--status-warning-text)]">
         {t(result.metadataFiles ? 'recovery.indexConflict' : 'recovery.conflict', { count: result.conflicts, path: result.firstConflict ?? '' })}</p>
+          {!!result.conflictItems?.length && <ConflictDetails items={result.conflictItems} total={result.conflicts} />}
+        </>
         : !result.token ? <p role="alert" className="text-xs text-[var(--status-warning-text)]">
           {t('recovery.quota', { quota: formatBytes(result.quotaBytes ?? 0) })}</p>
         : !valid ? <p className={muted}>{t('recovery.stale')}</p>

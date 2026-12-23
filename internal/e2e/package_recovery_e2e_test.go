@@ -108,7 +108,9 @@ func TestLivePackageRecovery(t *testing.T) {
 		plan = clean(repo, 4)
 		put(repo, meta, xml, "application/xml")
 		v = preview(repo, plan)
-		if v.Conflicts != 1 || v.FirstConflict != meta || v.Token != "" || read(repo, meta) != xml {
+		if v.Conflicts != 1 || v.FirstConflict != meta ||
+			len(v.ConflictItems) != 1 || v.ConflictItems[0].Kind != "index_changed" ||
+			v.ConflictItems[0].CurrentSHA256 != sha256Hex([]byte(xml)) || v.Token != "" || read(repo, meta) != xml {
 			t.Fatal(v)
 		}
 	})

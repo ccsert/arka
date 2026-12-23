@@ -137,7 +137,10 @@ func (s *Store) PreviewRestore(ctx context.Context, r domain.RestoreRequest) (do
 		if out.FirstConflict == "" {
 			out.FirstConflict = first
 		}
-		if out.Conflicts != 0 || usage.quota > 0 && out.Bytes > usage.quota-usage.bytes {
+		if out.Conflicts != 0 {
+			return loadRecoveryConflicts(ctx, tx, r, &out)
+		}
+		if usage.quota > 0 && out.Bytes > usage.quota-usage.bytes {
 			return nil
 		}
 		out.Token = domain.NewRetentionPlanID()
@@ -312,4 +315,31 @@ func (s *Store) CompleteRestore(ctx context.Context, r domain.RestoreRequest, co
 		return now, nil
 	}
 	return now, recordRetentionUsage(ctx, p.tx, r.RepoID, now, 0, 0, count, restoredBytes)
+}
+
+func loadRecoveryConflicts(ctx context.Context, tx pgx.Tx, r domain.RestoreRequest, out *domain.RestoreSummary) error {
+	rows, err := tx.Query(ctx, `SELECT path,kind,saved,current_digest FROM (
+ SELECT 0 AS priority,f.path,'occupied' AS kind,b.sha256 AS saved,a.sha256 AS current_digest
+ FROM retention_recovery_files f JOIN blobs b ON b.id=f.blob_id
+ JOIN assets a ON a.repo_id=f.repo_id AND a.path=f.path
+ WHERE f.plan_id=$1 AND f.repo_id=$2
+ UNION ALL
+ SELECT 1,m->>'Path',CASE WHEN a.id IS NULL THEN 'index_missing' ELSE 'index_changed' END,
+ m->>'SHA256',coalesce(a.sha256,'')
+ FROM retention_run_plans p CROSS JOIN LATERAL jsonb_array_elements(nullif(p.result->'RecoveryMetadata','null'::jsonb)) m
+ LEFT JOIN assets a ON a.repo_id=p.repo_id AND a.path=m->>'Path'
+ WHERE p.id=$1 AND p.repo_id=$2 AND a.sha256 IS DISTINCT FROM m->>'SHA256'
+ ) conflicts ORDER BY priority,path LIMIT 10`, r.PlanID, r.RepoID)
+	if err != nil {
+		return domain.Internal("list recovery conflicts", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item domain.RecoveryConflict
+		if err := rows.Scan(&item.Path, &item.Kind, &item.SavedSHA256, &item.CurrentSHA256); err != nil {
+			return domain.Internal("read recovery conflict", err)
+		}
+		out.ConflictItems = append(out.ConflictItems, item)
+	}
+	return rows.Err()
 }

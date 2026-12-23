@@ -133,7 +133,7 @@ function Pages({ offset, total, go }: { offset: number; total: number; go: (n: n
   </div>;
 }
 
-function HistoryPaths({ id, planId, manual }: { id: string; planId: string; manual: boolean }) {
+export function HistoryPaths({ id, planId, manual }: { id: string; planId: string; manual: boolean }) {
   const { t } = useI18n();
   const [offset, go] = useState(0);
   const items = useQuery({

@@ -213,6 +213,7 @@ func (o *options) retention() *cobra.Command {
 		o.operation("restore", "restoreRetention"),
 		o.operation("schedule", "setRetentionSchedule"),
 		o.operation("history", "listRetentionHistory"),
+		o.operation("bin", "listRecoveryBatches"),
 		o.operation("items", "listRetentionHistoryItems"),
 		o.operation("get", "getRepositoryRetention"), set, run,
 	)

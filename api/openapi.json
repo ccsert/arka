@@ -6719,6 +6719,160 @@
         ],
         "type": "object"
       },
+      "RecoveryConflict": {
+        "additionalProperties": false,
+        "properties": {
+          "currentSha256": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "occupied",
+              "index_changed",
+              "index_missing"
+            ],
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "savedSha256": {
+            "description": "Deleted file digest or expected post-cleanup index digest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "kind",
+          "savedSha256"
+        ],
+        "type": "object"
+      },
+      "RecoveryEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "files": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "format": {
+            "type": "string"
+          },
+          "logicalBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "matchedPath": {
+            "description": "First path containing the search text. Restoration always covers the entire batch.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "planId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "recordedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "recoverUntil": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "repoId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "scheduled",
+              "manual",
+              "file",
+              "directory",
+              "tags"
+            ],
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "planId",
+          "repoId",
+          "name",
+          "format",
+          "source",
+          "recordedAt",
+          "recoverUntil",
+          "files",
+          "logicalBytes"
+        ],
+        "type": "object"
+      },
+      "RecoveryPage": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RecoveryPage.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "expiring": {
+            "description": "Matching batches expiring within 24 hours",
+            "format": "int64",
+            "type": "integer"
+          },
+          "files": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "heldBytes": {
+            "description": "Unique matching blob bytes without live assets. Other batches may also hold them. Not a GC estimate.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RecoveryEntry"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "logicalBytes": {
+            "description": "Sum across all files in all matching batches",
+            "format": "int64",
+            "type": "integer"
+          },
+          "sharedBytes": {
+            "description": "Unique matching blob bytes still referenced by live assets",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "expiring",
+          "files",
+          "logicalBytes",
+          "heldBytes",
+          "sharedBytes"
+        ],
+        "type": "object"
+      },
       "ReferenceGraph": {
         "additionalProperties": false,
         "properties": {
@@ -7619,6 +7773,16 @@
           "bytes": {
             "format": "int64",
             "type": "integer"
+          },
+          "conflictItems": {
+            "description": "Up to 10 conflicts, occupied paths before index changes",
+            "items": {
+              "$ref": "#/components/schemas/RecoveryConflict"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "conflicts": {
             "format": "int64",
@@ -19605,6 +19769,111 @@
           }
         },
         "summary": "Summarize cleanup receipts and subsequent restores across repositories (admin only)",
+        "tags": [
+          "Retention"
+        ]
+      }
+    },
+    "/api/v1/retention-policies/recycle-bin": {
+      "get": {
+        "operationId": "listRecoveryBatches",
+        "parameters": [
+          {
+            "description": "Literal substring of repository, plan ID, target or deleted path",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "Literal substring of repository, plan ID, target or deleted path",
+              "maxLength": 1024,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "repoId",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "source",
+            "schema": {
+              "enum": [
+                "scheduled",
+                "manual",
+                "file",
+                "directory",
+                "tags"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Zero includes all active batches",
+            "explode": false,
+            "in": "query",
+            "name": "expiresWithinHours",
+            "schema": {
+              "default": 0,
+              "description": "Zero includes all active batches",
+              "format": "int64",
+              "maximum": 720,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 20,
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryPage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Find protected deletion batches across repositories, earliest expiry first (admin only)",
         "tags": [
           "Retention"
         ]
