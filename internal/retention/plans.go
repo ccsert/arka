@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -231,6 +232,10 @@ func (s *Service) commit(ctx context.Context, actor domain.Principal, id domain.
 	result.ExpiresAt = &plan.ExpiresAt
 	requests := make([]spi.PutAssetRequest, 0, len(e.replacements))
 	for _, r := range e.replacements {
+		if pol.RecoveryDays > 0 && len(e.deleted) > 0 {
+			sum := sha256.Sum256(r.Data)
+			result.RecoveryMetadata = append(result.RecoveryMetadata, domain.RecoveryMetadata{Path: r.Path, SHA256: hex.EncodeToString(sum[:])})
+		}
 		requests = append(requests, spi.PutAssetRequest{Repository: repo, RelPath: r.Path, ContentType: r.ContentType, Body: bytes.NewReader(r.Data)})
 	}
 	err = s.semantic.WithPreparedPublication(auth.WithPrincipal(ctx, actor), id, requests, func(tx context.Context) error {

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -62,7 +63,9 @@ func (s *Store) holdRecoveryIDs(ctx context.Context, plan domain.RetentionRunPla
 		return domain.Internal("lock recovery files", err)
 	}
 	tag, err = p.tx.Exec(ctx, `INSERT INTO retention_recovery_files(plan_id,repo_id,blob_id,path,snapshot,properties)
- SELECT $1,a.repo_id,a.blob_id,a.path,to_jsonb(a)||jsonb_build_object('completed_scans',
+ SELECT $1,a.repo_id,a.blob_id,a.path,to_jsonb(a)||jsonb_build_object('component',
+ (SELECT jsonb_build_object('Namespace',c.namespace,'Name',c.name,'Version',c.version,'Attributes',c.attributes)
+ FROM artifacts c WHERE c.repo_id=a.repo_id AND c.id=a.artifact_id),'completed_scans',
   COALESCE((SELECT jsonb_agg(to_jsonb(v)) FROM vulnerability_scans v
   WHERE v.repo_id=a.repo_id AND v.asset_path=a.path AND v.asset_id=a.id AND v.sha256=a.sha256 AND v.status='completed'),'[]'::jsonb)),
  COALESCE((SELECT jsonb_object_agg(prop_key,prop_value) FROM asset_properties WHERE asset_id=a.id),'{}'::jsonb)
@@ -118,6 +121,22 @@ func (s *Store) PreviewRestore(ctx context.Context, r domain.RestoreRequest) (do
 		if expected == 0 || out.Files != expected {
 			return domain.Conflict("incomplete recovery snapshot")
 		}
+		// A later publisher owns any changed index. Never replace it with
+		// a stale reconstruction even if all deleted paths are still free.
+		var conflicts int64
+		var first string
+		err = tx.QueryRow(ctx, `SELECT count(*),count(*) FILTER (WHERE a.sha256 IS DISTINCT FROM m->>'SHA256'),
+ coalesce(min(m->>'Path') FILTER (WHERE a.sha256 IS DISTINCT FROM m->>'SHA256'),'')
+ FROM retention_run_plans p CROSS JOIN LATERAL jsonb_array_elements(nullif(p.result->'RecoveryMetadata','null'::jsonb)) m
+ LEFT JOIN assets a ON a.repo_id=p.repo_id AND a.path=m->>'Path'
+ WHERE p.id=$1 AND p.repo_id=$2`, r.PlanID, r.RepoID).Scan(&out.MetadataFiles, &conflicts, &first)
+		if err != nil {
+			return domain.Internal("check recovery indexes", err)
+		}
+		out.Conflicts += conflicts
+		if out.FirstConflict == "" {
+			out.FirstConflict = first
+		}
 		if out.Conflicts != 0 || usage.quota > 0 && out.Bytes > usage.quota-usage.bytes {
 			return nil
 		}
@@ -143,7 +162,8 @@ func (s *Store) PreviewRestore(ctx context.Context, r domain.RestoreRequest) (do
 // revisions. Only the exact successful confirmation can replay its receipt.
 func (s *Store) recoveryReceipt(ctx context.Context, r domain.RestoreRequest, lock bool) (domain.RestoreSummary, error) {
 	var out domain.RestoreSummary
-	sql := `SELECT rp.recover_until,rp.restore_expiry,rp.restored_at,(rp.result->>'DeletedAssets')::bigint,(rp.result->>'ReclaimedBytes')::bigint
+	sql := `SELECT rp.recover_until,rp.restore_expiry,rp.restored_at,(rp.result->>'DeletedAssets')::bigint,(rp.result->>'ReclaimedBytes')::bigint,
+ coalesce(jsonb_array_length(nullif(rp.result->'RecoveryMetadata','null'::jsonb)),0)
  FROM retention_run_plans rp JOIN repositories r ON r.id=rp.repo_id JOIN retention_policies p ON p.id=rp.policy_id
  WHERE rp.repo_id=$1 AND rp.id=$2 AND rp.restore_token=$3 AND rp.restore_actor=$4 AND
  (rp.restored_at IS NOT NULL OR (rp.restore_expiry>clock_timestamp() AND rp.recover_until>clock_timestamp() AND r.online
@@ -151,7 +171,7 @@ func (s *Store) recoveryReceipt(ctx context.Context, r domain.RestoreRequest, lo
 	if lock {
 		sql += " FOR UPDATE OF p,rp"
 	}
-	err := s.readQueries(ctx).QueryRow(ctx, sql, r.RepoID, r.PlanID, r.Token, r.ActorID).Scan(&out.RecoverUntil, &out.ExpiresAt, &out.RestoredAt, &out.Files, &out.Bytes)
+	err := s.readQueries(ctx).QueryRow(ctx, sql, r.RepoID, r.PlanID, r.Token, r.ActorID).Scan(&out.RecoverUntil, &out.ExpiresAt, &out.RestoredAt, &out.Files, &out.Bytes, &out.MetadataFiles)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, domain.Conflict("restore preview expired or changed; preview again")
 	}
@@ -173,8 +193,20 @@ func (s *Store) LoadRecoveryBatch(ctx context.Context, r domain.RestoreRequest) 
 		if receipt.RestoredAt != nil {
 			return nil
 		}
-		rows, err := s.readQueries(ctx).Query(ctx, `SELECT f.path,f.snapshot->>'content_type',b.id,b.pool_id,b.size_bytes,b.sha256,b.sha512,b.sha1,b.md5,coalesce(b.storage_key,'')
+		var metadata []byte
+		if err := s.readQueries(ctx).QueryRow(ctx, `SELECT result->'RecoveryMetadata' FROM retention_run_plans WHERE id=$1 AND repo_id=$2`, r.PlanID, r.RepoID).Scan(&metadata); err != nil {
+			return domain.Internal("read recovery indexes", err)
+		}
+		if len(metadata) > 0 {
+			if err := json.Unmarshal(metadata, &out.Metadata); err != nil {
+				return domain.Internal("decode recovery indexes", err)
+			}
+		}
+		rows, err := s.readQueries(ctx).Query(ctx, `SELECT f.path,f.snapshot->>'content_type',CASE WHEN art.id IS NULL THEN f.snapshot->'component'
+ ELSE jsonb_set(f.snapshot->'component','{Attributes}',(f.snapshot->'component'->'Attributes') || art.attributes) END,b.id,b.pool_id,b.size_bytes,b.sha256,b.sha512,b.sha1,b.md5,coalesce(b.storage_key,'')
  FROM retention_recovery_files f JOIN blobs b ON b.id=f.blob_id
+ LEFT JOIN artifacts art ON art.repo_id=f.repo_id AND art.namespace=f.snapshot->'component'->>'Namespace'
+ AND art.name=f.snapshot->'component'->>'Name' AND art.version=f.snapshot->'component'->>'Version'
  WHERE f.plan_id=$1 AND f.repo_id=$2 ORDER BY f.path`, r.PlanID, r.RepoID)
 		if err != nil {
 			return domain.Internal("read recovery files", err)
@@ -182,7 +214,7 @@ func (s *Store) LoadRecoveryBatch(ctx context.Context, r domain.RestoreRequest) 
 		out.Files, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.RecoveryFile, error) {
 			var file domain.RecoveryFile
 			b := &file.Blob
-			err := row.Scan(&file.Path, &file.ContentType, &b.ID, &b.PoolID, &b.SizeBytes, &b.SHA256, &b.SHA512, &b.SHA1, &b.MD5, &b.StorageKey)
+			err := row.Scan(&file.Path, &file.ContentType, &file.Artifact, &b.ID, &b.PoolID, &b.SizeBytes, &b.SHA256, &b.SHA512, &b.SHA1, &b.MD5, &b.StorageKey)
 			return file, err
 		})
 		if err != nil {

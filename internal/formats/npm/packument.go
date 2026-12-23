@@ -41,6 +41,13 @@ func (d *Driver) servePackumentRead(w http.ResponseWriter, r *http.Request, req 
 }
 
 func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg string, rt spi.Runtime) (spi.MetadataFile, error) {
+	if req.Repository.Type == domain.RepoTypeHosted {
+		var err error
+		ctx, req, err = spi.BeginMetadataCatalog(ctx, rt, req)
+		if err != nil {
+			return spi.MetadataFile{}, err
+		}
+	}
 	members, err := spi.MetadataMembers(ctx, rt, req)
 	if err != nil {
 		return spi.MetadataFile{}, err
@@ -48,10 +55,11 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 	rev := spi.NewMetadataRevision(req.Repository, "packument")
 	rev.Add(pkg, req.BaseURL)
 	type source struct {
-		repo    domain.Repository
-		asset   domain.Asset
-		allowed map[string]bool
-		raw     []byte
+		repo       domain.Repository
+		asset      domain.Asset
+		fullHosted bool
+		allowed    map[string]bool
+		raw        []byte
 	}
 	var sources []source
 	var withheld error
@@ -71,7 +79,11 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 		}
 		rev.Asset(asset)
 		src := source{repo: m.Repository, asset: asset}
-		if !m.Full {
+		src.fullHosted = m.Full && m.Repository.Type == domain.RepoTypeHosted
+		if src.fullHosted || !m.Full {
+			if src.fullHosted {
+				rev.Add("hosted-inventory")
+			}
 			// A packument is one stored asset but can advertise differently authorized tarballs.
 			rev.Add("scoped-tarballs")
 			src.allowed, src.raw, err = d.visibleTarballs(inputCtx, rt, m, pkg, asset, rev)
@@ -104,7 +116,7 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 	if len(sources) == 0 {
 		return spi.MetadataFile{}, domain.NotFound("Not found")
 	}
-	return d.cache.File(ctx, rev.Key(), func() ([]byte, error) {
+	file, err := d.cache.File(ctx, rev.Key(), func() ([]byte, error) {
 		var merged map[string]json.RawMessage
 		for _, src := range sources {
 			raw := src.raw
@@ -132,7 +144,7 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 			var doc map[string]json.RawMessage
 			if json.Unmarshal(raw, &doc) == nil && doc != nil {
 				if src.allowed != nil {
-					filtered, err := scopedPackument(pkg, doc, src.allowed, false)
+					filtered, err := filterPackument(pkg, doc, src.allowed, src.fullHosted, src.repo)
 					if err != nil {
 						return nil, err
 					}
@@ -157,6 +169,10 @@ func (d *Driver) packument(ctx context.Context, req spi.ProtocolRequest, pkg str
 		}
 		return rewritePackumentTarballs(raw, req.BaseURL, req.Repository.Name, pkg, false)
 	})
+	if err == nil {
+		err = spi.CheckMetadataCatalog(ctx)
+	}
+	return file, err
 }
 
 // Search only visits locally listed metadata and applies the packument view for
@@ -183,8 +199,9 @@ func (d *Driver) searchPackument(ctx context.Context, req spi.ProtocolRequest, r
 	if age.Minutes != 0 {
 		ctx = core.ReleaseEvidenceContext(ctx)
 	}
+	// Hosted archives can be removed independently of their version manifest.
 	// Proxy routing rules can restrict a tarball even for a full repository reader.
-	if !member.Full || repo.Type == domain.RepoTypeProxy {
+	if !member.Full || repo.Type == domain.RepoTypeProxy || repo.Type == domain.RepoTypeHosted {
 		if repo.Type == domain.RepoTypeProxy {
 			asset, err = spi.CheckDownloadAllowed(ctx, rt, repo, asset.Path)
 			if err != nil {
@@ -221,7 +238,7 @@ func (d *Driver) searchPackument(ctx context.Context, req spi.ProtocolRequest, r
 	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
 		return nil, domain.Internal("invalid stored npm search packument", err)
 	}
-	doc, err = scopedPackument(pkg, doc, allowed, member.Full)
+	doc, err = filterPackument(pkg, doc, allowed, member.Full, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -244,12 +261,11 @@ type proxyTarballs struct {
 func (d *Driver) visibleTarballs(ctx context.Context, rt spi.Runtime, m spi.MetadataMember, pkg string, asset domain.Asset, rev *spi.MetadataRevision) (map[string]bool, []byte, error) {
 	allowed := make(map[string]bool)
 	if m.Repository.Type != domain.RepoTypeProxy {
-		archives, err := m.Inventory(ctx, rt, pkg+"/-/", nil)
+		archives, err := m.CatalogInventory(ctx, rt, rev, pkg+"/-/", "npm-archives", nil)
 		if err != nil {
 			return nil, nil, err
 		}
 		for _, a := range archives {
-			rev.Asset(a)
 			allowed[a.Path] = true
 		}
 		return allowed, nil, nil
@@ -297,7 +313,18 @@ func (d *Driver) visibleTarballs(ctx context.Context, rt spi.Runtime, m spi.Meta
 	return allowed, catalog.raw, nil
 }
 
-func scopedPackument(pkg string, doc map[string]json.RawMessage, allowed map[string]bool, preservePackageMetadata bool) (map[string]json.RawMessage, error) {
+func localArchive(repo, pkg string, manifest map[string]json.RawMessage) bool {
+	dist, ok := parseDistMap(manifest)
+	var ref string
+	if !ok || len(dist["shasum"]) == 0 && len(dist["integrity"]) == 0 || json.Unmarshal(dist["tarball"], &ref) != nil {
+		return false
+	}
+	u, err := url.Parse(ref)
+	return err == nil && strings.Contains(u.Path, "/repository/"+repo+"/"+pkg+"/-/")
+}
+
+func filterPackument(pkg string, doc map[string]json.RawMessage, allowed map[string]bool, preservePackageMetadata bool, repo domain.Repository) (map[string]json.RawMessage, error) {
+	fullHosted := preservePackageMetadata && repo.Type == domain.RepoTypeHosted
 	versions, err := readPackumentMap[map[string]json.RawMessage](doc["versions"])
 	if err != nil {
 		return nil, domain.Internal("invalid stored npm packument versions", err)
@@ -305,8 +332,15 @@ func scopedPackument(pkg string, doc map[string]json.RawMessage, allowed map[str
 	allVersions := len(versions)
 	for version, manifest := range versions {
 		if !allowed[packumentTarballPath(pkg, version, manifest)] {
+			// Leave unrelated metadata-only imports intact for full readers.
+			if fullHosted && !localArchive(repo.Name, pkg, manifest) {
+				continue
+			}
 			delete(versions, version)
 		}
+	}
+	if fullHosted && len(versions) == allVersions {
+		return doc, nil
 	}
 	if len(versions) == 0 {
 		return nil, nil
@@ -318,7 +352,17 @@ func scopedPackument(pkg string, doc map[string]json.RawMessage, allowed map[str
 			delete(tags, tag)
 		}
 	}
-	if !preservePackageMetadata || len(versions) != allVersions {
+	if fullHosted {
+		var times map[string]json.RawMessage
+		if json.Unmarshal(doc["time"], &times) == nil && times != nil {
+			for key := range times {
+				if key != "created" && key != "modified" && versions[key] == nil {
+					delete(times, key)
+				}
+			}
+			doc["time"] = mustMarshalRaw(times)
+		}
+	} else if !preservePackageMetadata || len(versions) != allVersions {
 		doc = map[string]json.RawMessage{"_id": mustMarshalRaw(pkg), "name": mustMarshalRaw(pkg)}
 	}
 	doc["versions"] = mustMarshalRaw(versions)

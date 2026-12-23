@@ -128,6 +128,7 @@ type RetentionPolicy struct {
 
 // RetentionRunResult summarizes a dry-run or live retention sweep.
 type RetentionRunResult struct {
+	RecoveryMetadata  []RecoveryMetadata
 	HoldsChecked      bool
 	Inventory         *RetentionInventory
 	ProtectionChecked bool

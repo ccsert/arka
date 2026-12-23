@@ -66,7 +66,7 @@ func (k *Kernel) RestoreRetention(ctx context.Context, actor domain.Principal, r
 		return empty, err
 	}
 	if r.Token.IsZero() {
-		return store.PreviewRestore(ctx, r)
+		return k.previewRecovery(ctx, store, repo, r)
 	}
 	batch, err := store.LoadRecoveryBatch(ctx, r)
 	if err != nil {
@@ -88,6 +88,11 @@ func (k *Kernel) RestoreRetention(ctx context.Context, actor domain.Principal, r
 		if err != nil || rel != f.Path || f.Blob.PoolID != repo.PoolID {
 			return empty, domain.Conflict("stored file no longer matches the repository")
 		}
+		// The published coordinate can carry metadata which is not encoded
+		// in a filename (including scoped version and package attributes).
+		if art := f.Artifact; art != nil {
+			coord = &spi.Coordinate{Namespace: art.Namespace, Name: art.Name, Version: art.Version, Attributes: art.Attributes}
+		}
 		if err := k.authorizeAssetMutation(ctx, repo, rel, coord); err != nil {
 			return empty, err
 		}
@@ -98,6 +103,18 @@ func (k *Kernel) RestoreRetention(ctx context.Context, actor domain.Principal, r
 			verified[f.Blob.ID] = true
 		}
 		requests[i] = spi.PutAssetRequest{Repository: repo, RelPath: rel, ContentType: f.ContentType, Coordinate: coord}
+	}
+	indexPlan, err := k.planRecoveryIndexes(ctx, repo, driver, batch)
+	if err != nil {
+		return empty, err
+	}
+	var indexes []func(context.Context) (domain.Asset, error)
+	for _, req := range indexPlan.writes {
+		commit, err := k.PrepareAsset(ctx, req)
+		if err != nil {
+			return empty, err
+		}
+		indexes = append(indexes, commit)
 	}
 	var receipt domain.RestoreSummary
 	err = k.WithPreparedPublication(ctx, repo.ID, nil, func(tx context.Context) error {
@@ -120,6 +137,12 @@ func (k *Kernel) RestoreRetention(ctx context.Context, actor domain.Principal, r
 				return err
 			}
 		}
+		for _, commit := range indexes {
+			if _, err := commit(tx); err != nil {
+				return err
+			}
+		}
+		receipt.MetadataBytesDelta = indexPlan.delta
 		at, err := store.CompleteRestore(tx, r, int64(len(requests)))
 		if err == nil {
 			receipt.RestoredAt = &at

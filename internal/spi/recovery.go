@@ -2,8 +2,9 @@ package spi
 
 import (
 	"context"
-	"github.com/ccsert/arka/internal/domain"
 	"time"
+
+	"github.com/ccsert/arka/internal/domain"
 )
 
 type RecoveryStore interface {
@@ -29,4 +30,10 @@ type ManualDeletion struct {
 type ManualRecoveryStore interface {
 	ManualRecoveryDays(context.Context, domain.RepoID) (int, error)
 	HoldManualDeletion(context.Context, ManualDeletion) error
+}
+
+// RecoveryMetadataPlanner rebuilds only indexes changed by the original
+// retention run. The kernel fences those writes against the receipt.
+type RecoveryMetadataPlanner interface {
+	PlanRecoveryMetadata(files []domain.RecoveryFile, changed []domain.RecoveryMetadata, walk func(string, func(domain.Asset) error) error) ([]RetentionReplacement, error)
 }

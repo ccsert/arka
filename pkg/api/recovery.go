@@ -12,14 +12,16 @@ type RestoreRetentionRequest struct {
 	Token  string `json:"token,omitempty" format:"uuid" doc:"Latest restore preview token for this plan and administrator"`
 }
 type RestoreSummary struct {
-	Token         string     `json:"token,omitempty"`
-	ExpiresAt     *time.Time `json:"expiresAt,omitempty"`
-	RecoverUntil  time.Time  `json:"recoverUntil"`
-	RestoredAt    *time.Time `json:"restoredAt,omitempty"`
-	Files         int64      `json:"files"`
-	Bytes         int64      `json:"bytes"`
-	UsedBytes     int64      `json:"usedBytes,omitempty"`
-	QuotaBytes    int64      `json:"quotaBytes,omitempty"`
-	Conflicts     int64      `json:"conflicts"`
-	FirstConflict string     `json:"firstConflict,omitempty"`
+	MetadataBytesDelta int64      `json:"metadataBytesDelta,omitempty" doc:"Projected net change in bytes of rebuilt indexes on a conflict-free preview"`
+	MetadataFiles      int        `json:"metadataFiles,omitempty" doc:"Generated indexes checked for changes and rebuilt on restore. Bytes excludes index size changes."`
+	Token              string     `json:"token,omitempty"`
+	ExpiresAt          *time.Time `json:"expiresAt,omitempty"`
+	RecoverUntil       time.Time  `json:"recoverUntil"`
+	RestoredAt         *time.Time `json:"restoredAt,omitempty"`
+	Files              int64      `json:"files"`
+	Bytes              int64      `json:"bytes"`
+	UsedBytes          int64      `json:"usedBytes,omitempty"`
+	QuotaBytes         int64      `json:"quotaBytes,omitempty"`
+	Conflicts          int64      `json:"conflicts"`
+	FirstConflict      string     `json:"firstConflict,omitempty"`
 }

@@ -7570,6 +7570,16 @@
           "firstConflict": {
             "type": "string"
           },
+          "metadataBytesDelta": {
+            "description": "Projected net change in bytes of rebuilt indexes on a conflict-free preview",
+            "format": "int64",
+            "type": "integer"
+          },
+          "metadataFiles": {
+            "description": "Generated indexes checked for changes and rebuilt on restore. Bytes excludes index size changes.",
+            "format": "int64",
+            "type": "integer"
+          },
           "quotaBytes": {
             "format": "int64",
             "type": "integer"

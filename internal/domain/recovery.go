@@ -10,6 +10,8 @@ type RestoreRequest struct {
 }
 
 type RestoreSummary struct {
+	MetadataBytesDelta                  int64
+	MetadataFiles                       int
 	Token                               RetentionPlanID
 	ExpiresAt, RecoverUntil             time.Time
 	RestoredAt                          *time.Time
@@ -18,12 +20,19 @@ type RestoreSummary struct {
 	FirstConflict                       string
 }
 
+// RecoveryMetadata tracks only generated paths rewritten by a cleanup.
+type RecoveryMetadata struct {
+	Path, SHA256 string
+}
+
 type RecoveryFile struct {
+	Artifact          *Artifact
 	Path, ContentType string
 	Blob              Blob
 }
 
 type RecoveryBatch struct {
-	Summary RestoreSummary
-	Files   []RecoveryFile
+	Metadata []RecoveryMetadata
+	Summary  RestoreSummary
+	Files    []RecoveryFile
 }

@@ -56,7 +56,7 @@ func (s *Server) registerRecovery() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		out := api.RestoreSummary{RecoverUntil: res.RecoverUntil, RestoredAt: res.RestoredAt, Files: res.Files, Bytes: res.Bytes, UsedBytes: res.UsedBytes, QuotaBytes: res.QuotaBytes, Conflicts: res.Conflicts, FirstConflict: res.FirstConflict}
+		out := api.RestoreSummary{MetadataBytesDelta: res.MetadataBytesDelta, MetadataFiles: res.MetadataFiles, RecoverUntil: res.RecoverUntil, RestoredAt: res.RestoredAt, Files: res.Files, Bytes: res.Bytes, UsedBytes: res.UsedBytes, QuotaBytes: res.QuotaBytes, Conflicts: res.Conflicts, FirstConflict: res.FirstConflict}
 		if !res.Token.IsZero() && res.RestoredAt == nil {
 			out.Token = res.Token.String()
 			out.ExpiresAt = &res.ExpiresAt

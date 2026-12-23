@@ -36,10 +36,11 @@ func (d *Driver) Descriptor() spi.FormatDescriptor {
 		DisplayName: "npm",
 		Description: "npm registry supporting scoped (@scope/pkg) and unscoped packages, npm publish, packument merging, proxy tarball rewriting, and Nexus 3 /repository/{name}/ compatibility.",
 		Capabilities: spi.FormatCapabilities{
-			Hosted:          true,
-			Proxy:           true,
-			Group:           true,
-			NexusPathCompat: true, HostedDirectoryDelete: true,
+			Hosted:            true,
+			RetentionRecovery: true,
+			Proxy:             true,
+			Group:             true,
+			NexusPathCompat:   true, HostedDirectoryDelete: true,
 		},
 	}
 }

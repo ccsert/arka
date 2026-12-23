@@ -2060,3 +2060,111 @@ test('manual recycle bin protects a file and a reviewed directory', async ({ pag
   await expect(page.getByRole('button', { name: 'Recycle bin', exact: true })).toBeVisible();
   expect(await (await page.request.get(root + 'one.bin', { headers })).text()).toBe('one.bin');
 });
+
+test('Maven recycle bin previews snapshot index changes and leaves a newer index untouched', async ({ page }, testInfo) => {
+  const headers = await signIn(page);
+  const created = await page.request.post('/api/v1/repositories', { headers, data: {
+    name: 'smoke-snapshot-bin', format: 'maven', type: 'hosted', writePolicy: 'allow_once',
+  } });
+  expect(created.status()).toBe(201);
+  const repo: Repository = await created.json();
+  const endpoint = '/api/v1/repositories/' + repo.id + '/retention';
+  const prefix = 'org/example/demo/1.0-SNAPSHOT/';
+  const base = '/repository/' + repo.name + '/' + prefix;
+  const name = 'demo-1.0-20261222.010000-1.jar';
+  const meta = 'maven-metadata.xml';
+  expect((await page.request.put(base + name, { headers, data: 'snapshot' })).status()).toBe(201);
+  const policy = await page.request.put(endpoint, { headers, data: {
+    enabled: true, manualOnly: true, maxAgeDays: 0, keepLastVersions: 0, pathPrefix: prefix, minSizeBytes: 1,
+  } });
+  expect(policy.ok()).toBe(true);
+  expect((await page.request.put(endpoint + '/recovery', { headers, data: {
+    expectedUpdatedAt: (await policy.json()).updatedAt, days: 3,
+  } })).ok()).toBe(true);
+  const sweep = async () => {
+    const preview = await page.request.post(endpoint + '/run', { headers, data: { dryRun: true } });
+    const plan = await preview.json();
+    expect(plan.deletedAssets).toBe(1);
+    const executed = await page.request.post(endpoint + '/run', { headers, data: { dryRun: false, planId: plan.planId } });
+    expect(executed.ok()).toBe(true);
+  };
+  const dialog = page.getByRole('dialog');
+  const review = async () => {
+    await page.goto('/repositories/' + repo.id);
+    await page.getByRole('button', { name: 'Recycle bin', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Preview restore' }).click();
+  };
+  await sweep();
+  await review();
+  await expect(dialog).toContainText('Index or checksum files to rebuild · 1');
+  await expect(dialog).toContainText(name);
+  await page.screenshot({ path: testInfo.outputPath('snapshot-rebuild.png') });
+  await dialog.getByRole('switch').click();
+  await dialog.getByRole('button', { name: 'Confirm restore' }).click();
+  await expect(dialog).toContainText('No batches available to restore');
+  expect(await (await page.request.get(base + meta, { headers })).text()).toContain('1.0-20261222.010000-1');
+  await sweep();
+  const changed = '<metadata><version>1.0-SNAPSHOT</version></metadata>';
+  expect((await page.request.put(base + meta, { headers, data: changed })).status()).toBe(201);
+  await review();
+  await expect(dialog.getByRole('alert')).toContainText(prefix + meta);
+  await expect(dialog.getByRole('button', { name: 'Confirm restore' })).toHaveCount(0);
+  expect(await (await page.request.get(base + meta, { headers })).text()).toBe(changed);
+  await page.screenshot({ path: testInfo.outputPath('snapshot-conflict.png') });
+});
+
+test('npm recycle bin keeps the package index, search and tags in sync with tarball availability', async ({ page }, testInfo) => {
+  const headers = await signIn(page);
+  const created = await page.request.post('/api/v1/repositories', { headers, data: {
+    name: 'smoke-npm-bin', format: 'npm', type: 'hosted', writePolicy: 'allow_once',
+  } });
+  expect(created.status()).toBe(201);
+  const repo: Repository = await created.json();
+  const pkg = '@team/recovery';
+  const archive = pkg + '/-/recovery-1.0.0.tgz';
+  const base = '/repository/' + repo.name + '/';
+  const endpoint = '/api/v1/repositories/' + repo.id;
+  const upload = await page.request.put(base + pkg, { headers, data: {
+    name: pkg, 'dist-tags': { latest: '1.0.0' },
+    versions: { '1.0.0': { name: pkg, version: '1.0.0', license: 'MIT' } },
+    _attachments: { 'recovery-1.0.0.tgz': { data: Buffer.from('npm recovery').toString('base64') } },
+  } });
+  expect(upload.ok()).toBe(true);
+  const get = (path: string) => page.request.get(base + path, { headers });
+  const tags = '-/package/' + pkg + '/dist-tags';
+  const search = '-/v1/search?text=recovery';
+  expect(await (await get(tags)).json()).toMatchObject({ latest: '1.0.0' });
+  expect(await (await get(search)).json()).toMatchObject({ total: 1 });
+  const policy = await page.request.put(endpoint + '/retention', { headers, data: {
+    enabled: true, manualOnly: true, maxAgeDays: 0, keepLastVersions: 0, pathPrefix: pkg + '/-/', minSizeBytes: 1,
+  } });
+  expect(policy.ok()).toBe(true);
+  expect((await page.request.put(endpoint + '/retention/recovery', { headers, data: {
+    expectedUpdatedAt: (await policy.json()).updatedAt, days: 7,
+  } })).ok()).toBe(true);
+  await page.goto('/repositories/' + repo.id + '?view=tree&path=' + encodeURIComponent(archive));
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Move to recycle bin' }).click();
+  await expect(dialog).toBeHidden();
+  for (const path of [pkg, tags, archive]) expect((await get(path)).status()).toBe(404);
+  expect(await (await get(search)).json()).toMatchObject({ total: 0 });
+  await page.getByRole('button', { name: 'System Theme', exact: true }).click();
+  await page.getByRole('button', { name: 'Light Theme', exact: true }).click();
+  await page.getByRole('button', { name: '切换为简体中文' }).click();
+  await page.getByRole('button', { name: '回收站', exact: true }).click();
+  await dialog.getByRole('button', { name: '预演恢复' }).click();
+  await expect(dialog).toContainText('恢复 1 个文件');
+  await expect(page.getByText('Moved to the recycle bin for 7 days.')).toBeHidden();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(dialog).toContainText(archive);
+  await expect.poll(() => dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('npm-restore-mobile.png'), animations: 'disabled' });
+  await dialog.getByRole('switch').click();
+  await dialog.getByRole('button', { name: '确认恢复' }).click();
+  await expect(dialog).toContainText('暂无可恢复的批次');
+  expect(await (await get(archive)).text()).toBe('npm recovery');
+  expect(await (await get(tags)).json()).toMatchObject({ latest: '1.0.0' });
+  expect(await (await get(search)).json()).toMatchObject({ total: 1 });
+  expect(await (await get(pkg)).json()).toMatchObject({ versions: { '1.0.0': { license: 'MIT' } } });
+});

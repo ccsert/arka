@@ -8,6 +8,10 @@ import (
 	"time"
 
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/formats/maven"
+	"github.com/ccsert/arka/internal/formats/npm"
+	"github.com/ccsert/arka/internal/formats/oci"
+	"github.com/ccsert/arka/internal/formats/raw"
 	"github.com/ccsert/arka/internal/httpapi"
 	"github.com/ccsert/arka/internal/retention"
 	"github.com/ccsert/arka/pkg/api"
@@ -16,7 +20,7 @@ import (
 
 func recoveryFixture(t *testing.T) (v10Fixture, *retention.Service, func() string, func(string, domain.Role) *client.Client) {
 	t.Helper()
-	f := newV10Fixture(t, "arka-recovery")
+	f := newV10Fixture(t, "arka-recovery", raw.New(), maven.New(), npm.New(), oci.New())
 	ctx := f.ctx
 	service := retention.NewService(f.store, f.store, f.store, f.kernel.ResolveBlobStore, nil)
 	service.SetSemanticRuntime(f.kernel)
@@ -75,7 +79,7 @@ func TestLiveRetentionRecovery(t *testing.T) {
 	}
 	_, err = admin.SetRecoveryDays(ctx, repo.ID, protect)
 	expectArkaStatus(t, err, 409)
-	unsupported, err := admin.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "unsupported", Type: "hosted", Format: "maven"})
+	unsupported, err := admin.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "unsupported", Type: "hosted", Format: "oci"})
 	mustV10(t, err)
 	_, err = admin.SetRecoveryDays(ctx, unsupported.ID, protect)
 	expectArkaStatus(t, err, 400)

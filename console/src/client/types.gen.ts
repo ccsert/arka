@@ -2419,6 +2419,14 @@ export type RestoreSummary = {
     expiresAt?: string;
     files: number;
     firstConflict?: string;
+    /**
+     * Projected net change in bytes of rebuilt indexes on a conflict-free preview
+     */
+    metadataBytesDelta?: number;
+    /**
+     * Generated indexes checked for changes and rebuilt on restore. Bytes excludes index size changes.
+     */
+    metadataFiles?: number;
     quotaBytes?: number;
     recoverUntil: string;
     restoredAt?: string;
@@ -5451,6 +5459,14 @@ export type RestoreSummaryWritable = {
     expiresAt?: string;
     files: number;
     firstConflict?: string;
+    /**
+     * Projected net change in bytes of rebuilt indexes on a conflict-free preview
+     */
+    metadataBytesDelta?: number;
+    /**
+     * Generated indexes checked for changes and rebuilt on restore. Bytes excludes index size changes.
+     */
+    metadataFiles?: number;
     quotaBytes?: number;
     recoverUntil: string;
     restoredAt?: string;

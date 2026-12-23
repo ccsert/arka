@@ -124,16 +124,19 @@ export function RestoreAction({ id, row, showFiles }: { id: string; row: Retenti
       }}>{t(action.isPending ? 'common.loading' : 'recovery.preview')}</Button>}
     </div>
     {result && <>
-      <p className="text-xs">{t('recovery.estimate', { count: result.files, size: formatBytes(result.bytes),
-        before: formatBytes(used), after: formatBytes(used + result.bytes) })}</p>
+      {(!result.metadataFiles || result.token) && <p className="text-xs">{result.metadataFiles
+        ? t('recovery.rebuild', { count: result.files, size: formatBytes(result.bytes), indexes: result.metadataFiles,
+          after: formatBytes(used + result.bytes + (result.metadataBytesDelta ?? 0)) })
+        : t('recovery.estimate', { count: result.files, size: formatBytes(result.bytes),
+          before: formatBytes(used), after: formatBytes(used + result.bytes) })}</p>}
       {result.conflicts > 0 ? <p role="alert" className="break-all text-xs text-[var(--status-warning-text)]">
-        {t('recovery.conflict', { count: result.conflicts, path: result.firstConflict ?? '' })}</p>
+        {t(result.metadataFiles ? 'recovery.indexConflict' : 'recovery.conflict', { count: result.conflicts, path: result.firstConflict ?? '' })}</p>
         : !result.token ? <p role="alert" className="text-xs text-[var(--status-warning-text)]">
           {t('recovery.quota', { quota: formatBytes(result.quotaBytes ?? 0) })}</p>
         : !valid ? <p className={muted}>{t('recovery.stale')}</p>
         : <>
           <AppSwitch checked={confirmed} onCheckedChange={setConfirmed} label={t('recovery.ack')}
-            description={t('recovery.impact', { time: formatDate(result.expiresAt) })} />
+            description={t(result.metadataFiles ? 'recovery.indexImpact' : 'recovery.impact', { time: formatDate(result.expiresAt) })} />
           <div className="flex justify-end gap-2">
             <Button size="sm" variant="secondary" onClick={() => { setConfirmed(false); action.reset(); }}>{t('common.cancel')}</Button>
             <Button size="sm" disabled={!confirmed || action.isPending} onClick={() => action.mutate(result.token)}>{t('recovery.confirm')}</Button>

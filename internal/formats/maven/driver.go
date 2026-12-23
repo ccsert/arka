@@ -34,10 +34,11 @@ func (d *Driver) Descriptor() spi.FormatDescriptor {
 		DisplayName: "Maven 2",
 		Description: "Apache Maven 2 hosted, proxy, and group repositories with automatic sidecar checksums (.sha1/.md5/.sha256) and Nexus 3 /repository/{name}/ compatibility.",
 		Capabilities: spi.FormatCapabilities{
-			Hosted:          true,
-			Proxy:           true,
-			Group:           true,
-			NexusPathCompat: true, HostedDirectoryDelete: true,
+			Hosted:            true,
+			RetentionRecovery: true,
+			Proxy:             true,
+			Group:             true,
+			NexusPathCompat:   true, HostedDirectoryDelete: true,
 		},
 	}
 }
