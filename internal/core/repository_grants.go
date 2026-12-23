@@ -6,6 +6,7 @@ import (
 
 	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
 )
 
 type grantAuditDetail struct {
@@ -116,4 +117,44 @@ func (k *Kernel) RequireRepositoryAdmin(ctx context.Context, p domain.Principal,
 	// Offline repositories still need administrators who can bring them online.
 	repo.Online = true
 	return k.auth.AuthorizeRepositoryScope(ctx, p, repo, domain.PermAdmin, auth.ResourceScope{})
+}
+
+func (k *Kernel) ReviewRepositoryGrants(ctx context.Context, actor domain.Principal, b domain.GrantBatch, apply bool) ([]domain.GrantReview, error) {
+	if err := auth.RequireAdmin(actor); err != nil {
+		return nil, err
+	}
+	store, ok := k.store.(spi.GrantBatchStore)
+	if !ok {
+		return nil, domain.InvalidState("batch grants unavailable")
+	}
+	prefix, err := auth.NormalizePathPrefix(b.PathPrefix)
+	if err != nil || prefix != b.PathPrefix || b.Permission == domain.PermAdmin && prefix != "" {
+		return nil, domain.InvalidInput("use a normalized prefix; repository administration requires an unscoped grant")
+	}
+	if (b.UserID == nil) == (b.TeamID == nil) || b.Permission != "" && !b.Permission.Valid() || len(b.Targets) == 0 || len(b.Targets) > 100 {
+		return nil, domain.InvalidInput("invalid grant batch")
+	}
+	rows, err := store.ReviewRepositoryGrants(ctx, b, apply)
+	if err != nil {
+		return nil, err
+	}
+	if apply {
+		for _, row := range rows {
+			if row.Before == b.Permission {
+				continue
+			}
+			action := "repository.grant.upsert"
+			if b.Permission == "" {
+				action = "repository.grant.delete"
+			}
+			detail := grantAuditDetail{RepoID: row.RepoID.String(), PathPrefix: b.PathPrefix, Permission: string(b.Permission)}
+			if b.UserID != nil {
+				detail.UserID = b.UserID.String()
+			} else {
+				detail.TeamID = b.TeamID.String()
+			}
+			k.emit(ctx, actor, action, "repository_grant", row.GrantID.String(), "success", detail, domain.Repository{ID: row.RepoID, Name: row.RepoName, Format: row.Format})
+		}
+	}
+	return rows, nil
 }

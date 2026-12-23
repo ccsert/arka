@@ -12,7 +12,16 @@ type SearchPrimaryAssets interface {
 	PrimaryAssetPathPrefix() string
 }
 
+// StoredFileFilter narrows a repository inventory before path authorization
+// and pagination. Suffixes are case insensitive, filenames are exact.
+type StoredFileFilter struct {
+	Repository         domain.RepoID
+	Contains, Filename string
+	Suffixes           []string
+}
+
 type AssetSearchFilters struct {
+	Files                           *StoredFileFilter `json:"files,omitempty"`
 	ExcludeEvidence                 bool              `json:"excludeEvidence,omitempty"`
 	VersionFirst                    bool              `json:"VersionFirst,omitempty"`
 	PrimaryPathPrefixes             map[string]string `json:"PrimaryPathPrefixes,omitempty"`
@@ -100,4 +109,8 @@ type ScopedAssetSearchPage struct {
 
 type ScopedAssetSearchStore interface {
 	SearchScopedAssetsPage(context.Context, ScopedAssetSearch) (ScopedAssetSearchPage, error)
+}
+
+type AssetReviewStore interface {
+	ReviewAssets(context.Context, domain.AssetReviewFilter) ([]domain.AssetReview, int64, error)
 }

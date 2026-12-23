@@ -13,6 +13,7 @@ import (
 )
 
 func (s *Server) registerSearchRoutes() {
+	s.registerInventoryRoutes()
 	huma.Register(s.humaAPI, huma.Operation{
 		OperationID: "searchAssets",
 		Method:      http.MethodGet,

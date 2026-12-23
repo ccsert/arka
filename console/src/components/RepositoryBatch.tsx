@@ -5,6 +5,7 @@ import { listRetentionDefinitions, setRepositoryQuotas } from '../client/sdk.gen
 import type { Repository, RetentionDefinition } from '../client/types.gen';
 import { ApiError, formatBytes, unwrap, unwrapVoid } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import { GrantBatchDialog } from './GrantBatchDialog';
 import { BindingForm, libraryKey } from './RetentionBindingForm';
 import { Button } from './ui/Button';
 import { ErrorState } from './ui/ErrorState';
@@ -103,13 +104,15 @@ function PolicyDialog({ repos, close }: { repos: Repository[]; close: () => void
 
 export function RepositoryBatch({ selected }: { selected: Repository[] }) {
   const { t } = useI18n();
-  const [batch, setBatch] = useState<{ kind: 'quota' | 'policy'; repos: Repository[] }>();
+  const [batch, setBatch] = useState<{ kind: 'quota' | 'policy' | 'grants'; repos: Repository[] }>();
   const close = () => setBatch(undefined);
   return <>
     <Button size="sm" variant="secondary" disabled={selected.some((r) => r.type === 'group' || r.usageRestricted)}
       onClick={() => setBatch({ kind: 'quota', repos: selected })}>{t('batch.quota')}</Button>
     <Button size="sm" variant="secondary" disabled={selected.some((r) => r.type !== 'hosted')}
       onClick={() => setBatch({ kind: 'policy', repos: selected })}>{t('batch.policy')}</Button>
+    <Button size="sm" variant="secondary" onClick={() => setBatch({ kind: 'grants', repos: selected })}>{t('grantBatch.title')}</Button>
+    {batch?.kind === 'grants' && <GrantBatchDialog repos={batch.repos} close={close} />}
     {batch?.kind === 'quota' && <QuotaDialog repos={batch.repos} close={close} />}
     {batch?.kind === 'policy' && <PolicyDialog repos={batch.repos} close={close} />}
   </>;

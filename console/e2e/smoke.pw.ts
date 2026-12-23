@@ -1535,3 +1535,135 @@ test('HTML report links survive reload and reviewed files support expiring and i
   await expect(dialog).toContainText('暂无文件保护记录');
   expect(await preview()).toMatchObject({ deletedAssets: 3 });
 });
+
+test('bulk grant review limits report history to visible paths and preserves independent grants', async ({ page, browser }, testInfo) => {
+  const headers = await signIn(page);
+  const username = 'batch-report-reader';
+  const password = 'batch-report-reader-password';
+  const created = await page.request.post('/api/v1/users', { headers, data: { username, role: 'member', password } });
+  expect(created.status()).toBe(201);
+  const user: User = await created.json();
+  const repos: Repository[] = [];
+  for (const name of ['aa-perms-one', 'aa-perms-two']) {
+    const response = await page.request.post('/api/v1/repositories', { headers, data: { name, type: 'hosted', format: 'raw' } });
+    expect(response.status()).toBe(201);
+    repos.push(await response.json());
+  }
+  const repo = repos[0]!;
+  for (const path of ['builds/100/index.html', 'builds/101/index.html', 'builds/101/coverage.htm', 'private/index.html', 'builds/101/output.txt']) {
+    const put = await page.request.put('/repository/' + repo.name + '/' + path, {
+      headers, data: '<h1>' + path + '</h1><script>window.close()</script>',
+    });
+    expect(put.status()).toBe(201);
+  }
+  const grants = '/api/v1/repositories/' + repo.id + '/grants';
+  const independent = await page.request.put(grants, { headers, data: { userId: user.id, permission: 'read', pathPrefix: 'other/' } });
+  expect(independent.ok()).toBe(true);
+  await page.goto('/repositories');
+  for (const item of repos) await page.getByRole('checkbox', { name: 'Select repository ' + item.name }).click();
+  await page.getByRole('button', { name: 'Bulk permissions' }).click();
+  const dialog = page.getByRole('dialog');
+  await selectOption(page, 'User', username);
+  await dialog.getByLabel('Path or coordinate prefix').fill('builds/');
+  await selectOption(page, 'Target permission', 'Repository admin');
+  const review = dialog.getByRole('button', { name: 'Preview permissions' });
+  await expect(review).toBeDisabled();
+  await selectOption(page, 'Target permission', 'Read');
+  await review.click();
+  await expect(dialog.getByText('No direct grant', { exact: false })).toHaveCount(2);
+  const apply = dialog.getByRole('button', { name: 'Apply permissions' });
+  await expect(apply).toBeDisabled();
+  expect((await (await page.request.get(grants, { headers })).json()).total).toBe(1);
+  await dialog.getByRole('switch').click();
+  await expect(apply).toBeEnabled();
+  await page.screenshot({ path: testInfo.outputPath('grant-diff.png'), animations: 'disabled' });
+  await apply.click();
+  await expect(dialog).toBeHidden();
+  expect((await (await page.request.get(grants, { headers })).json()).total).toBe(2);
+  const team = await page.request.post('/api/v1/teams', { headers, data: { name: 'batch-report-team', role: 'member' } });
+  expect(team.ok()).toBe(true);
+  for (const target of ['Write', 'Revoke direct grant']) {
+    await page.getByRole('button', { name: 'Bulk permissions' }).click();
+    await selectOption(page, 'Subject type', 'Team');
+    await selectOption(page, 'Team', 'batch-report-team');
+    await dialog.getByLabel('Path or coordinate prefix').fill('qa/');
+    await selectOption(page, 'Target permission', target);
+    await review.click();
+    await dialog.getByRole('switch').click();
+    await apply.click();
+    await expect(dialog).toBeHidden();
+    expect((await (await page.request.get(grants, { headers })).json()).total).toBe(target === 'Write' ? 3 : 2);
+  }
+  const context = await browser.newContext({ baseURL: process.env.ARKA_CONSOLE_E2E_URL, locale: 'en-US' });
+  try {
+    const reader = await context.newPage();
+    const member = await signIn(reader, username, password);
+    await expect(reader.getByRole('link', { name: 'Asset review' })).toHaveCount(0);
+    expect((await reader.request.get('/api/v1/asset-review?view=large', { headers: member })).status()).toBe(403);
+    await reader.goto('/repositories/' + repo.id + '?tab=html');
+    await reader.getByRole('link', { name: 'Report catalog' }).click();
+    await expect(reader.getByText('Reports · 3')).toBeVisible();
+    await expect(reader.getByText('private/')).toHaveCount(0);
+    const input = reader.getByRole('textbox', { name: 'Search report paths' });
+    await input.fill('100/');
+    await expect(reader.getByText('Reports · 1')).toBeVisible();
+    await reader.getByRole('button', { name: 'Same filename' }).click();
+    await expect(reader.getByText('Reports · 2', { exact: true })).toBeVisible();
+    await reader.reload();
+    await expect(reader.getByRole('heading', { name: 'Report history · index.html' })).toBeVisible();
+    await reader.getByRole('button', { name: 'Preview report' }).first().click();
+    const frame = reader.frameLocator('iframe');
+    await expect(frame.getByRole('heading')).toHaveText('builds/101/index.html');
+    await expect(frame.locator('script')).toHaveCount(0);
+    await reader.getByRole('button', { name: 'Next report' }).click();
+    await expect(frame.getByRole('heading')).toHaveText('builds/100/index.html');
+    await reader.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(reader.getByRole('dialog')).toBeHidden();
+    await expect(reader.getByText('Reports · 2', { exact: true })).toBeVisible();
+    await reader.screenshot({ path: testInfo.outputPath('report-history.png') });
+    await reader.getByRole('link', { name: 'builds/101/' }).click();
+    await expect(reader.getByRole('link', { name: 'coverage.htm' })).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
+test('asset review filters expiring holds and inspects duplicate paths across repositories', async ({ page }, testInfo) => {
+  const headers = await signIn(page);
+  const repos: Repository[] = [];
+  const data = Buffer.from('shared inventory fixture');
+  const path = 'review/bundle.tar';
+  for (const name of ['review-snapshot', 'review-mirror']) {
+    const response = await page.request.post('/api/v1/repositories', { headers, data: { name, type: 'hosted', format: 'raw' } });
+    expect(response.status()).toBe(201);
+    repos.push(await response.json());
+    expect((await page.request.put('/repository/' + name + '/' + path, { headers, data })).status()).toBe(201);
+  }
+  const repo = repos[0]!;
+  const saved = await page.request.put('/api/v1/repositories/' + repo.id + '/retention/holds', { headers, data: {
+    action: 'protect', days: 3, targets: [{ path, sha256: sha256(data), revision: 0 }],
+  } });
+  expect(saved.status()).toBe(204);
+  await page.getByRole('link', { name: 'Asset review', exact: true }).click();
+  const search = page.getByRole('textbox', { name: 'Search file paths' });
+  await search.fill('review/bundle');
+  await expect(page.getByRole('link', { name: path })).toHaveCount(1);
+  await expect(page.getByText('review-snapshot', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Idle files' }).click();
+  await expect(page.getByText('No matching files')).toBeVisible();
+  await page.getByRole('button', { name: 'Large files' }).click();
+  await expect(page.getByRole('link', { name: path })).toHaveCount(2);
+  await page.getByRole('button', { name: 'Duplicate content' }).click();
+  await selectOption(page, 'Filter repository', 'review-snapshot');
+  await expect(page.getByRole('link', { name: path })).toHaveCount(1);
+  await page.getByRole('button', { name: 'View all 2 paths' }).click();
+  await expect(page.getByRole('link', { name: path })).toHaveCount(2);
+  await page.getByRole('button', { name: 'System Theme', exact: true }).click();
+  await page.getByRole('button', { name: 'Light Theme', exact: true }).click();
+  await page.getByRole('button', { name: '切换为简体中文' }).click();
+  await expect(page.getByText('文件保护中')).toHaveCount(1);
+  await page.screenshot({ path: testInfo.outputPath('asset-review.png'), animations: 'disabled' });
+  await page.getByRole('link', { name: path }).last().click();
+  await expect(page).toHaveURL(/view=tree&path=review%2Fbundle.tar/);
+  await expect(page.getByRole('button', { name: '查询文件去留' })).toBeVisible();
+});

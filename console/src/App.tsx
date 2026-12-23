@@ -17,6 +17,7 @@ import {
  */
 export const ROUTE_LOADERS = {
   access: () => import('./pages/AccessPage').then((m) => ({ default: m.AccessPage })),
+  assetReview: () => import('./pages/AssetReviewPage').then((m) => ({ default: m.AssetReviewPage })),
   audits: () => import('./pages/AuditsPage').then((m) => ({ default: m.AuditsPage })),
   builds: () => import('./pages/BuildsPage').then((m) => ({ default: m.BuildsPage })),
   retention: () => import('./pages/RetentionLibraryPage').then((m) => ({ default: m.RetentionLibraryPage })),
@@ -39,6 +40,7 @@ export const ROUTE_LOADERS = {
 } as const;
 
 const AccessPage = lazy(ROUTE_LOADERS.access);
+const AssetReviewPage = lazy(ROUTE_LOADERS.assetReview);
 const AuditsPage = lazy(ROUTE_LOADERS.audits);
 const BuildsPage = lazy(ROUTE_LOADERS.builds);
 const RetentionLibraryPage = lazy(ROUTE_LOADERS.retention);
@@ -100,6 +102,7 @@ export function App() {
                     </GuardedRoute>
                   }
                 />
+                <Route path="/asset-review" element={<GuardedRoute allowed={isAdmin}><AssetReviewPage /></GuardedRoute>} />
                 <Route path="/retention" element={<GuardedRoute allowed={isAdmin}><RetentionLibraryPage /></GuardedRoute>} />
                 <Route
                   path="/jobs"

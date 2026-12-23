@@ -40,3 +40,7 @@ type FederatedUserStore interface {
 type FederatedMembershipStore interface {
 	UpdateFederatedUserAndTeams(context.Context, domain.User, string, []string) (domain.User, error)
 }
+
+type GrantBatchStore interface {
+	ReviewRepositoryGrants(context.Context, domain.GrantBatch, bool) ([]domain.GrantReview, error)
+}

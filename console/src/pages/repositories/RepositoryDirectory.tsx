@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ReportCatalog } from './ReportCatalog';
 import { StaticReport } from './StaticReport';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { ArrowUp, ExternalLink, File, Folder } from 'lucide-react';
@@ -58,6 +59,9 @@ export function RepositoryDirectory({ repo, publicMode, manageHolds }: { repo: R
     setParams(next, { replace: Boolean(report) });
   }
 
+  if (pages[0]?.htmlReports && params.get('catalog') === '1') {
+    return <ReportCatalog repo={repo} back={directoryLink(current)} />;
+  }
   return (
     <div className="mx-auto max-w-6xl px-4 py-4 text-xs text-[var(--text-secondary)] sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
@@ -69,6 +73,8 @@ export function RepositoryDirectory({ repo, publicMode, manageHolds }: { repo: R
           ))}
         </nav>
         {query.data && <div className="flex flex-wrap items-center gap-3">
+          {pages[0]?.htmlReports && <Link className="font-medium text-[var(--accent-text)] hover:underline"
+            to={directoryLink(current) + '&catalog=1'}>{t('reports.title')}</Link>}
           {manageHolds && files.length > 0 && <Button size="sm" variant="secondary"
             onClick={() => setTargets(targets ? undefined : [])}>{t(targets ? 'common.cancel' : 'holds.batch')}</Button>}
           <CopyButton value={share} label={t('directory.copy')} />

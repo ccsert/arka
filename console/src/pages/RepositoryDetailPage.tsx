@@ -155,6 +155,9 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
     else next.set('tab', nextTab);
     next.delete('action');
     next.delete('report');
+    next.delete('catalog');
+    next.delete('historyName');
+    next.delete('preview');
     if (nextTab === 'html') {
       const path = next.get('path') ?? '';
       if (path.includes('/')) next.set('dir', path.slice(0, path.lastIndexOf('/') + 1));

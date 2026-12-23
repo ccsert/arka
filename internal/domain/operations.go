@@ -169,3 +169,34 @@ type RepositoryQuotas struct {
 	Bytes       int64
 	WarnPercent int
 }
+
+type GrantReview struct {
+	RepoID           RepoID
+	GrantID          GrantID
+	Before           Permission
+	RepoName, Format string
+}
+
+type GrantBatch struct {
+	UserID     *UserID
+	TeamID     *TeamID
+	PathPrefix string
+	Permission Permission // Empty means remove the direct grant.
+	Targets    []GrantReview
+}
+
+type AssetReviewFilter struct {
+	View, Query, SHA256 string
+	RepoID              *RepoID
+	Days, Limit, Offset int
+	MinBytes            int64
+}
+
+type AssetReview struct {
+	RepoID                      RepoID
+	RepoName, Path, SHA256      string
+	SizeBytes, Copies           int64
+	UpdatedAt                   time.Time
+	LastDownloadedAt, HeldUntil *time.Time
+	Held                        bool
+}

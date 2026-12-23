@@ -154,6 +154,15 @@ export type AssetList = {
     total: number;
 };
 
+export type AssetReviewList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<ReviewedAsset> | null;
+    total: number;
+};
+
 export type AssetSbom = {
     /**
      * A URL to the JSON Schema for this object.
@@ -1101,6 +1110,26 @@ export type Grant = {
     userId?: string;
 };
 
+export type GrantBatchTarget = {
+    /**
+     * Required on apply, from the preview
+     */
+    before?: 'none' | 'read' | 'write' | 'admin';
+    /**
+     * Required on apply when a grant exists
+     */
+    grantId?: string;
+    repoId: string;
+};
+
+export type GrantDifference = {
+    after: 'none' | 'read' | 'write' | 'admin';
+    before: 'none' | 'read' | 'write' | 'admin';
+    grantId?: string;
+    repoId: string;
+    repoName: string;
+};
+
 export type GrantList = {
     /**
      * A URL to the JSON Schema for this object.
@@ -2032,6 +2061,39 @@ export type RepositoryFormatConfig = {
     repodataDepth?: number;
 };
 
+export type RepositoryGrantBatch = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Direct assignments differing from the requested permission
+     */
+    changed: number;
+    items: Array<GrantDifference> | null;
+    pathPrefix: string;
+    total: number;
+};
+
+export type RepositoryGrantBatchRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    mode: 'preview' | 'apply';
+    /**
+     * Exact grant prefix. Empty means entire repository.
+     */
+    pathPrefix?: string;
+    /**
+     * Use none to revoke a direct grant
+     */
+    permission: 'read' | 'write' | 'admin' | 'none';
+    targets: Array<GrantBatchTarget> | null;
+    teamId?: string;
+    userId?: string;
+};
+
 export type RepositoryLicenseCompliance = {
     /**
      * A URL to the JSON Schema for this object.
@@ -2098,6 +2160,25 @@ export type RepositoryPublishKey = {
 export type RepositoryQuotaTarget = {
     expectedUpdatedAt: string;
     repoId: string;
+};
+
+export type RepositoryReport = {
+    path: string;
+    /**
+     * Within the preview size limit. Content and download policies are checked when opened.
+     */
+    previewable: boolean;
+    sizeBytes: number;
+    updatedAt: string;
+};
+
+export type RepositoryReportList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<RepositoryReport> | null;
+    total: number;
 };
 
 export type RepositoryRetentionTotals = {
@@ -2539,6 +2620,25 @@ export type RetryFailedMigrationRequest = {
      * Source repository name
      */
     repository?: string;
+};
+
+export type ReviewedAsset = {
+    /**
+     * Catalog-wide count of paths with this digest in duplicate view
+     */
+    copies?: number;
+    /**
+     * A matching explicit file hold is active
+     */
+    held: boolean;
+    heldUntil?: string;
+    lastDownloadedAt?: string;
+    path: string;
+    repoId: string;
+    repoName: string;
+    sha256: string;
+    sizeBytes: number;
+    updatedAt: string;
 };
 
 export type RoutingRule = {
@@ -3757,6 +3857,11 @@ export type AssetListWritable = {
     total: number;
 };
 
+export type AssetReviewListWritable = {
+    items: Array<ReviewedAsset> | null;
+    total: number;
+};
+
 export type AssetSbomWritable = {
     assetId?: string;
     assetPath: string;
@@ -4838,6 +4943,31 @@ export type RepositoryWritable = {
     writePolicy: 'allow' | 'allow_once' | 'deny';
 };
 
+export type RepositoryGrantBatchWritable = {
+    /**
+     * Direct assignments differing from the requested permission
+     */
+    changed: number;
+    items: Array<GrantDifference> | null;
+    pathPrefix: string;
+    total: number;
+};
+
+export type RepositoryGrantBatchRequestWritable = {
+    mode: 'preview' | 'apply';
+    /**
+     * Exact grant prefix. Empty means entire repository.
+     */
+    pathPrefix?: string;
+    /**
+     * Use none to revoke a direct grant
+     */
+    permission: 'read' | 'write' | 'admin' | 'none';
+    targets: Array<GrantBatchTarget> | null;
+    teamId?: string;
+    userId?: string;
+};
+
 export type RepositoryLicenseComplianceWritable = {
     assetCount: number;
     auditViolationCount: number;
@@ -4868,6 +4998,11 @@ export type RepositoryLicenseComplianceWritable = {
 
 export type RepositoryListWritable = {
     items: Array<RepositoryWritable> | null;
+    total: number;
+};
+
+export type RepositoryReportListWritable = {
+    items: Array<RepositoryReport> | null;
     total: number;
 };
 
@@ -5931,6 +6066,49 @@ export type WorkloadOidcProviderListWritable = {
     items: Array<WorkloadOidcProviderWritable> | null;
     total: number;
 };
+
+export type ReviewAssetsData = {
+    body?: never;
+    path?: never;
+    query: {
+        view: 'expiring' | 'idle' | 'duplicates' | 'large';
+        repoId?: string;
+        /**
+         * Literal substring of the stored path
+         */
+        q?: string;
+        /**
+         * Exact digest, for inspecting matching copies
+         */
+        sha256?: string;
+        /**
+         * Idle days since both last download and last update. Unknown download dates are excluded.
+         */
+        days?: number;
+        minBytes?: number;
+        limit?: number;
+        offset?: number;
+    };
+    url: '/api/v1/asset-review';
+};
+
+export type ReviewAssetsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ReviewAssetsError = ReviewAssetsErrors[keyof ReviewAssetsErrors];
+
+export type ReviewAssetsResponses = {
+    /**
+     * OK
+     */
+    200: AssetReviewList;
+};
+
+export type ReviewAssetsResponse = ReviewAssetsResponses[keyof ReviewAssetsResponses];
 
 export type GetAssetSbomData = {
     body?: never;
@@ -8288,6 +8466,44 @@ export type PromoteRepositoryResponses = {
 
 export type PromoteRepositoryResponse = PromoteRepositoryResponses[keyof PromoteRepositoryResponses];
 
+export type ListRepositoryReportsData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        /**
+         * Literal substring of the stored report path
+         */
+        q?: string;
+        /**
+         * Exact filename across all directories
+         */
+        filename?: string;
+        limit?: number;
+        offset?: number;
+    };
+    url: '/api/v1/repositories/{id}/reports';
+};
+
+export type ListRepositoryReportsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ListRepositoryReportsError = ListRepositoryReportsErrors[keyof ListRepositoryReportsErrors];
+
+export type ListRepositoryReportsResponses = {
+    /**
+     * OK
+     */
+    200: RepositoryReportList;
+};
+
+export type ListRepositoryReportsResponse = ListRepositoryReportsResponses[keyof ListRepositoryReportsResponses];
+
 export type GetRepositoryRetentionData = {
     body?: never;
     path: {
@@ -9085,6 +9301,31 @@ export type GetRepositorySnippetsResponses = {
 };
 
 export type GetRepositorySnippetsResponse = GetRepositorySnippetsResponses[keyof GetRepositorySnippetsResponses];
+
+export type BatchRepositoryGrantsData = {
+    body: RepositoryGrantBatchRequestWritable;
+    path?: never;
+    query?: never;
+    url: '/api/v1/repository-grants/batch';
+};
+
+export type BatchRepositoryGrantsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type BatchRepositoryGrantsError = BatchRepositoryGrantsErrors[keyof BatchRepositoryGrantsErrors];
+
+export type BatchRepositoryGrantsResponses = {
+    /**
+     * OK
+     */
+    200: RepositoryGrantBatch;
+};
+
+export type BatchRepositoryGrantsResponse = BatchRepositoryGrantsResponses[keyof BatchRepositoryGrantsResponses];
 
 export type SetRepositoryQuotasData = {
     body: SetRepositoryQuotasRequestWritable;

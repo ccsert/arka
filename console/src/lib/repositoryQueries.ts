@@ -3,12 +3,12 @@ import { listRepositories, listRepositoryAssets } from '../client/sdk.gen';
 import { useAuth } from './auth';
 import { unwrap } from './api';
 
-export function useRepositoryDirectory(enabled = true) {
+export function useRepositoryDirectory(enabled = true, staleTime = 15_000) {
   const { principal, loading, hasToken } = useAuth();
   return useQuery({
     queryKey: ['repositories', principal?.userId ?? principal?.username ?? null, principal?.role ?? null],
     enabled: enabled && !loading && (!hasToken || Boolean(principal)),
-    staleTime: 15_000,
+    staleTime,
     queryFn: async () => unwrap(await listRepositories()),
   });
 }

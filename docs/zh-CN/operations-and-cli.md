@@ -60,12 +60,53 @@ arkactl branding reset --json
 
 用同一组勾选项还可以执行以下操作。翻页或改变筛选条件会清空选择。
 
+- **批量授权**　选择一个用户或团队，指定目标权限与路径前缀。先核对每个仓库的直接授权变化，再确认提交。只更改完全相同前缀、未绑定内容选择器的授权。
 - **批量配额**　托管仓库和代理仓库可以一起设置。每个仓库分别使用设定的容量上限和预警比例。界面展示已用量与变更前后的配置，容量填 0 会取消上限。提交时若任一仓库的配置已变化、用量超过新上限或包含组合仓库，整批不生效。请刷新后重新核对。
 - **绑定留存策略**　仅选择托管仓库，从已发布版本中选择清理或保护策略，核对仓库列表并分析影响后再绑定。同名策略已绑定时请到策略库升级或回滚。后台分析可从任务中心继续。绑定变更会暂停相关仓库的自动清理。
 
 - **总览**　管理员看到全站统计。成员的 `GET /api/v1/overview` 返回 `scoped: true`，只统计可读取的在线仓库和文件。多个可见文件引用同一个制品版本或 Blob 时只计一次。可见容量不能用来预测删除后释放的空间。
 - **部分可见**　仓库列表和详情中的 `usageRestricted: true` 表示未提供全仓用量，不能把占位的 0 当成空仓。打开资产页查看授权范围内的文件数。主动传入 `skipStats=true` 时请忽略用量字段。
 - **构建**　构建详情中的 `promotionTargets` 按来源列出有权写入全部对应产物路径的目标仓库。`canDelete` 表示能否删除构建记录。缺失的操作字段不授予权限。预演仍需检查制品、配额和下载策略，提交时会重新鉴权。
+
+### 预览并提交批量授权
+
+平台管理员可用 `POST /api/v1/repository-grants/batch` 或 `arkactl grants batch --data @batch.json --json` 处理 1 至 100 个不同仓库。每批只能指定一个用户或团队。以下文件展示用户授权的预览请求，团队授权将 `userId` 字段换成 `teamId`。
+
+```json
+{
+  "mode": "preview",
+  "userId": "<user-id>",
+  "pathPrefix": "builds/",
+  "permission": "read",
+  "targets": [{"repoId":"<first-id>"},{"repoId":"<second-id>"}]
+}
+```
+
+1. 比对 `items` 中的 `before`、`after` 和仓库名。`none` 表示该主体在这个前缀下没有直接授权。用户仍可能通过团队、其他前缀、匿名读取、平台权限或内容选择器访问仓库。预览不写入授权。
+2. 保持主体、前缀和目标权限不变，改用 `mode=apply`。每个目标从预览中带回 `repoId` 和 `before`。已有授权还需带回 `grantId`。例如新增时目标为 `{"repoId":"<first-id>","before":"none"}`，修改已有授权时为 `{"repoId":"<second-id>","before":"write","grantId":"<grant-id>"}`。
+3. 若匹配授权的 ID 或权限已经变化，整批返回 409。重新预览并核对后再提交。提交成功后仅对有变更的仓库发出授权变更事件。
+
+权限可选 `read`、`write`、`admin`、`none`。目标为 `none` 只撤销对应的直接授权。留空前缀表示整个仓库。`admin` 不接受路径前缀。填写前缀时使用仓库内相对路径或坐标，不加开头的斜杠和首尾空格。
+
+### 跨仓库制品治理
+
+平台管理员从 **平台与治理 → 制品治理** 进入。页面只读取目录数据，不执行删除。点击路径可以打开文件详情。文件保护标记仅反映显式文件保护，判断最终去留请使用仓库的清理预演。
+
+| 视图 | 判断条件 |
+| --- | --- |
+| 保护即将到期 | 路径和 SHA-256 仍匹配，且保护将在未来 7 天内到期 |
+| 长期未下载 | 最近下载和更新都早于所选期限，默认 90 天。缺少下载时间的文件不列入 |
+| 重复内容 | 同一 SHA-256 在全库出现至少两次。先按全库统计路径数，再筛选仓库或路径。点击路径数可查看该摘要的所有副本 |
+| 大文件 | 按逻辑大小降序排列，可设置最小字节数 |
+
+`GET /api/v1/asset-review` 支持 `repoId`、`q`、`sha256`、`limit` 和 `offset`。路径搜索不区分大小写。多个逻辑文件可能共享存储对象，不能将重复文件大小相加当作实际可回收空间。
+
+```bash
+arkactl asset review --view expiring --json
+arkactl asset review --view idle --days 90 --json
+arkactl asset review --view duplicates --q release --json
+arkactl asset review --view large --min-bytes 104857600 --json
+```
 
 ## 浏览和下载制品
 
@@ -99,6 +140,16 @@ arkactl asset html-report "$REPO_ID" --path 'ci/build 42/index.html' --json
 ```
 
 管理接口 `GET /api/v1/repositories/{id}/assets/html-report?path=...` 返回路径、原文件 SHA-256 和静态 `fragment`。自建页面嵌入时应使用禁止脚本和同源访问的沙箱。目录客户端可以通过 `assets/tree` 返回的 `htmlReports` 判断是否提供预览。
+
+### 跨目录查找同名报告
+
+在支持静态报告的托管仓库中，打开 **HTML 目录 → 报告中心**。可按路径搜索 `.html` 和 `.htm` 文件，按最近更新时间倒序显示。点击「同名历史」可查找不同构建目录中的同名文件。历史来自现存文件，不会找回同一路径被覆盖前的内容。点击目录返回对应位置，预览中的上下篇在当前结果页内切换。
+
+`GET /api/v1/repositories/{id}/reports` 先按读取权限筛选，再计数和分页。`q` 表示不区分大小写的路径子串，`filename` 表示区分大小写的完整文件名。查询不读取文件正文，不增加下载计数。超过 1 MiB 的报告可从文件详情下载。预览时仍检查内容、读取权限和下载策略。
+
+```bash
+arkactl asset reports "$REPO_ID" --filename index.html --limit 20 --offset 0 --json
+```
 
 ### 浏览组合仓库的合并目录
 

@@ -536,6 +536,38 @@
         ],
         "type": "object"
       },
+      "AssetReviewList": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/AssetReviewList.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewedAsset"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
       "AssetSBOM": {
         "additionalProperties": false,
         "properties": {
@@ -3491,6 +3523,73 @@
           "repoId",
           "permission",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "GrantBatchTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "before": {
+            "description": "Required on apply, from the preview",
+            "enum": [
+              "none",
+              "read",
+              "write",
+              "admin"
+            ],
+            "type": "string"
+          },
+          "grantId": {
+            "description": "Required on apply when a grant exists",
+            "format": "uuid",
+            "type": "string"
+          },
+          "repoId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repoId"
+        ],
+        "type": "object"
+      },
+      "GrantDifference": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "enum": [
+              "none",
+              "read",
+              "write",
+              "admin"
+            ],
+            "type": "string"
+          },
+          "before": {
+            "enum": [
+              "none",
+              "read",
+              "write",
+              "admin"
+            ],
+            "type": "string"
+          },
+          "grantId": {
+            "type": "string"
+          },
+          "repoId": {
+            "type": "string"
+          },
+          "repoName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repoId",
+          "repoName",
+          "before",
+          "after"
         ],
         "type": "object"
       },
@@ -6457,6 +6556,109 @@
         },
         "type": "object"
       },
+      "RepositoryGrantBatch": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RepositoryGrantBatch.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "changed": {
+            "description": "Direct assignments differing from the requested permission",
+            "format": "int64",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GrantDifference"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "pathPrefix": {
+            "type": "string"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "changed",
+          "pathPrefix"
+        ],
+        "type": "object"
+      },
+      "RepositoryGrantBatchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RepositoryGrantBatchRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "preview",
+              "apply"
+            ],
+            "type": "string"
+          },
+          "pathPrefix": {
+            "description": "Exact grant prefix. Empty means entire repository.",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "permission": {
+            "description": "Use none to revoke a direct grant",
+            "enum": [
+              "read",
+              "write",
+              "admin",
+              "none"
+            ],
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/GrantBatchTarget"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "teamId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "userId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "permission",
+          "targets"
+        ],
+        "type": "object"
+      },
       "RepositoryLicenseCompliance": {
         "additionalProperties": false,
         "properties": {
@@ -6688,6 +6890,65 @@
         "required": [
           "repoId",
           "expectedUpdatedAt"
+        ],
+        "type": "object"
+      },
+      "RepositoryReport": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "previewable": {
+            "description": "Within the preview size limit. Content and download policies are checked when opened.",
+            "type": "boolean"
+          },
+          "sizeBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "sizeBytes",
+          "updatedAt",
+          "previewable"
+        ],
+        "type": "object"
+      },
+      "RepositoryReportList": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/RepositoryReportList.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RepositoryReport"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
         ],
         "type": "object"
       },
@@ -8093,6 +8354,58 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "ReviewedAsset": {
+        "additionalProperties": false,
+        "properties": {
+          "copies": {
+            "description": "Catalog-wide count of paths with this digest in duplicate view",
+            "format": "int64",
+            "type": "integer"
+          },
+          "held": {
+            "description": "A matching explicit file hold is active",
+            "type": "boolean"
+          },
+          "heldUntil": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "lastDownloadedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "repoId": {
+            "type": "string"
+          },
+          "repoName": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repoId",
+          "repoName",
+          "path",
+          "sha256",
+          "sizeBytes",
+          "updatedAt",
+          "held"
+        ],
         "type": "object"
       },
       "RoutingRule": {
@@ -11802,6 +12115,133 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/asset-review": {
+      "get": {
+        "operationId": "reviewAssets",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "view",
+            "required": true,
+            "schema": {
+              "enum": [
+                "expiring",
+                "idle",
+                "duplicates",
+                "large"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "repoId",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Literal substring of the stored path",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "Literal substring of the stored path",
+              "maxLength": 512,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact digest, for inspecting matching copies",
+            "explode": false,
+            "in": "query",
+            "name": "sha256",
+            "schema": {
+              "description": "Exact digest, for inspecting matching copies",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Idle days since both last download and last update. Unknown download dates are excluded.",
+            "explode": false,
+            "in": "query",
+            "name": "days",
+            "schema": {
+              "default": 90,
+              "description": "Idle days since both last download and last update. Unknown download dates are excluded.",
+              "format": "int64",
+              "maximum": 3650,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "minBytes",
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 20,
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetReviewList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Review expiring holds, idle files, duplicate content or large files across repositories (admin only)",
+        "tags": [
+          "Artifacts"
+        ]
+      }
+    },
     "/api/v1/assets/{id}/sbom": {
       "get": {
         "operationId": "getAssetSBOM",
@@ -15954,6 +16394,93 @@
         ]
       }
     },
+    "/api/v1/repositories/{id}/reports": {
+      "get": {
+        "operationId": "listRepositoryReports",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Literal substring of the stored report path",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "Literal substring of the stored report path",
+              "maxLength": 512,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact filename across all directories",
+            "explode": false,
+            "in": "query",
+            "name": "filename",
+            "schema": {
+              "description": "Exact filename across all directories",
+              "maxLength": 512,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 20,
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryReportList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Find authorized HTML reports across directories, newest first",
+        "tags": [
+          "Artifacts"
+        ]
+      }
+    },
     "/api/v1/repositories/{id}/retention": {
       "get": {
         "operationId": "getRepositoryRetention",
@@ -17459,6 +17986,47 @@
         "summary": "Get format-specific client configuration snippets",
         "tags": [
           "Repositories"
+        ]
+      }
+    },
+    "/api/v1/repository-grants/batch": {
+      "post": {
+        "operationId": "batchRepositoryGrants",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepositoryGrantBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryGrantBatch"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Preview or atomically change matching direct grants across repositories (admin only)",
+        "tags": [
+          "Identity"
         ]
       }
     },

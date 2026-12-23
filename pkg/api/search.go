@@ -48,3 +48,48 @@ type SearchAssetList struct {
 	TotalExact *bool             `json:"totalExact,omitempty" doc:"False for bounded search; omitted for default exact search"`
 	NextCursor string            `json:"nextCursor,omitempty" doc:"Continue a bounded search even if this page contains no items"`
 }
+
+type AssetReviewInput struct {
+	View     string `query:"view" required:"true" enum:"expiring,idle,duplicates,large"`
+	RepoID   string `query:"repoId" format:"uuid"`
+	Query    string `query:"q" maxLength:"512" doc:"Literal substring of the stored path"`
+	SHA256   string `query:"sha256" doc:"Exact digest, for inspecting matching copies"`
+	Days     int    `query:"days" minimum:"1" maximum:"3650" default:"90" doc:"Idle days since both last download and last update. Unknown download dates are excluded."`
+	MinBytes int64  `query:"minBytes" minimum:"0" maximum:"9007199254740991" default:"0"`
+	Limit    int    `query:"limit" minimum:"1" maximum:"100" default:"20"`
+	Offset   int    `query:"offset" minimum:"0" default:"0"`
+}
+type ReviewedAsset struct {
+	RepoID           string     `json:"repoId"`
+	RepoName         string     `json:"repoName"`
+	Path             string     `json:"path"`
+	SHA256           string     `json:"sha256"`
+	SizeBytes        int64      `json:"sizeBytes"`
+	Copies           int64      `json:"copies,omitempty" doc:"Catalog-wide count of paths with this digest in duplicate view"`
+	UpdatedAt        time.Time  `json:"updatedAt"`
+	LastDownloadedAt *time.Time `json:"lastDownloadedAt,omitempty"`
+	Held             bool       `json:"held" doc:"A matching explicit file hold is active"`
+	HeldUntil        *time.Time `json:"heldUntil,omitempty"`
+}
+type AssetReviewList struct {
+	Items []ReviewedAsset `json:"items"`
+	Total int64           `json:"total"`
+}
+
+type RepositoryReportInput struct {
+	ID       string `path:"id" format:"uuid"`
+	Query    string `query:"q" maxLength:"512" doc:"Literal substring of the stored report path"`
+	Filename string `query:"filename" maxLength:"512" doc:"Exact filename across all directories"`
+	Limit    int    `query:"limit" minimum:"1" maximum:"100" default:"20"`
+	Offset   int    `query:"offset" minimum:"0" default:"0"`
+}
+type RepositoryReport struct {
+	Path        string    `json:"path"`
+	SizeBytes   int64     `json:"sizeBytes"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+	Previewable bool      `json:"previewable" doc:"Within the preview size limit. Content and download policies are checked when opened."`
+}
+type RepositoryReportList struct {
+	Items []RepositoryReport `json:"items"`
+	Total int64              `json:"total"`
+}

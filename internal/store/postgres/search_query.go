@@ -214,6 +214,20 @@ func (q *assetSearchSQL) direct(columns string) string {
 	f := q.filters
 	query := "SELECT " + columns + q.base() + " LEFT " + coordinateJoin
 	var clauses []string
+	if file := f.Files; file != nil {
+		clauses = append(clauses, "a.repo_id="+q.arg(file.Repository))
+		if file.Contains != "" {
+			clauses = append(clauses, "lower(a.path) LIKE lower("+q.arg("%"+treeLikeEscape.Replace(file.Contains)+"%")+")")
+		}
+		if file.Filename != "" {
+			clauses = append(clauses, "(a.path="+q.arg(file.Filename)+" OR a.path LIKE "+q.arg("%/"+treeLikeEscape.Replace(file.Filename))+")")
+		}
+		var suffixes []string
+		for _, suffix := range file.Suffixes {
+			suffixes = append(suffixes, "lower(a.path) LIKE "+q.arg("%"+treeLikeEscape.Replace(strings.ToLower(suffix))))
+		}
+		clauses = append(clauses, "("+strings.Join(suffixes, " OR ")+")")
+	}
 	if guard := q.primaryPathGuard(); guard != "" {
 		clauses = append(clauses, guard)
 	}
@@ -240,6 +254,9 @@ func (q *assetSearchSQL) direct(columns string) string {
 }
 
 func (q *assetSearchSQL) keys() string {
+	if q.filters.Files != nil {
+		return q.direct(searchKeys + ",a.updated_at")
+	}
 	if !textOnly(q.filters) {
 		return q.direct(searchKeys)
 	}
@@ -271,7 +288,7 @@ func (q *assetSearchSQL) fullPage(limit, offset int) string {
 	keys := q.keys()
 	hits := ", hits AS MATERIALIZED (" + keys + ")"
 	total := "SELECT count(*) AS n FROM hits"
-	if f := q.filters; f.Query == "" && f.Namespace == "" && f.Name == "" && f.Version == "" &&
+	if f := q.filters; f.Files == nil && f.Query == "" && f.Namespace == "" && f.Name == "" && f.Version == "" &&
 		f.SHA256 == "" && f.SHA1 == "" && f.MD5 == "" && len(f.Properties) == 0 && !f.ExcludeEvidence && len(f.PrimaryPathPrefixes) == 0 {
 		// Accounting triggers keep these counters on the asset snapshot.
 		hits = ", hits AS NOT MATERIALIZED (" + keys + ")"
@@ -279,6 +296,10 @@ func (q *assetSearchSQL) fullPage(limit, offset int) string {
 	}
 	pageKeys := "SELECT id FROM hits ORDER BY repo_name,path" + pageBounds
 	pageOrder := "page.repo_name,page.path"
+	if q.filters.Files != nil {
+		pageKeys = "SELECT id FROM hits ORDER BY updated_at DESC,path" + pageBounds
+		pageOrder = "page.updated_at DESC,page.path"
+	}
 	if q.filters.VersionFirst {
 		pageKeys = "SELECT h.id,row_number() OVER(ORDER BY " + searchVersionOrder + ") AS position" + searchVersionSource + " ORDER BY position" + pageBounds
 		pageOrder = "(SELECT k.position FROM page_keys k WHERE k.id=page.id)"

@@ -50,6 +50,7 @@ describe('Route-level code splitting & Suspense fallback', () => {
 
   const expectedRoutes = [
     'access',
+    'assetReview',
     'audits',
     'builds',
     'jobs',
@@ -74,7 +75,7 @@ describe('Route-level code splitting & Suspense fallback', () => {
   });
 
   it('resolves representative lazy page modules cleanly', async () => {
-    const [overview, repos, detail, migrations, platform, pools, pub] = await Promise.all([
+    const [overview, repos, detail, migrations, platform, pools, pub, review] = await Promise.all([
       ROUTE_LOADERS.overview(),
       ROUTE_LOADERS.repositories(),
       ROUTE_LOADERS.repositoryDetail(),
@@ -82,8 +83,9 @@ describe('Route-level code splitting & Suspense fallback', () => {
       ROUTE_LOADERS.platform(),
       ROUTE_LOADERS.storagePools(),
       ROUTE_LOADERS.publicPortal(),
+      ROUTE_LOADERS.assetReview(),
     ]);
-    for (const mod of [overview, repos, detail, migrations, platform, pools, pub]) {
+    for (const mod of [overview, repos, detail, migrations, platform, pools, pub, review]) {
       expect(typeof mod.default).toBe('function');
     }
   });

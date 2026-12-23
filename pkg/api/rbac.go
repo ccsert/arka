@@ -103,3 +103,32 @@ type LDAPTestResponse struct {
 	Success   bool  `json:"success"`
 	LatencyMS int64 `json:"latencyMs"`
 }
+
+type GrantBatchTarget struct {
+	RepoID  string `json:"repoId" format:"uuid"`
+	GrantID string `json:"grantId,omitempty" format:"uuid" doc:"Required on apply when a grant exists"`
+	Before  string `json:"before,omitempty" enum:"none,read,write,admin" doc:"Required on apply, from the preview"`
+}
+
+type RepositoryGrantBatchRequest struct {
+	Mode       string             `json:"mode" enum:"preview,apply"`
+	UserID     string             `json:"userId,omitempty" format:"uuid"`
+	TeamID     string             `json:"teamId,omitempty" format:"uuid"`
+	PathPrefix string             `json:"pathPrefix,omitempty" maxLength:"256" doc:"Exact grant prefix. Empty means entire repository."`
+	Permission string             `json:"permission" enum:"read,write,admin,none" doc:"Use none to revoke a direct grant"`
+	Targets    []GrantBatchTarget `json:"targets" minItems:"1" maxItems:"100"`
+}
+
+type GrantDifference struct {
+	RepoID   string `json:"repoId"`
+	RepoName string `json:"repoName"`
+	GrantID  string `json:"grantId,omitempty"`
+	Before   string `json:"before" enum:"none,read,write,admin"`
+	After    string `json:"after" enum:"none,read,write,admin"`
+}
+type RepositoryGrantBatch struct {
+	Items      []GrantDifference `json:"items"`
+	Total      int               `json:"total"`
+	Changed    int               `json:"changed" doc:"Direct assignments differing from the requested permission"`
+	PathPrefix string            `json:"pathPrefix"`
+}

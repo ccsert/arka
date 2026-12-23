@@ -14,6 +14,7 @@ import {
   Layers,
   LayoutDashboard,
   ListChecks,
+  ScanSearch,
   Archive,
   LogOut,
   Menu,
@@ -194,6 +195,7 @@ function LayoutShell() {
     {
       label: t('nav.groupGovernance'),
       items: [
+        ...(isAdmin ? [{ to: '/asset-review', label: t('nav.assetReview'), icon: ScanSearch, end: false }] : []),
         ...(canPlatform ? [{ to: '/platform', label: t('nav.platform'), icon: Sliders, end: false }] : []),
         { to: '/access', label: t('nav.access'), icon: KeyRound, end: false },
         ...(canAudits ? [{ to: '/audits', label: t('nav.audits'), icon: FileClock, end: false }] : []),
@@ -239,6 +241,7 @@ function LayoutShell() {
     if (p.startsWith('/builds')) return [{ label: t('nav.groupWorkspace'), to: '/' }, { label: t('nav.builds') }];
     if (p.startsWith('/search')) return [{ label: t('nav.groupWorkspace'), to: '/' }, { label: t('nav.search') }];
     if (p.startsWith('/storage-pools')) return [{ label: t('nav.groupOperations') }, { label: t('nav.storagePools') }];
+    if (p.startsWith('/asset-review')) return [{ label: t('nav.groupGovernance') }, { label: t('nav.assetReview') }];
     if (p.startsWith('/retention')) return [{ label: t('nav.groupOperations') }, { label: t('nav.retention') }];
     if (p.startsWith('/jobs')) return [{ label: t('nav.groupOperations') }, { label: t('nav.jobs') }];
     if (p.startsWith('/migrations')) return [{ label: t('nav.groupOperations') }, { label: t('nav.migrations') }];
