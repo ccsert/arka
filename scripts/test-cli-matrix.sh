@@ -6,6 +6,56 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export GITHUB_STEP_SUMMARY="$work/step-summary.md"
 
+# A transient plugin download is safe to retry. Publishing and Arka reads
+# must never enter this loop, even if the server returns a similar error.
+(
+  # shellcheck source=scripts/cli-matrix-maven.sh
+  source "$root/scripts/cli-matrix-maven.sh"
+  cd "$work"
+  export ARKA_MATRIX_PASSWORD=test-only MATRIX_MVN_TOKEN=test-only
+  sleep() { :; }
+  mvn() {
+    printf '%s\n' "$*" >> attempts
+    [[ -z ${ARKA_MATRIX_PASSWORD:-} && -z ${MATRIX_MVN_TOKEN:-} ]] || return 91
+    case "$*" in *' deploy '*|*altDeploymentRepository*|*remoteRepositories*) return 92 ;; esac
+    if [[ $case_name == recovered && $(wc -l < attempts) -ge 2 ]]; then return 0; fi
+    echo "$message"
+    return 17
+  }
+  for case_name in recovered unavailable denied different; do
+    case $case_name in
+      recovered) message='from/to matrix-central (https://example.test): Remote host terminated the handshake'; count=2; want=0 ;;
+      unavailable) message='from/to matrix-central (https://example.test): status code: 503'; count=3; want=17 ;;
+      denied) message='from/to matrix-central (https://example.test): status code: 403'; count=1; want=17 ;;
+      different) message='from/to matrix (http://localhost): connection reset'; count=1; want=17 ;;
+    esac
+    : > attempts
+    rc=0
+    prepare_maven_plugins >warmup.log 2>&1 || rc=$?
+    [[ $rc == "$want" && $(wc -l < attempts) -eq $count ]]
+  done
+)
+
+# Probe only a local image, without mounting the fixture or passing credentials.
+(
+  # shellcheck source=scripts/cli-matrix-formats.sh
+  source "$root/scripts/cli-matrix-formats.sh"
+  ARKA_MATRIX_CLIENT_IMAGE=fixture:local
+  docker() {
+    case "$*" in
+      'image inspect -f {{.Id}} fixture:local') echo sha256:fixture ;;
+      'run --rm --pull never --network none --entrypoint helm sha256:fixture version --template {{.Version}}') echo "$helm_version" ;;
+      'run --rm --pull never --network none --entrypoint conan sha256:fixture --version') echo 'Conan version 2.22.2' ;;
+      *) return 1 ;;
+    esac
+  }
+  helm_version=v3.19.0
+  [[ $(matrix_cached_tool_image helm) == sha256:fixture ]]
+  [[ $(matrix_cached_tool_image conan) == sha256:fixture ]]
+  helm_version=v3.18.0
+  if matrix_cached_tool_image helm || matrix_cached_tool_image cargo; then exit 1; fi
+)
+
 # A mock Docker child writes the same result file as the real fast client container.
 mkdir "$work/bin"
 cat >"$work/bin/docker" <<'MOCK'
@@ -129,6 +179,7 @@ rc=0
 PATH="$work/bin:$PATH" "$root/scripts/cli-matrix-all.sh" --report-dir "$work/full" >"$work/full.log" 2>&1 || rc=$?
 [[ $rc == 1 ]]
 jq -e '.counts == {passed:0, failed:0, skipped:0, missing_tool:26}
+  and .failedWaves == ["core","wave2","wave3"]
   and ([.results[].format]|unique|length) == 26' "$work/full/summary.json" >/dev/null
 
 rc=0
@@ -143,6 +194,16 @@ python3 "$root/scripts/cli-matrix-report.py" --name incomplete --rows-dir "$work
   --wave core=maven --report-json "$work/incomplete.json" >/dev/null || rc=$?
 [[ $rc == 1 ]]
 jq -e '.counts.failed == 1 and .results[0].status == "failed"' "$work/incomplete.json" >/dev/null
+
+# The subprocess can fail after every client assertion, e.g. in teardown.
+printf 'helm\tPASS\tclient completed\n' > "$work/wave2.tsv"
+rc=0
+python3 "$root/scripts/cli-matrix-report.py" --name teardown --rows-dir "$work" \
+  --wave wave2=helm --failed-wave wave2 --require-complete \
+  --report-json "$work/teardown.json" --report-md "$work/teardown.md" >/dev/null || rc=$?
+[[ $rc == 1 ]]
+jq -e '.counts.passed == 1 and .failedWaves == ["wave2"]' "$work/teardown.json" >/dev/null
+grep -q 'Matrix failed.*wave2' "$work/teardown.md"
 
 diagnostic=$'*stars* _under_ `code` [link](https://example.test) \\ | <b>bold</b> & &#42;'
 printf 'npm\tPASS\t%s\n' "$diagnostic" >"$work/core.tsv"

@@ -2,6 +2,19 @@
 
 1 KiB PUT + GET 基线、同仓混合大小上传和热索引 200 / 304 压测统一从 [`scripts/bench.sh`](../bench.sh) 启动。命令、参数和 JSON 报告说明见 [性能指南](../../docs/PERFORMANCE.md#2-reproduce-and-record-a-run)。
 
+## 容器资源上限与重建验收
+
+使用已加载到本机 Docker 的 Arka 发行镜像，镜像内的 `arkactl version --json` 需携带提交号。需要 Python 3.10+、Git、Go、Docker Compose 和支持 `memory.peak` 的 Linux cgroup v2。为存储和写入预留空间，实际写入量随并发和耗时变化。
+
+```bash
+python3 scripts/perf/quickstart.py --image "$ARKA_IMAGE" --requests 2000 > load.json
+python3 -B -m unittest discover -s scripts/perf -p 'test_quickstart.py'
+```
+
+脚本创建独立的 Quickstart 项目，使用本机随机端口、临时密码和专用数据卷。Arka 使用非 root 身份、只读根文件系统、2 核和 1 GiB 内存上限。4 路小文件写入与 2 路 16 MiB 上传并行，随后替换服务容器，沿用原会话逐个读取文件，核对路径、大小、SHA-256 和仓库汇总。退出时清理该项目的容器与卷。
+
+只在命令成功退出后使用报告。`results` 的小文件延迟仅统计全程与大文件上传重叠的请求。`server_cgroup` 记录上传阶段 CPU 和服务从启动到上传结束的内存峰值，包含计入容器的页缓存，不含 PostgreSQL、RustFS 和压测机。`verified_after_recreate` 记录重建后校验通过的全部文件数与字节数。
+
 ## 百万资产 PostgreSQL A/B 压测
 
 在 Arka 工作树根目录运行。需要本机 Go、Python 3.9+、Git、Docker 和 Compose 的 PostgreSQL 16 容器 `arka-postgres-1`。容器内已包含 psql 和 pgbench。Go 使用 `127.0.0.1:5439/arka_perf_bench`，pgbench 使用同一容器的 Unix socket。数据库密码默认取 Compose 的开发配置，修改过密码的环境可设置 `ARKA_PERF_PG_PASSWORD`。

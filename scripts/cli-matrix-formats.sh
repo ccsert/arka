@@ -17,3 +17,17 @@ matrix_validate_formats() {
     seen+="$format,"
   done
 }
+
+matrix_cached_tool_image() {
+  local image expected version
+  local -a args
+  case "$1" in
+    helm) expected=v3.19.0; args=(version --template '{{.Version}}') ;;
+    conan) expected='Conan version 2.22.2'; args=(--version) ;;
+    *) return 1 ;;
+  esac
+  image=$(docker image inspect -f '{{.Id}}' "${ARKA_MATRIX_CLIENT_IMAGE:-arka-cli-matrix:local}" 2>/dev/null) || return 1
+  version=$(docker run --rm --pull never --network none --entrypoint "$1" "$image" "${args[@]}") || return 1
+  [[ $version == "$expected" ]] || return 1
+  printf '%s\n' "$image"
+}

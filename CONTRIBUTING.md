@@ -23,6 +23,7 @@ Use the black-box suite that covers your change. The scripts start isolated envi
 
 | Suite | Command |
 | --- | --- |
+| Bounded Quickstart writes and post-recreation readback | `python3 scripts/perf/quickstart.py --image "$ARKA_IMAGE" --requests 2000` with a [local release image](docs/PERFORMANCE.md#bounded-quickstart-deployment-and-readback) |
 | Native CLI coverage for all 26 formats | `./scripts/cli-matrix-all.sh --wave all --report-dir "$(mktemp -d)"` |
 | Real-project cold, warm, and offline installs | `./scripts/verify-real-projects.sh --ecosystems npm,go,pypi,maven --output "$(mktemp -d)"` |
 | Live Nexus 3 cutover, retry, and incremental sync | `./scripts/verify-nexus3-live-migration.sh` |

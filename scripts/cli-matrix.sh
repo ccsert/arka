@@ -388,10 +388,6 @@ test_raw() {
 test_maven() {
   local release="$suffix-release" snapshot="$suffix-snapshot" group="$suffix-group"
   local release_id snapshot_id repository artifact version
-  release_id="$(create_repo "$release" maven)"
-  snapshot_id="$(create_repo "$snapshot" maven)"
-  create_repo "$group" maven group "$(jq -cn --args '$ARGS.positional' "$release_id" "$snapshot_id")" >/dev/null
-  export MATRIX_MVN_USER="$user" MATRIX_MVN_TOKEN="$api_token"
   export MATRIX_MVN_CENTRAL="${ARKA_MATRIX_MAVEN_CENTRAL:-https://repo.maven.apache.org/maven2}"
   cat > settings.xml <<'XML'
 <settings>
@@ -423,6 +419,18 @@ XML
 </project>
 XML
   local -a maven=(mvn -B -ntp -s "$PWD/settings.xml" "-Dmaven.repo.local=$PWD/local")
+  # shellcheck source=scripts/cli-matrix-maven.sh
+  source "$script_dir/cli-matrix-maven.sh"
+  prepare_maven_plugins
+  # Keep the same mirror ID for Maven's provenance checks, but never send
+  # fixture coordinates to Central during the live deploy and resolution.
+  mkdir empty-central
+  MATRIX_MVN_CENTRAL=$(python3 -c 'from pathlib import Path; print(Path("empty-central").resolve().as_uri())')
+  printf 'Maven: testing Arka deploy and resolution with Central disconnected\n'
+  release_id="$(create_repo "$release" maven)"
+  snapshot_id="$(create_repo "$snapshot" maven)"
+  create_repo "$group" maven group "$(jq -cn --args '$ARGS.positional' "$release_id" "$snapshot_id")" >/dev/null
+  export MATRIX_MVN_USER="$user" MATRIX_MVN_TOKEN="$api_token"
   "${maven[@]}" -DskipTests "-DaltDeploymentRepository=matrix::$url/repository/$release/" deploy
   sed 's|<version>1.0.0</version>|<version>1.0.1-SNAPSHOT</version>|' pom.xml > snapshot.xml
   "${maven[@]}" -f snapshot.xml -DskipTests "-DaltDeploymentRepository=matrix::$url/repository/$snapshot/" deploy

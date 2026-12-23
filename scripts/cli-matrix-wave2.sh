@@ -14,7 +14,9 @@ usage() {
 在专用测试实例创建临时 Hosted 仓库（匿名读取、认证上传），退出时删除仓库和短期 Token。
 宿主需要 bash、curl、python3、jq。容器模式默认 host 网络，客户端必须能访问 ARKA_BASE_URL。
 ARKA_MATRIX_USER/PASSWORD 为建仓账号。ARKA_MATRIX_DOCKER_NETWORK 可覆盖网络，
-ARKA_MATRIX_IMAGE_<大写格式> 可指定已装客户端的镜像；OHPM 还支持 ARKA_MATRIX_OHPM_HOME
+ARKA_MATRIX_IMAGE_<大写格式> 可指定已装客户端的镜像。未指定时，Helm 和 Conan 会优先
+检查本地 ARKA_MATRIX_CLIENT_IMAGE（默认 arka-cli-matrix:local）内的客户端版本。
+OHPM 还支持 ARKA_MATRIX_OHPM_HOME
 指向已解包的官方 ohpm 目录（含 bin/pm-cli.js）。退出码 0=全过，1=失败，2=缺依赖或参数错误。
 EOF
 }
@@ -109,6 +111,16 @@ prepare_client() {
   if "$docker_clients"; then
     command -v docker >/dev/null || missing_tool '缺少 Docker'
     docker info >/dev/null || return 1
+    # The core client image already includes the pinned Helm and Conan binaries.
+    # Check the exact local image without credentials or network access. A
+    # per-format image override always takes priority.
+    if [[ -z ${!var:-} && ( $fmt == helm || $fmt == conan ) ]]; then
+      local cached
+      if cached=$(matrix_cached_tool_image "$fmt"); then
+        image=$cached
+        phase "复用已核对版本的 $fmt 客户端 $image"
+      fi
+    fi
     if ! docker image inspect "$image" >/dev/null 2>&1; then
       docker pull "$image"
     fi

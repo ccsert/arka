@@ -1,6 +1,6 @@
-# Arka v1.0 Scale, Benchmarks & Tuning Guide
+# Arka Scale, Benchmarks & Tuning Guide
 
-The default build version in the [Makefile](../Makefile) is **`1.0.0`**. This guide covers benchmarks and tuning for 1,000+ repositories, concurrent CI/CD pipelines, and RustFS / S3 object storage.
+This guide covers benchmarks and tuning for 1,000+ repositories, concurrent CI/CD pipelines and RustFS / S3 object storage. Record the actual server build for each run. The [Makefile](../Makefile) default can differ from the deployed version.
 
 ---
 
@@ -28,6 +28,20 @@ The historical run used [`scripts/bench.sh`](../scripts/bench.sh) on an Apple M3
 Use disposable benchmark infrastructure. Save the exact command and JSON alongside the release record. Record the PostgreSQL server version, the storage driver and implementation/version, and any resource limits or database-pool overrides. Capture results from a clean checkout.
 
 HTTP reports separate `runner` and `server`. The `runner.git_commit`, `runner.dirty`, `runner.go_version`, and `runner.os`/`arch` fields describe the benchmark checkout and process. The `server.server_version` field comes from the target health response. Pass `--server-commit` with the full SHA from the deployed artifact's build record. Unavailable server version or commit fields read `unknown`. **For a release archive, provide `--server-commit` or save the deployed server image digest alongside the JSON.** Record the target toolchain and platform separately when they differ from the runner.
+
+### Bounded Quickstart deployment and readback
+
+Run [the deployment check](../scripts/perf/quickstart.py) with a local release image containing `arkactl` and its commit metadata. It needs Python 3.10+, Git, Go, Docker Compose and a Linux engine with cgroup v2 and `memory.peak`. The runner creates a disposable Compose project on a loopback port. Keep enough space for the upload workload and storage overhead. Two concurrent 16 MiB streams keep writing until all small uploads finish.
+
+```bash
+python3 scripts/perf/quickstart.py --image "$ARKA_IMAGE" --requests 2000 > load.json
+```
+
+The server runs as a non-root user with a read-only root filesystem, writable volumes, two CPUs and 1 GiB of memory. PostgreSQL and RustFS run in separate containers. Four workers write 1 KiB files while two workers upload 16 MiB files to the same private repository. The runner then recreates only the server, reuses the original session, checks repository totals against the expected paths and sizes, and verifies every download against its stored SHA-256. It removes the disposable volumes on exit.
+
+- `results` records the write phase. The small file latency percentiles count only requests fully overlapped by large uploads. All successful uploads must pass readback, including those outside the overlap.
+- `server_cgroup` reports the server container's CPU counters during the run and memory high-water mark from startup through the end of uploads, including charged page cache. It excludes the load generator, PostgreSQL and RustFS.
+- `verified_after_recreate` records the object count and bytes verified after replacement. Use a successful exit and a complete JSON report together. This short check does not measure steady-state capacity or test a Kubernetes rollout.
 
 ### Local 1 KiB baseline
 

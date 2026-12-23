@@ -672,9 +672,15 @@ ARKA_NEXUS_LIVE_EVIDENCE="$(mktemp -d)" ./scripts/verify-nexus3-live-migration.s
 
 # 实时 PostgreSQL 16 + Azurite / RustFS 存储与重载基准验收
 make test-e2e && make test-s3
-./scripts/bench.sh --scenario mixed-upload
-./scripts/bench.sh --scenario hot-index
+# 使用已加载到本地、携带构建提交号的发行镜像
+python3 scripts/perf/quickstart.py --image "$ARKA_IMAGE" --requests 2000 > load.json
 ```
+
+Maven 用例先在全新的本地仓库准备固定版本的插件，支持用 `ARKA_MATRIX_MAVEN_CENTRAL` 指定可信镜像。仅对临时传输故障重试，最多尝试三次。发布和解析时将 Central 指向空目录，每次读取 Hosted 或 Group 前移除本地测试制品。详见[资源上限与重建验收](../../scripts/perf/README.md#容器资源上限与重建验收)和[混合上传、热索引压测参数](../PERFORMANCE.md)。
+
+Helm 和 Conan 优先使用 `ARKA_MATRIX_IMAGE_HELM` 与 `ARKA_MATRIX_IMAGE_CONAN` 指定的镜像。未指定时，第二组用例会在禁网且不传入凭证的容器中检查本地 `ARKA_MATRIX_CLIENT_IMAGE`（默认 `arka-cli-matrix:local`）。仅匹配 Helm 3.19.0 或 Conan 2.22.2 时按镜像 ID 复用。镜像缺失或版本不符时沿用各自的安装步骤。
+
+验收时同时检查命令退出码和 `summary.json`。四项计数只统计客户端用例。即使每一项都通过，清理和报告生成仍可能失败。`failedWaves` 会列出异常退出的组，请按名称查看对应日志。
 
 更多排查指南见[常见安装与排障 FAQ](troubleshooting.md)与[发行版验签与离线部署指南](release-verification.md)。
 

@@ -31,8 +31,11 @@ def collect(directory, waves):
 
 def markdown(report):
     counts = report["counts"]
-    lines = [
-        f"## {report['matrix']}", "",
+    lines = [f"## {report['matrix']}", ""]
+    if report.get("failedWaves"):
+        names = ", ".join(report["failedWaves"])
+        lines += [f"**Matrix failed.** Check the execution logs for {names}. Counts below cover client cases only.", ""]
+    lines += [
         "| passed | failed | skipped | missing_tool |",
         "| ---: | ---: | ---: | ---: |",
         "| " + " | ".join(str(counts[status]) for status in STATUSES) + " |", "",
@@ -49,6 +52,7 @@ def main():
     parser.add_argument("--name", required=True)
     parser.add_argument("--rows-dir", type=Path, required=True)
     parser.add_argument("--wave", action="append", required=True, metavar="NAME=FORMATS")
+    parser.add_argument("--failed-wave", action="append", default=[], choices=("core", "wave2", "wave3"))
     parser.add_argument("--report-json", type=Path)
     parser.add_argument("--report-md", type=Path)
     parser.add_argument("--require-complete", action="store_true")
@@ -58,6 +62,8 @@ def main():
     for row in results:
         counts[row["status"]] += 1
     report = dict(matrix=args.name, counts=counts, results=results)
+    if args.failed_wave:
+        report["failedWaves"] = args.failed_wave
     rendered = markdown(report)
     print(rendered, end="")
     if args.report_json:
@@ -67,7 +73,8 @@ def main():
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with Path(summary).open("a") as out:
             out.write(rendered + "\n")
-    return int(counts["failed"] > 0 or (args.require_complete and counts["passed"] != len(results)))
+    incomplete = args.require_complete and counts["passed"] != len(results)
+    return int(bool(args.failed_wave) or counts["failed"] > 0 or incomplete)
 
 
 if __name__ == "__main__":

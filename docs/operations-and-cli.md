@@ -189,9 +189,15 @@ ARKA_NEXUS_LIVE_EVIDENCE="$(mktemp -d)" ./scripts/verify-nexus3-live-migration.s
 
 # Live PostgreSQL 16 + Azurite / RustFS storage & heavy-load benchmarks
 make test-e2e && make test-s3
-./scripts/bench.sh --scenario mixed-upload
-./scripts/bench.sh --scenario hot-index
+# Use a local release image with build metadata
+python3 scripts/perf/quickstart.py --image "$ARKA_IMAGE" --requests 2000 > load.json
 ```
+
+The Maven matrix prepares pinned plugins in a fresh local repository. `ARKA_MATRIX_MAVEN_CENTRAL` can point to a trusted mirror. Only transient plugin transfers are retried, up to three attempts. During publishing and fixture resolution Central is replaced by an empty local directory. The client evicts the fixture before each Hosted or Group read. See the [performance guide](PERFORMANCE.md) for separate mixed upload and hot index commands.
+
+For Helm and Conan, `ARKA_MATRIX_IMAGE_HELM` and `ARKA_MATRIX_IMAGE_CONAN` take precedence. Otherwise Wave 2 checks the local core image (`ARKA_MATRIX_CLIENT_IMAGE`, default `arka-cli-matrix:local`) without network access or credentials. It reuses the image by ID only for Helm 3.19.0 or Conan 2.22.2. If unavailable or mismatched, the regular per-format setup still runs.
+
+Check the process exit code and `summary.json` together. The four counts cover client assertions. A wave can fail after its last assertion, for example during cleanup. When present, `failedWaves` names the failed processes. Inspect their logs before accepting the run.
 
 ### Remove specific OCI tags without deleting a manifest
 

@@ -226,7 +226,10 @@ for current in "${waves[@]}"; do
     wait "$wave_pid" || rc=$?
   fi
   cat "$log" >&2
-  if ((rc)); then result=1; fi
+  if ((rc)); then
+    report_waves+=(--failed-wave "$current")
+    result=1
+  fi
 done
 name='Full 26-Format Matrix'
 if [[ $wave != all ]]; then name="Format shard ($wave)"; fi
