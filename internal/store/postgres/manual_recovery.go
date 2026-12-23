@@ -50,9 +50,9 @@ func (s *Store) HoldManualDeletion(ctx context.Context, d spi.ManualDeletion) er
 	}
 	tag, err := p.tx.Exec(ctx, `UPDATE retention_run_plans SET manual_target=$3,recorded_at=clock_timestamp(),
  result=(SELECT jsonb_build_object('DeletedAssets',count(*),'ReclaimedBytes',sum((snapshot->>'size_bytes')::bigint),
- 'Candidates',jsonb_agg(jsonb_build_object('Path',path) ORDER BY path))
+ 'NamedReferences',$4::boolean,'Candidates',jsonb_agg(jsonb_build_object('Path',path) ORDER BY path))
  FROM retention_recovery_files WHERE plan_id=$1 AND repo_id=$2)
- WHERE id=$1 AND repo_id=$2 AND result IS NULL AND recover_until>clock_timestamp()`, plan.ID, d.RepoID, d.Target)
+ WHERE id=$1 AND repo_id=$2 AND result IS NULL AND recover_until>clock_timestamp()`, plan.ID, d.RepoID, d.Target, d.NamedReferences)
 	if err != nil {
 		return domain.Internal("record manual deletion", err)
 	}
@@ -60,4 +60,25 @@ func (s *Store) HoldManualDeletion(ctx context.Context, d spi.ManualDeletion) er
 		return domain.Conflict("manual recovery receipt unavailable")
 	}
 	return nil
+}
+
+// Unexpired file holds remain roots even after recovery has been disabled
+// for future deletions. Only a driver knows which stored paths contain edges.
+func (s *Store) RecoveryRoots(ctx context.Context, repo domain.RepoID, prefix string) ([]domain.Asset, error) {
+	rows, err := s.readQueries(ctx).Query(ctx, `SELECT DISTINCT f.path,b.id,b.sha256,b.size_bytes,coalesce(b.storage_key,'')
+ FROM retention_recovery_files f JOIN retention_run_plans p ON p.id=f.plan_id AND p.repo_id=f.repo_id
+ JOIN blobs b ON b.id=f.blob_id
+ WHERE f.repo_id=$1 AND starts_with(f.path,$2) AND p.restored_at IS NULL AND p.recover_until>now()`, repo, prefix)
+	if err != nil {
+		return nil, domain.Internal("list protected dependencies", err)
+	}
+	result, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Asset, error) {
+		a := domain.Asset{RepoID: repo}
+		err := row.Scan(&a.Path, &a.BlobID, &a.SHA256, &a.SizeBytes, &a.StorageKey)
+		return a, err
+	})
+	if err != nil {
+		return nil, domain.Internal("read protected dependencies", err)
+	}
+	return result, nil
 }

@@ -111,6 +111,7 @@ export type AssetDeleteImpact = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    dependencies?: ReferenceGraph;
     /**
      * Only platform admins can see relationships and file holds
      */
@@ -1059,6 +1060,10 @@ export type DeleteRepositoryNamedReferencesRequest = {
      */
     readonly $schema?: string;
     items: Array<NamedReferenceVersion> | null;
+    /**
+     * Require the previewed recovery period for the whole batch. Omit for permanent removal.
+     */
+    recoveryDays?: number;
     /**
      * Name of the artifact that owns the mutable references
      */
@@ -2130,6 +2135,33 @@ export type ReadinessResponse = {
     version: string;
 };
 
+export type ReferenceGraph = {
+    /**
+     * Distinct configuration and other non-layer blobs
+     */
+    blobs: number;
+    /**
+     * False for incomplete, unavailable or truncated inventories
+     */
+    complete: boolean;
+    firstMissing?: string;
+    layers: number;
+    /**
+     * Distinct manifest digests per image, including roots
+     */
+    manifests: number;
+    missing: number;
+    /**
+     * Related manifests with a subject. Does not verify signatures.
+     */
+    referrers: number;
+    /**
+     * Layer and other blob objects referenced by other repositories
+     */
+    sharedBlobs: number;
+    sharedRepositories: number;
+};
+
 export type RemoteRepository = {
     format: string;
     name: string;
@@ -2416,6 +2448,7 @@ export type RestoreSummary = {
     readonly $schema?: string;
     bytes: number;
     conflicts: number;
+    dependencies?: ReferenceGraph;
     expiresAt?: string;
     files: number;
     firstConflict?: string;
@@ -2555,6 +2588,10 @@ export type RetentionHistoryEntry = {
      * Manually deleted path, with a trailing slash for a directory
      */
     manualTarget?: string;
+    /**
+     * Manual target is the subject of a batch of mutable names
+     */
+    namedReferences?: boolean;
     planId: string;
     policyUpdatedAt: string;
     recordedAt: string;
@@ -4156,6 +4193,7 @@ export type ArtifactListWritable = {
 };
 
 export type AssetDeleteImpactWritable = {
+    dependencies?: ReferenceGraph;
     /**
      * Only platform admins can see relationships and file holds
      */
@@ -4762,6 +4800,10 @@ export type DeleteDirectoryRequestWritable = {
 
 export type DeleteRepositoryNamedReferencesRequestWritable = {
     items: Array<NamedReferenceVersion> | null;
+    /**
+     * Require the previewed recovery period for the whole batch. Omit for permanent removal.
+     */
+    recoveryDays?: number;
     /**
      * Name of the artifact that owns the mutable references
      */
@@ -5456,6 +5498,7 @@ export type RestoreRetentionRequestWritable = {
 export type RestoreSummaryWritable = {
     bytes: number;
     conflicts: number;
+    dependencies?: ReferenceGraph;
     expiresAt?: string;
     files: number;
     firstConflict?: string;

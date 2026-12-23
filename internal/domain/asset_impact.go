@@ -5,6 +5,7 @@ type AssetBuildUse struct {
 	Name, Number, Kind string
 }
 type AssetImpact struct {
+	Dependencies                          *ReferenceGraph
 	Direct                                *DirectReferences
 	SharedRepositories                    int64
 	SharedPaths                           int64
@@ -25,4 +26,13 @@ type DirectReferences struct {
 	Manifests, Layers, Blobs int
 	Subject                  string
 	Digests                  []string
+}
+
+// ReferenceGraph counts distinct reachable objects. Shared storage does not
+// imply that a different repository can satisfy a missing reference.
+type ReferenceGraph struct {
+	Complete                                     bool
+	Manifests, Layers, Blobs, Referrers, Missing int
+	FirstMissing                                 string
+	SharedBlobs, SharedRepositories              int64
 }

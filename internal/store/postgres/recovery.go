@@ -202,7 +202,7 @@ func (s *Store) LoadRecoveryBatch(ctx context.Context, r domain.RestoreRequest) 
 				return domain.Internal("decode recovery indexes", err)
 			}
 		}
-		rows, err := s.readQueries(ctx).Query(ctx, `SELECT f.path,f.snapshot->>'content_type',CASE WHEN art.id IS NULL THEN f.snapshot->'component'
+		rows, err := s.readQueries(ctx).Query(ctx, `SELECT f.path,f.snapshot->>'content_type',coalesce(f.snapshot->'component'='null'::jsonb,false),CASE WHEN art.id IS NULL THEN f.snapshot->'component'
  ELSE jsonb_set(f.snapshot->'component','{Attributes}',(f.snapshot->'component'->'Attributes') || art.attributes) END,b.id,b.pool_id,b.size_bytes,b.sha256,b.sha512,b.sha1,b.md5,coalesce(b.storage_key,'')
  FROM retention_recovery_files f JOIN blobs b ON b.id=f.blob_id
  LEFT JOIN artifacts art ON art.repo_id=f.repo_id AND art.namespace=f.snapshot->'component'->>'Namespace'
@@ -214,7 +214,7 @@ func (s *Store) LoadRecoveryBatch(ctx context.Context, r domain.RestoreRequest) 
 		out.Files, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.RecoveryFile, error) {
 			var file domain.RecoveryFile
 			b := &file.Blob
-			err := row.Scan(&file.Path, &file.ContentType, &file.Artifact, &b.ID, &b.PoolID, &b.SizeBytes, &b.SHA256, &b.SHA512, &b.SHA1, &b.MD5, &b.StorageKey)
+			err := row.Scan(&file.Path, &file.ContentType, &file.Unlinked, &file.Artifact, &b.ID, &b.PoolID, &b.SizeBytes, &b.SHA256, &b.SHA512, &b.SHA1, &b.MD5, &b.StorageKey)
 			return file, err
 		})
 		if err != nil {

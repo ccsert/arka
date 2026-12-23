@@ -101,6 +101,16 @@ func (s *Service) evaluateSnapshot(ctx context.Context, repo domain.Repository, 
 		}
 		var bs spi.BlobStore
 		input := spi.RetentionInput{
+			RecoveryRoots: func(prefix string) ([]domain.Asset, error) {
+				if repo.Type != domain.RepoTypeHosted {
+					return nil, nil
+				}
+				store, ok := s.retention.(spi.RecoveryRootStore)
+				if !ok {
+					return nil, domain.InvalidState("recovery inventory unavailable")
+				}
+				return store.RecoveryRoots(ctx, repo.ID, prefix)
+			},
 			Repository: repo, Assets: assets, KeepLastVersions: pol.KeepLastVersions, Now: now, NewKeepCheck: check,
 			Eligible: func(a domain.Asset) bool { return len(selection.matching(a)) > 0 },
 			Open: func(ctx context.Context, a domain.Asset) (io.ReadCloser, error) {

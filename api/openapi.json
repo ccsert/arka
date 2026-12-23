@@ -391,6 +391,9 @@
             "readOnly": true,
             "type": "string"
           },
+          "dependencies": {
+            "$ref": "#/components/schemas/ReferenceGraph"
+          },
           "detailed": {
             "description": "Only platform admins can see relationships and file holds",
             "type": "boolean"
@@ -3333,6 +3336,13 @@
               "array",
               "null"
             ]
+          },
+          "recoveryDays": {
+            "description": "Require the previewed recovery period for the whole batch. Omit for permanent removal.",
+            "format": "int64",
+            "maximum": 30,
+            "minimum": 0,
+            "type": "integer"
           },
           "subject": {
             "description": "Name of the artifact that owns the mutable references",
@@ -6709,6 +6719,61 @@
         ],
         "type": "object"
       },
+      "ReferenceGraph": {
+        "additionalProperties": false,
+        "properties": {
+          "blobs": {
+            "description": "Distinct configuration and other non-layer blobs",
+            "format": "int64",
+            "type": "integer"
+          },
+          "complete": {
+            "description": "False for incomplete, unavailable or truncated inventories",
+            "type": "boolean"
+          },
+          "firstMissing": {
+            "type": "string"
+          },
+          "layers": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "manifests": {
+            "description": "Distinct manifest digests per image, including roots",
+            "format": "int64",
+            "type": "integer"
+          },
+          "missing": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "referrers": {
+            "description": "Related manifests with a subject. Does not verify signatures.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "sharedBlobs": {
+            "description": "Layer and other blob objects referenced by other repositories",
+            "format": "int64",
+            "type": "integer"
+          },
+          "sharedRepositories": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "complete",
+          "manifests",
+          "layers",
+          "blobs",
+          "referrers",
+          "missing",
+          "sharedBlobs",
+          "sharedRepositories"
+        ],
+        "type": "object"
+      },
       "RemoteRepository": {
         "additionalProperties": false,
         "properties": {
@@ -7559,6 +7624,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "dependencies": {
+            "$ref": "#/components/schemas/ReferenceGraph"
+          },
           "expiresAt": {
             "format": "date-time",
             "type": "string"
@@ -8036,6 +8104,10 @@
           "manualTarget": {
             "description": "Manually deleted path, with a trailing slash for a directory",
             "type": "string"
+          },
+          "namedReferences": {
+            "description": "Manual target is the subject of a batch of mutable names",
+            "type": "boolean"
           },
           "planId": {
             "type": "string"

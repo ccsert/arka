@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { ReferenceGraphSummary } from '../../components/ReferenceGraphSummary';
 import { ArchiveRestore } from 'lucide-react';
 import { restoreRetention, setRecoveryDays } from '../../client/sdk.gen';
 import type { RetentionHistoryEntry, RetentionPolicy } from '../../client/types.gen';
@@ -73,7 +74,7 @@ export function RecoverySettings({ policy, name, busy }: {
   </div>;
 }
 
-export function RestoreAction({ id, row, showFiles }: { id: string; row: RetentionHistoryEntry; showFiles: () => void }) {
+export function RestoreAction({ id, name, row, showFiles }: { id: string; name: string; row: RetentionHistoryEntry; showFiles: () => void }) {
   const { t } = useI18n();
   const toast = useToast();
   const qc = useQueryClient();
@@ -87,6 +88,11 @@ export function RestoreAction({ id, row, showFiles }: { id: string; row: Retenti
       setConfirmed(false);
       if (!result.restoredAt) return;
       toast.success(t('recovery.success'));
+      if (result.dependencies) {
+        for (const key of ['oci-images', 'oci-tags', 'oci-manifest']) {
+          void qc.invalidateQueries({ queryKey: [key, name] });
+        }
+      }
       for (const key of [['repository', id], ['repositories'], ['overview'], ['search']]) {
         void qc.invalidateQueries({ queryKey: key });
       }
@@ -129,7 +135,10 @@ export function RestoreAction({ id, row, showFiles }: { id: string; row: Retenti
           after: formatBytes(used + result.bytes + (result.metadataBytesDelta ?? 0)) })
         : t('recovery.estimate', { count: result.files, size: formatBytes(result.bytes),
           before: formatBytes(used), after: formatBytes(used + result.bytes) })}</p>}
-      {result.conflicts > 0 ? <p role="alert" className="break-all text-xs text-[var(--status-warning-text)]">
+      {result.dependencies && <ReferenceGraphSummary graph={result.dependencies} />}
+      {result.dependencies && !result.dependencies.complete
+        ? <p role="alert" className="text-xs text-[var(--status-warning-text)]">{t('graph.blocked')}</p>
+        : result.conflicts > 0 ? <p role="alert" className="break-all text-xs text-[var(--status-warning-text)]">
         {t(result.metadataFiles ? 'recovery.indexConflict' : 'recovery.conflict', { count: result.conflicts, path: result.firstConflict ?? '' })}</p>
         : !result.token ? <p role="alert" className="text-xs text-[var(--status-warning-text)]">
           {t('recovery.quota', { quota: formatBytes(result.quotaBytes ?? 0) })}</p>

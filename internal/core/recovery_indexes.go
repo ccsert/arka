@@ -16,7 +16,9 @@ type recoveryIndexPlan struct {
 
 func (k *Kernel) previewRecovery(ctx context.Context, store spi.RecoveryStore, repo domain.Repository, r domain.RestoreRequest) (domain.RestoreSummary, error) {
 	summary, err := store.PreviewRestore(ctx, r)
-	if err != nil || summary.MetadataFiles == 0 || summary.Token.IsZero() {
+	driver, _ := k.formats.Get(repo.Format)
+	_, hasDependencies := driver.(spi.ReferenceGraphInspector)
+	if err != nil || (!hasDependencies && summary.MetadataFiles == 0) || summary.Token.IsZero() {
 		return summary, err
 	}
 	// Compute exact index sizes with the same planner as confirmation. Nothing
@@ -26,7 +28,15 @@ func (k *Kernel) previewRecovery(ctx context.Context, store spi.RecoveryStore, r
 	if err != nil {
 		return domain.RestoreSummary{}, err
 	}
-	driver, _ := k.formats.Get(repo.Format)
+	summary.Dependencies, err = k.recoveryDependencies(ctx, repo, driver, batch)
+	if err != nil {
+		return domain.RestoreSummary{}, err
+	}
+	if summary.Dependencies != nil && !summary.Dependencies.Complete {
+		summary.Token = domain.RetentionPlanID{}
+		summary.ExpiresAt = time.Time{}
+		return summary, nil
+	}
 	plan, err := k.planRecoveryIndexes(ctx, repo, driver, batch)
 	if err != nil {
 		return domain.RestoreSummary{}, err

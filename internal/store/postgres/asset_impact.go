@@ -55,3 +55,41 @@ func (s *Store) AssetImpact(ctx context.Context, a domain.Asset, namedPrefix str
 	}
 	return out, rows.Err()
 }
+
+func (s *Store) SharedReferences(ctx context.Context, id domain.RepoID, objects []domain.BlobID) (int64, int64, error) {
+	var blobs, repos int64
+	err := s.readQueries(ctx).QueryRow(ctx, `SELECT count(DISTINCT blob_id),count(DISTINCT repo_id)
+ FROM assets WHERE repo_id<>$1 AND blob_id=ANY($2::uuid[])`, id, objects).Scan(&blobs, &repos)
+	if err != nil {
+		return 0, 0, domain.Internal("count shared dependencies", err)
+	}
+	return blobs, repos, nil
+}
+
+// Keep per-layer lookups off the database round-trip path. Both the
+// logical path and the physical pool must belong to this repository.
+func (s *Store) ReferenceObjects(ctx context.Context, id domain.RepoID, paths []string) (map[string]domain.Asset, error) {
+	result := make(map[string]domain.Asset, len(paths))
+	if len(paths) == 0 {
+		return result, nil
+	}
+	rows, err := s.readQueries(ctx).Query(ctx, `SELECT a.path,b.id,b.sha256,b.size_bytes,coalesce(b.storage_key,'')
+ FROM assets a JOIN repositories r ON r.id=a.repo_id
+ JOIN blobs b ON b.id=a.blob_id AND b.pool_id=r.pool_id AND b.sha256=a.sha256 AND b.size_bytes=a.size_bytes
+ WHERE a.repo_id=$1 AND a.path=ANY($2::text[])`, id, paths)
+	if err != nil {
+		return nil, domain.Internal("read dependency inventory", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		a := domain.Asset{RepoID: id}
+		if err := rows.Scan(&a.Path, &a.BlobID, &a.SHA256, &a.SizeBytes, &a.StorageKey); err != nil {
+			return nil, domain.Internal("read dependency object", err)
+		}
+		result[a.Path] = a
+	}
+	if err := rows.Err(); err != nil {
+		return nil, domain.Internal("scan dependency objects", err)
+	}
+	return result, nil
+}

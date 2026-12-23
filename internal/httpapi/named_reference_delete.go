@@ -33,7 +33,7 @@ func (s *Server) registerNamedReferenceDelete() {
 		for _, item := range input.Body.Items {
 			items = append(items, core.NamedReferenceVersion(item))
 		}
-		if err := s.kernel.DeleteNamedReferences(ctx, repo, input.Body.Subject, items); err != nil {
+		if err := s.kernel.DeleteNamedReferences(ctx, repo, input.Body.Subject, items, input.Body.RecoveryDays); err != nil {
 			return nil, toAPIError(ctx, err)
 		}
 		return &struct{}{}, nil

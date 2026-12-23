@@ -65,6 +65,7 @@ func (k *Kernel) RestoreRetention(ctx context.Context, actor domain.Principal, r
 	if err := repo.CheckWrite(); err != nil {
 		return empty, err
 	}
+	ctx = auth.WithPrincipal(ctx, actor)
 	if r.Token.IsZero() {
 		return k.previewRecovery(ctx, store, repo, r)
 	}
@@ -82,7 +83,13 @@ func (k *Kernel) RestoreRetention(ctx context.Context, actor domain.Principal, r
 	driver, _ := k.formats.Get(repo.Format)
 	verified := make(map[domain.BlobID]bool)
 	requests := make([]spi.PutAssetRequest, len(batch.Files))
-	ctx = auth.WithPrincipal(ctx, actor)
+	dependencies, err := k.recoveryDependencies(ctx, repo, driver, batch)
+	if err != nil {
+		return empty, err
+	}
+	if dependencies != nil && !dependencies.Complete {
+		return empty, domain.Conflict("missing or invalid dependencies; nothing restored")
+	}
 	for i, f := range batch.Files {
 		rel, coord, err := driver.ParsePath(f.Path)
 		if err != nil || rel != f.Path || f.Blob.PoolID != repo.PoolID {
@@ -90,7 +97,9 @@ func (k *Kernel) RestoreRetention(ctx context.Context, actor domain.Principal, r
 		}
 		// The published coordinate can carry metadata which is not encoded
 		// in a filename (including scoped version and package attributes).
-		if art := f.Artifact; art != nil {
+		if f.Unlinked {
+			coord = nil
+		} else if art := f.Artifact; art != nil {
 			coord = &spi.Coordinate{Namespace: art.Namespace, Name: art.Name, Version: art.Version, Attributes: art.Attributes}
 		}
 		if err := k.authorizeAssetMutation(ctx, repo, rel, coord); err != nil {
@@ -142,6 +151,7 @@ func (k *Kernel) RestoreRetention(ctx context.Context, actor domain.Principal, r
 				return err
 			}
 		}
+		receipt.Dependencies = dependencies
 		receipt.MetadataBytesDelta = indexPlan.delta
 		at, err := store.CompleteRestore(tx, r, int64(len(requests)))
 		if err == nil {

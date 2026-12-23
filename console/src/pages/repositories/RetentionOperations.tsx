@@ -191,7 +191,7 @@ export function RetentionHistory({ id, name }: { id: string; name: string }) {
           {history.data.items?.map((row) => <div key={row.planId} className="mt-3 space-y-2 border-t border-[var(--border-subtle)] pt-3">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <StatusBadge tone={row.blockedBy ? 'warning' : 'success'}>{t(row.restoredAt ? 'recovery.done' : row.blockedBy ? 'daily.blocked' : 'daily.done')}</StatusBadge>
-              <span>{row.manualTarget ? t(row.manualTarget.endsWith('/') ? 'recovery.directory' : 'recovery.file')
+              <span>{row.namedReferences ? t('recovery.tags') : row.manualTarget ? t(row.manualTarget.endsWith('/') ? 'recovery.directory' : 'recovery.file')
                 : t(row.scheduled ? 'retention.mode.scheduled' : 'retention.mode.manual')}</span>
               <span className={muted}>{formatDate(row.recordedAt)}</span>
               {row.files > 0 && <Button size="sm" variant="ghost" className="ml-auto" onClick={() => select(selected === row.planId ? '' : row.planId)}>
@@ -209,7 +209,7 @@ export function RetentionHistory({ id, name }: { id: string; name: string }) {
             {row.limits && <Limits value={row.limits} />}
             {!!row.versions?.length && <p className={muted}>{row.versions.join(' · ')}</p>}
             <p className="break-all font-mono text-[11px] text-[var(--text-muted)]">{row.planId}</p>
-            {row.recoverUntil && <RestoreAction id={id} row={row} showFiles={() => select(row.planId)} />}
+            {row.recoverUntil && <RestoreAction id={id} name={name} row={row} showFiles={() => select(row.planId)} />}
             {selected === row.planId && <HistoryPaths key={row.planId} id={id} planId={row.planId} manual={!!row.manualTarget} />}
           </div>)}
           <Pages offset={offset} go={(n) => { select(''); go(n); }} total={history.data.total} />

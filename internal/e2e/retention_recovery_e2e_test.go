@@ -79,7 +79,7 @@ func TestLiveRetentionRecovery(t *testing.T) {
 	}
 	_, err = admin.SetRecoveryDays(ctx, repo.ID, protect)
 	expectArkaStatus(t, err, 409)
-	unsupported, err := admin.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "unsupported", Type: "hosted", Format: "oci"})
+	unsupported, err := admin.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "unsupported", Type: "proxy", Format: "oci", Upstream: &api.UpstreamConfigInput{URL: "https://registry.example.test"}})
 	mustV10(t, err)
 	_, err = admin.SetRecoveryDays(ctx, unsupported.ID, protect)
 	expectArkaStatus(t, err, 400)

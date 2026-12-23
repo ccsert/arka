@@ -12,7 +12,7 @@ import (
 
 func (k *Kernel) AssetDeleteImpact(ctx context.Context, p domain.Principal, id domain.RepoID, path, subject, name string) (domain.AssetImpact, error) {
 	var result domain.AssetImpact
-	var inspect func(context.Context) domain.DirectReferences
+	var inspect func(context.Context)
 	err := k.withReadSnapshot(ctx, func(ctx context.Context) error {
 		repo, err := k.store.GetRepository(ctx, id)
 		if err != nil {
@@ -60,29 +60,13 @@ func (k *Kernel) AssetDeleteImpact(ctx context.Context, p domain.Principal, id d
 			}
 			result.Detailed = true
 			// Avoid holding a PostgreSQL snapshot during object storage I/O.
-			if provider, ok := driver.(spi.NamedReferenceInspector); ok && name != "" && repo.Type == domain.RepoTypeHosted {
-				inspect = func(ctx context.Context) domain.DirectReferences {
-					const maxPreviewBytes = 1 << 20
-					if a.SizeBytes > maxPreviewBytes {
-						return domain.DirectReferences{}
-					}
-					current, body, err := k.GetAsset(ctx, repo, a.Path)
-					if err != nil {
-						return domain.DirectReferences{}
-					}
-					defer body.Close()
-					if current.ID != a.ID || current.SHA256 != a.SHA256 {
-						return domain.DirectReferences{}
-					}
-					data, err := io.ReadAll(io.LimitReader(body, maxPreviewBytes+1))
-					if err != nil || int64(len(data)) != a.SizeBytes {
-						return domain.DirectReferences{}
-					}
-					return provider.InspectNamedReference(data)
-				}
+			if graph, ok := driver.(spi.ReferenceGraphInspector); ok && repo.Type == domain.RepoTypeHosted && graph.IsReferenceRoot(a.Path) {
+				inspect = func(ctx context.Context) { k.inspectReferenceImpact(ctx, repo, a, graph, &result) }
 			}
 		}
-		result.RecoveryDays, err = k.manualRecoveryDays(ctx, repo)
+		if graph, ok := driver.(spi.ReferenceGraphInspector); !ok || graph.IsReferenceRoot(a.Path) {
+			result.RecoveryDays, err = k.manualRecoveryDays(ctx, repo)
+		}
 		if err != nil {
 			return err
 		}
@@ -90,8 +74,7 @@ func (k *Kernel) AssetDeleteImpact(ctx context.Context, p domain.Principal, id d
 		return nil
 	})
 	if err == nil && inspect != nil {
-		direct := inspect(ctx)
-		result.Direct = &direct
+		inspect(ctx)
 	}
 	return result, err
 }
@@ -123,10 +106,45 @@ func (k *Kernel) DeleteReviewedAsset(ctx context.Context, p domain.Principal, id
 			if err != nil {
 				return err
 			}
+			if recoveryDays != 0 {
+				driver, _ := k.formats.Get(repo.Format)
+				if graph, ok := driver.(spi.ReferenceGraphInspector); ok && !graph.IsReferenceRoot(path) {
+					return domain.InvalidInput("only mutable names support reviewed recovery")
+				}
+			}
 			if err := k.holdManualDeletion(ctx, repo, current.UserID, path, recoveryDays, []domain.AssetID{a.ID}); err != nil {
 				return err
 			}
 			return k.DeleteAsset(ctx, repo, path)
 		})
 	})
+}
+
+func (k *Kernel) inspectReferenceImpact(ctx context.Context, repo domain.Repository, a domain.Asset, graph spi.ReferenceGraphInspector, result *domain.AssetImpact) {
+	result.Direct = &domain.DirectReferences{}
+	result.Dependencies = &domain.ReferenceGraph{}
+	const maxPreview = 1 << 20
+	if a.SizeBytes > maxPreview {
+		return
+	}
+	current, body, err := k.GetAsset(ctx, repo, a.Path)
+	if err != nil {
+		return
+	}
+	defer body.Close()
+	if current.ID != a.ID || current.SHA256 != a.SHA256 {
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(body, maxPreview+1))
+	if err != nil || int64(len(data)) != a.SizeBytes {
+		return
+	}
+	direct := graph.InspectNamedReference(data)
+	result.Direct = &direct
+	if !direct.Complete {
+		return
+	}
+	if dependencies, err := k.inspectDependencies(ctx, repo, graph, []domain.Asset{a}, data); err == nil {
+		result.Dependencies = dependencies
+	}
 }

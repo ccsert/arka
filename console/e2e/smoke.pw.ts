@@ -2168,3 +2168,74 @@ test('npm recycle bin keeps the package index, search and tags in sync with tarb
   expect(await (await get(search)).json()).toMatchObject({ total: 1 });
   expect(await (await get(pkg)).json()).toMatchObject({ versions: { '1.0.0': { license: 'MIT' } } });
 });
+
+test('OCI recycle bin restores only reviewed tags and rejects a missing shared layer', async ({ page }, testInfo) => {
+  const headers = await signIn(page);
+  const name = 'oci-recovery';
+  const created = await page.request.post('/api/v1/repositories', { headers, data: { name, format: 'oci', type: 'hosted' } });
+  expect(created.status()).toBe(201);
+  const repo: Repository = await created.json();
+  const endpoint = '/api/v1/repositories/' + repo.id;
+  const policy = await page.request.put(endpoint + '/retention', { headers, data: {
+    enabled: true, manualOnly: true, maxAgeDays: 0, keepLastVersions: 0, minSizeBytes: 1,
+  } });
+  expect(policy.ok()).toBe(true);
+  expect((await page.request.put(endpoint + '/retention/recovery', { headers, data: {
+    expectedUpdatedAt: (await policy.json()).updatedAt, days: 7,
+  } })).ok()).toBe(true);
+  const image = 'team/service';
+  const base = '/v2/' + name + '/' + image + '/';
+  const data = 'layer';
+  const digest = 'sha256:' + sha256(data);
+  const uploadLayer = async () => {
+    const uploaded = await page.request.post(base + 'blobs/uploads/?digest=' + digest, { headers, data });
+    expect(uploaded.status()).toBe(201);
+  };
+  await uploadLayer();
+  const manifest = 'application/vnd.oci.image.manifest.v1+json';
+  const index = 'application/vnd.oci.image.index.v1+json';
+  const child = JSON.stringify({ schemaVersion: 2, layers: [{ digest, size: data.length }] });
+  const childDigest = 'sha256:' + sha256(child);
+  const root = JSON.stringify({ schemaVersion: 2, manifests: [{ digest: childDigest, size: child.length, mediaType: manifest }] });
+  for (const tag of [childDigest, 'one', 'two', 'stable']) {
+    const leaf = tag === childDigest;
+    const res = await page.request.put(base + 'manifests/' + tag, {
+      headers: { ...headers, 'Content-Type': leaf ? manifest : index }, data: leaf ? child : root,
+    });
+    expect(res.status()).toBe(201);
+  }
+  await page.goto('/repositories/' + repo.id + '?view=images');
+  await page.getByRole('button', { name: image, exact: true }).click();
+  await page.getByRole('button', { name: 'Select tags', exact: true }).click();
+  for (const tag of ['one', 'two']) await page.getByRole('button', { name: 'Select tag ' + tag, exact: true }).click();
+  await page.getByRole('button', { name: 'Preview (2)', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText(/Dependency check · Manifests 2 · Layers 1/)).toHaveCount(2);
+  await expect(dialog).toContainText('recycle bin for 7 days');
+  await dialog.getByRole('textbox').fill(image);
+  await dialog.getByRole('switch', { name: /checked the tags/ }).click();
+  await page.screenshot({ path: testInfo.outputPath('oci-reviewed.png'), animations: 'disabled' });
+  await dialog.getByRole('button', { name: 'Move 2 tags to recycle bin' }).click();
+  await expect(dialog).toBeHidden();
+  expect((await page.request.get(base + 'manifests/one', { headers })).status()).toBe(404);
+  expect(await (await page.request.get(base + 'manifests/stable', { headers })).text()).toBe(root);
+  const remove = await page.request.delete(endpoint + '/assets', { headers, params: { path: 'blobs/' + sha256(data) } });
+  expect(remove.ok()).toBe(true);
+  await page.getByRole('button', { name: 'Recycle bin', exact: true }).click();
+  await expect(dialog).toContainText('Tag batch deletion');
+  await dialog.getByRole('button', { name: 'Preview restore' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Repair dependencies');
+  await expect(dialog).toContainText(digest);
+  await expect(dialog.getByRole('button', { name: 'Confirm restore' })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('oci-missing.png'), animations: 'disabled' });
+  await uploadLayer();
+  await dialog.getByRole('button', { name: 'Preview restore' }).click();
+  await expect(dialog).toContainText('Dependency check · Manifests 2 · Layers 1');
+  await dialog.getByRole('switch').click();
+  await dialog.getByRole('button', { name: 'Confirm restore' }).click();
+  await expect(dialog).toContainText('No batches available to restore');
+  await page.keyboard.press('Escape');
+  for (const tag of ['one', 'two', 'stable']) {
+    expect(await (await page.request.get(base + 'manifests/' + tag, { headers })).text()).toBe(root);
+  }
+});

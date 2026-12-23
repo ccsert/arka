@@ -1,3 +1,4 @@
+import { ReferenceGraphSummary } from './ReferenceGraphSummary';
 import { Link } from 'react-router-dom';
 import type { AssetDeleteImpact } from '../client/types.gen';
 import { formatBytes } from '../lib/api';
@@ -11,6 +12,9 @@ export function AssetDeleteSummary({ impact }: { impact: AssetDeleteImpact }) {
       : t('recovery.permanent')}</p>
     <p><code title={impact.sha256}>{impact.sha256.slice(0, 16)}…</code> · {formatBytes(impact.sizeBytes)}</p>
     {impact.detailed ? <>
+      {impact.dependencies && <ReferenceGraphSummary graph={impact.dependencies} />}
+      {impact.recoveryDays && impact.dependencies && !impact.dependencies.complete
+        ? <p className="text-[var(--status-warning-text)]">{t('graph.warning')}</p> : null}
       {impact.held && <p className="text-[var(--status-warning-text)]">{t('impact.held')}</p>}
       <p className="font-medium">{t('impact.count', { count: impact.total })}</p>
       <div className="max-h-32 overflow-auto">

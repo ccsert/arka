@@ -113,6 +113,32 @@ func (d *Driver) PlanRetention(ctx context.Context, input spi.RetentionInput) (s
 		return plan, nil
 	}
 
+	// A held tag can outlive the last live tag for its digest. Trace its
+	// dependencies in the same image, but never count it towards keep-latest
+	// or offer it for deletion a second time.
+	if input.RecoveryRoots != nil {
+		held, err := input.RecoveryRoots("manifests/")
+		if err != nil {
+			return spi.RetentionPlan{}, err
+		}
+		for _, a := range held {
+			key, ok := parseManifestKey(a.Path)
+			if !ok || key.kind == deletedDigestSuffix {
+				continue
+			}
+			if !sha256HexRe.MatchString(a.SHA256) || key.digest != "" && key.digest != a.SHA256 {
+				return spi.RetentionPlan{}, domain.Conflict("invalid protected manifest")
+			}
+			if _, found := byDigest[a.SHA256]; !found {
+				byDigest[a.SHA256] = a
+			}
+			if imageDigests[key.image] == nil {
+				imageDigests[key.image] = make(map[string]bool)
+			}
+			imageDigests[key.image][a.SHA256] = true
+			protect(key.image, a.SHA256)
+		}
+	}
 	graph := make(map[string]manifestReferences, len(byDigest))
 	for digest, asset := range byDigest {
 		refs, valid, err := readManifestReferences(ctx, input, asset)

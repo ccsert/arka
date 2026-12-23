@@ -16,6 +16,8 @@ type SemanticRetentionPlanner interface {
 }
 
 type RetentionInput struct {
+	// RecoveryRoots loads held dependencies without adding them to selection or keep counters.
+	RecoveryRoots func(prefix string) ([]domain.Asset, error)
 	// Protected includes direct guards and their complete format units.
 	Protected func(string) bool
 	// NewKeepCheck creates independent counters for each image or snapshot coordinate.

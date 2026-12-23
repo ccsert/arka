@@ -10,6 +10,7 @@ type RestoreRequest struct {
 }
 
 type RestoreSummary struct {
+	Dependencies                        *ReferenceGraph
 	MetadataBytesDelta                  int64
 	MetadataFiles                       int
 	Token                               RetentionPlanID
@@ -26,6 +27,7 @@ type RecoveryMetadata struct {
 }
 
 type RecoveryFile struct {
+	Unlinked          bool
 	Artifact          *Artifact
 	Path, ContentType string
 	Blob              Blob

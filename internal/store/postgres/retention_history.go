@@ -23,7 +23,7 @@ func (s *Store) RetentionHistory(ctx context.Context, id domain.RepoID, limit, o
 		if err := db.QueryRow(ctx, "SELECT count(*)"+filter, id).Scan(&total); err != nil {
 			return domain.Internal("count retention history", err)
 		}
-		rows, err := db.Query(ctx, `SELECT id,actor_id,recorded_at,policy_updated_at,coalesce(manual_target,''),
+		rows, err := db.Query(ctx, `SELECT id,actor_id,recorded_at,policy_updated_at,coalesce(manual_target,''),coalesce((result->>'NamedReferences')::boolean,false),
  COALESCE(result->>'BlockedBy',''),(result->>'DeletedAssets')::bigint,
  (result->>'ReclaimedBytes')::bigint,COALESCE((result->>'RepositoryFiles')::bigint,0),
  recover_until,restored_at,NULLIF(result->'Limit','null'::jsonb),result->'Versions',result->'Inventory'`+filter+" ORDER BY recorded_at DESC,id DESC LIMIT $2 OFFSET $3", id, limit, offset)
@@ -34,7 +34,7 @@ func (s *Store) RetentionHistory(ctx context.Context, id domain.RepoID, limit, o
 		for rows.Next() {
 			var item domain.RetentionHistoryEntry
 			var limits []byte
-			if err := rows.Scan(&item.ID, &item.ActorID, &item.RecordedAt, &item.PolicyUpdatedAt, &item.ManualTarget, &item.BlockedBy, &item.Files, &item.Bytes, &item.RepositoryFiles, &item.RecoverUntil, &item.RestoredAt, &limits, &item.Versions, &item.Inventory); err != nil {
+			if err := rows.Scan(&item.ID, &item.ActorID, &item.RecordedAt, &item.PolicyUpdatedAt, &item.ManualTarget, &item.NamedReferences, &item.BlockedBy, &item.Files, &item.Bytes, &item.RepositoryFiles, &item.RecoverUntil, &item.RestoredAt, &limits, &item.Versions, &item.Inventory); err != nil {
 				return domain.Internal("read retention history", err)
 			}
 			if limits != nil {

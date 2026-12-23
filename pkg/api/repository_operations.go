@@ -46,7 +46,19 @@ type DirectReferences struct {
 	Digests   []string `json:"digests,omitempty" doc:"First ten direct descriptors in manifest, layer, then blob order"`
 }
 
+type ReferenceGraph struct {
+	Complete           bool   `json:"complete" doc:"False for incomplete, unavailable or truncated inventories"`
+	Manifests          int    `json:"manifests" doc:"Distinct manifest digests per image, including roots"`
+	Layers             int    `json:"layers"`
+	Blobs              int    `json:"blobs" doc:"Distinct configuration and other non-layer blobs"`
+	Referrers          int    `json:"referrers" doc:"Related manifests with a subject. Does not verify signatures."`
+	Missing            int    `json:"missing"`
+	FirstMissing       string `json:"firstMissing,omitempty"`
+	SharedBlobs        int64  `json:"sharedBlobs" doc:"Layer and other blob objects referenced by other repositories"`
+	SharedRepositories int64  `json:"sharedRepositories"`
+}
 type AssetDeleteImpact struct {
+	Dependencies          *ReferenceGraph   `json:"dependencies,omitempty"`
 	Direct                *DirectReferences `json:"direct,omitempty" doc:"Direct references declared by a named object, without traversing child content"`
 	SharedRepositories    int64             `json:"sharedRepositories,omitempty" doc:"Other repositories referencing this physical blob"`
 	SharedPaths           int64             `json:"sharedPaths,omitempty" doc:"References in other repositories, not dependency edges"`

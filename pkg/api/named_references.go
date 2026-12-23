@@ -6,6 +6,7 @@ type NamedReferenceVersion struct {
 }
 
 type DeleteRepositoryNamedReferencesRequest struct {
-	Subject string                  `json:"subject" minLength:"1" maxLength:"255" doc:"Name of the artifact that owns the mutable references"`
-	Items   []NamedReferenceVersion `json:"items" minItems:"1" maxItems:"20"`
+	RecoveryDays int                     `json:"recoveryDays,omitempty" minimum:"0" maximum:"30" doc:"Require the previewed recovery period for the whole batch. Omit for permanent removal."`
+	Subject      string                  `json:"subject" minLength:"1" maxLength:"255" doc:"Name of the artifact that owns the mutable references"`
+	Items        []NamedReferenceVersion `json:"items" minItems:"1" maxItems:"20"`
 }

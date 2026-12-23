@@ -20,11 +20,12 @@ type RecoveryStore interface {
 // ManualDeletion is captured before the catalog mutation in the same publication.
 // A directory target includes its trailing slash.
 type ManualDeletion struct {
-	RepoID  domain.RepoID
-	ActorID domain.UserID
-	Target  string
-	Days    int
-	IDs     []domain.AssetID
+	NamedReferences bool
+	RepoID          domain.RepoID
+	ActorID         domain.UserID
+	Target          string
+	Days            int
+	IDs             []domain.AssetID
 }
 
 type ManualRecoveryStore interface {
@@ -36,4 +37,8 @@ type ManualRecoveryStore interface {
 // retention run. The kernel fences those writes against the receipt.
 type RecoveryMetadataPlanner interface {
 	PlanRecoveryMetadata(files []domain.RecoveryFile, changed []domain.RecoveryMetadata, walk func(string, func(domain.Asset) error) error) ([]RetentionReplacement, error)
+}
+
+type RecoveryRootStore interface {
+	RecoveryRoots(context.Context, domain.RepoID, string) ([]domain.Asset, error)
 }

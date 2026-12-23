@@ -47,6 +47,7 @@ type RetentionScheduleChange struct {
 }
 
 type RetentionHistoryEntry struct {
+	NamedReferences               bool
 	ManualTarget                  string
 	Inventory                     *RetentionInventory
 	RecoverUntil, RestoredAt      *time.Time

@@ -35,10 +35,11 @@ func (d *Driver) Descriptor() spi.FormatDescriptor {
 		DisplayName: "OCI / Docker",
 		Description: "OCI Distribution Spec v1.1 / Docker Registry v2 for container images and OCI artifacts with chunked & monolithic blob uploads, manifests, tags, Hosted/Proxy/Group, and Nexus 3 compatibility.",
 		Capabilities: spi.FormatCapabilities{
-			Hosted:          true,
-			Proxy:           true,
-			Group:           true,
-			NexusPathCompat: true,
+			Hosted:            true,
+			RetentionRecovery: true,
+			Proxy:             true,
+			Group:             true,
+			NexusPathCompat:   true,
 		},
 	}
 }
