@@ -1,3 +1,4 @@
+import { retentionInputsChanged } from '../lib/retentionRevision';
 import { ArchiveRestore } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -57,6 +58,7 @@ export function OciTagBatchDelete({ repo, repoId, image, onRemoved, children }: 
       setSelected([]);
       setReviewed([]);
       onRemoved(removed);
+      retentionInputsChanged(qc, repoId);
       for (const key of [['oci-tags', repo, image], ['oci-manifest', repo, image], ['oci-images', repo], ['search'], ['repository', repoId]]) {
         void qc.invalidateQueries({ queryKey: key });
       }

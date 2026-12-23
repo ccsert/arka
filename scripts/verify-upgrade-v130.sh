@@ -4,9 +4,16 @@ set -euo pipefail
 # Prove that the exact release archive can move forward, roll back its binary,
 # and be reinstalled with the same PostgreSQL database and RustFS objects.
 # No production endpoints or credentials are accepted by this harness.
-archive=${1:?usage: verify-upgrade-v130.sh path/to/arka-release-linux-amd64.tar.gz}
+archive=${1:?usage: verify-upgrade-v130.sh path/to/arka-release-linux-amd64.tar.gz version [baseline.tar.gz] [1.3.0|1.4.0]}
 version=${2:?pass the expected candidate version without v}
 baseline=${3:-}
+baseline_version=${4:-1.3.0}
+case "$baseline_version" in
+  1.3.0) baseline_sha=5525675b595db38236802b2f543de064dcc2249dfd3ed353f83397df401f3ecb ;;
+  1.4.0) baseline_sha=628a7eb56331caf34991932c6b7fa2bb7e923eeb9ed9ee942184f7bb1c733dee ;;
+  *) echo "Unsupported upgrade baseline" >&2; exit 2 ;;
+esac
+migrations="$(cd "$(dirname "$0")/../internal/store/postgres/migrations" && printf '%s\n' *.sql | LC_ALL=C sort)"
 archive="$(cd "$(dirname "$archive")" && pwd)/$(basename "$archive")"
 [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+([.-][0-9A-Za-z.-]+)?$ ]]
 test -s "$archive"
@@ -34,11 +41,10 @@ trap cleanup EXIT
 mkdir "$stage/old" "$stage/new"
 if [[ -z "$baseline" ]]; then
   baseline="$stage/baseline.tar.gz"
-  curl --retry 4 --retry-all-errors --max-time 180 -fsSL     https://github.com/ccsert/arka/releases/download/v1.3.0/arka-v1.3.0-linux-amd64.tar.gz -o "$baseline"
+  curl --retry 4 --retry-all-errors --max-time 180 -fsSL     "https://github.com/ccsert/arka/releases/download/v$baseline_version/arka-v$baseline_version-linux-amd64.tar.gz" -o "$baseline"
 fi
-baseline_sha=5525675b595db38236802b2f543de064dcc2249dfd3ed353f83397df401f3ecb
 test "$(sha256sum "$baseline" | awk '{print $1}')" = "$baseline_sha"
-echo "Published v1.3.0 baseline SHA-256: $baseline_sha"
+echo "Published v$baseline_version baseline SHA-256: $baseline_sha"
 echo "Candidate archive SHA-256: $(sha256sum "$archive" | awk '{print $1}')"
 tar -xzf "$baseline" -C "$stage/old"
 tar -xzf "$archive" -C "$stage/new"
@@ -101,7 +107,7 @@ assets_still_present(){
   done
 }
 legacy_rule='{"enabled":true,"maxAgeDays":0,"keepLastVersions":0,"includeRegex":"[.]log$"}'
-start old 1.3.0
+start old "$baseline_version"
 login
 repo=$(json POST api/v1/repositories '{"name":"upgrade-fixture","format":"raw","type":"hosted"}' | jq -er .id)
 for path in protected.txt old.log; do
@@ -116,14 +122,18 @@ stop
 
 start new "$version"
 login
-[[ "$(psql_fixture -c "SELECT max(version) FROM schema_migrations")" = 0041_retention_library.sql ]]
+# Match the full embedded migration set, including any newly added migrations.
+diff -u <(printf '%s\n' "$migrations") <(psql_fixture -c 'SELECT version FROM schema_migrations ORDER BY version COLLATE "C"')
 legacy=$(req "$base/$retention")
 jq -e '.enabled and .includeRegex=="[.]log$" and (.rules | length)==0' <<<"$legacy" >/dev/null
 json POST "$retention/run" '{"dryRun":true}' | jq -e '.dryRun and .deletedPaths==["old.log"]' >/dev/null
 assets_still_present
 
-# Leave a combined rule logically enabled, but make the old binary fail closed.
-json PUT "$retention" '{"enabled":true,"maxAgeDays":0,"keepLastVersions":0,"includeRegex":"[.]log$","excludeRegex":"^protected","rules":[{"pathPrefix":"protected","includeRegex":"[.]txt$"}]}' |
+# Both previous releases must treat manual-only cleanup as disabled.
+# A v1.3.0 rollback also lacks combined rules, so retain its original check.
+manual=false
+if [[ "$baseline_version" = 1.4.0 ]]; then manual=true; fi
+json PUT "$retention" '{"enabled":true,"manualOnly":'"$manual"',"maxAgeDays":0,"keepLastVersions":0,"includeRegex":"[.]log$","excludeRegex":"^protected","rules":[{"pathPrefix":"protected","includeRegex":"[.]txt$"}]}' |
   jq -e '.enabled and (.rules | length)==1' >/dev/null
 json POST "$retention/run" '{"dryRun":true}' | jq -e '.deletedPaths==["old.log"] and .candidates[0].ruleGroups==[1]' >/dev/null
 job_before=$(req "$base/api/v1/jobs/$archived_job")
@@ -135,7 +145,7 @@ stop
 # Give the rolled-back scheduler a fresh lease in the isolated DB, not the
 # 24-hour lease held by the previous process.
 psql_fixture -c "DELETE FROM scheduler_leases WHERE lease_key='schedule:retention'" >/dev/null
-start old 1.3.0
+start old "$baseline_version"
 login
 for ((i=0; i<10; i++)); do
   [[ "$(psql_fixture -c "SELECT count(*) FROM scheduler_leases WHERE lease_key='schedule:retention'")" = 1 ]] && break
@@ -163,7 +173,7 @@ stop
 
 start new "$version"
 login
-req "$base/$retention" | jq -e '.enabled and (.rules | length)==1' >/dev/null
+req "$base/$retention" | jq -e --argjson manual "$manual" '.enabled and (.manualOnly // false)==$manual and (.rules | length)==1' >/dev/null
 req "$base/api/v1/jobs/$archived_job" | jq -e '.acknowledgementReason=="upgrade rehearsal history" and .status=="dead_letter"' >/dev/null
 assets_still_present
-echo "PASS: v1.3.0 -> $version -> binary rollback -> $version; stored bytes, legacy defaults, combined rule safety, and failure history verified"
+echo "PASS: v$baseline_version -> $version -> binary rollback -> $version; stored bytes, legacy defaults, combined rule safety, and failure history verified"

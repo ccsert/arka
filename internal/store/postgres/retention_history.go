@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const historyFilter = ` FROM retention_run_plans WHERE repo_id=$1 AND recorded_at>=now()-interval '30 days'`
+const historyFilter = ` FROM retention_run_plans WHERE repo_id=$1 AND recorded_at>=now()-interval '720 hours'`
 
 func (s *Store) RetentionHistory(ctx context.Context, id domain.RepoID, limit, offset int, recoverableOnly bool) ([]domain.RetentionHistoryEntry, int64, error) {
 	filter := historyFilter

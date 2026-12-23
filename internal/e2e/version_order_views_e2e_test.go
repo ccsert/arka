@@ -445,6 +445,15 @@ func TestLivePostgresCatalogVisibility(t *testing.T) {
 			if len(files.Items) == 0 || files.Items[0].Path != first.Path {
 				t.Fatalf("version selection %+v vs %s", files, first.Path)
 			}
+			if files.Items[0].DownloadURL != detail.Asset.DownloadURL {
+				t.Errorf("file list download %q vs detail %q", files.Items[0].DownloadURL, detail.Asset.DownloadURL)
+			}
+			prefix := first.Path[:strings.LastIndex(first.Path, "/")+1]
+			tree, err := reader.BrowseRepositoryTree(ctx, repo.ID, &client.BrowseRepositoryTreeParams{Prefix: &prefix})
+			mustV10(t, err)
+			if len(tree.Files) != 1 || tree.Files[0].DownloadURL != detail.Asset.DownloadURL {
+				t.Errorf("scoped tree download does not match detail %q", detail.Asset.DownloadURL)
+			}
 			req, err := http.NewRequestWithContext(ctx, "GET", admin.BaseURL+detail.DownloadPath, nil)
 			mustV10(t, err)
 			req.Header.Set("Authorization", "Bearer "+token)

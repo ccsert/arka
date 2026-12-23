@@ -510,7 +510,7 @@ export function RepositoriesPage() {
                           <span className="xl:hidden">
                             <RepositoryClientEndpoint repo={repo} compact />
                           </span>
-                          {repo.type === 'hosted' &&
+                          {repo.type === 'hosted' && repo.format !== 'oci' &&
                             hasRepoAction(repo, 'write') &&
                             repo.writePolicy !== 'deny' && (
                               <Link

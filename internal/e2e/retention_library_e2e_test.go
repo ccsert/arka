@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/events"
 	"github.com/ccsert/arka/internal/formats/raw"
@@ -337,6 +338,21 @@ func TestLiveRetentionLibrary(t *testing.T) {
 	_, err = cli.SetRetentionSchedule(f.ctx, b, daily(b))
 	mustV10(t, err)
 	job := jobFor(b)
+	// Simulate an administrator taking the repository offline between
+	// evaluation and the publication transaction.
+	setOnline := func(online bool) {
+		_, err := f.store.Pool().Exec(f.ctx, "UPDATE repositories SET online=$2,updated_at=clock_timestamp() WHERE id=$1", b, online)
+		mustV10(t, err)
+	}
+	svc.SetSemanticRuntime(&beforeRetentionPublication{Kernel: f.kernel, before: func() { setOnline(false) }})
+	if _, err = run(job); !domain.IsCode(err, domain.ErrCodeConflict) {
+		t.Fatalf("scheduled cleanup committed after taking repository offline: %v", err)
+	}
+	svc.SetSemanticRuntime(f.kernel)
+	setOnline(true)
+	if _, err = f.store.GetAssetByPath(f.ctx, *job.RepoID, "ci/later"); err != nil {
+		t.Fatal("file lost during offline transition", err)
+	}
 	for range 2 {
 		result, err := run(job)
 		mustV10(t, err)
@@ -401,4 +417,14 @@ func TestLiveRetentionLibrary(t *testing.T) {
 	if jobFor(d.ID).ID != job.ID {
 		t.Fatal("new daily claim after automatic pause")
 	}
+}
+
+type beforeRetentionPublication struct {
+	*core.Kernel
+	before func()
+}
+
+func (r *beforeRetentionPublication) WithPreparedPublication(ctx context.Context, id domain.RepoID, req []spi.PutAssetRequest, check, finalize func(context.Context) error) error {
+	r.before()
+	return r.Kernel.WithPreparedPublication(ctx, id, req, check, finalize)
 }

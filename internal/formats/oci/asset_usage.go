@@ -38,7 +38,11 @@ func (*Driver) AssetUsageSnippets(base string, repo domain.Repository, asset dom
 // AssetDownloadPath uses the v2 protocol rather than the internal storage key.
 func (*Driver) AssetDownloadPath(repo domain.Repository, asset domain.Asset, artifact *domain.Artifact) string {
 	var route string
-	if artifact != nil && artifact.Name != "" && artifact.Version != "" && strings.HasPrefix(asset.Path, "manifests/") {
+	// List and tree rows need no separate artifact lookup. Only an exact
+	// named tag or manifest key carries both the image and the reference.
+	if key, ok := parseManifestKey(asset.Path); ok && (key.kind == tagManifestPrefix || key.kind == namedManifestPrefix || key.kind == tagAliasSegment) {
+		route = key.image + "/manifests/" + key.ref
+	} else if artifact != nil && artifact.Name != "" && artifact.Version != "" && strings.HasPrefix(asset.Path, "manifests/") {
 		route = artifact.Name + "/manifests/" + artifact.Version
 	} else if digest, ok := strings.CutPrefix(asset.Path, "blobs/"); ok && sha256HexRe.MatchString(digest) {
 		// Layer blobs are keyed by digest across the whole repository.

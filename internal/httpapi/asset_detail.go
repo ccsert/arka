@@ -118,7 +118,7 @@ func (s *Server) mapAsset(base string, repo domain.Repository, a domain.Asset) a
 	return api.Asset{
 		Role: string(s.presentation(repo.Format).Role(a.Path, a.RoleOverride)),
 		ID:   a.ID.String(), RepoID: a.RepoID.String(), ArtifactID: artifactID, Path: a.Path,
-		DownloadURL: spi.AssetDownloadURL(base, repo, a), ContentType: a.ContentType, SizeBytes: a.SizeBytes,
+		DownloadURL: base + s.kernel.AssetDownloadPath(repo, a, nil), ContentType: a.ContentType, SizeBytes: a.SizeBytes,
 		SHA256: a.SHA256, SHA512: a.SHA512, SHA1: a.SHA1, MD5: a.MD5,
 		Uploader: a.Uploader, UploaderIP: a.UploaderIP, Origin: a.Origin,
 		DownloadCount: a.DownloadCount, LastDownloadedAt: a.LastDownloadedAt,

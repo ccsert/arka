@@ -1,3 +1,4 @@
+import { retentionInputsChanged } from '../lib/retentionRevision';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { changeRetentionHolds, listRetentionHolds } from '../client/sdk.gen';
@@ -47,7 +48,7 @@ export function HoldActions({ id, targets, stale, done, extendAfter }: {
       },
     })),
     onSuccess: () => {
-      qc.setQueryData<number>(['repository', id, 'hold-changes'], (v) => (v ?? 0) + 1);
+      retentionInputsChanged(qc, id);
       void qc.invalidateQueries({ queryKey: ['asset-review'] });
       toast.success(t('holds.saved'));
       done?.();

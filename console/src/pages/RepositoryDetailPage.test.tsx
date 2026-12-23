@@ -369,3 +369,50 @@ it('blocks deletion if the preview has no digest', async () => {
   });
   expect(deleteRequests).toEqual([]);
 });
+
+it('does not insert an unrelated deep link into a filtered empty page', async () => {
+  client.setConfig({ fetch: async (request) => {
+    const req = request instanceof Request ? request : new Request(request);
+    const url = new URL(req.url);
+    if (url.pathname.endsWith('/assets') && url.searchParams.get('prefix') === 'missing/') {
+      return Response.json({ items: [], total: 0 });
+    }
+    return fixtureAPI(req);
+  } });
+  await renderPage('/repositories/a?view=list&path=' + sharedPath);
+  const row = () => container.querySelector('button[title="shared.txt"], button [title="shared.txt"]');
+  await waitForUI(() => expect(row()).not.toBeNull());
+  const filter = container.querySelector<HTMLInputElement>('input[placeholder="Filter by path prefix..."]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(filter, 'missing/');
+    filter.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await waitForUI(() => expect(container.textContent).toContain('No files match the current filter.'));
+  expect(row()).toBeNull();
+  expect(button('Delete')).toBeDefined();
+});
+
+it('drops the reviewed plan immediately after a deletion in the mounted assets tab', async () => {
+  client.setConfig({ fetch: async (request) => {
+    const req = request instanceof Request ? request : new Request(request);
+    if (new URL(req.url).pathname.endsWith('/retention/run')) {
+      return Response.json({ dryRun: true, deletedPaths: [sharedPath], evaluatedCount: 1,
+        reclaimedBytes: 2, deletedAssets: 1, planId: 'reviewed', expiresAt: new Date(Date.now() + 60000).toISOString() });
+    }
+    return fixtureAPI(req);
+  } });
+  await renderPage('/repositories/a?tab=retention&path=' + sharedPath);
+  await waitForUI(() => expect(button('Dry-Run Sweep')?.disabled).toBe(false));
+  await click(button('Dry-Run Sweep'));
+  await waitForUI(() => expect(button('Execute Cleanup')?.disabled).toBe(false));
+  await selectTab('assets');
+  await waitForUI(() => expect(button('Delete')).toBeDefined());
+  await click(button('Delete'));
+  const dialog = () => document.querySelector('[role="dialog"]');
+  await waitForUI(() => expect(button('Delete', dialog()!)?.disabled).toBe(false));
+  await click(button('Delete', dialog()!));
+  await waitForUI(() => expect(deleteRequests).toEqual(['a:' + sharedPath]));
+  await selectTab('retention');
+  await waitForUI(() => expect(button('Execute Cleanup')?.disabled).toBe(true));
+  expect(container.textContent).toContain('This plan is no longer valid. Preview again.');
+});

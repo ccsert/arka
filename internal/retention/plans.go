@@ -249,6 +249,18 @@ func (s *Service) commit(ctx context.Context, actor domain.Principal, id domain.
 		if current != plan.Revision {
 			return domain.Conflict("repository changed during retention; preview again")
 		}
+		// A repository can go offline while the driver evaluates the plan.
+		// Online changes do not advance the asset revision. Read the row
+		// again under the publication lock before any scheduled deletion.
+		if plan.ActorID.IsZero() && len(pol.Bindings) > 0 {
+			locked, err := s.repos.GetRepository(tx, id)
+			if err != nil {
+				return err
+			}
+			if !locked.Online {
+				return domain.Conflict("repository went offline during scheduled retention")
+			}
+		}
 		// Recheck interactive credentials after potentially long driver planning.
 		// Only the scheduler can create and consume a plan with the system actor.
 		if !plan.ActorID.IsZero() {

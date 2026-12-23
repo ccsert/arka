@@ -1,3 +1,4 @@
+import { retentionInputsChanged } from '../lib/retentionRevision';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, FolderX, Loader2, RefreshCw, ShieldAlert } from 'lucide-react';
@@ -88,6 +89,7 @@ export function DirectoryDeleteModal({
           bytes: formatBytes(res.deletedBytes),
         }),
       );
+      retentionInputsChanged(qc, repoId);
       void qc.invalidateQueries({ queryKey: ['repository', repoId] });
       void qc.invalidateQueries({ queryKey: ['repositories'] });
       void qc.invalidateQueries({ queryKey: ['search'] });

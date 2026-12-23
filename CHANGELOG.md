@@ -4,6 +4,13 @@ All notable changes to Arka are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+- **Migration required before release.** Manual retention execution now requires a reviewed `planId`. A direct `dryRun=false` request without a plan or a manually queued destructive cleanup returns HTTP 409. See the [migration steps](docs/zh-CN/operations-and-cli.md) and [compatibility decision pending](docs/zh-CN/adr/0003-retention-policy-library.md).
+- Reuse versioned retention policies across repositories, review combined candidates and recover protected batches for hosted Raw, Maven, npm and OCI repositories.
+- Browse permission-scoped HTML directories and Raw reports, inspect OCI dependencies and review shared storage usage.
+- Recheck repository availability before committing shared scheduled cleanup. Invalidate Console previews on file changes and align recovery history with elapsed protection time.
+- Keep filtered lists accurate, return protocol download URLs in file and tree results, and point OCI writers to client push commands.
+- Exercise upgrades and binary rollback from v1.3.0 and v1.4.0 against the complete migration list.
+
 ## [1.4.0] - 2026-12-22
 
 - Browse OCI images and tags with server search, version ordering before pagination, pull commands, manifests, platforms and layers.

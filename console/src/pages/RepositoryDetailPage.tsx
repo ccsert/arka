@@ -1,3 +1,4 @@
+import { retentionInputsChanged } from '../lib/retentionRevision';
 import { repositoryAssetPage } from '../lib/repositoryQueries';
 import { Suspense, lazy, useEffect, useRef, useState, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -97,7 +98,6 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
   const qc = useQueryClient();
 
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<string>>(() => new Set());
-  const initialUploadOpen = searchParams.get('action') === 'upload';
 
   const isAdmin = !publicMode && isPlatformAdmin(principal);
   const canManageRouting = !publicMode && hasCapability(principal, 'routing:manage');
@@ -137,7 +137,9 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
     (hasRepoAction(repoQuery.data, 'read') || canReadScans || canManageWaivers || canRepoAdmin);
 
   const groupDirectory = repoQuery.data?.type === 'group' && repoQuery.data.format !== 'oci';
-  const requestedTab = searchParams.get('tab');
+  const uploadRequested = searchParams.get('action') === 'upload';
+  const initialUploadOpen = uploadRequested && repoQuery.data?.format !== 'oci';
+  const requestedTab = searchParams.get('tab') ?? (uploadRequested && !initialUploadOpen ? 'snippets' : null);
   const defaultTab = groupDirectory && !requestedTab && !searchParams.has('view') && !searchParams.has('path')
     ? 'html' : 'assets';
   const tab = requestedTab === 'html' || requestedTab === 'snippets' ||
@@ -205,6 +207,7 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
       setPendingDeleteAsset((current) => current === target ? null : current);
       toast.success(recoveryDays ? t('recovery.moved', { days: recoveryDays }) : t('toast.deleted'));
       void qc.invalidateQueries({ queryKey: ['repositories'] });
+      retentionInputsChanged(qc, target.repoId);
       void qc.invalidateQueries({ queryKey: ['repository', target.repoId] });
       void qc.invalidateQueries({ queryKey: ['search'] });
       const name = repoQuery.data?.name;

@@ -1,3 +1,4 @@
+import { retentionInputsChanged } from '../../lib/retentionRevision';
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ReferenceGraphSummary } from '../../components/ReferenceGraphSummary';
@@ -104,6 +105,7 @@ export function RestoreAction({ id, name, row, showFiles, onRestored }: {
     onSuccess: (result) => {
       setConfirmed(false);
       if (!result.restoredAt) return;
+      retentionInputsChanged(qc, id);
       toast.success(t('recovery.success'));
       if (result.dependencies) {
         for (const key of ['oci-images', 'oci-tags', 'oci-manifest']) {

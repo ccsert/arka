@@ -20,7 +20,7 @@ const recoveryBinSQL = `WITH active AS (
  WHEN (p.result->>'NamedReferences')::boolean THEN 'tags'
  WHEN right(p.manual_target,1)='/' THEN 'directory' ELSE 'file' END AS source
  FROM retention_run_plans p JOIN repositories r ON r.id=p.repo_id
- WHERE p.recover_until>now() AND p.restored_at IS NULL AND p.recorded_at>=now()-interval '30 days'
+ WHERE p.recover_until>now() AND p.restored_at IS NULL AND p.recorded_at IS NOT NULL
  AND ($1::uuid IS NULL OR p.repo_id=$1)
  AND ($2::int=0 OR p.recover_until<=now()+$2::int*interval '1 hour')
 ), batches AS (

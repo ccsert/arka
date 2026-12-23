@@ -56,6 +56,7 @@ import { buildAssetSbomQueryKey } from '../lib/m4Payloads';
 import { DirectoryDeleteModal } from './DirectoryDeleteModal';
 import { MultiFileUploadModal } from './MultiFileUploadModal';
 import { Button } from './ui/Button';
+import { ErrorState } from './ui/ErrorState';
 import { CopyButton } from './ui/CopyButton';
 import { FormatIcon } from './ui/FormatIcon';
 import { TextInput } from './ui/Input';
@@ -239,7 +240,7 @@ export function RepositoryBrowser({
 
   const locatedDetail = detailQuery.data?.asset.path === selectedPath ? detailQuery.data : undefined;
   const loadedAssets = pagedAssetsQuery.data?.items ?? [];
-  const pagedAssets = viewMode === 'list' && locatedDetail && !loadedAssets.some((a) => a.path === selectedPath)
+  const pagedAssets = viewMode === 'list' && !isFiltered && locatedDetail && !loadedAssets.some((a) => a.path === selectedPath)
     ? [locatedDetail.asset, ...loadedAssets] : loadedAssets;
   const selectedListButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -257,7 +258,7 @@ export function RepositoryBrowser({
     setOpenedVersion(version);
   };
   const sameComponent = (a: Artifact) => Boolean(activeVersion && a.namespace === activeVersion.namespace && a.name === activeVersion.name);
-  const components = activeVersion && !pagedArtifacts.some(sameComponent) ? [activeVersion, ...pagedArtifacts] : pagedArtifacts;
+  const components = !isFiltered && activeVersion && !pagedArtifacts.some(sameComponent) ? [activeVersion, ...pagedArtifacts] : pagedArtifacts;
   const pagedArtifactsTotal = pagedArtifactsQuery.data?.total ?? 0;
   const isReadOnlyHosted = repo.type === 'hosted' && repo.writePolicy === 'deny';
 
@@ -363,7 +364,12 @@ export function RepositoryBrowser({
             leftIcon={<Search className="h-3.5 w-3.5" />}
             className="w-56 sm:w-64"
           />}
-          {canWrite && repo.type === 'hosted' && (
+          {canWrite && repo.type === 'hosted' && isOCI && !isReadOnlyHosted && (
+            <Button size="sm" variant="secondary" onClick={() => setSearchParams({ tab: 'snippets' })}>
+              {t('oci.pushGuide')}
+            </Button>
+          )}
+          {canWrite && repo.type === 'hosted' && !isOCI && (
             <span
               className="inline-flex"
               title={isReadOnlyHosted ? t('repoDetail.uploadReadOnlyTip') : undefined}
@@ -404,7 +410,7 @@ export function RepositoryBrowser({
         </div>
       )}
 
-      {canWrite && repo.type === 'hosted' && !isReadOnlyHosted && (
+      {canWrite && repo.type === 'hosted' && !isOCI && !isReadOnlyHosted && (
         <MultiFileUploadModal
           open={uploadModalOpen}
           onOpenChange={setUploadModalOpen}
@@ -468,7 +474,9 @@ export function RepositoryBrowser({
                 </div>
               ) : viewMode === 'packages' ? (
                 <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                  {pagedArtifactsQuery.isLoading && components.length === 0 ? (
+                  {pagedArtifactsQuery.isError ? (
+                    <ErrorState compact error={pagedArtifactsQuery.error} onRetry={() => void pagedArtifactsQuery.refetch()} />
+                  ) : pagedArtifactsQuery.isLoading && components.length === 0 ? (
                     <div className="px-6 py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                       {t('common.loading')}
                     </div>
@@ -492,7 +500,9 @@ export function RepositoryBrowser({
                 </div>
               ) : (
                 <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                  {pagedAssetsQuery.isLoading && pagedAssets.length === 0 ? (
+                  {pagedAssetsQuery.isError ? (
+                    <ErrorState compact error={pagedAssetsQuery.error} onRetry={() => void pagedAssetsQuery.refetch()} />
+                  ) : pagedAssetsQuery.isLoading && pagedAssets.length === 0 ? (
                     <div className="px-6 py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                       {t('common.loading')}
                     </div>

@@ -149,6 +149,8 @@ jobs:
           path: ${{ runner.temp }}/distributions
       - name: Verify v1.3.0 upgrade, safe binary rollback and reinstall
         run: scripts/verify-upgrade-v130.sh "$RUNNER_TEMP/distributions/arka-$TAG-linux-amd64.tar.gz" "$VERSION"
+      - name: Verify v1.4.0 upgrade and manual cleanup protection on rollback
+        run: scripts/verify-upgrade-v130.sh "$RUNNER_TEMP/distributions/arka-$TAG-linux-amd64.tar.gz" "$VERSION" "" 1.4.0
 
   windows:
     name: Standalone CLI archive (Windows AMD64)

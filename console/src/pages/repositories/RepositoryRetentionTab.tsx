@@ -1,3 +1,4 @@
+import { useRetentionRevision } from '../../lib/retentionRevision';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
@@ -66,11 +67,8 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
   const dirty = !managed && (!saved || changedElsewhere || JSON.stringify(rule) !== JSON.stringify(baseline));
   const mode = !enabled ? 'off' : manualOnly ? 'manual' : 'scheduled';
   const savedMode = !saved?.enabled ? 'off' : saved.manualOnly ? 'manual' : 'scheduled';
-  // This tab stays mounted while holds are edited in the file inspector or HTML directory.
-  const { data: holdChanges } = useQuery({
-    queryKey: ['repository', id, 'hold-changes'], enabled: false, initialData: 0, queryFn: () => 0,
-  });
-  const previewKey = JSON.stringify([saved?.updatedAt, rule, holdChanges]);
+  const revision = useRetentionRevision(id);
+  const previewKey = JSON.stringify([saved?.updatedAt, rule, revision]);
   const body: UpsertRetentionPolicyRequest = {
     ...rule, includeRegex: includeRegex.trim(), excludeRegex: excludeRegex.trim(),
     rules: repo.type === 'hosted' ? rules.map((group) => ({
@@ -370,6 +368,9 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
                 </Button>
               </div>
 
+              {runRetentionMut.data?.dryRun && !runResult && (
+                <p role="status" className="text-xs text-[var(--status-warning-text)]">{t('retention.stale')}</p>
+              )}
               {runResult && (
                 <div
                   className="space-y-3 rounded-lg border p-4"

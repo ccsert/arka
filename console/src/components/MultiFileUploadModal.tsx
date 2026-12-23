@@ -1,3 +1,4 @@
+import { retentionInputsChanged } from '../lib/retentionRevision';
 import { useRef, useState, type DragEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -197,6 +198,7 @@ export function MultiFileUploadModal({
     setRunning(false);
 
     if (doneCount > 0) {
+      retentionInputsChanged(qc, repoId);
       void qc.invalidateQueries({ queryKey: ['repository', repoId] });
       void qc.invalidateQueries({ queryKey: ['repositories'] });
     }
