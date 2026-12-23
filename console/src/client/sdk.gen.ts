@@ -701,7 +701,7 @@ export const upsertRepositoryRetention = <ThrowOnError extends boolean = false>(
 export const explainRetention = <ThrowOnError extends boolean = false>(options: Options<ExplainRetentionData, ThrowOnError>): RequestResult<ExplainRetentionResponses, ExplainRetentionErrors, ThrowOnError> => (options.client ?? client).get<ExplainRetentionResponses, ExplainRetentionErrors, ThrowOnError>({ url: '/api/v1/repositories/{id}/retention/explain', ...options });
 
 /**
- * List completed and budget-blocked retention plans from the last 30 days (admin only)
+ * List retention plans and protected manual deletions from the last 30 days (admin only)
  */
 export const listRetentionHistory = <ThrowOnError extends boolean = false>(options: Options<ListRetentionHistoryData, ThrowOnError>): RequestResult<ListRetentionHistoryResponses, ListRetentionHistoryErrors, ThrowOnError> => (options.client ?? client).get<ListRetentionHistoryResponses, ListRetentionHistoryErrors, ThrowOnError>({ url: '/api/v1/repositories/{id}/retention/history', ...options });
 
@@ -711,7 +711,7 @@ export const listRetentionHistory = <ThrowOnError extends boolean = false>(optio
 export const listRetentionHistoryItems = <ThrowOnError extends boolean = false>(options: Options<ListRetentionHistoryItemsData, ThrowOnError>): RequestResult<ListRetentionHistoryItemsResponses, ListRetentionHistoryItemsErrors, ThrowOnError> => (options.client ?? client).get<ListRetentionHistoryItemsResponses, ListRetentionHistoryItemsErrors, ThrowOnError>({ url: '/api/v1/repositories/{id}/retention/history/{planId}/items', ...options });
 
 /**
- * Preview or confirm restoration of a protected retention batch (admin only)
+ * Preview or confirm restoration of a protected deletion batch (admin only)
  */
 export const restoreRetention = <ThrowOnError extends boolean = false>(options: Options<RestoreRetentionData, ThrowOnError>): RequestResult<RestoreRetentionResponses, RestoreRetentionErrors, ThrowOnError> => (options.client ?? client).post<RestoreRetentionResponses, RestoreRetentionErrors, ThrowOnError>({
     url: '/api/v1/repositories/{id}/retention/history/{planId}/restore',
@@ -752,7 +752,7 @@ export const setRetentionProtection = <ThrowOnError extends boolean = false>(opt
 });
 
 /**
- * Protect future retention deletions for 0 to 30 days (admin only)
+ * Protect future retention runs and reviewed deletions for 0 to 30 days (admin only)
  */
 export const setRecoveryDays = <ThrowOnError extends boolean = false>(options: Options<SetRecoveryDaysData, ThrowOnError>): RequestResult<SetRecoveryDaysResponses, SetRecoveryDaysErrors, ThrowOnError> => (options.client ?? client).put<SetRecoveryDaysResponses, SetRecoveryDaysErrors, ThrowOnError>({
     url: '/api/v1/repositories/{id}/retention/recovery',

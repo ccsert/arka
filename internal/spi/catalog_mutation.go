@@ -15,6 +15,7 @@ type AssetSelection struct {
 }
 
 type SelectedAsset struct {
+	SHA256     string
 	ID         domain.AssetID
 	Path       string
 	SizeBytes  int64

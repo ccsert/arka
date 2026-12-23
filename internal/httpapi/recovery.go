@@ -12,7 +12,7 @@ import (
 
 func (s *Server) registerRecovery() {
 	const path = "/api/v1/repositories/{id}/retention"
-	huma.Register(s.humaAPI, huma.Operation{OperationID: "setRecoveryDays", Method: http.MethodPut, Path: path + "/recovery", Summary: "Protect future retention deletions for 0 to 30 days (admin only)", Tags: []string{"Retention"}}, func(ctx context.Context, in *struct {
+	huma.Register(s.humaAPI, huma.Operation{OperationID: "setRecoveryDays", Method: http.MethodPut, Path: path + "/recovery", Summary: "Protect future retention runs and reviewed deletions for 0 to 30 days (admin only)", Tags: []string{"Retention"}}, func(ctx context.Context, in *struct {
 		ID   string `path:"id" format:"uuid"`
 		Body api.SetRecoveryDaysRequest
 	}) (*struct{ Body api.RetentionPolicy }, error) {
@@ -30,7 +30,7 @@ func (s *Server) registerRecovery() {
 		}
 		return s.retentionPolicyOutput(ctx, pol)
 	})
-	huma.Register(s.humaAPI, huma.Operation{OperationID: "restoreRetention", Method: http.MethodPost, Path: path + "/history/{planId}/restore", Summary: "Preview or confirm restoration of a protected retention batch (admin only)", Tags: []string{"Retention"}}, func(ctx context.Context, in *struct {
+	huma.Register(s.humaAPI, huma.Operation{OperationID: "restoreRetention", Method: http.MethodPost, Path: path + "/history/{planId}/restore", Summary: "Preview or confirm restoration of a protected deletion batch (admin only)", Tags: []string{"Retention"}}, func(ctx context.Context, in *struct {
 		ID     string `path:"id" format:"uuid"`
 		PlanID string `path:"planId" format:"uuid"`
 		Body   api.RestoreRetentionRequest

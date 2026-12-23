@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, FolderX, Loader2, RefreshCw, ShieldAlert } from 'lucide-react';
 import { deleteRepositoryDirectory, previewDirectoryDelete } from '../client/sdk.gen';
-import type { DirectoryDeletePreviewResponse, DirectoryDeleteResponse } from '../client/types.gen';
+import type { DeleteDirectoryRequest, DirectoryDeletePreviewResponse, DirectoryDeleteResponse } from '../client/types.gen';
 import { Button } from './ui/Button';
 import { CopyButton } from './ui/CopyButton';
 import { TextInput } from './ui/Input';
@@ -70,7 +70,7 @@ export function DirectoryDeleteModal({
   });
 
   const deleteMut = useMutation({
-    mutationFn: async (body: { prefix: string; confirmPrefix: string }) =>
+    mutationFn: async (body: DeleteDirectoryRequest) =>
       unwrap(
         await deleteRepositoryDirectory({
           path: { id: repoId },
@@ -80,9 +80,9 @@ export function DirectoryDeleteModal({
     onMutate: () => {
       setDeleteError(null);
     },
-    onSuccess: (res) => {
+    onSuccess: (res, body) => {
       toast.success(
-        t('dirDelete.toastSuccess', {
+        body.recoveryDays ? t('recovery.moved', { days: body.recoveryDays }) : t('dirDelete.toastSuccess', {
           prefix: res.prefix,
           count: res.deletedCount,
           bytes: formatBytes(res.deletedBytes),
@@ -118,7 +118,7 @@ export function DirectoryDeleteModal({
   }, [open, prefix, repoId]);
 
   const blocked = isDirectoryDeletePreviewBlocked(preview);
-  const canSubmit = canConfirmDirectoryDelete(preview, confirmPrefix) && !deleteMut.isPending && !previewMut.isPending;
+  const canSubmit = canConfirmDirectoryDelete(preview, confirmPrefix) && !deleteMut.isPending && !previewMut.isPending && !deleteError && !!preview?.matchedCount;
   const samplePaths = preview?.samplePaths ?? [];
 
   const handleRePreview = () => {
@@ -131,7 +131,7 @@ export function DirectoryDeleteModal({
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     const body = buildDeleteDirectoryBody(preview, confirmPrefix);
-    if (!body || deleteMut.isPending) return;
+    if (!body || !canSubmit) return;
     deleteMut.mutate(body);
   };
 
@@ -254,7 +254,7 @@ export function DirectoryDeleteModal({
 
             <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
               {Boolean(preview.companionCount) && <span className="mr-1 font-medium text-[var(--text-primary)]">{t('dirDelete.companions', { count: preview.companionCount ?? 0 })}</span>}
-              {t('dirDelete.gcFootnote')}
+              {preview.recoveryDays ? t('recovery.manualHint', { days: preview.recoveryDays }) : t('dirDelete.gcFootnote')}
             </p>
 
             {/* Blocked Banner (CSEL / Write Policy DENY / Scoped Grant) */}
@@ -406,7 +406,7 @@ export function DirectoryDeleteModal({
             </Button>
             <Button type="submit" variant="danger" disabled={!canSubmit}>
               <FolderX className="h-3.5 w-3.5" />
-              {deleteMut.isPending ? t('dirDelete.submitting') : t('dirDelete.submitBtn')}
+              {deleteMut.isPending ? t('dirDelete.submitting') : t(preview?.recoveryDays ? 'recovery.move' : 'dirDelete.submitBtn')}
             </Button>
           </div>
         </div>

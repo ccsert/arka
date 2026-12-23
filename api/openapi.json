@@ -395,6 +395,10 @@
             "description": "Only platform admins can see relationships and file holds",
             "type": "boolean"
           },
+          "direct": {
+            "$ref": "#/components/schemas/DirectReferences",
+            "description": "Direct references declared by a named object, without traversing child content"
+          },
           "held": {
             "type": "boolean"
           },
@@ -418,6 +422,11 @@
           "path": {
             "type": "string"
           },
+          "recoveryDays": {
+            "description": "Send this period with the reviewed deletion to require a recoverable batch",
+            "format": "int64",
+            "type": "integer"
+          },
           "relatedPaths": {
             "description": "Up to ten other paths, named references first",
             "items": {
@@ -427,6 +436,26 @@
           },
           "sha256": {
             "type": "string"
+          },
+          "sharedPaths": {
+            "description": "References in other repositories, not dependency edges",
+            "format": "int64",
+            "type": "integer"
+          },
+          "sharedRepositories": {
+            "description": "Other repositories referencing this physical blob",
+            "format": "int64",
+            "type": "integer"
+          },
+          "sharedRepositoryNames": {
+            "description": "Up to ten other repositories referencing this blob, admin only",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "siblings": {
             "description": "Other files associated with this artifact version",
@@ -3258,10 +3287,22 @@
             "minLength": 1,
             "type": "string"
           },
+          "expectedFingerprint": {
+            "description": "Reject changes to any file since preview",
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          },
           "prefix": {
             "maxLength": 4096,
             "minLength": 1,
             "type": "string"
+          },
+          "recoveryDays": {
+            "description": "Require the previewed recovery period and fingerprint. Omit for permanent deletion",
+            "format": "int64",
+            "maximum": 30,
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -3306,6 +3347,48 @@
         ],
         "type": "object"
       },
+      "DirectReferences": {
+        "additionalProperties": false,
+        "properties": {
+          "blobs": {
+            "description": "Other blobs including configuration",
+            "format": "int64",
+            "type": "integer"
+          },
+          "complete": {
+            "description": "False when unavailable, unsupported or above the 1 MiB preview limit",
+            "type": "boolean"
+          },
+          "digests": {
+            "description": "First ten direct descriptors in manifest, layer, then blob order",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "layers": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "manifests": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "complete",
+          "manifests",
+          "layers",
+          "blobs"
+        ],
+        "type": "object"
+      },
       "DirectoryDeletePreviewResponse": {
         "additionalProperties": false,
         "properties": {
@@ -3330,6 +3413,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "fingerprint": {
+            "type": "string"
+          },
           "matchedCount": {
             "format": "int64",
             "type": "integer"
@@ -3337,6 +3423,11 @@
           "prefix": {
             "description": "Normalized repository-relative directory prefix",
             "type": "string"
+          },
+          "recoveryDays": {
+            "description": "Send this period with the reviewed deletion to require a recoverable batch",
+            "format": "int64",
+            "type": "integer"
           },
           "samplePaths": {
             "description": "Up to 20 deletable paths in lexical order",
@@ -7932,6 +8023,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "manualTarget": {
+            "description": "Manually deleted path, with a trailing slash for a directory",
+            "type": "string"
+          },
           "planId": {
             "type": "string"
           },
@@ -9839,7 +9934,7 @@
             "type": "string"
           },
           "days": {
-            "description": "Protection for future retention runs. Zero disables new holds.",
+            "description": "Protection for future retention runs and reviewed management deletions that request recovery. Zero disables new holds.",
             "format": "int64",
             "maximum": 30,
             "minimum": 0,
@@ -16428,6 +16523,19 @@
             }
           },
           {
+            "description": "Require the previewed recovery period and expectedSha256. Omit for permanent deletion",
+            "explode": false,
+            "in": "query",
+            "name": "recoveryDays",
+            "schema": {
+              "description": "Require the previewed recovery period and expectedSha256. Omit for permanent deletion",
+              "format": "int64",
+              "maximum": 30,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
             "description": "Reject a replacement or missing file under the repository write lock",
             "explode": false,
             "in": "query",
@@ -17870,6 +17978,16 @@
               "minimum": 0,
               "type": "integer"
             }
+          },
+          {
+            "description": "Only unexpired batches that have not been restored",
+            "explode": false,
+            "in": "query",
+            "name": "recoverableOnly",
+            "schema": {
+              "description": "Only unexpired batches that have not been restored",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -17894,7 +18012,7 @@
             "description": "Error"
           }
         },
-        "summary": "List completed and budget-blocked retention plans from the last 30 days (admin only)",
+        "summary": "List retention plans and protected manual deletions from the last 30 days (admin only)",
         "tags": [
           "Retention"
         ]
@@ -18029,7 +18147,7 @@
             "description": "Error"
           }
         },
-        "summary": "Preview or confirm restoration of a protected retention batch (admin only)",
+        "summary": "Preview or confirm restoration of a protected deletion batch (admin only)",
         "tags": [
           "Retention"
         ]
@@ -18251,7 +18369,7 @@
             "description": "Error"
           }
         },
-        "summary": "Protect future retention deletions for 0 to 30 days (admin only)",
+        "summary": "Protect future retention runs and reviewed deletions for 0 to 30 days (admin only)",
         "tags": [
           "Retention"
         ]

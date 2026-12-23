@@ -84,19 +84,22 @@ func (s *Server) registerRetentionOperations() {
 		}
 		return s.retentionPolicyOutput(ctx, pol)
 	})
-	huma.Register(s.humaAPI, huma.Operation{OperationID: "listRetentionHistory", Method: http.MethodGet, Path: path + "/history", Summary: "List completed and budget-blocked retention plans from the last 30 days (admin only)", Tags: []string{"Retention"}}, func(ctx context.Context, in *RetentionHistoryInput) (*struct{ Body api.RetentionHistoryList }, error) {
+	huma.Register(s.humaAPI, huma.Operation{OperationID: "listRetentionHistory", Method: http.MethodGet, Path: path + "/history", Summary: "List retention plans and protected manual deletions from the last 30 days (admin only)", Tags: []string{"Retention"}}, func(ctx context.Context, in *struct {
+		RetentionHistoryInput
+		RecoverableOnly bool `query:"recoverableOnly" doc:"Only unexpired batches that have not been restored"`
+	}) (*struct{ Body api.RetentionHistoryList }, error) {
 		store, repo, err := s.retentionOperations(ctx, in.ID)
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		rows, total, err := store.RetentionHistory(ctx, repo, in.Limit, in.Offset)
+		rows, total, err := store.RetentionHistory(ctx, repo, in.Limit, in.Offset, in.RecoverableOnly)
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
 		items := make([]api.RetentionHistoryEntry, 0, len(rows))
 		for _, r := range rows {
 			item := api.RetentionHistoryEntry{
-				RecoverUntil: r.RecoverUntil, RestoredAt: r.RestoredAt, Versions: r.Versions,
+				ManualTarget: r.ManualTarget, RecoverUntil: r.RecoverUntil, RestoredAt: r.RestoredAt, Versions: r.Versions,
 				PlanID: r.ID.String(), Scheduled: r.ActorID.IsZero(), RecordedAt: r.RecordedAt,
 				PolicyUpdatedAt: r.PolicyUpdatedAt, BlockedBy: r.BlockedBy, Files: r.Files,
 				LogicalBytes: r.Bytes, RepositoryFiles: r.RepositoryFiles, Limits: scheduleDTO(r.Limit),

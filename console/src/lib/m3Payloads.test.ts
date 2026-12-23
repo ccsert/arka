@@ -252,6 +252,14 @@ describe('m3Payloads — hosted directory delete gating & confirmation', () => {
     expect(buildDeleteDirectoryBody(cselBlocked, 'com/acme/legacy')).toBeNull();
   });
 
+  it('binds a recoverable directory confirmation to the complete preview', () => {
+    const preview = { prefix: 'pkg', allowed: true, deniedCount: 0, recoveryDays: 5, fingerprint: 'a'.repeat(64) };
+    expect(buildDeleteDirectoryBody(preview, 'pkg')).toEqual({
+      prefix: 'pkg', confirmPrefix: 'pkg', recoveryDays: 5, expectedFingerprint: preview.fingerprint,
+    });
+    expect(buildDeleteDirectoryBody({ ...preview, deniedCount: 1 }, 'pkg')).toBeNull();
+  });
+
   it('checks deleted directory subtree containment without sibling collisions', () => {
     expect(isPathWithinDirectoryPrefix('com/acme/app/1.0/app-1.0.jar', 'com/acme/app')).toBe(true);
     expect(isPathWithinDirectoryPrefix('/com/acme/app/1.0/app-1.0.jar', '/com/acme/app/')).toBe(true);

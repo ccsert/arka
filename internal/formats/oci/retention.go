@@ -309,6 +309,11 @@ func readManifestReferences(ctx context.Context, input spi.RetentionInput, asset
 	if err != nil {
 		return refs, false, err
 	}
+	return parseManifestReferences(raw)
+}
+
+func parseManifestReferences(raw []byte) (manifestReferences, bool, error) {
+	var refs manifestReferences
 	var data struct {
 		SchemaVersion int                   `json:"schemaVersion"`
 		Config        *referenceDescriptor  `json:"config"`

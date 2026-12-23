@@ -31,6 +31,14 @@ func (s *Store) SetRecoveryDays(ctx context.Context, id domain.RepoID, expected 
 // Capture the metadata and the live blob reference under the same publication
 // lock as the deletes. A rollback discards all holds along with the changes.
 func (s *Store) HoldRetentionFiles(ctx context.Context, plan domain.RetentionRunPlan, assets []domain.Asset, days int) error {
+	ids := make([]domain.AssetID, len(assets))
+	for i, a := range assets {
+		ids[i] = a.ID
+	}
+	return s.holdRecoveryIDs(ctx, plan, ids, days)
+}
+
+func (s *Store) holdRecoveryIDs(ctx context.Context, plan domain.RetentionRunPlan, ids []domain.AssetID, days int) error {
 	p, ok := ctx.Value(publicationKey{}).(publication)
 	if !ok || p.store != s || p.repo != plan.RepoID || days < 1 || days > 30 {
 		return domain.InvalidState("recovery requires the cleanup publication")
@@ -42,10 +50,6 @@ func (s *Store) HoldRetentionFiles(ctx context.Context, plan domain.RetentionRun
 	}
 	if tag.RowsAffected() != 1 {
 		return domain.Conflict("retention receipt changed")
-	}
-	ids := make([]domain.AssetID, len(assets))
-	for i, a := range assets {
-		ids[i] = a.ID
 	}
 	// Pair with storage pool reconfiguration. Never capture references from a
 	// different pool even if a legacy import supplied inconsistent metadata.
@@ -261,15 +265,19 @@ func (s *Store) CompleteRestore(ctx context.Context, r domain.RestoreRequest, co
 	if err != nil {
 		return now, domain.Internal("release restored holds", err)
 	}
+	var manual bool
 	var restoredBytes int64
 	err = p.tx.QueryRow(ctx, `UPDATE retention_run_plans SET restored_at=clock_timestamp()
  WHERE id=$1 AND repo_id=$2 AND restore_token=$3 AND restore_actor=$4 AND restored_at IS NULL
- AND restore_expiry>clock_timestamp() AND recover_until>clock_timestamp() RETURNING restored_at,(result->>'ReclaimedBytes')::bigint`, r.PlanID, r.RepoID, r.Token, r.ActorID).Scan(&now, &restoredBytes)
+ AND restore_expiry>clock_timestamp() AND recover_until>clock_timestamp() RETURNING restored_at,(result->>'ReclaimedBytes')::bigint,manual_target IS NOT NULL`, r.PlanID, r.RepoID, r.Token, r.ActorID).Scan(&now, &restoredBytes, &manual)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return now, domain.Conflict("restore preview expired")
 	}
 	if err != nil {
 		return now, domain.Internal("record restoration", err)
+	}
+	if manual {
+		return now, nil
 	}
 	return now, recordRetentionUsage(ctx, p.tx, r.RepoID, now, 0, 0, count, restoredBytes)
 }

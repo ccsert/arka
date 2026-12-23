@@ -14,7 +14,8 @@ import (
 	"github.com/ccsert/arka/pkg/client"
 )
 
-func TestLiveRetentionRecovery(t *testing.T) {
+func recoveryFixture(t *testing.T) (v10Fixture, *retention.Service, func() string, func(string, domain.Role) *client.Client) {
+	t.Helper()
 	f := newV10Fixture(t, "arka-recovery")
 	ctx := f.ctx
 	service := retention.NewService(f.store, f.store, f.store, f.kernel.ResolveBlobStore, nil)
@@ -33,6 +34,12 @@ func TestLiveRetentionRecovery(t *testing.T) {
 		mustV10(t, err)
 		return client.New(url, token)
 	}
+	return f, service, start, login
+}
+
+func TestLiveRetentionRecovery(t *testing.T) {
+	f, service, start, login := recoveryFixture(t)
+	ctx := f.ctx
 	admin, other, reader := login("operator", domain.RoleAdmin), login("other", domain.RoleAdmin), login("reader", domain.RoleMember)
 	repo, err := admin.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "restore-test", Type: "hosted", Format: "raw"})
 	mustV10(t, err)
@@ -275,5 +282,135 @@ func TestLiveRetentionRecovery(t *testing.T) {
 	after := totals(usage())
 	if after.CollectedBytes-before.CollectedBytes != a.SizeBytes || after.RemovedBytes-before.RemovedBytes != 2*a.SizeBytes {
 		t.Fatal(before, after)
+	}
+}
+
+func TestLiveManualRecovery(t *testing.T) {
+	f, _, _, login := recoveryFixture(t)
+	ctx := f.ctx
+	admin, reader := login("operator", domain.RoleAdmin), login("reader", domain.RoleMember)
+	repo, err := admin.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "manual-bin", Type: "hosted", Format: "raw", WritePolicy: "allow"})
+	mustV10(t, err)
+	id, err := domain.ParseRepoID(repo.ID)
+	mustV10(t, err)
+	put := func(path, data string) {
+		content := []byte(f.namespace + data)
+		f.cleanupBlobs(t, content)
+		mustV10(t, admin.UploadAsset(ctx, repo.Name, path, bytes.NewReader(content), "application/octet-stream"))
+	}
+	path := "pkg/one"
+	put(path, "one")
+	put("pkg/two", "two")
+	put("pkg-sibling/x", "other")
+	saved, err := admin.UpsertRepositoryRetention(ctx, repo.ID, api.UpsertRetentionPolicyRequest{Enabled: true, ManualOnly: true, PathPrefix: "ci/", MinSizeBytes: 1})
+	mustV10(t, err)
+	settings, err := admin.SetRecoveryDays(ctx, repo.ID, api.SetRecoveryDaysRequest{ExpectedUpdatedAt: saved.UpdatedAt, Days: 3})
+	mustV10(t, err)
+	impact, err := admin.GetAssetDeleteImpact(ctx, repo.ID, &client.GetAssetDeleteImpactParams{Path: &path})
+	mustV10(t, err)
+	if impact.RecoveryDays != 3 {
+		t.Fatal(impact)
+	}
+	file := &client.DeleteRepositoryAssetParams{Path: path, RecoveryDays: &impact.RecoveryDays}
+	expectArkaStatus(t, admin.DeleteRepositoryAsset(ctx, repo.ID, file), 400)
+	file.ExpectedSha256 = &impact.SHA256
+	expectArkaStatus(t, reader.DeleteRepositoryAsset(ctx, repo.ID, file), 403)
+	settings, err = admin.SetRecoveryDays(ctx, repo.ID, api.SetRecoveryDaysRequest{ExpectedUpdatedAt: settings.UpdatedAt, Days: 5})
+	mustV10(t, err)
+	expectArkaStatus(t, admin.DeleteRepositoryAsset(ctx, repo.ID, file), 409)
+	_, err = f.store.GetAssetByPath(ctx, id, path)
+	mustV10(t, err)
+	// Holds and protected prefixes apply to retention runs, never an
+	// explicitly reviewed manual deletion or its receipt.
+	_, err = admin.SetRetentionProtection(ctx, repo.ID, api.SetRetentionProtectionRequest{ExpectedUpdatedAt: settings.UpdatedAt, BuildProtection: "off", ProtectedPrefix: "pkg/"})
+	mustV10(t, err)
+	mustV10(t, admin.ChangeRetentionHolds(ctx, repo.ID, api.ChangeRetentionHoldsRequest{Action: "protect", Targets: []api.RetentionHoldTarget{{Path: path, SHA256: impact.SHA256}}}))
+	days := 5
+	file.RecoveryDays = &days
+	mustV10(t, admin.DeleteRepositoryAsset(ctx, repo.ID, file))
+	receipt := func(target string, count int64) string {
+		h, err := admin.ListRetentionHistory(ctx, repo.ID, nil)
+		mustV10(t, err)
+		if h.Total != count || h.Items[0].ManualTarget != target || h.Items[0].RecoverUntil == nil || h.Items[0].Scheduled || h.Items[0].LogicalBytes == 0 {
+			t.Fatal(h)
+		}
+		plan := h.Items[0].PlanID
+		items, err := admin.ListRetentionHistoryItems(ctx, repo.ID, plan, nil)
+		mustV10(t, err)
+		if items.Total != count || items.Items[0].Path != path {
+			t.Fatal(items)
+		}
+		_, err = admin.RunRepositoryRetention(ctx, repo.ID, api.RetentionRunRequest{PlanID: plan})
+		expectArkaStatus(t, err, 409)
+		return plan
+	}
+	restore := func(plan string, count int64) {
+		preview := api.RestoreRetentionRequest{Action: "preview"}
+		_, err := reader.RestoreRetention(ctx, repo.ID, plan, preview)
+		expectArkaStatus(t, err, 403)
+		r, err := admin.RestoreRetention(ctx, repo.ID, plan, preview)
+		mustV10(t, err)
+		if r.Files != count || r.Token == "" {
+			t.Fatal(r)
+		}
+		result, err := admin.RestoreRetention(ctx, repo.ID, plan, api.RestoreRetentionRequest{Action: "restore", Token: r.Token})
+		mustV10(t, err)
+		if result.RestoredAt == nil {
+			t.Fatal(result)
+		}
+		a, err := f.store.GetAssetByPath(ctx, id, path)
+		mustV10(t, err)
+		if a.SHA256 != impact.SHA256 {
+			t.Fatal(a)
+		}
+	}
+	restore(receipt(path, 1), 1)
+	bin := func(want int64) {
+		h, err := admin.ListRetentionHistory(ctx, repo.ID, &client.ListRetentionHistoryParams{RecoverableOnly: new(true)})
+		mustV10(t, err)
+		if h.Total != want {
+			t.Fatal(h)
+		}
+	}
+	bin(0)
+	preview := func() api.DeleteDirectoryRequest {
+		d, err := admin.PreviewDirectoryDelete(ctx, repo.ID, api.PreviewDirectoryDeleteRequest{Prefix: "pkg/"})
+		mustV10(t, err)
+		if d.RecoveryDays != 5 || d.Fingerprint == "" || d.MatchedCount != 2 {
+			t.Fatal(d)
+		}
+		return api.DeleteDirectoryRequest{Prefix: d.Prefix, ConfirmPrefix: d.Prefix, ExpectedFingerprint: d.Fingerprint, RecoveryDays: d.RecoveryDays}
+	}
+	directory := preview()
+	put("pkg/two", "new")
+	_, err = admin.DeleteRepositoryDirectory(ctx, repo.ID, directory)
+	expectArkaStatus(t, err, 409)
+	directory.ExpectedFingerprint = ""
+	_, err = admin.DeleteRepositoryDirectory(ctx, repo.ID, directory)
+	expectArkaStatus(t, err, 400)
+	_, err = admin.DeleteRepositoryDirectory(ctx, repo.ID, preview())
+	mustV10(t, err)
+	plan := receipt("pkg/", 2)
+	bin(1)
+	_, err = f.store.GetAssetByPath(ctx, id, "pkg-sibling/x")
+	mustV10(t, err)
+	put("pkg/two", "occupied")
+	collision, err := admin.RestoreRetention(ctx, repo.ID, plan, api.RestoreRetentionRequest{Action: "preview"})
+	mustV10(t, err)
+	if collision.Conflicts != 1 || collision.Token != "" {
+		t.Fatal(collision)
+	}
+	mustV10(t, admin.DeleteRepositoryAsset(ctx, repo.ID, &client.DeleteRepositoryAssetParams{Path: "pkg/two"}))
+	restore(plan, 2)
+	bin(0)
+	a, err := f.store.GetAssetByPath(ctx, id, "pkg/two")
+	mustV10(t, err)
+	if a.SHA256 != sha256Hex([]byte(f.namespace+"new")) {
+		t.Fatal(a)
+	}
+	summary, err := admin.GetRetentionOverview(ctx, nil)
+	mustV10(t, err)
+	if summary.Total != 0 {
+		t.Fatal(summary)
 	}
 }

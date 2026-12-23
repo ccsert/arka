@@ -115,6 +115,10 @@ export type AssetDeleteImpact = {
      * Only platform admins can see relationships and file holds
      */
     detailed: boolean;
+    /**
+     * Direct references declared by a named object, without traversing child content
+     */
+    direct?: DirectReferences;
     held: boolean;
     /**
      * Up to twenty recorded build relationships
@@ -130,10 +134,26 @@ export type AssetDeleteImpact = {
     otherPaths: number;
     path: string;
     /**
+     * Send this period with the reviewed deletion to require a recoverable batch
+     */
+    recoveryDays?: number;
+    /**
      * Up to ten other paths, named references first
      */
     relatedPaths: Array<string>;
     sha256: string;
+    /**
+     * References in other repositories, not dependency edges
+     */
+    sharedPaths?: number;
+    /**
+     * Other repositories referencing this physical blob
+     */
+    sharedRepositories?: number;
+    /**
+     * Up to ten other repositories referencing this blob, admin only
+     */
+    sharedRepositoryNames?: Array<string> | null;
     /**
      * Other files associated with this artifact version
      */
@@ -1022,7 +1042,15 @@ export type DeleteDirectoryRequest = {
      * Must exactly match the submitted prefix
      */
     confirmPrefix: string;
+    /**
+     * Reject changes to any file since preview
+     */
+    expectedFingerprint?: string;
     prefix: string;
+    /**
+     * Require the previewed recovery period and fingerprint. Omit for permanent deletion
+     */
+    recoveryDays?: number;
 };
 
 export type DeleteRepositoryNamedReferencesRequest = {
@@ -1037,6 +1065,24 @@ export type DeleteRepositoryNamedReferencesRequest = {
     subject: string;
 };
 
+export type DirectReferences = {
+    /**
+     * Other blobs including configuration
+     */
+    blobs: number;
+    /**
+     * False when unavailable, unsupported or above the 1 MiB preview limit
+     */
+    complete: boolean;
+    /**
+     * First ten direct descriptors in manifest, layer, then blob order
+     */
+    digests?: Array<string> | null;
+    layers: number;
+    manifests: number;
+    subject?: string;
+};
+
 export type DirectoryDeletePreviewResponse = {
     /**
      * A URL to the JSON Schema for this object.
@@ -1048,11 +1094,16 @@ export type DirectoryDeletePreviewResponse = {
      */
     companionCount?: number;
     deniedCount: number;
+    fingerprint?: string;
     matchedCount: number;
     /**
      * Normalized repository-relative directory prefix
      */
     prefix: string;
+    /**
+     * Send this period with the reviewed deletion to require a recoverable batch
+     */
+    recoveryDays?: number;
     /**
      * Up to 20 deletable paths in lexical order
      */
@@ -2492,6 +2543,10 @@ export type RetentionHistoryEntry = {
     inventory?: RetentionInventory;
     limits?: RetentionSchedule;
     logicalBytes: number;
+    /**
+     * Manually deleted path, with a trailing slash for a directory
+     */
+    manualTarget?: string;
     planId: string;
     policyUpdatedAt: string;
     recordedAt: string;
@@ -3081,7 +3136,7 @@ export type SetRecoveryDaysRequest = {
      */
     readonly $schema?: string;
     /**
-     * Protection for future retention runs. Zero disables new holds.
+     * Protection for future retention runs and reviewed management deletions that request recovery. Zero disables new holds.
      */
     days: number;
     expectedUpdatedAt: string;
@@ -4097,6 +4152,10 @@ export type AssetDeleteImpactWritable = {
      * Only platform admins can see relationships and file holds
      */
     detailed: boolean;
+    /**
+     * Direct references declared by a named object, without traversing child content
+     */
+    direct?: DirectReferences;
     held: boolean;
     /**
      * Up to twenty recorded build relationships
@@ -4112,10 +4171,26 @@ export type AssetDeleteImpactWritable = {
     otherPaths: number;
     path: string;
     /**
+     * Send this period with the reviewed deletion to require a recoverable batch
+     */
+    recoveryDays?: number;
+    /**
      * Up to ten other paths, named references first
      */
     relatedPaths: Array<string>;
     sha256: string;
+    /**
+     * References in other repositories, not dependency edges
+     */
+    sharedPaths?: number;
+    /**
+     * Other repositories referencing this physical blob
+     */
+    sharedRepositories?: number;
+    /**
+     * Up to ten other repositories referencing this blob, admin only
+     */
+    sharedRepositoryNames?: Array<string> | null;
     /**
      * Other files associated with this artifact version
      */
@@ -4666,7 +4741,15 @@ export type DeleteDirectoryRequestWritable = {
      * Must exactly match the submitted prefix
      */
     confirmPrefix: string;
+    /**
+     * Reject changes to any file since preview
+     */
+    expectedFingerprint?: string;
     prefix: string;
+    /**
+     * Require the previewed recovery period and fingerprint. Omit for permanent deletion
+     */
+    recoveryDays?: number;
 };
 
 export type DeleteRepositoryNamedReferencesRequestWritable = {
@@ -4684,11 +4767,16 @@ export type DirectoryDeletePreviewResponseWritable = {
      */
     companionCount?: number;
     deniedCount: number;
+    fingerprint?: string;
     matchedCount: number;
     /**
      * Normalized repository-relative directory prefix
      */
     prefix: string;
+    /**
+     * Send this period with the reviewed deletion to require a recoverable batch
+     */
+    recoveryDays?: number;
     /**
      * Up to 20 deletable paths in lexical order
      */
@@ -5714,7 +5802,7 @@ export type SetAssetPropertiesRequestWritable = {
 
 export type SetRecoveryDaysRequestWritable = {
     /**
-     * Protection for future retention runs. Zero disables new holds.
+     * Protection for future retention runs and reviewed management deletions that request recovery. Zero disables new holds.
      */
     days: number;
     expectedUpdatedAt: string;
@@ -8454,6 +8542,10 @@ export type DeleteRepositoryAssetData = {
     query: {
         path: string;
         /**
+         * Require the previewed recovery period and expectedSha256. Omit for permanent deletion
+         */
+        recoveryDays?: number;
+        /**
          * Reject a replacement or missing file under the repository write lock
          */
         expectedSha256?: string;
@@ -9223,6 +9315,10 @@ export type ListRetentionHistoryData = {
     query?: {
         limit?: number;
         offset?: number;
+        /**
+         * Only unexpired batches that have not been restored
+         */
+        recoverableOnly?: boolean;
     };
     url: '/api/v1/repositories/{id}/retention/history';
 };

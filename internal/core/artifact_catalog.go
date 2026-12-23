@@ -138,7 +138,7 @@ func (k *Kernel) DeleteCatalogAsset(ctx context.Context, actor domain.Principal,
 			id = selection.ArtifactID.String()
 		}
 	}
-	_, err := k.deleteSelectedAssets(ctx, actor, repo, selection, action, id)
+	_, err := k.deleteSelectedAssets(ctx, actor, repo, selection, action, id, DirectoryReview{})
 	return err
 }
 

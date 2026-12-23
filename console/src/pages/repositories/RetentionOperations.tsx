@@ -1,5 +1,5 @@
 import { RestoreAction } from './RetentionRecovery';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarClock, History } from 'lucide-react';
@@ -133,7 +133,7 @@ function Pages({ offset, total, go }: { offset: number; total: number; go: (n: n
   </div>;
 }
 
-function HistoryPaths({ id, planId }: { id: string; planId: string }) {
+function HistoryPaths({ id, planId, manual }: { id: string; planId: string; manual: boolean }) {
   const { t } = useI18n();
   const [offset, go] = useState(0);
   const items = useQuery({
@@ -145,9 +145,9 @@ function HistoryPaths({ id, planId }: { id: string; planId: string }) {
   return <div className="divide-y divide-[var(--border-subtle)]">
     {items.data.items?.map((row) => <div key={row.path} className="py-2">
       <code className="break-all text-xs">{row.path}</code>
-      <p className={muted}>{row.derived ? t('retention.derivedReason') : row.policies?.length
+      {!manual && <p className={muted}>{row.derived ? t('retention.derivedReason') : row.policies?.length
         ? t('library.selected', { names: row.policies.join(' · ') })
-        : t('retention.matchingGroups', { groups: row.ruleGroups?.join(', ') ?? '' })}</p>
+        : t('retention.matchingGroups', { groups: row.ruleGroups?.join(', ') ?? '' })}</p>}
     </div>)}
     <Pages offset={offset} go={go} total={items.data.total} />
   </div>;
@@ -157,40 +157,48 @@ export function RetentionHistory({ id, name }: { id: string; name: string }) {
   const { t } = useI18n();
   const [params, setParams] = useSearchParams();
   const [manual, setManual] = useState(false);
-  const linked = params.get('history') === '1';
+  const bin = params.get('history') === 'bin';
+  const linked = bin || params.get('history') === '1';
   const open = manual || linked;
   const setOpen = (show: boolean) => {
     setManual(show);
     if (!show && linked) {
       const next = new URLSearchParams(params);
       next.delete('history');
+      if (bin) next.delete('tab');
       setParams(next, { replace: true });
     }
   };
   const [offset, go] = useState(0);
   const [selected, select] = useState('');
+  useEffect(() => { go(0); select(''); }, [bin]);
   const history = useQuery({
-    queryKey: ['repository', id, 'history', offset], enabled: open,
-    queryFn: async () => unwrap(await listRetentionHistory({ path: { id }, query: { offset, limit: pageSize } })),
+    queryKey: ['repository', id, 'history', bin, offset], enabled: open,
+    queryFn: async () => unwrap(await listRetentionHistory({ path: { id }, query: { offset, limit: pageSize, recoverableOnly: bin } })),
   });
+  useEffect(() => {
+    if (history.data && offset && offset >= history.data.total) go(Math.max(0, offset - pageSize));
+  }, [history.data, offset]);
   return <>
     <Button size="sm" variant="secondary" onClick={() => { go(0); select(''); setOpen(true); }}>
       <History className="size-4" />{t('daily.history')}
     </Button>
-    {open && <Modal open size="xl" title={t('daily.history')} description={name} onOpenChange={setOpen}>
-      <p className={muted}>{t('daily.historyHint')}</p>
+    {open && <Modal open size="xl" title={t(bin ? 'recovery.bin' : 'daily.history')} description={name} onOpenChange={setOpen}>
+      <p className={muted}>{t(bin ? 'recovery.binHint' : 'daily.historyHint')}</p>
       {history.isError ? <ErrorState compact error={history.error} onRetry={() => void history.refetch()} />
         : !history.data ? <p className={muted}>{t('common.loading')}</p>
-        : !history.data.total ? <p className="py-8 text-center text-sm">{t('daily.empty')}</p> : <>
+        : !history.data.total ? <p className="py-8 text-center text-sm">{t(bin ? 'recovery.binEmpty' : 'daily.empty')}</p> : <>
           {history.data.items?.map((row) => <div key={row.planId} className="mt-3 space-y-2 border-t border-[var(--border-subtle)] pt-3">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <StatusBadge tone={row.blockedBy ? 'warning' : 'success'}>{t(row.restoredAt ? 'recovery.done' : row.blockedBy ? 'daily.blocked' : 'daily.done')}</StatusBadge>
-              <span>{t(row.scheduled ? 'retention.mode.scheduled' : 'retention.mode.manual')}</span>
+              <span>{row.manualTarget ? t(row.manualTarget.endsWith('/') ? 'recovery.directory' : 'recovery.file')
+                : t(row.scheduled ? 'retention.mode.scheduled' : 'retention.mode.manual')}</span>
               <span className={muted}>{formatDate(row.recordedAt)}</span>
               {row.files > 0 && <Button size="sm" variant="ghost" className="ml-auto" onClick={() => select(selected === row.planId ? '' : row.planId)}>
-                {t(selected === row.planId ? 'daily.hide' : 'daily.details')}
+                {t(selected === row.planId ? 'daily.hide' : row.manualTarget ? 'recovery.showFiles' : 'daily.details')}
               </Button>}
             </div>
+            {row.manualTarget && <p className="break-all font-mono text-xs">{row.manualTarget}</p>}
             <div className="text-sm">{t(row.restoredAt ? 'recovery.count' : row.blockedBy ? 'daily.candidates' : 'daily.deleted', { count: row.files, size: formatBytes(row.logicalBytes) })}</div>
             {row.inventory && <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-[var(--text-secondary)]">
               <span>{t('cleanupOverview.inventory', { before: row.inventory.beforeFiles, after: row.inventory.afterFiles })}</span>
@@ -202,7 +210,7 @@ export function RetentionHistory({ id, name }: { id: string; name: string }) {
             {!!row.versions?.length && <p className={muted}>{row.versions.join(' · ')}</p>}
             <p className="break-all font-mono text-[11px] text-[var(--text-muted)]">{row.planId}</p>
             {row.recoverUntil && <RestoreAction id={id} row={row} showFiles={() => select(row.planId)} />}
-            {selected === row.planId && <HistoryPaths id={id} planId={row.planId} />}
+            {selected === row.planId && <HistoryPaths key={row.planId} id={id} planId={row.planId} manual={!!row.manualTarget} />}
           </div>)}
           <Pages offset={offset} go={(n) => { select(''); go(n); }} total={history.data.total} />
         </>}

@@ -42,7 +42,7 @@ func (s *Store) WalkSelectedAssets(ctx context.Context, repo domain.RepoID, sele
 		return err
 	}
 	rows, err := s.readQueries(ctx).Query(ctx, `
-		SELECT a.id, a.path, a.size_bytes, c.namespace, c.name, c.version
+		SELECT a.id, a.path, a.sha256, a.size_bytes, c.namespace, c.name, c.version
 		FROM assets a LEFT JOIN artifacts c ON c.id = a.artifact_id AND c.repo_id = a.repo_id
 		WHERE a.repo_id = $1 AND `+predicate+` ORDER BY a.path
 	`, repo, value)
@@ -53,7 +53,7 @@ func (s *Store) WalkSelectedAssets(ctx context.Context, repo domain.RepoID, sele
 	for rows.Next() {
 		var asset spi.SelectedAsset
 		var namespace, name, version *string
-		if err := rows.Scan(&asset.ID, &asset.Path, &asset.SizeBytes, &namespace, &name, &version); err != nil {
+		if err := rows.Scan(&asset.ID, &asset.Path, &asset.SHA256, &asset.SizeBytes, &namespace, &name, &version); err != nil {
 			return domain.Internal("read asset selected for deletion", err)
 		}
 		if name != nil {

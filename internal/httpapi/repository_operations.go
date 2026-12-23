@@ -24,7 +24,12 @@ func (s *Server) registerRepositoryOperations() {
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		out := api.AssetDeleteImpact{Path: v.Path, SHA256: v.SHA256, SizeBytes: v.SizeBytes, Detailed: v.Detailed, Held: v.Held, OtherPaths: v.OtherPaths, Siblings: v.Siblings, NamedReferences: v.NamedReferences, RelatedPaths: append([]string{}, v.RelatedPaths...), Items: []api.AssetBuildUse{}, Total: v.Total}
+		out := api.AssetDeleteImpact{
+			SharedRepositories: v.SharedRepositories, SharedPaths: v.SharedPaths, SharedRepositoryNames: v.SharedRepositoryNames,
+			RecoveryDays: v.RecoveryDays, Path: v.Path, SHA256: v.SHA256, SizeBytes: v.SizeBytes, Detailed: v.Detailed, Held: v.Held, OtherPaths: v.OtherPaths, Siblings: v.Siblings, NamedReferences: v.NamedReferences, RelatedPaths: append([]string{}, v.RelatedPaths...), Items: []api.AssetBuildUse{}, Total: v.Total}
+		if direct := v.Direct; direct != nil {
+			out.Direct = &api.DirectReferences{Complete: direct.Complete, Manifests: direct.Manifests, Layers: direct.Layers, Blobs: direct.Blobs, Subject: direct.Subject, Digests: direct.Digests}
+		}
 		for _, b := range v.Builds {
 			out.Items = append(out.Items, api.AssetBuildUse{BuildID: b.BuildID.String(), Name: b.Name, Number: b.Number, Kind: b.Kind})
 		}

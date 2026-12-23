@@ -15,3 +15,18 @@ type RecoveryStore interface {
 	CompleteRestore(context.Context, domain.RestoreRequest, int64) (time.Time, error)
 	ReleaseExpiredRecovery(context.Context) error
 }
+
+// ManualDeletion is captured before the catalog mutation in the same publication.
+// A directory target includes its trailing slash.
+type ManualDeletion struct {
+	RepoID  domain.RepoID
+	ActorID domain.UserID
+	Target  string
+	Days    int
+	IDs     []domain.AssetID
+}
+
+type ManualRecoveryStore interface {
+	ManualRecoveryDays(context.Context, domain.RepoID) (int, error)
+	HoldManualDeletion(context.Context, ManualDeletion) error
+}

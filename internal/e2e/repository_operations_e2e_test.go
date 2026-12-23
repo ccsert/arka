@@ -72,6 +72,11 @@ func TestLiveAssetDeleteImpact(t *testing.T) {
 			t.Fatal(path)
 		}
 	}
+	other, err := c.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "other-private", Format: "raw", Type: "hosted"})
+	mustOperations(t, err)
+	if f.put(t, other.Name, "private/file", []byte("same"), "text/plain") != 201 {
+		t.Fatal("other upload")
+	}
 	_, err = c.CreateBuild(ctx, api.CreateBuildRequest{Name: "ci-test", Number: "11", Status: "success", Artifacts: []api.BuildArtifactReference{{RepositoryID: r.ID, Path: "ci/output"}}})
 	mustOperations(t, err)
 	_, err = c.CreateBuild(ctx, api.CreateBuildRequest{Name: "ci-test", Number: "12", Status: "success", Artifacts: []api.BuildArtifactReference{{RepositoryID: r.ID, Path: "private/copy"}}, Dependencies: []api.BuildDependency{{RepositoryID: &r.ID, Path: "ci/output"}}})
@@ -90,11 +95,14 @@ func TestLiveAssetDeleteImpact(t *testing.T) {
 	mustOperations(t, err)
 	page, err := member.GetAssetDeleteImpact(ctx, r.ID, input)
 	mustOperations(t, err)
-	if page.Detailed || page.Total != 0 || len(page.RelatedPaths) != 0 || len(page.Items) != 0 {
+	if page.Detailed || page.SharedRepositories != 0 || page.SharedPaths != 0 || len(page.SharedRepositoryNames) != 0 || page.Total != 0 || len(page.RelatedPaths) != 0 || len(page.Items) != 0 {
 		t.Fatal(page)
 	}
 	page, err = c.GetAssetDeleteImpact(ctx, r.ID, input)
 	mustOperations(t, err)
+	if page.SharedRepositories != 1 || page.SharedPaths != 1 || len(page.SharedRepositoryNames) != 1 || page.SharedRepositoryNames[0] != other.Name {
+		t.Fatal(page)
+	}
 	if !page.Detailed || page.Total != 2 || page.OtherPaths != 1 || page.Items[0].Kind != "dependency" || page.Items[1].Kind != "output" {
 		t.Fatal(page)
 	}

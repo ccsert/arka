@@ -11,18 +11,22 @@ import (
 
 const historyFilter = ` FROM retention_run_plans WHERE repo_id=$1 AND recorded_at>=now()-interval '30 days'`
 
-func (s *Store) RetentionHistory(ctx context.Context, id domain.RepoID, limit, offset int) ([]domain.RetentionHistoryEntry, int64, error) {
+func (s *Store) RetentionHistory(ctx context.Context, id domain.RepoID, limit, offset int, recoverableOnly bool) ([]domain.RetentionHistoryEntry, int64, error) {
+	filter := historyFilter
+	if recoverableOnly {
+		filter += " AND recover_until>now() AND restored_at IS NULL"
+	}
 	var total int64
 	items := []domain.RetentionHistoryEntry{}
 	err := s.WithReadSnapshot(ctx, func(ctx context.Context) error {
 		db := s.readQueries(ctx)
-		if err := db.QueryRow(ctx, "SELECT count(*)"+historyFilter, id).Scan(&total); err != nil {
+		if err := db.QueryRow(ctx, "SELECT count(*)"+filter, id).Scan(&total); err != nil {
 			return domain.Internal("count retention history", err)
 		}
-		rows, err := db.Query(ctx, `SELECT id,actor_id,recorded_at,policy_updated_at,
+		rows, err := db.Query(ctx, `SELECT id,actor_id,recorded_at,policy_updated_at,coalesce(manual_target,''),
  COALESCE(result->>'BlockedBy',''),(result->>'DeletedAssets')::bigint,
  (result->>'ReclaimedBytes')::bigint,COALESCE((result->>'RepositoryFiles')::bigint,0),
- recover_until,restored_at,NULLIF(result->'Limit','null'::jsonb),result->'Versions',result->'Inventory'`+historyFilter+" ORDER BY recorded_at DESC,id DESC LIMIT $2 OFFSET $3", id, limit, offset)
+ recover_until,restored_at,NULLIF(result->'Limit','null'::jsonb),result->'Versions',result->'Inventory'`+filter+" ORDER BY recorded_at DESC,id DESC LIMIT $2 OFFSET $3", id, limit, offset)
 		if err != nil {
 			return domain.Internal("list retention history", err)
 		}
@@ -30,7 +34,7 @@ func (s *Store) RetentionHistory(ctx context.Context, id domain.RepoID, limit, o
 		for rows.Next() {
 			var item domain.RetentionHistoryEntry
 			var limits []byte
-			if err := rows.Scan(&item.ID, &item.ActorID, &item.RecordedAt, &item.PolicyUpdatedAt, &item.BlockedBy, &item.Files, &item.Bytes, &item.RepositoryFiles, &item.RecoverUntil, &item.RestoredAt, &limits, &item.Versions, &item.Inventory); err != nil {
+			if err := rows.Scan(&item.ID, &item.ActorID, &item.RecordedAt, &item.PolicyUpdatedAt, &item.ManualTarget, &item.BlockedBy, &item.Files, &item.Bytes, &item.RepositoryFiles, &item.RecoverUntil, &item.RestoredAt, &limits, &item.Versions, &item.Inventory); err != nil {
 				return domain.Internal("read retention history", err)
 			}
 			if limits != nil {
@@ -74,7 +78,7 @@ func (s *Store) RetentionOverview(ctx context.Context, days, limit, offset int) 
  coalesce(blocked,coalesce(result->>'BlockedBy','')<>'') AS stopped,
  coalesce(removed_files,(result->>'DeletedAssets')::bigint) AS files,
  coalesce(removed_bytes,(result->>'ReclaimedBytes')::bigint) AS bytes
- FROM retention_run_plans WHERE recorded_at >= now()-$1::int*interval '24 hours'
+ FROM retention_run_plans WHERE manual_target IS NULL AND recorded_at >= now()-$1::int*interval '24 hours'
  ), grouped AS (
  SELECT repo_id,count(*) FILTER (WHERE NOT stopped) AS completed,count(*) FILTER (WHERE stopped) AS blocked,
  coalesce(sum(files) FILTER (WHERE NOT stopped),0)::bigint AS removed_files,

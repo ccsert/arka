@@ -3,7 +3,7 @@ import { Suspense, lazy, useEffect, useRef, useState, type ComponentType, type L
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowUpRight } from 'lucide-react';
+import { ArchiveRestore, ArrowLeft, ArrowUpRight } from 'lucide-react';
 import {
   deleteRepositoryAsset,
   getAssetDeleteImpact,
@@ -199,11 +199,12 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
     },
   });
   const deleteAssetMut = useMutation({
-    mutationFn: async ({ target, expectedSha256 }: { target: AssetDeleteTarget; expectedSha256: string }) =>
-      unwrapVoid(await deleteRepositoryAsset({ path: { id: target.repoId }, query: { path: target.path, expectedSha256 } })),
-    onSuccess: (_result, { target }) => {
+    mutationFn: async ({ target, expectedSha256, recoveryDays }: { target: AssetDeleteTarget; expectedSha256: string; recoveryDays?: number }) =>
+      unwrapVoid(await deleteRepositoryAsset({ path: { id: target.repoId }, query: { path: target.path, expectedSha256, ...(recoveryDays ? { recoveryDays } : {}) } })),
+    onSuccess: (_result, { target, recoveryDays }) => {
       setPendingDeleteAsset((current) => current === target ? null : current);
-      toast.success(t('toast.deleted'));
+      toast.success(recoveryDays ? t('recovery.moved', { days: recoveryDays }) : t('toast.deleted'));
+      void qc.invalidateQueries({ queryKey: ['repositories'] });
       void qc.invalidateQueries({ queryKey: ['repository', target.repoId] });
       void qc.invalidateQueries({ queryKey: ['search'] });
       const name = repoQuery.data?.name;
@@ -325,6 +326,17 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
           </div>
         </div>
 
+        {isAdmin && tab === 'assets' && repo.type === 'hosted' &&
+          formatsQuery.data?.items?.some((f) => f.name === repo.format && f.capabilities.retentionRecovery) && (
+          <Button size="sm" variant="secondary" onClick={() => {
+            const next = new URLSearchParams(searchParams);
+            next.set('tab', 'retention');
+            next.set('history', 'bin');
+            setSearchParams(next);
+          }}>
+            <ArchiveRestore className="size-4" />{t('recovery.bin')}
+          </Button>
+        )}
         {isAdmin && repo.type === 'proxy' && (
           <Button
             size="sm"
@@ -440,14 +452,14 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
         title={t('confirm.deleteAssetTitle')}
         description={t('confirm.deleteAssetDesc')}
         targetName={pendingDeleteAsset?.path}
-        confirmLabel={t('common.delete')}
+        confirmLabel={t(deleteImpact.data?.recoveryDays ? 'recovery.move' : 'common.delete')}
         loading={deleteAssetMut.isPending}
         confirmDisabled={!deleteImpact.isSuccess || deleteAssetMut.isError}
         confirmCheckboxLabel={deleteImpact.data && (deleteImpact.data.held || deleteImpact.data.total > 0)
           ? t('impact.ack') : undefined}
         onConfirm={() => {
           if (pendingDeleteAsset?.repoId === id && deleteImpact.isSuccess && !deleteAssetMut.isError)
-            deleteAssetMut.mutate({ target: pendingDeleteAsset, expectedSha256: deleteImpact.data.sha256 });
+            deleteAssetMut.mutate({ target: pendingDeleteAsset, expectedSha256: deleteImpact.data.sha256, recoveryDays: deleteImpact.data.recoveryDays });
         }}
       >
         {deleteImpact.isPending && <p role="status">{t('common.loading')}</p>}

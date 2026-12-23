@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"io"
 	"strings"
 
 	"github.com/ccsert/arka/internal/auth"
@@ -11,6 +12,7 @@ import (
 
 func (k *Kernel) AssetDeleteImpact(ctx context.Context, p domain.Principal, id domain.RepoID, path, subject, name string) (domain.AssetImpact, error) {
 	var result domain.AssetImpact
+	var inspect func(context.Context) domain.DirectReferences
 	err := k.withReadSnapshot(ctx, func(ctx context.Context) error {
 		repo, err := k.store.GetRepository(ctx, id)
 		if err != nil {
@@ -57,16 +59,46 @@ func (k *Kernel) AssetDeleteImpact(ctx context.Context, p domain.Principal, id d
 				return err
 			}
 			result.Detailed = true
+			// Avoid holding a PostgreSQL snapshot during object storage I/O.
+			if provider, ok := driver.(spi.NamedReferenceInspector); ok && name != "" && repo.Type == domain.RepoTypeHosted {
+				inspect = func(ctx context.Context) domain.DirectReferences {
+					const maxPreviewBytes = 1 << 20
+					if a.SizeBytes > maxPreviewBytes {
+						return domain.DirectReferences{}
+					}
+					current, body, err := k.GetAsset(ctx, repo, a.Path)
+					if err != nil {
+						return domain.DirectReferences{}
+					}
+					defer body.Close()
+					if current.ID != a.ID || current.SHA256 != a.SHA256 {
+						return domain.DirectReferences{}
+					}
+					data, err := io.ReadAll(io.LimitReader(body, maxPreviewBytes+1))
+					if err != nil || int64(len(data)) != a.SizeBytes {
+						return domain.DirectReferences{}
+					}
+					return provider.InspectNamedReference(data)
+				}
+			}
+		}
+		result.RecoveryDays, err = k.manualRecoveryDays(ctx, repo)
+		if err != nil {
+			return err
 		}
 		result.Path, result.SHA256, result.SizeBytes = a.Path, a.SHA256, a.SizeBytes
 		return nil
 	})
+	if err == nil && inspect != nil {
+		direct := inspect(ctx)
+		result.Direct = &direct
+	}
 	return result, err
 }
 
 // DeleteReviewedAsset verifies the bytes and current permission under the
 // same repository and RBAC locks used for a directory deletion.
-func (k *Kernel) DeleteReviewedAsset(ctx context.Context, p domain.Principal, id domain.RepoID, path, expected string) error {
+func (k *Kernel) DeleteReviewedAsset(ctx context.Context, p domain.Principal, id domain.RepoID, path, expected string, recoveryDays int) error {
 	store, ok := k.store.(spi.AssetMutationStore)
 	if !ok {
 		return domain.InvalidState("asset mutation unavailable")
@@ -89,6 +121,9 @@ func (k *Kernel) DeleteReviewedAsset(ctx context.Context, p domain.Principal, id
 				return domain.Conflict("file changed or disappeared after preview")
 			}
 			if err != nil {
+				return err
+			}
+			if err := k.holdManualDeletion(ctx, repo, current.UserID, path, recoveryDays, []domain.AssetID{a.ID}); err != nil {
 				return err
 			}
 			return k.DeleteAsset(ctx, repo, path)

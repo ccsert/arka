@@ -37,16 +37,30 @@ type AssetBuildUse struct {
 	Number  string `json:"number"`
 	Kind    string `json:"kind" enum:"output,dependency,promotion"`
 }
+type DirectReferences struct {
+	Complete  bool     `json:"complete" doc:"False when unavailable, unsupported or above the 1 MiB preview limit"`
+	Manifests int      `json:"manifests"`
+	Layers    int      `json:"layers"`
+	Blobs     int      `json:"blobs" doc:"Other blobs including configuration"`
+	Subject   string   `json:"subject,omitempty"`
+	Digests   []string `json:"digests,omitempty" doc:"First ten direct descriptors in manifest, layer, then blob order"`
+}
+
 type AssetDeleteImpact struct {
-	Path            string          `json:"path"`
-	SHA256          string          `json:"sha256"`
-	SizeBytes       int64           `json:"sizeBytes"`
-	Detailed        bool            `json:"detailed" doc:"Only platform admins can see relationships and file holds"`
-	Held            bool            `json:"held"`
-	OtherPaths      int64           `json:"otherPaths" doc:"Other paths referencing this blob in the same repository"`
-	Siblings        int64           `json:"siblings" doc:"Other files associated with this artifact version"`
-	NamedReferences int64           `json:"namedReferences" doc:"Other named references to this blob, including any also selected for deletion"`
-	RelatedPaths    []string        `json:"relatedPaths" nullable:"false" doc:"Up to ten other paths, named references first"`
-	Items           []AssetBuildUse `json:"items" nullable:"false" doc:"Up to twenty recorded build relationships"`
-	Total           int64           `json:"total"`
+	Direct                *DirectReferences `json:"direct,omitempty" doc:"Direct references declared by a named object, without traversing child content"`
+	SharedRepositories    int64             `json:"sharedRepositories,omitempty" doc:"Other repositories referencing this physical blob"`
+	SharedPaths           int64             `json:"sharedPaths,omitempty" doc:"References in other repositories, not dependency edges"`
+	SharedRepositoryNames []string          `json:"sharedRepositoryNames,omitempty" doc:"Up to ten other repositories referencing this blob, admin only"`
+	RecoveryDays          int               `json:"recoveryDays,omitempty" doc:"Send this period with the reviewed deletion to require a recoverable batch"`
+	Path                  string            `json:"path"`
+	SHA256                string            `json:"sha256"`
+	SizeBytes             int64             `json:"sizeBytes"`
+	Detailed              bool              `json:"detailed" doc:"Only platform admins can see relationships and file holds"`
+	Held                  bool              `json:"held"`
+	OtherPaths            int64             `json:"otherPaths" doc:"Other paths referencing this blob in the same repository"`
+	Siblings              int64             `json:"siblings" doc:"Other files associated with this artifact version"`
+	NamedReferences       int64             `json:"namedReferences" doc:"Other named references to this blob, including any also selected for deletion"`
+	RelatedPaths          []string          `json:"relatedPaths" nullable:"false" doc:"Up to ten other paths, named references first"`
+	Items                 []AssetBuildUse   `json:"items" nullable:"false" doc:"Up to twenty recorded build relationships"`
+	Total                 int64             `json:"total"`
 }

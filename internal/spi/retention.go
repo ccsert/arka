@@ -62,7 +62,7 @@ type RetentionPlanStore interface {
 type RetentionOperations interface {
 	RetentionOverview(context.Context, int, int, int) (domain.RetentionOverview, error)
 	SetRetentionSchedule(context.Context, domain.RetentionScheduleChange) error
-	RetentionHistory(context.Context, domain.RepoID, int, int) ([]domain.RetentionHistoryEntry, int64, error)
+	RetentionHistory(context.Context, domain.RepoID, int, int, bool) ([]domain.RetentionHistoryEntry, int64, error)
 	RetentionHistoryItems(context.Context, domain.RepoID, domain.RetentionPlanID, int, int) ([]domain.RetentionCandidate, int64, error)
 }
 

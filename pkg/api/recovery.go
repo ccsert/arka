@@ -4,7 +4,7 @@ import "time"
 
 type SetRecoveryDaysRequest struct {
 	ExpectedUpdatedAt time.Time `json:"expectedUpdatedAt"`
-	Days              int       `json:"days" minimum:"0" maximum:"30" doc:"Protection for future retention runs. Zero disables new holds."`
+	Days              int       `json:"days" minimum:"0" maximum:"30" doc:"Protection for future retention runs and reviewed management deletions that request recovery. Zero disables new holds."`
 }
 
 type RestoreRetentionRequest struct {

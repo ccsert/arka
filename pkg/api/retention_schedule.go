@@ -26,6 +26,7 @@ type RetentionInventory struct {
 }
 
 type RetentionHistoryEntry struct {
+	ManualTarget    string              `json:"manualTarget,omitempty" doc:"Manually deleted path, with a trailing slash for a directory"`
 	Inventory       *RetentionInventory `json:"inventory,omitempty" doc:"Transactional inventory including metadata changes, when recorded"`
 	RecoverUntil    *time.Time          `json:"recoverUntil,omitempty"`
 	RestoredAt      *time.Time          `json:"restoredAt,omitempty"`

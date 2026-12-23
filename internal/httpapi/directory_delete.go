@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/ccsert/arka/internal/auth"
+	"github.com/ccsert/arka/internal/core"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/pkg/api"
 	"github.com/danielgtaylor/huma/v2"
@@ -30,7 +31,7 @@ func (s *Server) registerDirectoryDeleteRoutes() {
 		return &struct {
 			Body api.DirectoryDeletePreviewResponse
 		}{Body: api.DirectoryDeletePreviewResponse{
-			Prefix: p.Prefix, MatchedCount: p.MatchedCount, CompanionCount: p.CompanionCount, TotalBytes: p.TotalBytes,
+			Fingerprint: p.Fingerprint, RecoveryDays: p.RecoveryDays, Prefix: p.Prefix, MatchedCount: p.MatchedCount, CompanionCount: p.CompanionCount, TotalBytes: p.TotalBytes,
 			SamplePaths: p.SamplePaths, DeniedCount: p.DeniedCount, Allowed: p.Allowed,
 		}}, nil
 	})
@@ -44,7 +45,7 @@ func (s *Server) registerDirectoryDeleteRoutes() {
 		if err != nil {
 			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
 		}
-		result, err := s.kernel.DeleteDirectory(ctx, auth.PrincipalFrom(ctx), id, input.Body.Prefix, input.Body.ConfirmPrefix)
+		result, err := s.kernel.DeleteDirectory(ctx, auth.PrincipalFrom(ctx), id, input.Body.Prefix, input.Body.ConfirmPrefix, core.DirectoryReview{Fingerprint: input.Body.ExpectedFingerprint, RecoveryDays: input.Body.RecoveryDays})
 		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}

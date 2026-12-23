@@ -244,7 +244,7 @@ export function canConfirmDirectoryDelete(
  * Returns null if confirmation does not strictly match.
  */
 export function buildDeleteDirectoryBody(
-  preview: Pick<DirectoryDeletePreviewResponse, 'allowed' | 'deniedCount' | 'prefix'> | null | undefined,
+  preview: Pick<DirectoryDeletePreviewResponse, 'allowed' | 'deniedCount' | 'prefix' | 'fingerprint' | 'recoveryDays'> | null | undefined,
   confirmPrefix: string,
 ): DeleteDirectoryRequest | null {
   if (!canConfirmDirectoryDelete(preview, confirmPrefix) || !preview) {
@@ -253,6 +253,8 @@ export function buildDeleteDirectoryBody(
   return {
     prefix: preview.prefix,
     confirmPrefix,
+    ...(preview.fingerprint ? { expectedFingerprint: preview.fingerprint } : {}),
+    ...(preview.recoveryDays ? { recoveryDays: preview.recoveryDays } : {}),
   };
 }
 

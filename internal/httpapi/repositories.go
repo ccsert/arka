@@ -437,6 +437,7 @@ func (s *Server) registerRepositoryRoutes() {
 	}, func(ctx context.Context, input *struct {
 		ID             string `path:"id" format:"uuid"`
 		Path           string `query:"path" required:"true" minLength:"1"`
+		RecoveryDays   int    `query:"recoveryDays" minimum:"0" maximum:"30" doc:"Require the previewed recovery period and expectedSha256. Omit for permanent deletion"`
 		ExpectedSHA256 string `query:"expectedSha256" pattern:"^[a-f0-9]{64}$" doc:"Reject a replacement or missing file under the repository write lock"`
 	}) (*struct{}, error) {
 		id, err := domain.ParseRepoID(input.ID)
@@ -450,8 +451,11 @@ func (s *Server) registerRepositoryRoutes() {
 		if err := s.kernel.Auth().AuthorizeRepositoryScope(ctx, auth.PrincipalFrom(ctx), repo, domain.PermWrite, s.kernel.AssetScope(repo, input.Path, nil)); err != nil {
 			return nil, toAPIError(ctx, err)
 		}
+		if input.RecoveryDays != 0 && input.ExpectedSHA256 == "" {
+			return nil, toAPIError(ctx, domain.InvalidInput("expectedSha256 is required for recovery"))
+		}
 		if input.ExpectedSHA256 != "" {
-			err = s.kernel.DeleteReviewedAsset(ctx, auth.PrincipalFrom(ctx), id, input.Path, input.ExpectedSHA256)
+			err = s.kernel.DeleteReviewedAsset(ctx, auth.PrincipalFrom(ctx), id, input.Path, input.ExpectedSHA256, input.RecoveryDays)
 		} else {
 			err = s.kernel.DeleteAsset(ctx, repo, input.Path)
 		}

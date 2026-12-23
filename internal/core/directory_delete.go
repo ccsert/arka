@@ -2,6 +2,9 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"strings"
 
 	"github.com/ccsert/arka/internal/auth"
@@ -11,7 +14,14 @@ import (
 
 const directoryDeleteSamples = 20
 
+type DirectoryReview struct {
+	Fingerprint  string
+	RecoveryDays int
+}
+
 type DirectoryDeletePreview struct {
+	DirectoryReview
+	ids            []domain.AssetID
 	Prefix         string
 	MatchedCount   int64
 	CompanionCount int64
@@ -60,13 +70,16 @@ func (k *Kernel) PreviewDirectoryDelete(ctx context.Context, actor domain.Princi
 		if err != nil {
 			return err
 		}
-		preview, err = k.previewAssetDeletion(ctx, mutations, repo, spi.AssetSelection{Directory: prefix}, check)
+		preview, err = k.previewAssetDeletion(ctx, mutations, repo, spi.AssetSelection{Directory: prefix}, check, false)
+		if err == nil && preview.Allowed && preview.MatchedCount > 0 {
+			preview.RecoveryDays, err = k.manualRecoveryDays(ctx, repo)
+		}
 		return err
 	})
 	return preview, err
 }
 
-func (k *Kernel) DeleteDirectory(ctx context.Context, actor domain.Principal, repoID domain.RepoID, raw, confirm string) (DirectoryDeleteResult, error) {
+func (k *Kernel) DeleteDirectory(ctx context.Context, actor domain.Principal, repoID domain.RepoID, raw, confirm string, review DirectoryReview) (DirectoryDeleteResult, error) {
 	prefix, err := directoryPrefix(raw)
 	if err != nil {
 		return DirectoryDeleteResult{}, err
@@ -74,7 +87,10 @@ func (k *Kernel) DeleteDirectory(ctx context.Context, actor domain.Principal, re
 	if raw != confirm {
 		return DirectoryDeleteResult{}, domain.InvalidInput("confirmPrefix must exactly match prefix")
 	}
-	return k.deleteSelectedAssets(ctx, actor, repoID, spi.AssetSelection{Directory: prefix}, "repository.directory.delete", repoID.String())
+	if review.RecoveryDays != 0 && review.Fingerprint == "" {
+		return DirectoryDeleteResult{}, domain.InvalidInput("a directory preview is required for recovery")
+	}
+	return k.deleteSelectedAssets(ctx, actor, repoID, spi.AssetSelection{Directory: prefix}, "repository.directory.delete", repoID.String(), review)
 }
 
 func (k *Kernel) hostedDeleteAccess(ctx context.Context, actor domain.Principal, repoID domain.RepoID) (domain.Repository, func(auth.ResourceScope) bool, error) {
@@ -99,17 +115,24 @@ func (k *Kernel) hostedDeleteAccess(ctx context.Context, actor domain.Principal,
 	return repo, check, nil
 }
 
-func (k *Kernel) previewAssetDeletion(ctx context.Context, mutations spi.AssetMutationStore, repo domain.Repository, selection spi.AssetSelection, check func(auth.ResourceScope) bool) (DirectoryDeletePreview, error) {
+func (k *Kernel) previewAssetDeletion(ctx context.Context, mutations spi.AssetMutationStore, repo domain.Repository, selection spi.AssetSelection, check func(auth.ResourceScope) bool, capture bool) (DirectoryDeletePreview, error) {
 	preview := DirectoryDeletePreview{Prefix: selection.Directory, SamplePaths: make([]string, 0, directoryDeleteSamples)}
 	writable := repo.CheckWrite() == nil
 	driver, _ := k.formats.Get(repo.Format)
 	presentation := spi.PresentationFor(driver)
+	digest := sha256.New()
 	err := mutations.WalkSelectedAssets(ctx, repo.ID, selection, func(a spi.SelectedAsset) {
 		preview.MatchedCount++
 		preview.TotalBytes += a.SizeBytes
 		if !writable || !check(k.storedAssetScope(repo, a.Path, a.Coordinate)) {
 			preview.DeniedCount++
 		} else if selection.Directory != "" {
+			// Paths are ordered by the store. Include identity and content so even a
+			// same-sized replacement beyond the sample invalidates confirmation.
+			fmt.Fprintf(digest, "%s\x00%s\x00%s\x00", a.ID.String(), a.Path, a.SHA256)
+			if capture {
+				preview.ids = append(preview.ids, a.ID)
+			}
 			if presentation.Role(a.Path, "").IsCompanion() {
 				preview.CompanionCount++
 			}
@@ -119,10 +142,13 @@ func (k *Kernel) previewAssetDeletion(ctx context.Context, mutations spi.AssetMu
 		}
 	})
 	preview.Allowed = writable && preview.DeniedCount == 0
+	if preview.Allowed && selection.Directory != "" {
+		preview.Fingerprint = hex.EncodeToString(digest.Sum(nil))
+	}
 	return preview, err
 }
 
-func (k *Kernel) deleteSelectedAssets(ctx context.Context, actor domain.Principal, repoID domain.RepoID, selection spi.AssetSelection, action, resourceID string) (DirectoryDeleteResult, error) {
+func (k *Kernel) deleteSelectedAssets(ctx context.Context, actor domain.Principal, repoID domain.RepoID, selection spi.AssetSelection, action, resourceID string, review DirectoryReview) (DirectoryDeleteResult, error) {
 	if !actor.Authenticated || actor.UserID.IsZero() {
 		return DirectoryDeleteResult{}, domain.Unauthorized("authentication required")
 	}
@@ -145,7 +171,7 @@ func (k *Kernel) deleteSelectedAssets(ctx context.Context, actor domain.Principa
 			if err := repo.CheckWrite(); err != nil {
 				return err
 			}
-			preview, err := k.previewAssetDeletion(ctx, mutations, repo, selection, check)
+			preview, err := k.previewAssetDeletion(ctx, mutations, repo, selection, check, review.RecoveryDays > 0)
 			if err != nil {
 				return err
 			}
@@ -154,6 +180,17 @@ func (k *Kernel) deleteSelectedAssets(ctx context.Context, actor domain.Principa
 			}
 			if preview.MatchedCount == 0 && selection.Directory == "" {
 				return domain.NotFound("content not found")
+			}
+			if review.Fingerprint != "" && preview.Fingerprint != review.Fingerprint {
+				return domain.Conflict("directory changed; preview again")
+			}
+			if review.RecoveryDays != 0 {
+				if preview.MatchedCount == 0 {
+					return domain.Conflict("directory is empty")
+				}
+				if err := k.holdManualDeletion(ctx, repo, current.UserID, selection.Directory+"/", review.RecoveryDays, preview.ids); err != nil {
+					return err
+				}
 			}
 			n, err := mutations.DeleteSelectedAssets(ctx, repoID, selection)
 			if err != nil {

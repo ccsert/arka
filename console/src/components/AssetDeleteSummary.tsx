@@ -6,6 +6,9 @@ import { useI18n } from '../lib/i18n';
 export function AssetDeleteSummary({ impact }: { impact: AssetDeleteImpact }) {
   const { t } = useI18n();
   return <div className="space-y-2 text-xs leading-5">
+    <p className="font-medium">{impact.recoveryDays
+      ? t('recovery.manualHint', { days: impact.recoveryDays })
+      : t('recovery.permanent')}</p>
     <p><code title={impact.sha256}>{impact.sha256.slice(0, 16)}…</code> · {formatBytes(impact.sizeBytes)}</p>
     {impact.detailed ? <>
       {impact.held && <p className="text-[var(--status-warning-text)]">{t('impact.held')}</p>}
@@ -22,6 +25,10 @@ export function AssetDeleteSummary({ impact }: { impact: AssetDeleteImpact }) {
       {impact.namedReferences > 0 && <p>{t('impact.tags', { count: impact.namedReferences })}</p>}
       {impact.relatedPaths.length > 0 && <div className="max-h-24 overflow-auto break-all font-mono text-[var(--text-secondary)]">
         {impact.relatedPaths.map((path) => <p key={path}>{path}</p>)}
+      </div>}
+      {!!impact.sharedRepositories && <div className="space-y-1">
+        <p>{t('impact.shared', { repos: impact.sharedRepositories, paths: impact.sharedPaths ?? 0 })}</p>
+        <p className="break-all font-mono text-[var(--text-secondary)]">{impact.sharedRepositoryNames?.join(' · ')}</p>
       </div>}
       <p className="text-[var(--text-muted)]">{t('impact.scope')}</p>
     </> : <p>{t('impact.limited')}</p>}

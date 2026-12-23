@@ -151,3 +151,28 @@ func verifyRecoveryBlob(ctx context.Context, bs spi.BlobStore, b domain.Blob) er
 	}
 	return nil
 }
+
+func (k *Kernel) manualRecoveryDays(ctx context.Context, repo domain.Repository) (int, error) {
+	if !k.SupportsRetentionRecovery(repo) {
+		return 0, nil
+	}
+	store, ok := k.store.(spi.ManualRecoveryStore)
+	if !ok {
+		return 0, domain.InvalidState("manual recovery unavailable")
+	}
+	return store.ManualRecoveryDays(ctx, repo.ID)
+}
+
+func (k *Kernel) holdManualDeletion(ctx context.Context, repo domain.Repository, actor domain.UserID, target string, days int, ids []domain.AssetID) error {
+	if days == 0 {
+		return nil
+	}
+	if !k.SupportsRetentionRecovery(repo) {
+		return domain.InvalidInput("repository does not support manual recovery")
+	}
+	store, ok := k.store.(spi.ManualRecoveryStore)
+	if !ok {
+		return domain.InvalidState("manual recovery unavailable")
+	}
+	return store.HoldManualDeletion(ctx, spi.ManualDeletion{RepoID: repo.ID, ActorID: actor, Target: target, Days: days, IDs: ids})
+}

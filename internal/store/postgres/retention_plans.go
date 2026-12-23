@@ -67,7 +67,7 @@ func (s *Store) LoadRetentionPlan(ctx context.Context, id domain.RetentionPlanID
 	plan := domain.RetentionRunPlan{ID: id, RepoID: repo, ActorID: actor}
 	var raw []byte
 	err := s.pool.QueryRow(ctx, `SELECT policy_id,policy_updated_at,revision,fingerprint,evaluated_at,expires_at,result
- FROM retention_run_plans WHERE id=$1 AND repo_id=$2 AND actor_id=$3`, id, repo, actor).Scan(
+ FROM retention_run_plans WHERE id=$1 AND repo_id=$2 AND actor_id=$3 AND manual_target IS NULL`, id, repo, actor).Scan(
 		&plan.PolicyID, &plan.PolicyUpdatedAt, &plan.Revision, &plan.Fingerprint, &plan.EvaluatedAt, &plan.ExpiresAt, &raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return plan, domain.NotFound("retention plan not found")

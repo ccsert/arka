@@ -184,6 +184,8 @@ arkactl repo check-upstream "$REPO_ID" --json
 
 - `GET /api/v1/repositories/{id}/proxy-diagnostics` 返回本进程内的观测。按仓库 ID 累计，最多保留 2,048 个仓库，重启或记录被淘汰后重新计数。修改上游配置后可能仍包含此前的请求。多副本需分别核对。
 - 命中率按 `hits / (hits + misses + missing)` 计算。没有样本时展示横线。负缓存、重新验证、旧缓存回退、错误和禁止出站时的冷请求单列。并发合并的回源只按实际缓存处理次数统计。
+- 跨副本趋势可在 `deploy/grafana/arka-dashboard.json` 的 **Proxy cache hit ratio** 和 **Upstream 5xx ratio** 查看。Prometheus 应逐个抓取实例，不能通过负载均衡地址交替采样。面板先按实例计算请求速率，再按采集任务 `job` 和格式 `format` 汇总分子与分母。一个任务应只覆盖同一部署。历史跨度取决于 Prometheus 保留期，无法从格式汇总反推单仓数据。
+- 缓存命中率与控制台采用相同的事件口径。上游失败比例以全部回源请求为分母，包含记录为 599 的传输错误，4xx 单独查看 **Upstream errors**。有请求但没有命中或失败时对应比例为零，没有可统计的请求时曲线留空。
 - `POST /api/v1/repositories/{id}/proxy-diagnostics/check` 返回本次检查结果。状态码为 0 表示未收到 HTTP 响应。401、403、407 可先检查凭据和访问范围。404、405 可能只表示基地址不提供资源或不支持 HEAD。结合已知制品的实际请求判断，避免仅凭基地址认定上游不可用。
 
 ## 浏览和下载制品
@@ -488,12 +490,21 @@ arkactl jobs export-preview "$JOB_ID" > candidates.jsonl
 
 ### Raw 托管仓库的清理回收站
 
-回收站默认关闭。它保护启用后由留存策略清理的文件，包含手动确认和自动执行的留存批次。直接删除单个文件、整个目录或仓库的操作不纳入保护。其他格式、代理仓库和组合仓库暂不支持。上线前先完成数据库迁移 `0043` 并升级所有清理和 GC 副本，确认已经有独立备份。
+回收站默认关闭。开启后，Raw 托管仓的留存清理和控制台资产页的文件、目录删除共用恢复期限。其他格式、代理仓、组合仓、整仓删除、覆盖写入、协议删除和未指定恢复天数的接口请求均不在保护范围内。上线前完成数据库迁移 `0051` 并升级所有服务副本和控制台。旧服务可能忽略新参数，混合版本期间请暂停手动删除。保留独立备份。
 
 1. 在 **仓库 → 留存清理** 保存本地策略，或从策略库绑定一个版本。修改恢复期限前，先暂停自动清理并保存表单中的其他改动。
 2. 打开 **回收站设置**，开启保护并设置 1 至 30 天。初始建议值为 7 天。修改后旧的清理预演失效，重新预演并核对清单。调整天数或关闭开关只影响以后的清理，无法提前解除已有保护。
-3. 在 **清理记录** 找到批次，选择 **预演恢复**。界面列出原路径、文件数、恢复前后逻辑用量和期限。任何同名路径都会阻止整批恢复，即使字节相同。请先保留现有文件并核实冲突来源。配额不足时调整配额后再预演。
+3. 管理员在仓库资产页打开 **回收站**，可直接查看尚未恢复且未过期的批次。也可在 **留存清理 → 清理记录** 查找最近 30 天的历史。核对原路径和时间，选择 **预演恢复**。界面列出原路径、文件数、恢复前后逻辑用量和期限。任何同名路径都会阻止整批恢复，即使字节相同。请先保留现有文件并核实冲突来源。配额不足时调整配额后再预演。
 4. 确认整批恢复。预演只供发起人使用，有效期最长 15 分钟且不超过原保护期限。同一批次以最新预演为准。仓库、策略或文件修订变化时须重新预演。服务端读取并校验原对象，所有路径在一个事务中恢复。恢复后原上传时间不变，**自动清理会暂停**。先检查命中原因和保护条件，再决定是否重新启用。
+
+控制台对可恢复的删除显示 **移至回收站**。API 或 CLI 使用者须先预览，再传入预览返回的非零 `recoveryDays` 和相应的确认字段。省略天数保留原来的永久删除行为。仓库保护期限发生变化时，带原天数提交会返回 409。请重新预览，不能删掉参数重试。
+
+| 操作 | 预览返回 | 确认参数 |
+| --- | --- | --- |
+| 文件 | `sha256`、`recoveryDays` | `expectedSha256`、`recoveryDays` |
+| 目录 | `prefix`、`fingerprint`、`recoveryDays` | `prefix`、`confirmPrefix`、`expectedFingerprint`、`recoveryDays` |
+
+目录指纹覆盖全部文件的标识、路径和摘要，包括未显示在前 20 条样例中的文件。提交后若发现变化，整批拒绝。手动删除记录的 `manualTarget` 为原路径，目录以 `/` 结尾。手动批次不更新策略的最后执行时间，不计入留存清理与恢复收益。实际存储池仍统计受保护的底层对象。
 
 文件按原路径重新发布，恢复内容、时间戳、来源、下载记录、自定义属性和匹配的已完成扫描记录。当前仓库的权限和下载策略仍然生效。文件会获得新的资产 ID，旧构建关联、人工上传的 SBOM、签名审批及未完成的扫描任务不会随批次恢复。恢复后按需重新提交可信证据。大批次恢复同步校验所有去重对象，需要预留足够的请求时间。
 
@@ -503,7 +514,7 @@ CLI 先通过 `arkactl retention get "$REPO_ID" --json` 获取 `updatedAt`，用
 
 ```bash
 arkactl retention recovery "$REPO_ID" --data "{\"days\":7,\"expectedUpdatedAt\":\"$UPDATED_AT\"}" --json
-arkactl retention history "$REPO_ID" --json
+arkactl retention history "$REPO_ID" --recoverable-only --json
 arkactl retention items "$REPO_ID" "$PLAN_ID" --json
 arkactl retention restore "$REPO_ID" "$PLAN_ID" --data '{"action":"preview"}' --json
 # 复核以上清单后再执行
@@ -540,7 +551,9 @@ arkactl jobs enqueue blob_gc --dry-run --json
   ```bash
   prefix="old-builds/widgets"
   arkactl repo delete-directory "$REPO_ID" "$prefix" --dry-run --json
-  arkactl repo delete-directory "$REPO_ID" "$prefix" --confirm "$prefix" --json
+  # 确认预览的 fingerprint 和 recoveryDays 后，仅对已开启恢复的 Raw 仓执行
+  arkactl repo delete-directory "$REPO_ID" "$prefix" --confirm "$prefix" \
+    --expected-fingerprint "${FINGERPRINT:?}" --recovery-days "${RECOVERY_DAYS:?}" --json
   ```
 
 后台调度默认周期：`ARKA_RETENTION_SCHEDULE_INTERVAL=1h`、`ARKA_GC_SCHEDULE_INTERVAL=6h`。Blob GC 通过 PostgreSQL 写意向租约保护在途上传，按世代键与单对象退避清扫孤立对象，并在回收前基于无凭据的 `backend_identity` 防止共享同一物理桶/容器/挂载点的跨池误删。
@@ -614,13 +627,15 @@ arkactl asset delete-impact "$REPO_ID" --path ci/app.zip --json
 arkactl asset delete-impact "$REPO_ID" --subject team/app --name stable --json
 ```
 
-`GET /api/v1/repositories/{id}/assets/delete-impact` 只读元数据。构建关联要求仓库、路径和摘要均匹配，外部依赖、未登记的消费者和镜像层引用未计入。同内容文件之间可能只是共享对象。手动删除不受留存保护阻止，也不进入留存回收站。
+`GET /api/v1/repositories/{id}/assets/delete-impact` 按仓库、路径和摘要核对已登记的构建关系。平台管理员还可查看共享同一个底层对象的其他仓库数、路径数和至多 10 个仓库名。其他存储池中的同摘要文件不计入。共享对象不能证明构建依赖。文件留存保护不会阻止手动删除。
 
-Console 删除时带回 `expectedSha256`，在仓库写锁内重新核对权限和文件摘要。文件缺失或内容改变时返回 409。自动化可在人工复核后向 `arkactl asset delete` 传入 `--expected-sha256`。旧调用方省略该参数仍按路径删除。关联信息是预览时的快照，确认条件不锁定新增构建或保护记录。
+Console 删除时带回 `expectedSha256`，在仓库写锁内重新核对权限和文件摘要。文件缺失或内容改变时返回 409。自动化可在人工复核后向 `arkactl asset delete` 传入 `--expected-sha256`，可恢复删除还须带上 `--recovery-days`。仅传路径仍执行永久删除。关联信息是预览时的快照，确认条件不锁定新增构建或保护记录。
 
 ### 按镜像批量删除 OCI 标签
 
 在可写的 OCI Hosted 仓库「镜像」视图选择一个镜像，点击「批量选择」。每批最多选 20 个具体 Tag。预演列出 Tag 和当前指向的 digest，管理员还可看到构建关联数、文件保护以及同仓指向同一摘要且不在本批中的标签数量。先在 CI、部署清单和定时任务中确认不再使用这些 Tag，再输入镜像名确认。每个 Tag 都需要读写权限。只要任一个 Tag 在预演后被改指或移除，整批停止，不删除任何 Tag。此操作不会删除同一 digest 的其他标签、清单或镜像层，也不会自动识别外部部署引用。
+
+按镜像名及 Tag 预览时，管理员可展开直接引用。服务端读取不超过 1 MiB 的本地清单，显示子清单、镜像层、配置及其他对象数量、关联对象和前 10 个摘要。读取受限、超出上限或无法解析时显示不可用。统计只反映该清单中的声明，不递归展开多架构镜像、不校验子对象是否存在，也无法识别未登记的外部消费者。
 
 自动化可先生成审核清单，再使用 `arkactl asset delete-refs <repo-id> --data @reviewed.json`。请求需要 `subject`（例如 `team/app`）及 `items`（每项含 `name`、`digest`）。删除 Tag 不等于释放存储，物理回收由独立的 GC 处理。
 

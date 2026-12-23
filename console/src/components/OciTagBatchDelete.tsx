@@ -95,6 +95,17 @@ export function OciTagBatchDelete({ repo, repoId, image, onRemoved, children }: 
               count: Math.max(0, impact.namedReferences - preview.data.filter((r) => r.tag !== tag && r.digest === digest).length),
             })}
           </p>}
+          {impact.direct && (impact.direct.complete ? <details className="mt-1">
+            <summary className="cursor-pointer text-[var(--accent)]">
+              {t('impact.direct', { manifests: impact.direct.manifests, layers: impact.direct.layers, blobs: impact.direct.blobs })}
+            </summary>
+            {impact.direct.subject && <p className="break-all">{t('impact.subject', { digest: impact.direct.subject })}</p>}
+            <p className="text-[var(--text-muted)]">{t('impact.digestOrder')}</p>
+            {impact.direct.digests?.map((hash, index) => <code className="block break-all" key={index}>{hash}</code>)}
+          </details> : <p className="text-[var(--status-warning-text)]">{t('impact.directUnavailable')}</p>)}
+          {!!impact.sharedRepositories && <p className="mt-1 break-all text-[var(--text-secondary)]">
+            {t('impact.shared', { repos: impact.sharedRepositories, paths: impact.sharedPaths ?? 0 })} {impact.sharedRepositoryNames?.join(' · ')}
+          </p>}
           {impact.held && <p className="text-[var(--status-warning-text)]">{t('impact.held')}</p>}
         </li>)}
       </ul>

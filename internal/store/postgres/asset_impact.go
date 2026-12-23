@@ -25,6 +25,15 @@ func (s *Store) AssetImpact(ctx context.Context, a domain.Asset, namedPrefix str
 	if err != nil {
 		return out, domain.Internal("inspect related paths", err)
 	}
+	// Count exact storage references, excluding identical digests in other pools.
+	err = q.QueryRow(ctx, `WITH shared AS (
+ SELECT r.name,count(*) AS paths FROM assets a JOIN repositories r ON a.repo_id=r.id
+ WHERE a.blob_id=$1 AND a.repo_id<>$2 GROUP BY r.name)
+ SELECT count(*),coalesce(sum(paths),0)::bigint,ARRAY(SELECT name FROM shared ORDER BY name LIMIT 10)
+ FROM shared`, a.BlobID, a.RepoID).Scan(&out.SharedRepositories, &out.SharedPaths, &out.SharedRepositoryNames)
+	if err != nil {
+		return out, domain.Internal("inspect shared storage references", err)
+	}
 	rows, err := q.Query(ctx, `WITH uses AS (
  SELECT build_id,'output' AS kind FROM build_artifacts WHERE repository_id=$1 AND path=$2 AND sha256=$3
  UNION SELECT build_id,'dependency' FROM build_dependencies WHERE repository_id=$1 AND path=$2 AND sha256=$3

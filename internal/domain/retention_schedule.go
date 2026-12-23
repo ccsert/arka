@@ -47,6 +47,7 @@ type RetentionScheduleChange struct {
 }
 
 type RetentionHistoryEntry struct {
+	ManualTarget                  string
 	Inventory                     *RetentionInventory
 	RecoverUntil, RestoredAt      *time.Time
 	Versions                      []string

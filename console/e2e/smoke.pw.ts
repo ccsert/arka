@@ -413,7 +413,8 @@ test('OCI bulk deletion previews exact digests, rejects a moved tag, and preserv
   expect(created.status()).toBe(201);
   const repo: Repository = await created.json();
   const prefix = '/v2/' + name + '/test/service/manifests/';
-  const original = '{"schemaVersion":2}';
+  const layer = 'sha256:' + sha256('demo layer');
+  const original = JSON.stringify({ schemaVersion: 2, layers: [{ digest: layer, size: 10, mediaType: 'application/vnd.oci.image.layer.v1.tar' }] });
   const repushed = '{"schemaVersion":2,"annotations":{"fixture":"new"}}';
   const put = async (tag: string, data: string) => {
     const res = await page.request.put(prefix + tag, { headers: { ...headers, 'Content-Type': 'application/vnd.oci.image.manifest.v1+json' }, data });
@@ -442,6 +443,8 @@ test('OCI bulk deletion previews exact digests, rejects a moved tag, and preserv
   };
   const firstReview = await review();
   await expect(dialog.getByText(/Unselected tags with this digest · 1/)).toHaveCount(2);
+  await dialog.getByText('Direct references · Manifests 0 · Layers 1 · Other blobs 0').first().click();
+  await expect(dialog.getByText(layer, { exact: true }).first()).toBeVisible();
   await firstReview.press('Escape');
   await expect(page.getByRole('button', { name: 'Preview (2)', exact: true })).toBeFocused();
   const confirm = await review();
@@ -1954,6 +1957,8 @@ test('file deletion explains build references and rejects a replacement', async 
   expect(response.status()).toBe(201);
   const repo: Repository = await response.json();
   const path = 'ci/version.bin';
+  const sharedRepo = await createRawRepository(page, 'impact-shared');
+  expect((await page.request.put('/repository/' + sharedRepo.name + '/copy.bin', { headers, data: 'before' })).status()).toBe(201);
   const file = '/repository/' + repo.name + '/' + path;
   for (const key of [path, 'ci/copy.bin']) {
     expect((await page.request.put('/repository/' + repo.name + '/' + key, { headers, data: 'before' })).status()).toBe(201);
@@ -1965,6 +1970,7 @@ test('file deletion explains build references and rejects a replacement', async 
   await page.goto('/repositories/' + repo.id + '?view=tree&path=' + encodeURIComponent(path));
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Delete Asset' });
+  await expect(dialog.getByText('impact-shared', { exact: true })).toBeVisible();
   const buildLink = dialog.getByRole('link', { name: 'ops-build · 11' });
   await expect(buildLink).toBeVisible();
   const opened = page.waitForEvent('popup');
@@ -1991,4 +1997,66 @@ test('file deletion explains build references and rejects a replacement', async 
   await remove.click();
   await expect(dialog).toBeHidden();
   expect((await page.request.get(file, { headers })).status()).toBe(404);
+});
+
+test('manual recycle bin protects a file and a reviewed directory', async ({ page }, testInfo) => {
+  const headers = await signIn(page);
+  const repo = await createRawRepository(page, 'manual-recovery');
+  const endpoint = '/api/v1/repositories/' + repo.id;
+  const root = '/repository/' + repo.name + '/';
+  for (const name of ['one.bin', 'pkg/a.txt', 'pkg/b.txt']) {
+    expect((await page.request.put(root + name, { headers, data: name })).status()).toBe(201);
+  }
+  const policy = await page.request.put(endpoint + '/retention', { headers, data: {
+    enabled: true, manualOnly: true, maxAgeDays: 0, keepLastVersions: 0, pathPrefix: 'ci/', minSizeBytes: 1,
+  } });
+  expect(policy.ok()).toBe(true);
+  const saved = await page.request.put(endpoint + '/retention/recovery', {
+    headers, data: { days: 7, expectedUpdatedAt: (await policy.json()).updatedAt },
+  });
+  expect(saved.ok()).toBe(true);
+  const assets = '/repositories/' + repo.id + '?view=tree&path=';
+  await page.goto(assets + 'one.bin');
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('recycle bin for 7 days');
+  const move = dialog.getByRole('button', { name: 'Move to recycle bin' });
+  await move.click();
+  await expect(dialog).toBeHidden();
+  expect((await page.request.get(root + 'one.bin', { headers })).status()).toBe(404);
+  await page.goto(assets + 'pkg%2Fa.txt');
+  await page.getByRole('button', { name: /^Delete directory pkg\/?$/ }).click();
+  await expect(dialog).toContainText('recycle bin for 7 days');
+  await dialog.getByPlaceholder('pkg', { exact: true }).fill('pkg');
+  expect((await page.request.put(root + 'pkg/added.txt', { headers, data: 'added' })).status()).toBe(201);
+  const conflict = responseFor(page, 'POST', endpoint + '/directories/delete');
+  await move.click();
+  expect((await conflict).status()).toBe(409);
+  await expect(move).toBeDisabled();
+  await dialog.getByRole('button', { name: /preview/i }).last().click();
+  await expect(dialog.getByText('pkg/added.txt', { exact: true })).toBeVisible();
+  await dialog.getByPlaceholder('pkg', { exact: true }).fill('pkg');
+  await page.screenshot({ path: testInfo.outputPath('manual-directory.png') });
+  await move.click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole('button', { name: 'Recycle bin', exact: true }).click();
+  await expect(dialog).toContainText('Manual file deletion');
+  await expect(dialog).toContainText('Manual directory deletion');
+  await expect(dialog.getByRole('button', { name: 'Preview restore' })).toHaveCount(2);
+  await dialog.getByRole('button', { name: 'Preview restore' }).first().click();
+  await expect(dialog.getByText('pkg/added.txt', { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('manual-bin.png') });
+  await dialog.getByRole('switch').click();
+  await dialog.getByRole('button', { name: 'Confirm restore' }).click();
+  await expect(dialog).not.toContainText('Manual directory deletion');
+  await expect(dialog).toContainText('Manual file deletion');
+  expect(await (await page.request.get(root + 'pkg/added.txt', { headers })).text()).toBe('added');
+  expect((await page.request.get(root + 'one.bin', { headers })).status()).toBe(404);
+  await dialog.getByRole('button', { name: 'Preview restore' }).click();
+  await dialog.getByRole('switch').click();
+  await dialog.getByRole('button', { name: 'Confirm restore' }).click();
+  await expect(dialog).toContainText('No batches available to restore');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Recycle bin', exact: true })).toBeVisible();
+  expect(await (await page.request.get(root + 'one.bin', { headers })).text()).toBe('one.bin');
 });

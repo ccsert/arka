@@ -5,6 +5,11 @@ type AssetBuildUse struct {
 	Name, Number, Kind string
 }
 type AssetImpact struct {
+	Direct                                *DirectReferences
+	SharedRepositories                    int64
+	SharedPaths                           int64
+	SharedRepositoryNames                 []string
+	RecoveryDays                          int
 	Path, SHA256                          string
 	SizeBytes                             int64
 	Detailed, Held                        bool
@@ -12,4 +17,12 @@ type AssetImpact struct {
 	RelatedPaths                          []string
 	Builds                                []AssetBuildUse
 	Total                                 int64
+}
+
+// DirectReferences describes descriptors in this exact object only.
+type DirectReferences struct {
+	Complete                 bool
+	Manifests, Layers, Blobs int
+	Subject                  string
+	Digests                  []string
 }
