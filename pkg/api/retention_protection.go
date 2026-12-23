@@ -36,9 +36,10 @@ type RetentionHoldTarget struct {
 	Revision int64  `json:"revision" minimum:"0" doc:"Zero for creation, otherwise the last reviewed hold revision"`
 }
 type ChangeRetentionHoldsRequest struct {
-	Action  string                `json:"action" enum:"protect,release"`
-	Days    int                   `json:"days" minimum:"0" maximum:"3650" doc:"Whole 24-hour periods from now, zero for permanent protection or release"`
-	Targets []RetentionHoldTarget `json:"targets" minItems:"1" maxItems:"100"`
+	ExtendOnly bool                  `json:"extendOnly,omitempty" doc:"Allow creation and extensions only. Reject release, shortening, or replacing permanent holds."`
+	Action     string                `json:"action" enum:"protect,release"`
+	Days       int                   `json:"days" minimum:"0" maximum:"3650" doc:"Whole 24-hour periods from now, zero for permanent protection or release"`
+	Targets    []RetentionHoldTarget `json:"targets" minItems:"1" maxItems:"100"`
 }
 type RetentionHold struct {
 	RetentionHoldTarget

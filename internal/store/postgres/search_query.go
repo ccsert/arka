@@ -216,6 +216,9 @@ func (q *assetSearchSQL) direct(columns string) string {
 	var clauses []string
 	if file := f.Files; file != nil {
 		clauses = append(clauses, "a.repo_id="+q.arg(file.Repository))
+		if len(file.Paths) > 0 {
+			clauses = append(clauses, "a.path=ANY("+q.arg(file.Paths)+"::text[])")
+		}
 		if file.Contains != "" {
 			clauses = append(clauses, "lower(a.path) LIKE lower("+q.arg("%"+treeLikeEscape.Replace(file.Contains)+"%")+")")
 		}

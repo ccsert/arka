@@ -7,6 +7,7 @@ import { Modal } from '../../components/ui/Modal';
 import { unwrap } from '../../lib/api';
 import { useI18n } from '../../lib/i18n';
 import { useTheme } from '../../lib/theme';
+import { ReportBuildJump } from './ReportBuildJump';
 
 export function StaticReport({ repoId, path, index, reports, show, close }: {
   repoId: string; path: string; index: string; reports: string[]; show: (path: string) => void; close: () => void;
@@ -39,6 +40,7 @@ export function StaticReport({ repoId, path, index, reports, show, close }: {
         <CopyButton value={share.href} label={t('directory.copyReport')} />
       </div>
     </div>
+    {report.data && <ReportBuildJump key={path} id={repoId} path={path} show={show} />}
     {report.isPending && <p role="status">{t('common.loading')}</p>}
     {report.isError && <ErrorState compact error={report.error} onRetry={() => void report.refetch()} />}
     {report.data && !report.data.fragment && <p role="status" className="py-6 text-sm">{t('directory.noContent')}</p>}

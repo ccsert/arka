@@ -15,6 +15,8 @@ import { formatBytes, formatDate, unwrap } from '../lib/api';
 import { useDebouncedValue } from '../lib/hooks';
 import { useI18n } from '../lib/i18n';
 import { useRepositoryDirectory } from '../lib/repositoryQueries';
+import { SelectionBox } from '../components/ui/SelectionBox';
+import { assetKey, AssetReviewActions } from './AssetReviewActions';
 
 const views = ['expiring', 'idle', 'duplicates', 'large'] as const;
 const limit = 20;
@@ -45,6 +47,11 @@ export function AssetReviewPage() {
   });
   const total = result.data?.total ?? 0;
   const rows = result.data?.items ?? [];
+  const scope = JSON.stringify([key, offset]);
+  const [selection, setSelection] = useState({ scope, ids: new Set<string>() });
+  if (selection.scope !== scope) setSelection({ scope, ids: new Set() });
+  const selected = rows.filter((row) => selection.ids.has(assetKey(row)));
+  const select = (items: typeof rows) => setSelection({ scope, ids: new Set(items.map(assetKey)) });
   return <div>
     <PageHeader title={t('nav.assetReview')} subtitle={t('review.subtitle')} actions={
       <Button variant="secondary" size="sm" disabled={result.isFetching} onClick={() => { void repos.refetch(); void result.refetch(); }}>
@@ -75,27 +82,32 @@ export function AssetReviewPage() {
         {result.data && <span className="font-medium tabular-nums">{t('review.count', { count: total })}</span>}
       </div>
     </div>
+    {!!rows.length && !result.isError && <AssetReviewActions rows={rows} repos={repos.data?.items ?? []} selected={selected} select={select} />}
     {result.isError ? <ErrorState error={result.error} onRetry={() => void result.refetch()} />
       : result.isPending ? <p className="px-6 text-xs">{t('common.loading')}</p>
       : !rows.length ? <EmptyState compact title={t('review.empty')} /> :
         <div className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
           {rows.map((row) => <div key={row.repoId + '/' + row.path}
             className="grid items-center gap-3 px-6 py-3 text-xs hover:bg-[var(--bg-hover)] md:grid-cols-[minmax(0,1fr)_8rem_13rem]">
-            <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="break-all font-medium">{row.repoName}</span>
-                {row.held && <span className="inline-flex items-center gap-1 text-[var(--status-success-text)]">
-                  <ShieldCheck className="size-3.5" />{t('review.held')}
-                </span>}
+            <div className="flex min-w-0 items-center gap-3">
+              <SelectionBox checked={selected.includes(row)} label={t('review.select', { name: row.repoName + '/' + row.path })}
+                onChange={() => select(selected.includes(row) ? selected.filter((r) => r !== row) : [...selected, row])} />
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="break-all font-medium">{row.repoName}</span>
+                  {row.held && <span className="inline-flex items-center gap-1 text-[var(--status-success-text)]">
+                    <ShieldCheck className="size-3.5" />{t('review.held')}
+                  </span>}
+                </div>
+                <Link className="block break-all font-mono text-[var(--accent-text)] hover:underline"
+                  to={`/repositories/${row.repoId}?${new URLSearchParams({ view: 'tree', path: row.path })}`}>{row.path}</Link>
+                {view === 'duplicates' && !digest && <div className="flex items-center gap-2">
+                  <code className={muted} title={row.sha256}>{row.sha256.slice(0, 16)}…</code>
+                  <Button size="sm" variant="ghost" onClick={() => setParams({ view, digest: row.sha256 })}>
+                    {t('review.copies', { count: row.copies ?? 0 })}
+                  </Button>
+                </div>}
               </div>
-              <Link className="block break-all font-mono text-[var(--accent-text)] hover:underline"
-                to={`/repositories/${row.repoId}?${new URLSearchParams({ view: 'tree', path: row.path })}`}>{row.path}</Link>
-              {view === 'duplicates' && !digest && <div className="flex items-center gap-2">
-                <code className={muted} title={row.sha256}>{row.sha256.slice(0, 16)}…</code>
-                <Button size="sm" variant="ghost" onClick={() => setParams({ view, digest: row.sha256 })}>
-                  {t('review.copies', { count: row.copies ?? 0 })}
-                </Button>
-              </div>}
             </div>
             <span className="font-medium tabular-nums md:text-right">{formatBytes(row.sizeBytes)}</span>
             <div className="space-y-1 tabular-nums md:text-right">

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ReportCatalog } from './ReportCatalog';
+import { ReportCatalog, ReportHomeLink } from './ReportCatalog';
 import { StaticReport } from './StaticReport';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { ArrowUp, ExternalLink, File, Folder } from 'lucide-react';
@@ -54,8 +54,9 @@ export function RepositoryDirectory({ repo, publicMode, manageHolds }: { repo: R
   const reports = pages[0]?.htmlReports ? files.filter((a) => /\.html?$/i.test(a.path) && a.sizeBytes <= 1024 * 1024) : [];
   const report = pages[0]?.htmlReports && /^[^/\\]+\.html?$/i.test(filename) ? current + filename : '';
   function showReport(path?: string) {
-    const next = new URLSearchParams(directoryLink(current));
-    if (path) next.set('report', path.slice(current.length));
+    const dir = path ? path.slice(0, path.lastIndexOf('/') + 1) : current;
+    const next = new URLSearchParams(directoryLink(dir));
+    if (path) next.set('report', path.slice(dir.length));
     setParams(next, { replace: Boolean(report) });
   }
 
@@ -73,6 +74,7 @@ export function RepositoryDirectory({ repo, publicMode, manageHolds }: { repo: R
           ))}
         </nav>
         {query.data && <div className="flex flex-wrap items-center gap-3">
+          {pages[0]?.htmlReports && !publicMode && <ReportHomeLink id={repo.id} directory={directoryLink(current)} />}
           {pages[0]?.htmlReports && <Link className="font-medium text-[var(--accent-text)] hover:underline"
             to={directoryLink(current) + '&catalog=1'}>{t('reports.title')}</Link>}
           {manageHolds && files.length > 0 && <Button size="sm" variant="secondary"

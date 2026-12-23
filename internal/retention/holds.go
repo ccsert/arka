@@ -33,7 +33,7 @@ func (s *Service) ChangeHolds(ctx context.Context, actor domain.Principal, c dom
 	if err != nil {
 		return err
 	}
-	if c.Days < 0 || c.Days > 3650 || c.Release && c.Days != 0 || len(c.Targets) == 0 || len(c.Targets) > 100 {
+	if c.Days < 0 || c.Days > 3650 || c.Release && (c.Days != 0 || c.ExtendOnly) || len(c.Targets) == 0 || len(c.Targets) > 100 {
 		return domain.InvalidInput("invalid retention hold duration or batch size")
 	}
 	seen := make(map[string]bool)

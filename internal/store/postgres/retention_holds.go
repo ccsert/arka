@@ -48,6 +48,10 @@ func changeHold(ctx context.Context, tx pgx.Tx, c domain.RetentionHoldChange, t 
 			query = `UPDATE retention_holds SET expires_at=` + expiry + `,revision=nextval('retention_hold_revision'),updated_at=clock_timestamp()
  WHERE repo_id=$1 AND path=$2 AND sha256=$3 AND revision=$5
  AND EXISTS(SELECT 1 FROM assets WHERE repo_id=$1 AND path=$2 AND sha256=$3)`
+			if c.ExtendOnly {
+				// Compare on the database clock in the same statement as the write.
+				query += ` AND expires_at IS NOT NULL AND ($4::int=0 OR expires_at < ` + expiry + `)`
+			}
 		}
 	}
 	tag, err := tx.Exec(ctx, query, args...)

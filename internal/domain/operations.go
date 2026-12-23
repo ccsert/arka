@@ -199,4 +199,5 @@ type AssetReview struct {
 	UpdatedAt                   time.Time
 	LastDownloadedAt, HeldUntil *time.Time
 	Held                        bool
+	HoldRevision                int64
 }

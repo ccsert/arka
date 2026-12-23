@@ -14,8 +14,7 @@ var _ spi.AssetReviewStore = (*Store)(nil)
 // recoverable by GC. Apply optional path/repository filters after counting.
 func (s *Store) ReviewAssets(ctx context.Context, f domain.AssetReviewFilter) ([]domain.AssetReview, int64, error) {
 	from := ` FROM assets a JOIN repositories r ON r.id=a.repo_id
- LEFT JOIN retention_holds h ON h.repo_id=a.repo_id AND h.path=a.path AND h.sha256=a.sha256
- AND (h.expires_at IS NULL OR h.expires_at>now())`
+ LEFT JOIN retention_holds h ON h.repo_id=a.repo_id AND h.path=a.path AND h.sha256=a.sha256`
 	copies := "0::bigint"
 	predicate := "true"
 	order := "a.size_bytes DESC"
@@ -28,7 +27,7 @@ func (s *Store) ReviewAssets(ctx context.Context, f domain.AssetReviewFilter) ([
  AND a.updated_at<now()-$5::int*interval '24 hours'`
 		order = "greatest(a.updated_at,a.last_downloaded_at)"
 	case "expiring":
-		predicate = "h.expires_at<=now()+interval '168 hours'"
+		predicate = "h.expires_at>now() AND h.expires_at<=now()+interval '168 hours'"
 		order = "h.expires_at"
 	case "duplicates":
 		from += ` JOIN (SELECT sha256,count(*) n FROM assets WHERE sha256<>'' AND ($3::text='' OR sha256=$3)
@@ -48,7 +47,8 @@ func (s *Store) ReviewAssets(ctx context.Context, f domain.AssetReviewFilter) ([
 		// The window count is computed before paging. Only a stale nonzero
 		// offset needs a fallback count on the same snapshot.
 		sql := `SELECT a.repo_id,r.name,a.path,a.sha256,a.size_bytes,a.updated_at,a.last_downloaded_at,
- h.repo_id IS NOT NULL,h.expires_at,` + copies + `,count(*) OVER()` + from + " ORDER BY " + order + ",r.name,a.path"
+ h.repo_id IS NOT NULL AND (h.expires_at IS NULL OR h.expires_at>now()),
+ CASE WHEN h.expires_at>now() THEN h.expires_at END,COALESCE(h.revision,0),` + copies + `,count(*) OVER()` + from + " ORDER BY " + order + ",r.name,a.path"
 		bounds := fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
 		rows, err := db.Query(ctx, sql+bounds, append(args, f.Limit, f.Offset)...)
 		if err != nil {
@@ -57,7 +57,7 @@ func (s *Store) ReviewAssets(ctx context.Context, f domain.AssetReviewFilter) ([
 		defer rows.Close()
 		for rows.Next() {
 			var item domain.AssetReview
-			if err := rows.Scan(&item.RepoID, &item.RepoName, &item.Path, &item.SHA256, &item.SizeBytes, &item.UpdatedAt, &item.LastDownloadedAt, &item.Held, &item.HeldUntil, &item.Copies, &total); err != nil {
+			if err := rows.Scan(&item.RepoID, &item.RepoName, &item.Path, &item.SHA256, &item.SizeBytes, &item.UpdatedAt, &item.LastDownloadedAt, &item.Held, &item.HeldUntil, &item.HoldRevision, &item.Copies, &total); err != nil {
 				return domain.Internal("read inventory row", err)
 			}
 			items = append(items, item)

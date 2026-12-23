@@ -1,3 +1,4 @@
+import { SelectionBox } from '../components/ui/SelectionBox';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { hashKey, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -5,8 +6,6 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  Check,
-  Minus,
   Database,
   Globe,
   Plus,
@@ -346,7 +345,7 @@ export function RepositoriesPage() {
             >
               <tr>
                 {isAdmin && <th className="w-10 pl-5">
-                  <RepositorySelection checked={repoList.length > 0 && selected.length === repoList.length}
+                  <SelectionBox checked={repoList.length > 0 && selected.length === repoList.length}
                     mixed={selected.length > 0 && selected.length < repoList.length}
                     disabled={repoList.length === 0}
                     label={t('repos.bulkSelectPage')}
@@ -423,7 +422,7 @@ export function RepositoriesPage() {
                   return (
                     <tr key={repo.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
                       {isAdmin && <td className="w-10 pl-5">
-                        <RepositorySelection checked={selectedIds.has(repo.id)} label={t('repos.bulkSelectRepo', { name: repo.name })}
+                        <SelectionBox checked={selectedIds.has(repo.id)} label={t('repos.bulkSelectRepo', { name: repo.name })}
                           onChange={() => toggleSelection(repo.id)} />
                       </td>}
                       <td className={isAdmin ? 'px-2 py-2.5' : 'px-6 py-2.5'}>
@@ -637,17 +636,6 @@ export function RepositoriesPage() {
       />
     </div>
   );
-}
-
-function RepositorySelection({ checked, mixed = false, disabled = false, label, onChange }: {
-  checked: boolean; mixed?: boolean; disabled?: boolean; label: string; onChange: () => void;
-}) {
-  return <button type="button" role="checkbox" aria-checked={mixed ? 'mixed' : checked} aria-label={label}
-    title={label} disabled={disabled} onClick={onChange}
-    className="grid size-4 place-items-center rounded border border-[var(--border-strong)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] disabled:opacity-40"
-    style={{ backgroundColor: checked || mixed ? 'var(--accent)' : undefined, color: checked || mixed ? 'white' : undefined }}>
-    {checked ? <Check size={12} /> : mixed ? <Minus size={12} /> : null}
-  </button>;
 }
 
 function SortHeader({

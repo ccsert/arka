@@ -1,0 +1,31 @@
+import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { listRepositoryReports } from '../../client/sdk.gen';
+import { Button } from '../../components/ui/Button';
+import { ErrorState } from '../../components/ui/ErrorState';
+import { TextInput } from '../../components/ui/Input';
+import { unwrap } from '../../lib/api';
+import { useI18n } from '../../lib/i18n';
+import { reportBuild } from '../../lib/reportPreferences';
+
+export function ReportBuildJump({ id, path, show }: { id: string; path: string; show: (path: string) => void }) {
+  const { t } = useI18n();
+  const build = reportBuild(path);
+  const [value, setValue] = useState('');
+  const jump = useMutation({
+    mutationFn: async (target: string) => {
+      const reports = unwrap(await listRepositoryReports({ path: { id }, query: { paths: [target] } }));
+      return reports.items?.find((item) => item.path === target && item.previewable);
+    },
+  });
+  if (!build) return null;
+  return <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+    <span>{t('reports.build', { n: build.number })}</span>
+    <TextInput className="w-36" value={value} onChange={(v) => { setValue(v); jump.reset(); }} maxLength={24}
+      disabled={jump.isPending} inputLabel={t('reports.number')} placeholder={t('reports.number')} />
+    <Button size="sm" variant="secondary" disabled={jump.isPending || !/^\d+$/.test(value) || value === build.number}
+      onClick={() => jump.mutate(build.pathFor(value), { onSuccess: (item) => { if (item) show(item.path); } })}>{t('reports.jump')}</Button>
+    {jump.isSuccess && !jump.data && <span role="status">{t('reports.unavailable')}</span>}
+    {jump.isError && <ErrorState compact error={jump.error} />}
+  </div>;
+}

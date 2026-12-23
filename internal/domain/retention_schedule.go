@@ -87,10 +87,11 @@ type RetentionHold struct {
 	State     string
 }
 type RetentionHoldChange struct {
-	RepoID  RepoID
-	Targets []RetentionHoldTarget
-	Release bool
-	Days    int
+	ExtendOnly bool
+	RepoID     RepoID
+	Targets    []RetentionHoldTarget
+	Release    bool
+	Days       int
 }
 type RetentionHoldPage struct {
 	Items           []RetentionHold

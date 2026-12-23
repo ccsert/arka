@@ -68,6 +68,7 @@ type ReviewedAsset struct {
 	Copies           int64      `json:"copies,omitempty" doc:"Catalog-wide count of paths with this digest in duplicate view"`
 	UpdatedAt        time.Time  `json:"updatedAt"`
 	LastDownloadedAt *time.Time `json:"lastDownloadedAt,omitempty"`
+	HoldRevision     int64      `json:"holdRevision" doc:"Revision for this path and digest, including expired holds. Zero when absent."`
 	Held             bool       `json:"held" doc:"A matching explicit file hold is active"`
 	HeldUntil        *time.Time `json:"heldUntil,omitempty"`
 }
@@ -77,11 +78,12 @@ type AssetReviewList struct {
 }
 
 type RepositoryReportInput struct {
-	ID       string `path:"id" format:"uuid"`
-	Query    string `query:"q" maxLength:"512" doc:"Literal substring of the stored report path"`
-	Filename string `query:"filename" maxLength:"512" doc:"Exact filename across all directories"`
-	Limit    int    `query:"limit" minimum:"1" maximum:"100" default:"20"`
-	Offset   int    `query:"offset" minimum:"0" default:"0"`
+	Paths    []string `query:"paths,explode" maxItems:"20" nullable:"false" doc:"Restrict to these exact stored paths before authorization and pagination"`
+	ID       string   `path:"id" format:"uuid"`
+	Query    string   `query:"q" maxLength:"512" doc:"Literal substring of the stored report path"`
+	Filename string   `query:"filename" maxLength:"512" doc:"Exact filename across all directories"`
+	Limit    int      `query:"limit" minimum:"1" maximum:"100" default:"20"`
+	Offset   int      `query:"offset" minimum:"0" default:"0"`
 }
 type RepositoryReport struct {
 	Path        string    `json:"path"`

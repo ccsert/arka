@@ -596,6 +596,10 @@ export type ChangeRetentionHoldsRequest = {
      * Whole 24-hour periods from now, zero for permanent protection or release
      */
     days: number;
+    /**
+     * Allow creation and extensions only. Reject release, shortening, or replacing permanent holds.
+     */
+    extendOnly?: boolean;
     targets: Array<RetentionHoldTarget> | null;
 };
 
@@ -2026,6 +2030,17 @@ export type Repository = {
     writePolicy: 'allow' | 'allow_once' | 'deny';
 };
 
+export type RepositoryAccessSource = {
+    kind: 'user' | 'team' | 'platformAdmin' | 'teamAdmin' | 'anonymous';
+    pathPrefix?: string;
+    /**
+     * Granted level before repository write policy
+     */
+    permission: 'read' | 'write' | 'admin';
+    selector?: string;
+    team?: string;
+};
+
 export type RepositoryFormatConfig = {
     /**
      * APT refresh interval in seconds (0 disables, enabled range 60–604800)
@@ -2632,6 +2647,10 @@ export type ReviewedAsset = {
      */
     held: boolean;
     heldUntil?: string;
+    /**
+     * Revision for this path and digest, including expired holds. Zero when absent.
+     */
+    holdRevision: number;
     lastDownloadedAt?: string;
     path: string;
     repoId: string;
@@ -3597,6 +3616,26 @@ export type UserList = {
     total: number;
 };
 
+export type UserRepositoryAccess = {
+    repoId: string;
+    repoName: string;
+    sources: Array<RepositoryAccessSource>;
+    /**
+     * A matching write grant and a writable hosted repository. Discovery may be scoped.
+     */
+    writable: boolean;
+};
+
+export type UserRepositoryAccessList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    disabled: boolean;
+    items: Array<UserRepositoryAccess>;
+    total: number;
+};
+
 export type VerifyMigrationRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -4082,6 +4121,10 @@ export type ChangeRetentionHoldsRequestWritable = {
      * Whole 24-hour periods from now, zero for permanent protection or release
      */
     days: number;
+    /**
+     * Allow creation and extensions only. Reject release, shortening, or replacing permanent holds.
+     */
+    extendOnly?: boolean;
     targets: Array<RetentionHoldTarget> | null;
 };
 
@@ -5910,6 +5953,12 @@ export type UserWritable = {
 
 export type UserListWritable = {
     items: Array<UserWritable> | null;
+    total: number;
+};
+
+export type UserRepositoryAccessListWritable = {
+    disabled: boolean;
+    items: Array<UserRepositoryAccess>;
     total: number;
 };
 
@@ -8473,6 +8522,10 @@ export type ListRepositoryReportsData = {
     };
     query?: {
         /**
+         * Restrict to these exact stored paths before authorization and pagination
+         */
+        paths?: Array<string>;
+        /**
          * Literal substring of the stored report path
          */
         q?: string;
@@ -10722,6 +10775,44 @@ export type UpdateUserResponses = {
 };
 
 export type UpdateUserResponse = UpdateUserResponses[keyof UpdateUserResponses];
+
+export type GetUserRepositoryAccessData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        /**
+         * Search repository metadata
+         */
+        q?: string;
+        /**
+         * Repository-relative path. Omit for discovery, including scoped grants.
+         */
+        path?: string;
+        limit?: number;
+        offset?: number;
+    };
+    url: '/api/v1/users/{id}/repository-access';
+};
+
+export type GetUserRepositoryAccessErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetUserRepositoryAccessError = GetUserRepositoryAccessErrors[keyof GetUserRepositoryAccessErrors];
+
+export type GetUserRepositoryAccessResponses = {
+    /**
+     * OK
+     */
+    200: UserRepositoryAccessList;
+};
+
+export type GetUserRepositoryAccessResponse = GetUserRepositoryAccessResponses[keyof GetUserRepositoryAccessResponses];
 
 export type ReplayWebhookDeliveryData = {
     body?: never;

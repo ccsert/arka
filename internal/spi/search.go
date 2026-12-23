@@ -17,7 +17,7 @@ type SearchPrimaryAssets interface {
 type StoredFileFilter struct {
 	Repository         domain.RepoID
 	Contains, Filename string
-	Suffixes           []string
+	Suffixes, Paths    []string
 }
 
 type AssetSearchFilters struct {

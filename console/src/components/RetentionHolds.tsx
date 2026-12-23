@@ -28,24 +28,27 @@ function HoldStatus({ item }: { item: RetentionHold }) {
   </span>;
 }
 
-export function HoldActions({ id, targets, stale, done }: {
-  id: string; targets: RetentionHoldTarget[]; stale?: boolean; done?: () => void;
+export function HoldActions({ id, targets, stale, done, extendAfter }: {
+  id: string; targets: RetentionHoldTarget[]; stale?: boolean; done?: () => void; extendAfter?: number;
 }) {
   const { t } = useI18n();
   const qc = useQueryClient();
   const toast = useToast();
-  const [days, setDays] = useState('30');
+  const periods = ['7', '30', '90', '365', '0'].filter((n) => !extendAfter || n === '0' || Date.now() + Number(n) * 86400000 > extendAfter);
+  const [days, setDays] = useState(periods.includes('30') ? '30' : periods[0] ?? '0');
   const [review, setReview] = useState<{ release: boolean; items: RetentionHoldTarget[] }>();
   const existing = targets.every((v) => v.revision > 0);
   const save = useMutation({
     mutationFn: async (batch: NonNullable<typeof review>) => unwrapVoid(await changeRetentionHolds({
       path: { id }, body: {
+        extendOnly: extendAfter !== undefined || undefined,
         action: batch.release ? 'release' : 'protect', days: batch.release ? 0 : Number(days),
         targets: batch.items.map(({ path, sha256, revision }) => ({ path, sha256, revision })),
       },
     })),
     onSuccess: () => {
       qc.setQueryData<number>(['repository', id, 'hold-changes'], (v) => (v ?? 0) + 1);
+      void qc.invalidateQueries({ queryKey: ['asset-review'] });
       toast.success(t('holds.saved'));
       done?.();
     },
@@ -60,7 +63,7 @@ export function HoldActions({ id, targets, stale, done }: {
   });
   const period = (n: string) => n === '0' ? t('holds.forever') : t('holds.days', { n });
   return <div className="space-y-2 text-xs">
-    <p className={muted}>{t('holds.scope')}</p>
+    {extendAfter === undefined && <p className={muted}>{t('holds.scope')}</p>}
     {review ? <div className="space-y-2 rounded-md border border-[var(--border-subtle)] p-3">
       <p className="font-medium">{t(review.release ? 'holds.reviewRelease' : 'holds.review', {
         count: review.items.length, period: period(days),
@@ -70,7 +73,7 @@ export function HoldActions({ id, targets, stale, done }: {
           {item.path} <span className={muted} title={item.sha256}>{item.sha256.slice(0, 12)}…</span>
         </div>)}
       </div>
-      {existing && <p className="text-[var(--status-warning-text)]">{t('holds.effect')}</p>}
+      {existing && extendAfter === undefined && <p className="text-[var(--status-warning-text)]">{t('holds.effect')}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         <Button size="sm" variant="secondary" disabled={save.isPending} onClick={() => setReview(undefined)}>{t('common.cancel')}</Button>
         <Button size="sm" variant={review.release ? 'danger' : 'primary'} disabled={save.isPending} onClick={() => save.mutate(review)}>
@@ -80,12 +83,12 @@ export function HoldActions({ id, targets, stale, done }: {
     </div> : <div className="flex flex-wrap items-end gap-2">
       {!stale && <>
         <AppSelect className="min-w-36" ariaLabel={t('holds.duration')} value={days} onValueChange={setDays}
-          options={['7', '30', '90', '365', '0'].map((value) => ({ value, label: period(value) }))} />
+          options={periods.map((value) => ({ value, label: period(value) }))} />
         <Button size="sm" variant="secondary" onClick={() => setReview({ release: false, items: targets })}>
           {t(existing ? 'holds.change' : 'holds.create')}
         </Button>
       </>}
-      {existing && <Button variant="danger" size="sm" onClick={() => setReview({ release: true, items: targets })}>{t('holds.release')}</Button>}
+      {existing && extendAfter === undefined && <Button variant="danger" size="sm" onClick={() => setReview({ release: true, items: targets })}>{t('holds.release')}</Button>}
     </div>}
   </div>;
 }

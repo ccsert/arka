@@ -198,6 +198,37 @@ func (s *Service) repositoryAccess(ctx context.Context, p domain.Principal, repo
 			grants = append(grants, grant)
 		}
 	}
+	match, err := compileGrantMatcher(grants, repo.Format, perm)
+	if err != nil {
+		return nil, err
+	}
+	return func(scope ResourceScope) bool {
+		for _, grant := range grants {
+			if match(grant, scope) {
+				return true
+			}
+		}
+		return false
+	}, nil
+}
+
+// MatchingReadGrants returns every contributing grant, including stronger
+// permissions. Discovery can identify scoped grants but cannot authorize a file.
+func MatchingReadGrants(grants []domain.Grant, format string, scope ResourceScope) ([]domain.Grant, error) {
+	match, err := compileGrantMatcher(grants, format, domain.PermRead)
+	if err != nil {
+		return nil, err
+	}
+	var matches []domain.Grant
+	for _, g := range grants {
+		if match(g, scope) {
+			matches = append(matches, g)
+		}
+	}
+	return matches, nil
+}
+
+func compileGrantMatcher(grants []domain.Grant, format string, perm domain.Permission) (func(domain.Grant, ResourceScope) bool, error) {
 	selectors := make(map[domain.SelectorID]csel.Predicate)
 	for _, g := range grants {
 		if g.SelectorID == nil || selectors[*g.SelectorID] != nil {
@@ -209,23 +240,18 @@ func (s *Service) repositoryAccess(ctx context.Context, p domain.Principal, repo
 		}
 		selectors[*g.SelectorID] = test
 	}
-	return func(scope ResourceScope) bool {
+	return func(grant domain.Grant, scope ResourceScope) bool {
 		scope.RepoDiscoveryOnly = scope.RepoDiscoveryOnly && perm == domain.PermRead
 		scope.DeferWriteToPutAsset = scope.DeferWriteToPutAsset && perm == domain.PermWrite
-		for _, grant := range grants {
-			if grant.SelectorID != nil {
-				if perm == domain.PermAdmin {
-					continue
-				}
-				if !scope.RepoDiscoveryOnly && !scope.DeferWriteToPutAsset && (scope.Path == "" || !ValidResourcePath(scope.Path) || !selectors[*grant.SelectorID](repo.Format, scope.Path)) {
-					continue
-				}
+		if grant.SelectorID != nil {
+			if perm == domain.PermAdmin {
+				return false
 			}
-			if permissionSatisfies(grant.Permission, perm) && (perm != domain.PermAdmin || grant.PathPrefix == "") &&
-				ScopeMatches(grant.PathPrefix, scope) {
-				return true
+			if !scope.RepoDiscoveryOnly && !scope.DeferWriteToPutAsset && (scope.Path == "" || !ValidResourcePath(scope.Path) || !selectors[*grant.SelectorID](format, scope.Path)) {
+				return false
 			}
 		}
-		return false
+		return permissionSatisfies(grant.Permission, perm) && (perm != domain.PermAdmin || grant.PathPrefix == "") &&
+			ScopeMatches(grant.PathPrefix, scope)
 	}, nil
 }

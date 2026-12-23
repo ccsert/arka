@@ -132,3 +132,32 @@ type RepositoryGrantBatch struct {
 	Changed    int               `json:"changed" doc:"Direct assignments differing from the requested permission"`
 	PathPrefix string            `json:"pathPrefix"`
 }
+
+type UserRepositoryAccessInput struct {
+	ID     string `path:"id" format:"uuid"`
+	Query  string `query:"q" maxLength:"256" doc:"Search repository metadata"`
+	Path   string `query:"path" maxLength:"2048" doc:"Repository-relative path. Omit for discovery, including scoped grants."`
+	Limit  int    `query:"limit" minimum:"1" maximum:"100" default:"20"`
+	Offset int    `query:"offset" minimum:"0" default:"0"`
+}
+
+type RepositoryAccessSource struct {
+	Kind       string `json:"kind" enum:"user,team,platformAdmin,teamAdmin,anonymous"`
+	Team       string `json:"team,omitempty"`
+	Permission string `json:"permission" enum:"read,write,admin" doc:"Granted level before repository write policy"`
+	PathPrefix string `json:"pathPrefix,omitempty"`
+	Selector   string `json:"selector,omitempty"`
+}
+
+type UserRepositoryAccess struct {
+	RepoID   string                   `json:"repoId" format:"uuid"`
+	RepoName string                   `json:"repoName"`
+	Writable bool                     `json:"writable" doc:"A matching write grant and a writable hosted repository. Discovery may be scoped."`
+	Sources  []RepositoryAccessSource `json:"sources" nullable:"false"`
+}
+
+type UserRepositoryAccessList struct {
+	Items    []UserRepositoryAccess `json:"items" nullable:"false"`
+	Total    int                    `json:"total"`
+	Disabled bool                   `json:"disabled"`
+}

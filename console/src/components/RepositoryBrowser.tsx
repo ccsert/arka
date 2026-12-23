@@ -732,6 +732,7 @@ function TreeFileRows({
       <button
         key={asset.id}
         type="button"
+        aria-current={active ? 'true' : undefined}
         onClick={() => onSelectPath(asset.path)}
         className="flex w-full cursor-pointer items-center gap-2 rounded-md py-1.5 pr-2.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
         style={{

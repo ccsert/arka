@@ -47,7 +47,7 @@ func (s *Server) registerInventoryRoutes() {
 		}
 		out := api.AssetReviewList{Items: make([]api.ReviewedAsset, 0, len(rows)), Total: total}
 		for _, r := range rows {
-			out.Items = append(out.Items, api.ReviewedAsset{RepoID: r.RepoID.String(), RepoName: r.RepoName, Path: r.Path, SHA256: r.SHA256, SizeBytes: r.SizeBytes, Copies: r.Copies, LastDownloadedAt: r.LastDownloadedAt, UpdatedAt: r.UpdatedAt, Held: r.Held, HeldUntil: r.HeldUntil})
+			out.Items = append(out.Items, api.ReviewedAsset{RepoID: r.RepoID.String(), RepoName: r.RepoName, Path: r.Path, SHA256: r.SHA256, SizeBytes: r.SizeBytes, Copies: r.Copies, LastDownloadedAt: r.LastDownloadedAt, UpdatedAt: r.UpdatedAt, HoldRevision: r.HoldRevision, Held: r.Held, HeldUntil: r.HeldUntil})
 		}
 		return &struct{ Body api.AssetReviewList }{out}, nil
 	})
@@ -58,6 +58,11 @@ func (s *Server) registerInventoryRoutes() {
 		id, err := domain.ParseRepoID(in.ID)
 		if err != nil || id.IsZero() {
 			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
+		}
+		for _, path := range in.Paths {
+			if path == "" || !auth.ValidResourcePath(path) || strings.HasPrefix(path, "/") {
+				return nil, toAPIError(ctx, domain.InvalidInput("use repository-relative report paths"))
+			}
 		}
 		if strings.Contains(in.Filename, "/") || !auth.ValidResourcePath(in.Filename) {
 			return nil, toAPIError(ctx, domain.InvalidInput("use a filename without directories"))
@@ -73,7 +78,7 @@ func (s *Server) registerInventoryRoutes() {
 		if !htmlview.Supported(s.kernel, repo) {
 			return nil, toAPIError(ctx, domain.InvalidInput("HTML reports unavailable for this repository"))
 		}
-		filter := &spi.StoredFileFilter{Repository: id, Contains: in.Query, Filename: in.Filename, Suffixes: []string{".html", ".htm"}}
+		filter := &spi.StoredFileFilter{Repository: id, Paths: in.Paths, Contains: in.Query, Filename: in.Filename, Suffixes: []string{".html", ".htm"}}
 		page, err := s.kernel.SearchAssetPage(ctx, actor, core.SearchAssetsQuery{
 			Repository: id.String(), Limit: in.Limit, Offset: in.Offset, AssetSearchFilters: spi.AssetSearchFilters{Files: filter},
 		})

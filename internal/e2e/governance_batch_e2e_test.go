@@ -133,6 +133,51 @@ func TestLiveRepositoryGrantBatchAndReportCatalog(t *testing.T) {
 	if repeat.Changed != 0 {
 		t.Fatal(repeat)
 	}
+	bookmarks, err := member.ListRepositoryReports(ctx, a.ID, &client.ListRepositoryReportsParams{Paths: []string{"hidden/index.html", "ci/top.HTM", "ci/old/index.html"}})
+	mustOperations(t, err)
+	if bookmarks.Total != 1 || bookmarks.Items[0].Path != "ci/top.HTM" {
+		t.Fatal(bookmarks)
+	}
+	_, err = member.GetUserRepositoryAccess(ctx, user.ID, nil)
+	expectArkaStatus(t, err, 403)
+	_, err = c.GetUserRepositoryAccess(ctx, user.ID, &client.GetUserRepositoryAccessParams{Path: new("../private")})
+	expectArkaStatus(t, err, 400)
+	check := func(path string) api.UserRepositoryAccessList {
+		t.Helper()
+		page, err := c.GetUserRepositoryAccess(ctx, user.ID, &client.GetUserRepositoryAccessParams{Path: new(path), Q: &a.Name})
+		mustOperations(t, err)
+		return page
+	}
+	if page := check(""); page.Total != 1 || len(page.Items[0].Sources) != 2 {
+		t.Fatal(page)
+	}
+	if page := check("ci/top.HTM"); page.Total != 1 || len(page.Items[0].Sources) != 1 || page.Items[0].Sources[0].Selector == "" || page.Items[0].Writable {
+		t.Fatal(page)
+	}
+	if page := check("ci/new/index.html"); page.Total != 1 || len(page.Items[0].Sources) != 1 || page.Items[0].Sources[0].Team != team.Name || !page.Items[0].Writable {
+		t.Fatal(page)
+	}
+	if page := check("ci/old/index.html"); page.Total != 0 {
+		t.Fatal(page)
+	}
+	_, err = c.CreateRepository(ctx, api.CreateRepositoryRequest{Name: "batch-public", Format: "raw", Type: "hosted", AnonymousRead: true})
+	mustOperations(t, err)
+	public, err := c.GetUserRepositoryAccess(ctx, user.ID, &client.GetUserRepositoryAccessParams{Q: new("batch-"), Limit: new(1), Offset: new(1)})
+	mustOperations(t, err)
+	if public.Total != 3 || len(public.Items) != 1 || public.Items[0].Sources[0].Kind != "anonymous" {
+		t.Fatal(public)
+	}
+	admins, err := c.CreateTeam(ctx, api.CreateTeamRequest{Name: "report-admins-" + a.ID, Role: "admin"})
+	mustOperations(t, err)
+	mustOperations(t, c.AddTeamMember(ctx, admins.ID, user.ID))
+	if page := check("ci/old/index.html"); page.Total != 1 || page.Items[0].Sources[0].Kind != "teamAdmin" {
+		t.Fatal(page)
+	}
+	_, err = c.UpdateUser(ctx, user.ID, api.UpdateUserRequest{Disabled: new(true)})
+	mustOperations(t, err)
+	if page := check(""); page.Total != 0 || !page.Disabled {
+		t.Fatal(page)
+	}
 }
 
 func TestLiveAssetReview(t *testing.T) {
@@ -180,4 +225,31 @@ func TestLiveAssetReview(t *testing.T) {
 	if page := read(client.ReviewAssetsParams{View: "idle", Days: new(130)}); page.Total != 0 {
 		t.Fatal(page)
 	}
+	row := read(client.ReviewAssetsParams{View: "expiring"}).Items[0]
+	if row.HoldRevision < 1 {
+		t.Fatal(row)
+	}
+	_, err = f.db.Pool().Exec(ctx, `UPDATE retention_holds SET expires_at=now()-interval '1 second' WHERE repo_id=$1`, ids[0])
+	mustOperations(t, err)
+	expired := read(client.ReviewAssetsParams{View: "idle"}).Items[0]
+	if expired.Held || expired.HeldUntil != nil || expired.HoldRevision != row.HoldRevision || read(client.ReviewAssetsParams{View: "expiring"}).Total != 0 {
+		t.Fatal(expired)
+	}
+	change := api.ChangeRetentionHoldsRequest{Action: "protect", Days: 30, Targets: []api.RetentionHoldTarget{{Path: row.Path, SHA256: row.SHA256, Revision: row.HoldRevision}}}
+	mustOperations(t, c.ChangeRetentionHolds(ctx, row.RepoID, change))
+	expectArkaStatus(t, c.ChangeRetentionHolds(ctx, row.RepoID, change), 409)
+	change.ExtendOnly = true
+	change.Targets[0].Revision = read(client.ReviewAssetsParams{View: "idle"}).Items[0].HoldRevision
+	change.Days = 1
+	expectArkaStatus(t, c.ChangeRetentionHolds(ctx, row.RepoID, change), 409)
+	change.Days = 90
+	mustOperations(t, c.ChangeRetentionHolds(ctx, row.RepoID, change))
+	change.Targets[0].Revision = read(client.ReviewAssetsParams{View: "idle"}).Items[0].HoldRevision
+	change.Days = 0
+	mustOperations(t, c.ChangeRetentionHolds(ctx, row.RepoID, change))
+	change.Targets[0].Revision = read(client.ReviewAssetsParams{View: "idle"}).Items[0].HoldRevision
+	change.Days = 365
+	expectArkaStatus(t, c.ChangeRetentionHolds(ctx, row.RepoID, change), 409)
+	change.Action, change.Days = "release", 0
+	expectArkaStatus(t, c.ChangeRetentionHolds(ctx, row.RepoID, change), 400)
 }

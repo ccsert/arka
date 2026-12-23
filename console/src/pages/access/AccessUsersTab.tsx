@@ -17,11 +17,13 @@ import { useToast } from '../../components/ui/Toast';
 import { formatDate, unwrap } from '../../lib/api';
 import { useI18n } from '../../lib/i18n';
 import type { UseQueryResult } from '@tanstack/react-query';
+import { UserRepositoryAccessDialog } from './UserRepositoryAccessDialog';
 
 export function AccessUsersTab({ usersQuery, currentUserId }: { usersQuery: UseQueryResult<UserList>; currentUserId?: string }) {
   const { t } = useI18n();
   const toast = useToast();
   const qc = useQueryClient();
+  const [inspected, inspect] = useState<User>();
   const [userDialogOpen, setUserDialogOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
   // Create user form
@@ -162,6 +164,7 @@ export function AccessUsersTab({ usersQuery, currentUserId }: { usersQuery: UseQ
                       {formatDate(u.createdAt)}
                     </td>
                     <td className="whitespace-nowrap px-6 py-2.5 text-right">
+                      <Button size="sm" variant="ghost" onClick={() => inspect(u)}>{t('explain.access')}</Button>
                       <Button
                         size="sm"
                         variant="secondary"
@@ -180,6 +183,8 @@ export function AccessUsersTab({ usersQuery, currentUserId }: { usersQuery: UseQ
           </table>
         </div>
       </Tabs.Content>
+
+      {inspected && <UserRepositoryAccessDialog user={inspected} close={() => inspect(undefined)} />}
 
       {/* Create User Modal */}
       <Modal open={userDialogOpen} onOpenChange={setUserDialogOpen} title={t('access.createUser')} size="md">
