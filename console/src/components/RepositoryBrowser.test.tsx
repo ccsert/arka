@@ -389,9 +389,12 @@ it('highlights a deep linked version and locates its file in the right pane even
     canWrite={false} showAssetEvidence={false} onDeleteAsset={() => {}} deletingAsset={false} />,
   '/?view=packages&path=' + encodeURIComponent(chosen.path));
   await waitForUI(() => {
-    const selected = [...container.querySelectorAll('[aria-current=true]')].map((el) => el.textContent ?? '');
-    expect(selected.some((x) => x.includes('@pipeone/api-client'))).toBe(true);
-    expect(selected.some((x) => x.includes('2.14.0'))).toBe(true);
+    const parent = container.querySelector('button[aria-label="@pipeone/api-client"]');
+    expect(parent?.getAttribute('aria-expanded')).toBe('true');
+    expect(parent?.hasAttribute('aria-current')).toBe(false);
+    const group = document.getElementById(parent!.getAttribute('aria-controls')!);
+    expect(group?.querySelectorAll('[aria-current=true]')).toHaveLength(1);
+    expect(group?.querySelector('[aria-current=true]')?.textContent).toContain('2.14.0');
     expect(container.querySelector('[aria-label="Version files"] [aria-current=true]')?.textContent).toContain('api-client-2.14.0.tgz');
     expect(exact).toEqual(['@pipeone/api-client']);
   });

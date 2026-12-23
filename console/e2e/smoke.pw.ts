@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import type {
-  AssetDetailResponse, AssetList, CurrentPrincipal, Grant, HealthResponse, LoginResponse, MigrationCutoverReadinessResponse,
+  AssetDetailResponse, AssetList, CreateApiTokenResponse, CurrentPrincipal, Grant, HealthResponse, LoginResponse, MigrationCutoverReadinessResponse,
   MigrationJob, MigrationPreflightResponse, Repository, User,
 } from '../src/client/types.gen';
 import consolePackage from '../package.json' with { type: 'json' };
@@ -12,6 +12,17 @@ import nexusAssets from './nexus-assets.json' with { type: 'json' };
 const adminPassword = process.env.ARKA_CONSOLE_E2E_ADMIN_PASSWORD!;
 const nexusURL = process.env.ARKA_CONSOLE_E2E_NEXUS_URL!;
 const nexusRepository = process.env.ARKA_CONSOLE_E2E_NEXUS_REPOSITORY || 'legacy-raw';
+
+const browserSizes = [[1728, 960, 'light'], [1280, 800, 'dark'], [390, 844, 'light']] as const;
+
+async function setBrowserSize(page: Page, [width, height, theme]: typeof browserSizes[number]) {
+  await page.setViewportSize({ width, height });
+  await page.evaluate((mode) => {
+    localStorage.setItem('arka_locale', 'zh-CN');
+    localStorage.setItem('arka_theme', mode);
+  }, theme);
+  return width === 390 ? 'mobile' : theme;
+}
 
 function sha256(value: Buffer | string) {
   return createHash('sha256').update(value).digest('hex');
@@ -417,12 +428,17 @@ test('Nexus 3 preflight and cutover sync import inventory that can be downloaded
   await expect(page.getByRole('tab', { name: `Assets (${nexusAssets.length})`, exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'List', exact: true }).click();
   for (const { path, content } of nexusAssets) {
-    await page.getByRole('button').filter({ has: page.getByText(path, { exact: true }) }).click();
-    await downloadAndCheck(page, path.split('/').at(-1)!, sha256(content));
+    const file = page.getByRole('button', { name: path, exact: true });
+    const filename = path.split('/').at(-1)!;
+    await expect(file.getByText(filename, { exact: true })).toBeVisible();
+    await expect(file).toContainText(path.slice(0, -filename.length));
+    await file.click();
+    await expect(file).toHaveAttribute('aria-current', 'true');
+    await downloadAndCheck(page, filename, sha256(content));
   }
 });
 
-test('OCI bulk deletion previews exact digests, rejects a moved tag, and preserves another tag on the same digest', async ({ page }) => {
+test('OCI bulk deletion previews exact digests, rejects a moved tag, and preserves another tag on the same digest', async ({ page }, testInfo) => {
   const headers = await signIn(page);
   const name = 'smoke-oci-batch';
   const created = await page.request.post('/api/v1/repositories', { headers, data: { name, format: 'oci', type: 'hosted' } });
@@ -441,6 +457,19 @@ test('OCI bulk deletion previews exact digests, rejects a moved tag, and preserv
   expect(index.status()).toBe(200);
   const listing = await index.text();
   for (const tag of ['ci-one', 'ci-two', 'stable']) expect(listing).toContain('href="' + prefix + tag + '"');
+  for (const size of browserSizes) {
+    const mode = await setBrowserSize(page, size);
+    await page.goto('/repositories/' + repo.id + '?view=images&path=manifests%2Ftags%2Ftest%2Fservice%2Fstable');
+    for (const name of ['test/service', 'stable']) {
+      const active = page.getByRole('button', { name, exact: true });
+      await expect(active).toHaveAttribute('aria-pressed', 'true');
+      await expect(active).toBeInViewport({ ratio: 0.99 });
+    }
+    await expect(page.getByRole('heading', { name: 'stable', exact: true })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(mode + '-oci-images.png'), animations: 'disabled' });
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.evaluate(() => localStorage.setItem('arka_locale', 'en-US'));
   await page.goto('/repositories/' + repo.id + '?view=images');
   await page.getByRole('button', { name: 'test/service', exact: true }).click();
   await page.getByRole('button', { name: 'Select tags', exact: true }).click();
@@ -783,6 +812,74 @@ test('Maven tree descending versions and off-page deep link stay consistent', as
   await more.click();
   await expect(page.getByText('Selected location (outside loaded page)', { exact: true })).toHaveCount(0);
   await expect(treeNames).toHaveText(['2.10.0', '2.9.0', '1.0.0-rc.100', '1.0.0-rc.10', '1.0.0-rc.2']);
+});
+
+test('Cargo component expansion keeps one current version and distinguishes its parent across themes', async ({ page }, testInfo) => {
+  const headers = await signIn(page);
+  const created = await page.request.post('/api/v1/repositories', {
+    headers, data: { name: 'cargo-hosted', type: 'hosted', format: 'cargo' },
+  });
+  expect(created.status()).toBe(201);
+  const repo: Repository = await created.json();
+  const token = await page.request.post('/api/v1/tokens', { headers, data: { name: 'cargo-browser' } });
+  expect(token.status()).toBe(201);
+  const { plaintext }: CreateApiTokenResponse = await token.json();
+  const current = 'aerok-ci-cargo-v2-pod-reuse';
+  const other = 'aerok-ci-cargo-v1-linux-reuse';
+  const path = (version: string) => 'crates/' + current + '/' + version + '/' + current + '-' + version + '.crate';
+  const frame = (data: string) => {
+    const bytes = Buffer.from(data);
+    const length = Buffer.alloc(4);
+    length.writeUInt32LE(bytes.length);
+    return Buffer.concat([length, bytes]);
+  };
+  for (const name of ['aerok-cargo-ci-validation-v2', 'aerok-ci-cargo-v2-linux-reuse', 'aerok-ci-cargo-v2-windows-reuse',
+    other, 'aerok-ci-cargo-v1-windows-reuse', current, 'aerok-ci-cargo-v1-pod-reuse']) {
+    for (const vers of name === current ? ['0.1.0', '0.2.0-rc.1', '0.2.0'] : ['0.1.0']) {
+      const res = await page.request.put('/repository/' + repo.name + '/api/v1/crates/new', {
+        headers: { Authorization: plaintext },
+        data: Buffer.concat([frame(JSON.stringify({ name, vers, deps: [] })), frame(name + vers)]),
+      });
+      expect(res.status()).toBe(200);
+    }
+  }
+  for (const size of browserSizes) {
+    const mode = await setBrowserSize(page, size);
+    for (const view of ['packages', 'tree', 'list']) {
+      await page.goto('/repositories/' + repo.id + '?view=' + view + '&path=' + encodeURIComponent(path('0.1.0')));
+      await expect(page.getByRole('heading', { name: current + '-0.1.0.crate' })).toBeVisible();
+      const selected = page.locator('.lin-nav-row[aria-current="true"]');
+      await expect(selected).toHaveCount(1);
+      const parent = page.getByRole('button', { name: current, exact: true });
+      if (view === 'packages') {
+        await expect(parent).toHaveAttribute('aria-expanded', 'true');
+        await expect(selected).toHaveAttribute('title', '0.1.0');
+        await page.getByRole('button', { name: other, exact: true }).click();
+        await expect(page.locator('button[title="0.1.0"]')).toHaveCount(2);
+        // Returning to the current group must expose its version even after the list scrolled.
+        await parent.click();
+        await expect(selected).toHaveAttribute('aria-expanded', 'false');
+        await expect(selected).toContainText('0.1.0');
+        await parent.press('Enter');
+        await expect(selected).toHaveAttribute('title', '0.1.0');
+        await expect(page.locator('button[title="0.2.0"]')).toBeVisible();
+        await expect(parent).toBeInViewport({ ratio: 0.99 });
+        await parent.evaluate((el) => el.blur());
+        expect((await selected.boundingBox())!.x).toBeGreaterThan((await parent.boundingBox())!.x + 30);
+      }
+      await expect(selected).toBeInViewport({ ratio: 0.99 });
+      await expect(page.getByText('请先在 Cargo 中配置名为 arka 的仓库。', { exact: true })).toBeVisible();
+      expect(await selected.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await page.mouse.move(0, 0);
+      await page.screenshot({ path: testInfo.outputPath(mode + '-cargo-' + view + '.png'), animations: 'disabled' });
+      if (view === 'packages') {
+        await page.locator('button[title="0.2.0"]').click();
+        await expect(selected).toHaveAttribute('title', '0.2.0');
+        await expect(page).toHaveURL((url) => url.searchParams.get('path') === path('0.2.0'));
+        await expect(page.getByRole('heading', { name: current + '-0.2.0.crate' })).toBeVisible();
+      }
+    }
+  }
 });
 
 test('npm tarball tree orders stored prerelease coordinates across pages', async ({ page }, testInfo) => {
@@ -2407,12 +2504,9 @@ test('admin navigation keeps controls inside the viewport across themes', async 
   };
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  for (const [width, height, theme] of [[1728, 960, 'light'], [1280, 800, 'dark'], [390, 844, 'light']] as const) {
-    await page.setViewportSize({ width, height });
-    await page.evaluate((mode) => {
-      localStorage.setItem('arka_locale', 'zh-CN');
-      localStorage.setItem('arka_theme', mode);
-    }, theme);
+  for (const size of browserSizes) {
+    const [width, , theme] = size;
+    await setBrowserSize(page, size);
     for (const route of routes) {
       await page.goto(route);
       const main = page.locator('main').first();

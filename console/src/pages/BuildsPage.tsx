@@ -18,6 +18,7 @@ import {
 import { deleteBuild, getBuild, listBuilds } from '../client/sdk.gen';
 import { BuildPromoteModal, promotionChoices } from '../components/BuildPromoteModal';
 import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
+import { NavigationRow } from '../components/ui/NavigationRow';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { EmptyState } from '../components/ui/EmptyState';
@@ -208,18 +209,15 @@ export function BuildsPage() {
                 description={t('builds.emptyHint')}
               />
             ) : (
-              <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div className="space-y-1 p-2">
                 {builds.map((b) => {
                   const selected = b.id === resolvedSelectedId;
                   return (
-                    <button
+                    <NavigationRow
                       key={b.id}
-                      type="button"
+                      aria-current={selected ? 'true' : undefined}
                       onClick={() => setSelectedId(b.id)}
-                      className="flex w-full cursor-pointer flex-col gap-1.5 px-6 py-3 text-left transition-colors hover:bg-[var(--bg-hover)]"
-                      style={{
-                        backgroundColor: selected ? 'var(--bg-subtle)' : 'transparent',
-                      }}
+                      className="flex-col gap-1.5 px-3 py-2.5"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2">
@@ -251,9 +249,9 @@ export function BuildsPage() {
                           {t('builds.artifactsCount', { count: b.artifactCount })}
                         </span>
                         {b.vcsBranch && (
-                          <span className="inline-flex items-center gap-1 font-mono">
-                            <GitBranch className="h-3 w-3" />
-                            {b.vcsBranch}
+                          <span className="inline-flex min-w-0 items-center gap-1 font-mono">
+                            <GitBranch className="h-3 w-3 shrink-0" />
+                            <span className="truncate" title={b.vcsBranch}>{b.vcsBranch}</span>
                           </span>
                         )}
                         {b.vcsRevision && (
@@ -264,7 +262,7 @@ export function BuildsPage() {
                         )}
                         <span className="ml-auto tabular-nums">{formatDate(b.createdAt)}</span>
                       </div>
-                    </button>
+                    </NavigationRow>
                   );
                 })}
               </div>

@@ -48,6 +48,7 @@ import { AssetDownloadLink } from './AssetDownloadLink';
 import { OciImagesBrowser } from './OciImagesBrowser';
 import { parseOciTagPath } from '../lib/ociBrowser';
 import { AssetRoleLabel, duplicateFilenames, VersionFiles } from './VersionFiles';
+import { NavigationRow } from './ui/NavigationRow';
 import { ArtifactComponentGroup } from './ArtifactComponentGroup';
 import { AssetPropertiesSection } from './AssetPropertiesSection';
 import { AssetSbomSection } from './AssetSbomSection';
@@ -64,7 +65,7 @@ import { TextInput } from './ui/Input';
 import { AppSelect } from './ui/Select';
 import { copyToClipboard } from '../lib/clipboard';
 import { formatBytes, formatDate, unwrap } from '../lib/api';
-import { useI18n } from '../lib/i18n';
+import { usageDescription, useI18n } from '../lib/i18n';
 import { isPathWithinDirectoryPrefix } from '../lib/m3Payloads';
 import { useToast } from './ui/Toast';
 
@@ -199,7 +200,7 @@ export function RepositoryBrowser({
         },
         signal,
       })),
-    enabled: Boolean(repo.id) && viewMode !== 'images' && (viewMode === 'list' || isFiltered || !selectedPath),
+    enabled: Boolean(repo.id) && (viewMode === 'list' || (viewMode === 'tree' && (isFiltered || !selectedPath))),
   });
 
   // Server-side paginated logical artifacts query (used in Packages mode).
@@ -426,10 +427,10 @@ export function RepositoryBrowser({
           {t('repoDetail.noAssets')}
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(9rem,36%)_minmax(0,1fr)] overflow-hidden lg:grid-cols-12 lg:grid-rows-1">
+        <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(9rem,36%)_minmax(0,1fr)] overflow-hidden lg:grid-cols-[clamp(20rem,36%,30rem)_minmax(0,1fr)] lg:grid-rows-1">
           {/* Left Lazy-Loading / Paginated Navigator Pane */}
           <div
-            className="flex min-h-0 flex-col border-b lg:col-span-5 lg:border-r lg:border-b-0"
+            className="flex min-h-0 min-w-0 flex-col border-b lg:border-r lg:border-b-0"
             style={{ borderColor: 'var(--border-subtle)' }}
           >
             <div className="min-h-0 flex-1 overflow-y-auto">
@@ -448,7 +449,7 @@ export function RepositoryBrowser({
                   />
                 </div>
               ) : viewMode === 'packages' ? (
-                <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="p-2">
                   {pagedArtifactsQuery.isError ? (
                     <ErrorState compact error={pagedArtifactsQuery.error} onRetry={() => void pagedArtifactsQuery.refetch()} />
                   ) : pagedArtifactsQuery.isLoading && components.length === 0 ? (
@@ -474,7 +475,7 @@ export function RepositoryBrowser({
                   )}
                 </div>
               ) : (
-                <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="p-2">
                   {pagedAssetsQuery.isError ? (
                     <ErrorState compact error={pagedAssetsQuery.error} onRetry={() => void pagedAssetsQuery.refetch()} />
                   ) : pagedAssetsQuery.isLoading && pagedAssets.length === 0 ? (
@@ -488,30 +489,25 @@ export function RepositoryBrowser({
                   ) : (
                     pagedAssets.map((a) => {
                       const active = selectedPath === a.path;
+                      const nameStart = a.path.lastIndexOf('/') + 1;
                       return (
-                        <button
+                        <NavigationRow
                           key={a.id}
-                          type="button"
+                          aria-label={a.path}
+                          title={a.path}
                           onClick={() => selectAssetPath(a.path)}
                           ref={active ? selectedListButton : undefined}
                           aria-current={active ? 'true' : undefined}
-                          className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
-                          style={{
-                            borderColor: 'var(--border-subtle)',
-                            backgroundColor: active ? 'var(--bg-active)' : 'transparent',
-                          }}
+                          className="items-center gap-2 px-2.5 py-2"
                         >
                           <div className="min-w-0 flex-1">
-                            <div className="truncate font-mono font-medium" style={{ color: 'var(--text-primary)' }} title={a.path}>
-                              {a.path}
-                            </div>
-                            <div className="mt-0.5 flex items-center gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                            <div className="truncate font-mono font-medium" title={a.path}>{a.path.slice(nameStart) || a.path}</div>
+                            <div className="lin-nav-meta mt-0.5 flex items-center gap-2">
+                              <span className="min-w-0 flex-1 truncate">{a.path.slice(0, nameStart)}</span>
                               <AssetRoleLabel role={a.role} />
-                              <span>{a.uploader || '—'}</span>
-                              <span>·</span>
-                              <span className="tabular-nums">{formatBytes(a.sizeBytes)}</span>
-                              <span>·</span>
-                              <span className="tabular-nums">{a.downloadCount} ↓</span>
+                              <span className="max-w-[30%] truncate">{a.uploader || '—'}</span>
+                              <span className="shrink-0">{formatBytes(a.sizeBytes)}</span>
+                              <span className="shrink-0">{a.downloadCount} ↓</span>
                             </div>
                           </div>
                           {showFilteredEvidence && (
@@ -521,7 +517,7 @@ export function RepositoryBrowser({
                             />
                           )}
                           <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-50" />
-                        </button>
+                        </NavigationRow>
                       );
                     })
                   )}
@@ -530,7 +526,7 @@ export function RepositoryBrowser({
             </div>
 
             {/* Server-side Pagination Footer for List/Filtered/Packages modes */}
-            {(viewMode === 'list' || isFiltered) && pagedAssetsTotal > LIST_PAGE_SIZE && (
+            {(viewMode === 'list' || (viewMode === 'tree' && isFiltered)) && pagedAssetsTotal > LIST_PAGE_SIZE && (
               <PaginationFooter
                 offset={listOffset}
                 limit={LIST_PAGE_SIZE}
@@ -549,7 +545,7 @@ export function RepositoryBrowser({
           </div>
 
           {/* Right Rich Asset Inspector Pane */}
-          <div className="min-h-0 overflow-y-auto lg:col-span-7">
+          <div className="min-h-0 min-w-0 overflow-y-auto">
             {viewMode === 'packages' && activeVersion && (
               <VersionFiles key={activeVersion.id} repoId={repo.id} version={activeVersion}
                 locatedAsset={locatedArtifact?.id === activeVersion.id ? locatedDetail?.asset : undefined}
@@ -561,6 +557,10 @@ export function RepositoryBrowser({
       )}
     </div>
   );
+}
+
+function treeIndent(depth: number, folder = false) {
+  return folder ? `min(calc(42% - 22px), ${depth * 18 + 8}px)` : `min(42%, ${depth * 18 + 30}px)`;
 }
 
 /**
@@ -629,7 +629,7 @@ function LazyTreeLevel({
     return (
       <div
         className="flex items-center gap-1.5 py-1.5 text-[11px]"
-        style={{ paddingLeft: `${depth * 14 + 24}px`, color: 'var(--text-muted)' }}
+        style={{ paddingLeft: treeIndent(depth), color: 'var(--text-muted)' }}
       >
         <Loader2 className="h-3 w-3 animate-spin" />
         <span>{t('common.loading')}</span>
@@ -687,7 +687,7 @@ function LazyTreeLevel({
           onClick={() => void treeQuery.fetchNextPage()}
           disabled={treeQuery.isFetching}
           className="mt-1 flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1.5 text-left text-xs font-medium hover:bg-[var(--bg-hover)]"
-          style={{ paddingLeft: `${depth * 14 + 26}px`, color: 'var(--accent-text)' }}
+          style={{ paddingLeft: treeIndent(depth), color: 'var(--accent-text)' }}
         >
           {treeQuery.isFetchingNextPage && <Loader2 className="h-3 w-3 animate-spin" />}
           <span>{t(treeQuery.isFetchNextPageError ? 'common.retry' : 'browser.loadMore')}</span>
@@ -710,27 +710,24 @@ function TreeFileRows({
   onSelectPath: (path: string) => void;
   showAssetEvidence: boolean;
 }) {
+  const selectedButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    selectedButton.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [selectedPath, page.files]);
   const evidence = useAssetEvidenceByKey(page.evidence);
   return (page.files ?? []).map((asset) => {
     const active = selectedPath === asset.path;
     const shortName = asset.path.split('/').pop() ?? asset.path;
     return (
-      <button
+      <NavigationRow
         key={asset.id}
-        type="button"
+        ref={active ? selectedButton : undefined}
         aria-current={active ? 'true' : undefined}
         onClick={() => onSelectPath(asset.path)}
-        className="flex w-full cursor-pointer items-center gap-2 rounded-md py-1.5 pr-2.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
-        style={{
-          paddingLeft: `${depth * 14 + 26}px`,
-          backgroundColor: active ? 'var(--bg-active)' : 'transparent',
-          color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-        }}
+        className="items-center gap-2 py-1.5 pr-2.5"
+        style={{ paddingLeft: treeIndent(depth) }}
       >
-        <FileCode2
-          className="h-3.5 w-3.5 shrink-0"
-          style={{ color: active ? 'var(--accent)' : 'var(--text-muted)' }}
-        />
+        <FileCode2 className="h-3.5 w-3.5 shrink-0" />
         <span className="min-w-0 flex-1 truncate font-mono" title={asset.path}>
           {shortName}
         </span>
@@ -741,10 +738,10 @@ function TreeFileRows({
             lookupFailed={page.evidenceUnavailable}
           />
         )}
-        <span className="shrink-0 tabular-nums text-[10px]" style={{ color: 'var(--text-muted)' }}>
+        <span className="lin-nav-meta shrink-0">
           {formatBytes(asset.sizeBytes)}
         </span>
-      </button>
+      </NavigationRow>
     );
   });
 }
@@ -879,12 +876,12 @@ function LazyTreeDirNode({
   return (
     <div>
       <div className="group relative flex items-center rounded-md transition-colors hover:bg-[var(--bg-hover)]">
-        <button
-          type="button"
+        <NavigationRow
+          aria-current={isAncestor && !expanded ? 'true' : undefined}
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 py-1.5 pr-1.5 text-left text-xs"
-          style={{ paddingLeft: `${depth * 14 + 8}px`, color: 'var(--text-secondary)' }}
+          className="flex-1 items-center gap-2 py-1.5 pr-1.5"
+          style={{ paddingLeft: treeIndent(depth, true) }}
         >
           {expanded ? (
             <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
@@ -902,7 +899,7 @@ function LazyTreeDirNode({
           <span className="tabular-nums text-[10px]" style={{ color: 'var(--text-muted)' }}>
             {dir.itemCount}
           </span>
-        </button>
+        </NavigationRow>
 
         {canDirectoryDelete && <button type="button"
           aria-label={t('dirDelete.deleteNamed', { path: compactPrefix })}
@@ -980,19 +977,16 @@ function LazyTreeDirNode({
 }
 
 function VersionRow({ version, selected, onSelect }: { version: Artifact; selected: boolean; onSelect: () => void }) {
-  const ref = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (selected) ref.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [selected]);
+  const { locale } = useI18n();
   return (
-    <button type="button" ref={ref} aria-current={selected ? 'true' : undefined}
+    <NavigationRow aria-current={selected ? 'true' : undefined}
       onClick={onSelect} title={version.version}
-      className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs hover:bg-[var(--bg-hover)]"
-      style={{ backgroundColor: selected ? 'var(--bg-active)' : undefined }}>
-      <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+      className="scroll-mt-9 items-center gap-2 px-2">
+      {selected ? <Check size={14} className="shrink-0" /> : <Layers size={14} className="shrink-0 text-[var(--text-muted)]" />}
       <span className="min-w-0 flex-1 truncate font-mono font-medium">{version.version || '—'}</span>
-      {version.updatedAt && <span className="shrink-0 text-[10px] tabular-nums text-[var(--text-muted)]">{formatDate(version.updatedAt)}</span>}
-    </button>
+      {version.updatedAt && <time dateTime={version.updatedAt} title={formatDate(version.updatedAt)}
+        className="lin-nav-meta shrink-0">{new Date(version.updatedAt).toLocaleDateString(locale)}</time>}
+    </NavigationRow>
   );
 }
 
@@ -1051,7 +1045,7 @@ function AssetInspectorPane({
   hideSiblings?: boolean;
   hideUsage?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const toast = useToast();
   const [copiedUsage, setCopiedUsage] = useState(false);
   const snippets = (detail.usageSnippets ?? []).filter((snippet) => !hideUsage || snippet.title !== 'docker pull');
@@ -1129,8 +1123,8 @@ function AssetInspectorPane({
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              <span className="break-all">{detail.asset.path}</span>
+            <div className="flex items-start gap-1 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              <span className="min-w-0 break-all">{detail.asset.path}</span>
               <CopyButton value={detail.asset.path} />
             </div>
 
@@ -1270,28 +1264,11 @@ function AssetInspectorPane({
             </h3>
             <div className="flex flex-wrap items-center gap-2">
               {snippets.length > 1 && snippets.length <= 4 ? (
-                <div
-                  className="inline-flex rounded-md border p-0.5"
-                  style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
-                >
-                  {snippets.map((s, idx) => {
-                    const active = idx === selectedSnippetIdx;
-                    return (
-                      <button
-                        key={s.title}
-                        type="button"
-                        onClick={() => setSelectedSnippetIdx(idx)}
-                        className="h-6 cursor-pointer rounded px-2 text-[11px] font-medium transition-colors"
-                        style={{
-                          backgroundColor: active ? 'var(--bg-surface)' : 'transparent',
-                          color: active ? 'var(--text-primary)' : 'var(--text-muted)',
-                        }}
-                      >
-                        {s.title}
-                      </button>
-                    );
-                  })}
-                </div>
+                <SegmentedControl
+                  value={String(selectedSnippetIdx)}
+                  options={snippets.map((s, idx) => ({ value: String(idx), label: s.title }))}
+                  onChange={(value) => setSelectedSnippetIdx(Number(value))}
+                />
               ) : snippets.length > 4 ? (
                 <AppSelect
                   value={String(selectedSnippetIdx)}
@@ -1318,7 +1295,7 @@ function AssetInspectorPane({
 
           {activeSnippet.description && (
             <p className="mb-2 text-xs" style={{ color: 'var(--text-muted)' }}>
-              {activeSnippet.description}
+              {usageDescription(activeSnippet.description, locale)}
             </p>
           )}
           <pre
@@ -1335,12 +1312,11 @@ function AssetInspectorPane({
         <h3 className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
           {t('inspector.checksumsTitle')}
         </h3>
-        <div className="space-y-1.5">
+        <div className="divide-y divide-[var(--border-subtle)]">
           {checksums.map((cs) => (
             <div
               key={cs.label}
-              className="flex items-start justify-between gap-3 rounded-md border px-3 py-2 text-xs"
-              style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
+              className="flex items-start justify-between gap-3 py-2 text-xs"
             >
               <span className="w-16 shrink-0 font-mono text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
                 {cs.label}

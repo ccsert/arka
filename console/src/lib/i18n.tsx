@@ -5,6 +5,15 @@ export type Locale = 'zh-CN' | 'en-US';
 const LOCALE_KEY = 'arka_locale';
 
 const zhCN = {
+  'usage.cargoRegistry': "请先在 Cargo 中配置名为 arka 的仓库。",
+  'usage.cargoDependencies': "将此配置添加到 [dependencies] 下。",
+  'usage.conanRemote': "请先在 Conan 中配置名为 arka 的远程仓库。",
+  'usage.aptSource': "请先将此仓库配置为 APT 软件源。",
+  'usage.cranRelease': "安装当前发行版。",
+  'usage.gitLfs': "请在包含 LFS 指针文件的 Git 工作目录中运行。",
+  'usage.yarnClassic': "适用于 Yarn Classic。使用 Yarn Berry 时，请先在 .yarnrc.yml 中设置 npmRegistryServer。",
+  'usage.huggingface': "适用于 Git 仓库位于 Hugging Face、LFS 对象存放在 Arka 的模型。",
+  'usage.terraform': "请先将此仓库配置为该主机的 Terraform 服务发现端点。",
   'search.digest': "完整 SHA-256",
   'directory.back': "返回仓库",
   'search.colName': "制品名称",
@@ -2765,6 +2774,15 @@ const zhCN = {
 export type MessageKey = keyof typeof zhCN;
 
 const enUS: Record<MessageKey, string> = {
+  'usage.cargoRegistry': "Configure the arka registry first.",
+  'usage.cargoDependencies': "Add this entry under [dependencies].",
+  'usage.conanRemote': "Configure the arka remote first.",
+  'usage.aptSource': "Configure this repository as an APT source first.",
+  'usage.cranRelease': "Install the current release.",
+  'usage.gitLfs': "Run in the Git checkout containing the LFS pointer.",
+  'usage.yarnClassic': "For Yarn Classic. For Yarn Berry, set npmRegistryServer in .yarnrc.yml first.",
+  'usage.huggingface': "For a model with a Git repository on Hugging Face and its LFS objects in Arka.",
+  'usage.terraform': "Configure this repository as the host's Terraform discovery endpoint first.",
   'search.digest': "Full SHA-256",
   'directory.back': "Back to repository",
   'search.colName': "Artifact name",
@@ -5509,6 +5527,16 @@ const dictionaries: Record<Locale, Record<MessageKey, string>> = {
   'zh-CN': zhCN,
   'en-US': enUS,
 };
+
+// Drivers supply English descriptions. Preserve custom instructions verbatim.
+const usageDescriptions = new Map(
+  (Object.keys(enUS) as MessageKey[]).filter((key) => key.startsWith('usage.')).map((key) => [enUS[key], key]),
+);
+
+export function usageDescription(description: string, locale: Locale) {
+  const key = usageDescriptions.get(description);
+  return key ? dictionaries[locale][key] : description;
+}
 
 interface I18nContextValue {
   locale: Locale;

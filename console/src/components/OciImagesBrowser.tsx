@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Container, Layers, Terminal } from 'lucide-react';
 import { formatBytes } from '../lib/api';
@@ -6,6 +6,7 @@ import { useDebouncedValue } from '../lib/hooks';
 import { useI18n } from '../lib/i18n';
 import { DependencyExplorer } from './dependencies/DependencyExplorer';
 import { directTopology, fetchOciList, fetchOciManifest, parseOciTagPath } from '../lib/ociBrowser';
+import { NavigationRow } from './ui/NavigationRow';
 import { Button } from './ui/Button';
 import { CopyButton } from './ui/CopyButton';
 import { OciTagBatchDelete } from './OciTagBatchDelete';
@@ -47,26 +48,33 @@ export function OciImagesBrowser({
   const loadedTags = tags.data?.pages.flatMap((page) => page.items) ?? [];
   const tagList = tag && !tagQuery && !loadedTags.includes(tag) ? [tag, ...loadedTags] : loadedTags;
 
+  const browser = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    browser.current?.querySelectorAll('.lin-nav-row[aria-pressed="true"]').forEach((row) => {
+      row.scrollIntoView?.({ block: 'nearest' });
+    });
+  }, [image, tag, imageList.length, tagList.length]);
+
   return (
-    <div className="grid h-full min-h-0 gap-px overflow-auto bg-[var(--border-subtle)] md:grid-cols-[minmax(155px,1fr)_minmax(115px,0.75fr)_minmax(300px,2.5fr)]">
-      <section aria-label={t('oci.images')} className="min-w-0 overflow-y-auto bg-[var(--bg-surface)] p-4">
-        <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold"><Container size={15} />{t('oci.images')}</h2>
+    <div ref={browser} className="grid h-full min-h-0 grid-cols-2 grid-rows-[minmax(10rem,46%)_minmax(0,1fr)] gap-px overflow-auto bg-[var(--border-subtle)] md:grid-cols-[minmax(155px,1fr)_minmax(115px,0.75fr)_minmax(300px,2.5fr)] md:grid-rows-1">
+      <section aria-label={t('oci.images')} className="min-w-0 overflow-y-auto bg-[var(--bg-surface)] p-2.5 md:p-4">
+        <h2 className="mb-2 md:mb-3 flex items-center gap-2 text-sm font-semibold"><Container size={15} />{t('oci.images')}</h2>
         <TextInput value={filter} onChange={setFilter} placeholder={t('oci.searchImages')} aria-label={t('oci.searchImages')} maxLength={255} clearable />
         {images.isPending && <p className="mt-3 text-xs" role="status">{t('common.loading')}</p>}
         {images.isError && <Button type="button" variant="secondary" onClick={() => void images.refetch()}>{t('oci.retryLoad')}</Button>}
         {images.isSuccess && !imageList.length && <p className="mt-3 text-xs">{t('oci.empty')}</p>}
         <ul className="my-2 space-y-1">
           {imageList.map((n) => (
-            <li key={n}><Button type="button" variant={n === image ? 'secondary' : 'ghost'} aria-pressed={n === image}
-              className="w-full justify-start overflow-hidden" title={n}
-              onClick={() => { if (n !== image) { setChosen(n); setTagFilter(''); onChooseTag(''); } }}><span className="truncate">{n}</span></Button></li>
+            <li key={n}><NavigationRow aria-pressed={n === image}
+              className="items-center px-2 font-medium" title={n}
+              onClick={() => { if (n !== image) { setChosen(n); setTagFilter(''); onChooseTag(''); } }}><span className="truncate">{n}</span></NavigationRow></li>
           ))}
         </ul>
         {images.hasNextPage && <Button type="button" variant="secondary" disabled={images.isFetchingNextPage}
           onClick={() => void images.fetchNextPage()}>{t('browser.loadMore')}</Button>}
       </section>
-      <section aria-label={t('oci.tags')} className="min-w-0 overflow-y-auto bg-[var(--bg-surface)] p-4">
-        <h2 className="mb-3 text-sm font-semibold">{t('oci.tags')}</h2>
+      <section aria-label={t('oci.tags')} className="min-w-0 overflow-y-auto bg-[var(--bg-surface)] p-2.5 md:p-4">
+        <h2 className="mb-2 md:mb-3 text-sm font-semibold">{t('oci.tags')}</h2>
         {image && <TextInput value={tagFilter} onChange={setTagFilter} placeholder={t('oci.searchTags')} aria-label={t('oci.searchTags')} maxLength={128} clearable />}
         {!image && <p className="text-xs">{t('oci.chooseImage')}</p>}
         {image && tags.isPending && <p className="text-xs" role="status">{t('common.loading')}</p>}
@@ -94,7 +102,7 @@ export function OciImagesBrowser({
         {tags.hasNextPage && <Button type="button" variant="secondary" disabled={tags.isFetchingNextPage}
           onClick={() => void tags.fetchNextPage()}>{t('browser.loadMore')}</Button>}
       </section>
-      <section aria-label={t('oci.details')} className="min-w-0 overflow-y-auto bg-[var(--bg-surface)]">
+      <section aria-label={t('oci.details')} className="col-span-2 md:col-span-1 min-w-0 overflow-y-auto bg-[var(--bg-surface)]">
         {selected ? (
           <>
             {pullCommand && <div className="border-b border-[var(--border-subtle)] px-5 py-3">
@@ -116,10 +124,10 @@ export function OciImagesBrowser({
 }
 
 function TagButton({ value, current, choose }: { value: string; current: string; choose: () => void }) {
-  return <Button type="button" variant={value === current ? 'secondary' : 'ghost'} aria-pressed={value === current}
-    title={value} className="w-full min-w-0 justify-start overflow-hidden" onClick={choose}>
+  return <NavigationRow aria-pressed={value === current}
+    title={value} className="items-center px-2 font-mono font-medium" onClick={choose}>
     <span className="truncate">{value}</span>
-  </Button>;
+  </NavigationRow>;
 }
 
 function OciManifestDetails({ repo, image, tag, repoId }: { repoId?: string; repo: string; image: string; tag: string }) {
