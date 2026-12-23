@@ -1,3 +1,4 @@
+import type { ReferenceNode, ReferenceTopology } from '../client/types.gen';
 import { client } from '../client/client.gen';
 import { unwrap } from './api';
 
@@ -81,7 +82,9 @@ export function readOciManifest(value: unknown) {
     return validDigest(d.digest) && typeof d.size === 'number' && Number.isSafeInteger(d.size) && d.size >= 0
       ? [{ digest: d.digest, size: d.size }] : [];
   });
-  return { platforms, layers, isIndex: Array.isArray(raw.manifests), otherDescriptors: manifests.length - platforms.length };
+  const config = record(raw.config);
+  const configDigest = validDigest(config.digest) ? config.digest : undefined;
+  return { platforms, layers, configDigest, isIndex: Array.isArray(raw.manifests), otherDescriptors: manifests.length - platforms.length };
 }
 
 export async function fetchOciManifest(repo: string, image: string, ref: string, signal: AbortSignal) {
@@ -99,4 +102,22 @@ export async function readOciTagDigest(repo: string, image: string, ref: string,
   const hash = result.response?.headers.get('Docker-Content-Digest');
   if (!result.response?.ok || !validDigest(hash)) throw new Error('Tag digest unavailable');
   return hash;
+}
+
+// Scoped readers see only descriptors from manifests they have already read.
+export function directTopology(manifest: Awaited<ReturnType<typeof fetchOciManifest>>, label: string): ReferenceTopology | undefined {
+  if (!manifest.digest) return undefined;
+  const items: ReferenceNode[] = [{ kind: manifest.isIndex ? 'index' : 'manifest', digest: manifest.digest, label }];
+  const included = new Set<string>();
+  let truncated = manifest.otherDescriptors > 0;
+  const include = (item: ReferenceNode) => {
+    if (included.has(item.digest)) return;
+    if (items.length >= 384) { truncated = true; return; }
+    included.add(item.digest);
+    items.push(item);
+  };
+  for (const p of manifest.platforms) include({ kind: 'manifest', ...p });
+  if (manifest.configDigest) include({ kind: 'config', digest: manifest.configDigest });
+  for (const layer of manifest.layers) include({ kind: 'layer', digest: layer.digest, sizeBytes: layer.size });
+  return { items, total: items.length, links: items.slice(1).map((_, i) => ({ source: 0, target: i + 1 })), truncated };
 }

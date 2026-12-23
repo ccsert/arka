@@ -83,6 +83,39 @@ func TestLiveOCIRecovery(t *testing.T) {
 	if impact.RecoveryDays != 7 || graph == nil || !graph.Complete || graph.Manifests != 4 || graph.Layers != 4 || graph.Blobs != 1 || graph.Referrers != 1 || graph.SharedBlobs != 1 || graph.SharedRepositories != 1 {
 		t.Fatalf("impact %+v graph %+v", impact, graph)
 	}
+	params := &client.GetAssetDependenciesParams{Subject: image, Name: "one"}
+	_, err = reader.GetAssetDependencies(ctx, repo.ID, params)
+	expectArkaStatus(t, err, 403)
+	details, err := admin.GetAssetDependencies(ctx, repo.ID, params)
+	mustV10(t, err)
+	for _, report := range []*api.ReferenceGraph{graph, &details} {
+		top := report.Topology
+		if top == nil || top.Truncated || top.Total != 10 || len(top.Items) != 10 || len(top.Links) != 11 {
+			t.Fatalf("unexpected dependency topology %+v", top)
+		}
+		if top.Items[0].Label != image+":one" || top.Items[0].Digest != root || top.Items[1].Kind != "index" {
+			t.Fatal(top)
+		}
+		counts := map[string]int{}
+		for i, n := range top.Items {
+			if n.Kind == "manifest" && (n.Label == "linux/amd64" || n.Label == "linux/arm64") {
+				counts["platforms"]++
+			}
+			if n.Digest == proof && n.Kind == "attachment" && n.MediaType == "application/example.signature" {
+				counts["attachments"]++
+			}
+			if n.Digest == shared && n.Kind == "layer" && n.SharedRepositories == 1 && n.SizeBytes != nil {
+				for _, l := range top.Links {
+					if l.Target == i && top.Items[l.Source].Kind == "manifest" {
+						counts["shared"]++
+					}
+				}
+			}
+		}
+		if counts["platforms"] != 2 || counts["attachments"] != 1 || counts["shared"] != 2 {
+			t.Fatal(counts, top)
+		}
+	}
 	del := api.DeleteRepositoryNamedReferencesRequest{Subject: image, RecoveryDays: 7, Items: []api.NamedReferenceVersion{{Name: "one", Digest: root}, {Name: "two", Digest: root}}}
 	expectArkaStatus(t, reader.DeleteRepositoryNamedReferences(ctx, repo.ID, del), 403)
 	del.RecoveryDays = 5
@@ -201,6 +234,17 @@ func TestLiveOCIRecovery(t *testing.T) {
 	broken := preview(history.Items[0].PlanID)
 	if broken.Token != "" || broken.Dependencies == nil || broken.Dependencies.Complete || broken.Dependencies.Missing != 1 || broken.Dependencies.FirstMissing != shared {
 		t.Fatal(broken, broken.Dependencies)
+	}
+	missing := false
+	if top := broken.Dependencies.Topology; top != nil {
+		for _, n := range top.Items {
+			if n.Digest == shared && n.Missing && n.SizeBytes == nil {
+				missing = true
+			}
+		}
+	}
+	if !missing {
+		t.Fatal("missing shared layer must remain visible in the restore graph")
 	}
 	get("manifests/version", 404)
 }

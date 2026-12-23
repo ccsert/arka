@@ -47,15 +47,16 @@ type DirectReferences struct {
 }
 
 type ReferenceGraph struct {
-	Complete           bool   `json:"complete" doc:"False for incomplete, unavailable or truncated inventories"`
-	Manifests          int    `json:"manifests" doc:"Distinct manifest digests per image, including roots"`
-	Layers             int    `json:"layers"`
-	Blobs              int    `json:"blobs" doc:"Distinct configuration and other non-layer blobs"`
-	Referrers          int    `json:"referrers" doc:"Related manifests with a subject. Does not verify signatures."`
-	Missing            int    `json:"missing"`
-	FirstMissing       string `json:"firstMissing,omitempty"`
-	SharedBlobs        int64  `json:"sharedBlobs" doc:"Layer and other blob objects referenced by other repositories"`
-	SharedRepositories int64  `json:"sharedRepositories"`
+	Topology           *ReferenceTopology `json:"topology,omitempty"`
+	Complete           bool               `json:"complete" doc:"False for incomplete, unavailable or truncated inventories"`
+	Manifests          int                `json:"manifests" doc:"Distinct manifest digests per image, including roots"`
+	Layers             int                `json:"layers"`
+	Blobs              int                `json:"blobs" doc:"Distinct configuration and other non-layer blobs"`
+	Referrers          int                `json:"referrers" doc:"Related manifests with a subject. Does not verify signatures."`
+	Missing            int                `json:"missing"`
+	FirstMissing       string             `json:"firstMissing,omitempty"`
+	SharedBlobs        int64              `json:"sharedBlobs" doc:"Layer and other blob objects referenced by other repositories"`
+	SharedRepositories int64              `json:"sharedRepositories"`
 }
 type AssetDeleteImpact struct {
 	Dependencies          *ReferenceGraph   `json:"dependencies,omitempty"`
@@ -75,4 +76,29 @@ type AssetDeleteImpact struct {
 	RelatedPaths          []string          `json:"relatedPaths" nullable:"false" doc:"Up to ten other paths, named references first"`
 	Items                 []AssetBuildUse   `json:"items" nullable:"false" doc:"Up to twenty recorded build relationships"`
 	Total                 int64             `json:"total"`
+}
+
+type ReferenceTopology struct {
+	Items     []ReferenceNode `json:"items"`
+	Total     int             `json:"total" doc:"Number of nodes included in this view"`
+	Links     []ReferenceLink `json:"links"`
+	Truncated bool            `json:"truncated" doc:"The view reached its display budget. This is independent of dependency verification."`
+}
+type ReferenceNode struct {
+	Kind               string `json:"kind" enum:"tag,index,manifest,attachment,layer,config,blob"`
+	Label              string `json:"label,omitempty"`
+	Digest             string `json:"digest"`
+	MediaType          string `json:"mediaType,omitempty"`
+	SizeBytes          *int64 `json:"sizeBytes,omitempty"`
+	Missing            bool   `json:"missing,omitempty"`
+	SharedRepositories int64  `json:"sharedRepositories,omitempty" doc:"Other repositories with a live reference to this storage object"`
+}
+type ReferenceLink struct {
+	Source int `json:"source" doc:"Zero-based source index in items"`
+	Target int `json:"target" doc:"Zero-based target index in items"`
+}
+type AssetDependenciesInput struct {
+	ID      string `path:"id" format:"uuid"`
+	Subject string `query:"subject" required:"true" minLength:"1" maxLength:"255"`
+	Name    string `query:"name" required:"true" minLength:"1" maxLength:"128"`
 }

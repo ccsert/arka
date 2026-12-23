@@ -1,3 +1,4 @@
+import { DependencyExplorer } from './dependencies/DependencyExplorer';
 import type { ReferenceGraph } from '../client/types.gen';
 import { useI18n } from '../lib/i18n';
 
@@ -10,5 +11,6 @@ export function ReferenceGraphSummary({ graph }: { graph: ReferenceGraph }) {
     {!graph.complete && <p className="break-all text-[var(--status-warning-text)]">
       {graph.missing ? t('graph.missing', { count: graph.missing, digest: graph.firstMissing ?? '' }) : t('graph.incomplete')}
     </p>}
+    {graph.topology && <DependencyExplorer graph={graph} />}
   </div>;
 }

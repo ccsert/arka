@@ -434,6 +434,7 @@ export function RepositoryBrowser({
             repoId={repo.id}
             selectedPath={selectedPath}
             onChooseTag={(path) => path ? selectAssetPath(path) : clearSelectedPath()}
+            inspectRepository={canExplainRetention ? repo.id : undefined}
             canDeleteTags={canWrite && repo.type === 'hosted' && !isReadOnlyHosted}
             pullCommand={pullSnippet?.content}
             inspector={inspector}

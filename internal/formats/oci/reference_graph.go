@@ -29,7 +29,8 @@ const (
 )
 
 func (*Driver) InspectReferenceGraph(roots []domain.Asset, src spi.ReferenceSource) (domain.ReferenceGraph, []domain.BlobID, error) {
-	out := domain.ReferenceGraph{Complete: true}
+	view := newTopology()
+	out := domain.ReferenceGraph{Complete: true, Topology: view.view}
 	var queue []graphNode
 	visited := make(map[imageManifest]bool)
 	layers, blobs := map[string]bool{}, map[string]bool{}
@@ -61,6 +62,9 @@ func (*Driver) InspectReferenceGraph(roots []domain.Asset, src spi.ReferenceSour
 			problem(key.digest)
 			continue
 		}
+		if key.kind == tagManifestPrefix {
+			view.tag(key, a.SHA256)
+		}
 		if !src.Preview && key.kind == tagManifestPrefix {
 			alias, err := resolveGraphManifest(src, imageManifest{key.image, a.SHA256})
 			if err != nil && !domain.IsCode(err, domain.ErrCodeNotFound) {
@@ -87,6 +91,7 @@ func (*Driver) InspectReferenceGraph(roots []domain.Asset, src spi.ReferenceSour
 			var err error
 			a, err = resolveGraphManifest(src, key)
 			if domain.IsCode(err, domain.ErrCodeNotFound) {
+				view.missing(key)
 				problem(key.digest)
 				continue
 			}
@@ -95,6 +100,7 @@ func (*Driver) InspectReferenceGraph(roots []domain.Asset, src spi.ReferenceSour
 			}
 		}
 		if a.SHA256 != key.digest {
+			view.missing(key)
 			problem(key.digest)
 			continue
 		}
@@ -116,6 +122,7 @@ func (*Driver) InspectReferenceGraph(roots []domain.Asset, src spi.ReferenceSour
 			continue
 		}
 		out.Manifests++
+		view.describe(key, a, refs, raw)
 		for _, child := range refs.manifests {
 			enqueue(imageManifest{key.image, child}, domain.Asset{})
 		}
@@ -150,6 +157,7 @@ func (*Driver) InspectReferenceGraph(roots []domain.Asset, src spi.ReferenceSour
 		for _, entry := range entries {
 			image, subject, digest, ok := parseReferrerKey(entry.Path)
 			if ok && image == key.image && subject == key.digest {
+				view.connect(view.manifest(key), view.manifest(imageManifest{image, digest}))
 				enqueue(imageManifest{image, digest}, domain.Asset{})
 			}
 		}
@@ -172,6 +180,7 @@ func (*Driver) InspectReferenceGraph(roots []domain.Asset, src spi.ReferenceSour
 		for _, path := range chunk {
 			digest := path[len("blobs/"):]
 			a, ok := objects[path]
+			view.object(digest, a, !ok || a.SHA256 != digest)
 			if !ok || a.SHA256 != digest {
 				problem(digest)
 				continue

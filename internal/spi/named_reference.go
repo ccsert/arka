@@ -36,5 +36,5 @@ type ReferenceGraphInspector interface {
 
 type SharedReferenceStore interface {
 	ReferenceObjects(context.Context, domain.RepoID, []string) (map[string]domain.Asset, error)
-	SharedReferences(context.Context, domain.RepoID, []domain.BlobID) (int64, int64, error)
+	SharedReferences(context.Context, domain.RepoID, []domain.BlobID) (map[domain.BlobID]int64, int64, error)
 }

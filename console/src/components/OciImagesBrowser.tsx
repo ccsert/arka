@@ -4,17 +4,19 @@ import { Container, Layers, Terminal } from 'lucide-react';
 import { formatBytes } from '../lib/api';
 import { useDebouncedValue } from '../lib/hooks';
 import { useI18n } from '../lib/i18n';
-import { fetchOciList, fetchOciManifest, parseOciTagPath } from '../lib/ociBrowser';
+import { DependencyExplorer } from './dependencies/DependencyExplorer';
+import { directTopology, fetchOciList, fetchOciManifest, parseOciTagPath } from '../lib/ociBrowser';
 import { Button } from './ui/Button';
 import { CopyButton } from './ui/CopyButton';
 import { OciTagBatchDelete } from './OciTagBatchDelete';
 import { TextInput } from './ui/Input';
 
 export function OciImagesBrowser({
-  name, repoId, selectedPath, onChooseTag, inspector, pullCommand, canDeleteTags,
+  name, repoId, inspectRepository, selectedPath, onChooseTag, inspector, pullCommand, canDeleteTags,
 }: {
   name: string;
   repoId: string;
+  inspectRepository?: string;
   selectedPath: string;
   onChooseTag: (path: string) => void;
   inspector: ReactNode;
@@ -104,7 +106,7 @@ export function OciImagesBrowser({
                 <CopyButton value={pullCommand} title={t('oci.copyPullCommand')} />
               </div>
             </div>}
-            <OciManifestDetails key={selectedPath} repo={name} image={selected.image} tag={selected.tag} />
+            <OciManifestDetails repoId={inspectRepository} key={selectedPath} repo={name} image={selected.image} tag={selected.tag} />
             {inspector}
           </>
         ) : <p className="p-6 text-xs text-[var(--text-muted)]">{t('oci.chooseTag')}</p>}
@@ -120,7 +122,7 @@ function TagButton({ value, current, choose }: { value: string; current: string;
   </Button>;
 }
 
-function OciManifestDetails({ repo, image, tag }: { repo: string; image: string; tag: string }) {
+function OciManifestDetails({ repo, image, tag, repoId }: { repoId?: string; repo: string; image: string; tag: string }) {
   const { t } = useI18n();
   const [platform, setPlatform] = useState('');
   const manifest = useQuery({
@@ -131,12 +133,16 @@ function OciManifestDetails({ repo, image, tag }: { repo: string; image: string;
     queryKey: ['oci-manifest', repo, image, platform], enabled: Boolean(platform),
     queryFn: ({ signal }) => fetchOciManifest(repo, image, platform, signal), retry: false,
   });
-  const layers = (platform ? platformManifest.data : manifest.data)?.layers ?? [];
+  const current = platform ? platformManifest.data : manifest.data;
+  const layers = current?.layers ?? [];
   return (
     <div className="space-y-2 border-b border-[var(--border-subtle)] px-6 py-3">
       <div className="flex flex-wrap items-baseline gap-2">
         <h2 className="break-all font-mono text-sm font-semibold">{image}:{tag}</h2>
         {manifest.data?.digest && <CopyButton value={manifest.data.digest} title={manifest.data.digest} />}
+        {repoId ? <DependencyExplorer source={{ id: repoId, subject: image, name: tag, digest: manifest.data?.digest }} />
+          : current && <DependencyExplorer key={current.digest} direct={directTopology(current, platform
+            ? manifest.data?.platforms.find((p) => p.digest === platform)?.label ?? image : image + ':' + tag)} />}
       </div>
       {manifest.isPending && <p className="text-xs" role="status">{t('common.loading')}</p>}
       {manifest.isError && <Button type="button" variant="secondary" onClick={() => void manifest.refetch()}>{t('oci.retryLoad')}</Button>}

@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/ccsert/arka/internal/auth"
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
 )
@@ -14,8 +15,7 @@ import (
 // Caller has checked platform administrator access. Inspections never query an
 // upstream or count as client downloads. A held object can only resolve a
 // path within this exact recovery batch, never a different batch or repository.
-func (k *Kernel) inspectDependencies(ctx context.Context, repo domain.Repository, driver spi.ReferenceGraphInspector, roots []domain.Asset, previewData []byte) (*domain.ReferenceGraph, error) {
-	preview := previewData != nil
+func (k *Kernel) inspectDependencies(ctx context.Context, repo domain.Repository, driver spi.ReferenceGraphInspector, roots []domain.Asset, preview bool, previewData []byte) (*domain.ReferenceGraph, error) {
 	held := make(map[string]domain.Asset)
 	if !preview {
 		for _, a := range roots {
@@ -80,7 +80,7 @@ func (k *Kernel) inspectDependencies(ctx context.Context, repo domain.Repository
 		return a, nil
 	}
 	src.Read = func(a domain.Asset) ([]byte, error) {
-		if preview && a.Path == roots[0].Path {
+		if len(previewData) > 0 && a.Path == roots[0].Path {
 			return previewData, nil
 		}
 		var body io.ReadCloser
@@ -127,9 +127,15 @@ func (k *Kernel) inspectDependencies(ctx context.Context, repo domain.Repository
 		return nil, err
 	}
 	if len(ids) > 0 {
-		report.SharedBlobs, report.SharedRepositories, err = store.SharedReferences(ctx, repo.ID, ids)
+		shared, repos, err := store.SharedReferences(ctx, repo.ID, ids)
 		if err != nil {
 			return nil, err
+		}
+		report.SharedBlobs, report.SharedRepositories = int64(len(shared)), repos
+		if top := report.Topology; top != nil {
+			for i, n := range top.Nodes {
+				top.Nodes[i].SharedRepositories = shared[n.BlobID]
+			}
 		}
 	}
 	return &report, nil
@@ -148,5 +154,35 @@ func (k *Kernel) recoveryDependencies(ctx context.Context, repo domain.Repositor
 		}
 		roots = append(roots, domain.Asset{RepoID: repo.ID, Path: file.Path, BlobID: b.ID, StorageKey: b.StorageKey, SHA256: b.SHA256, SizeBytes: b.SizeBytes, ContentType: file.ContentType})
 	}
-	return k.inspectDependencies(ctx, repo, inspector, roots, nil)
+	return k.inspectDependencies(ctx, repo, inspector, roots, false, nil)
+}
+
+// Reading a graph must not depend on write policy. Like the extended deletion
+// inventory it may reveal references outside a reader's path grants.
+func (k *Kernel) AssetDependencies(ctx context.Context, p domain.Principal, id domain.RepoID, subject, name string) (*domain.ReferenceGraph, error) {
+	if err := auth.RequireAdmin(p); err != nil {
+		return nil, err
+	}
+	repo, err := k.store.GetRepository(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	driver, _ := k.formats.Get(repo.Format)
+	resolver, named := driver.(spi.NamedReferenceResolver)
+	graph, ok := driver.(spi.ReferenceGraphInspector)
+	if !named || !ok || repo.Type != domain.RepoTypeHosted {
+		return nil, domain.InvalidInput("dependency inventory unavailable")
+	}
+	path, valid := resolver.NamedReferencePath(subject, name)
+	if !valid || !auth.ValidResourcePath(path) || !graph.IsReferenceRoot(path) {
+		return nil, domain.InvalidInput("invalid named reference")
+	}
+	if err := k.auth.AuthorizeRepositoryScope(ctx, p, repo, domain.PermRead, k.AssetScope(repo, path, nil)); err != nil {
+		return nil, err
+	}
+	a, err := k.store.GetAssetByPath(ctx, id, path)
+	if err != nil {
+		return nil, err
+	}
+	return k.inspectDependencies(ctx, repo, graph, []domain.Asset{a}, true, nil)
 }

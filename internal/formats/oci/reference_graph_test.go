@@ -40,7 +40,7 @@ func TestDependencyInventoryLimitsAndBatching(t *testing.T) {
 		}
 		return result
 	}
-	if result := inspect(1025); !result.Complete || result.Layers != 1025 || chunks != 3 {
+	if result := inspect(1025); !result.Complete || result.Layers != 1025 || chunks != 3 || result.Topology == nil || !result.Topology.Truncated || len(result.Topology.Nodes) != maxViewNodes {
 		t.Fatal(result, chunks)
 	}
 	if result := inspect(previewObjects + 1); result.Complete || chunks != 0 {

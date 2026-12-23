@@ -56,14 +56,29 @@ func (s *Store) AssetImpact(ctx context.Context, a domain.Asset, namedPrefix str
 	return out, rows.Err()
 }
 
-func (s *Store) SharedReferences(ctx context.Context, id domain.RepoID, objects []domain.BlobID) (int64, int64, error) {
-	var blobs, repos int64
-	err := s.readQueries(ctx).QueryRow(ctx, `SELECT count(DISTINCT blob_id),count(DISTINCT repo_id)
- FROM assets WHERE repo_id<>$1 AND blob_id=ANY($2::uuid[])`, id, objects).Scan(&blobs, &repos)
+func (s *Store) SharedReferences(ctx context.Context, id domain.RepoID, objects []domain.BlobID) (map[domain.BlobID]int64, int64, error) {
+	rows, err := s.readQueries(ctx).Query(ctx, `SELECT blob_id,count(DISTINCT repo_id)
+ FROM assets WHERE repo_id<>$1 AND blob_id=ANY($2::uuid[])
+ GROUP BY GROUPING SETS ((blob_id),())`, id, objects)
 	if err != nil {
-		return 0, 0, domain.Internal("count shared dependencies", err)
+		return nil, 0, domain.Internal("count shared dependencies", err)
 	}
-	return blobs, repos, nil
+	defer rows.Close()
+	shared := make(map[domain.BlobID]int64)
+	var repos int64
+	for rows.Next() {
+		var blob *domain.BlobID
+		var count int64
+		if err := rows.Scan(&blob, &count); err != nil {
+			return nil, 0, domain.Internal("read shared dependencies", err)
+		}
+		if blob == nil {
+			repos = count
+		} else {
+			shared[*blob] = count
+		}
+	}
+	return shared, repos, rows.Err()
 }
 
 // Keep per-layer lookups off the database round-trip path. Both the

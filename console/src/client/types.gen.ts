@@ -2190,6 +2190,10 @@ export type RecoveryPage = {
 
 export type ReferenceGraph = {
     /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
      * Distinct configuration and other non-layer blobs
      */
     blobs: number;
@@ -2213,6 +2217,44 @@ export type ReferenceGraph = {
      */
     sharedBlobs: number;
     sharedRepositories: number;
+    topology?: ReferenceTopology;
+};
+
+export type ReferenceLink = {
+    /**
+     * Zero-based source index in items
+     */
+    source: number;
+    /**
+     * Zero-based target index in items
+     */
+    target: number;
+};
+
+export type ReferenceNode = {
+    digest: string;
+    kind: 'tag' | 'index' | 'manifest' | 'attachment' | 'layer' | 'config' | 'blob';
+    label?: string;
+    mediaType?: string;
+    missing?: boolean;
+    /**
+     * Other repositories with a live reference to this storage object
+     */
+    sharedRepositories?: number;
+    sizeBytes?: number;
+};
+
+export type ReferenceTopology = {
+    items: Array<ReferenceNode> | null;
+    links: Array<ReferenceLink> | null;
+    /**
+     * Number of nodes included in this view
+     */
+    total: number;
+    /**
+     * The view reached its display budget. This is independent of dependency verification.
+     */
+    truncated: boolean;
 };
 
 export type RemoteRepository = {
@@ -4250,7 +4292,7 @@ export type ArtifactListWritable = {
 };
 
 export type AssetDeleteImpactWritable = {
-    dependencies?: ReferenceGraph;
+    dependencies?: ReferenceGraphWritable;
     /**
      * Only platform admins can see relationships and file holds
      */
@@ -5435,6 +5477,34 @@ export type RecoveryPageWritable = {
     total: number;
 };
 
+export type ReferenceGraphWritable = {
+    /**
+     * Distinct configuration and other non-layer blobs
+     */
+    blobs: number;
+    /**
+     * False for incomplete, unavailable or truncated inventories
+     */
+    complete: boolean;
+    firstMissing?: string;
+    layers: number;
+    /**
+     * Distinct manifest digests per image, including roots
+     */
+    manifests: number;
+    missing: number;
+    /**
+     * Related manifests with a subject. Does not verify signatures.
+     */
+    referrers: number;
+    /**
+     * Layer and other blob objects referenced by other repositories
+     */
+    sharedBlobs: number;
+    sharedRepositories: number;
+    topology?: ReferenceTopology;
+};
+
 export type RemoteRepositoryListWritable = {
     items: Array<RemoteRepository> | null;
     total: number;
@@ -5581,7 +5651,7 @@ export type RestoreSummaryWritable = {
      */
     conflictItems?: Array<RecoveryConflict> | null;
     conflicts: number;
-    dependencies?: ReferenceGraph;
+    dependencies?: ReferenceGraphWritable;
     expiresAt?: string;
     files: number;
     firstConflict?: string;
@@ -8789,6 +8859,36 @@ export type GetAssetDeleteImpactResponses = {
 };
 
 export type GetAssetDeleteImpactResponse = GetAssetDeleteImpactResponses[keyof GetAssetDeleteImpactResponses];
+
+export type GetAssetDependenciesData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query: {
+        subject: string;
+        name: string;
+    };
+    url: '/api/v1/repositories/{id}/assets/dependencies';
+};
+
+export type GetAssetDependenciesErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetAssetDependenciesError = GetAssetDependenciesErrors[keyof GetAssetDependenciesErrors];
+
+export type GetAssetDependenciesResponses = {
+    /**
+     * OK
+     */
+    200: ReferenceGraph;
+};
+
+export type GetAssetDependenciesResponse = GetAssetDependenciesResponses[keyof GetAssetDependenciesResponses];
 
 export type GetRepositoryAssetDetailData = {
     body?: never;

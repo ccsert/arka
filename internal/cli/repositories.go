@@ -169,6 +169,7 @@ func (o *options) assets() *cobra.Command {
 	tree := o.operation("tree", "browseRepositoryTree")
 	tree.Use = "tree <repo-id>"
 	cmd := group("asset", "Manage repository assets", o.operation("list", "listRepositoryAssets"),
+		o.operation("dependencies", "getAssetDependencies"),
 		o.operation("delete-impact", "getAssetDeleteImpact"), o.operation("delete", "deleteRepositoryAsset"), o.operation("delete-refs", "deleteRepositoryNamedReferences"), inspect, tree, o.operation("review", "reviewAssets"), o.operation("space", "reviewAssetSpace"), o.operation("reports", "listRepositoryReports"), o.operation("report-settings", "getReportSettings"), o.operation("save-report-settings", "saveReportSettings"), o.operation("team-home", "saveTeamReportHome"), o.operation("html-report", "getRepositoryHTMLReport"), upload, download)
 	cmd.Aliases = []string{"assets"}
 	return cmd

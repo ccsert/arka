@@ -144,7 +144,7 @@ func (k *Kernel) inspectReferenceImpact(ctx context.Context, repo domain.Reposit
 	if !direct.Complete {
 		return
 	}
-	if dependencies, err := k.inspectDependencies(ctx, repo, graph, []domain.Asset{a}, data); err == nil {
+	if dependencies, err := k.inspectDependencies(ctx, repo, graph, []domain.Asset{a}, true, data); err == nil {
 		result.Dependencies = dependencies
 	}
 }

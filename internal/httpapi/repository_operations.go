@@ -13,6 +13,17 @@ import (
 
 func (s *Server) registerRepositoryOperations() {
 	const base = "/api/v1/repositories/{id}"
+	huma.Register(s.humaAPI, huma.Operation{OperationID: "getAssetDependencies", Method: http.MethodGet, Path: base + "/assets/dependencies", Summary: "Inspect the local dependencies of a hosted named reference (admin only)", Tags: []string{"Artifacts"}}, func(ctx context.Context, in *api.AssetDependenciesInput) (*struct{ Body api.ReferenceGraph }, error) {
+		id, err := domain.ParseRepoID(in.ID)
+		if err != nil || id.IsZero() {
+			return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
+		}
+		graph, err := s.kernel.AssetDependencies(ctx, auth.PrincipalFrom(ctx), id, in.Subject, in.Name)
+		if err != nil {
+			return nil, toAPIError(ctx, err)
+		}
+		return &struct{ Body api.ReferenceGraph }{*referenceGraphDTO(graph)}, nil
+	})
 	huma.Register(s.humaAPI, huma.Operation{OperationID: "getProxyDiagnostics", Method: http.MethodGet, Path: base + "/proxy-diagnostics", Summary: "Inspect local proxy cache and upstream observations (admin only)", Tags: []string{"Repositories"}}, s.proxyDiagnostics(false))
 	huma.Register(s.humaAPI, huma.Operation{OperationID: "checkProxyUpstream", Method: http.MethodPost, Path: base + "/proxy-diagnostics/check", Summary: "Send HEAD to the saved upstream base URL with repository egress controls (admin only)", Tags: []string{"Repositories"}}, s.proxyDiagnostics(true))
 	huma.Register(s.humaAPI, huma.Operation{OperationID: "getAssetDeleteImpact", Method: http.MethodGet, Path: base + "/assets/delete-impact", Summary: "Check the current digest and recorded relationships before deleting a file", Tags: []string{"Artifacts"}}, func(ctx context.Context, in *api.AssetDeleteImpactInput) (*struct{ Body api.AssetDeleteImpact }, error) {
@@ -65,6 +76,17 @@ func referenceGraphDTO(v *domain.ReferenceGraph) *api.ReferenceGraph {
 	if v == nil {
 		return nil
 	}
-	out := api.ReferenceGraph(*v)
+	out := api.ReferenceGraph{Complete: v.Complete, Manifests: v.Manifests, Layers: v.Layers, Blobs: v.Blobs,
+		Referrers: v.Referrers, Missing: v.Missing, FirstMissing: v.FirstMissing, SharedBlobs: v.SharedBlobs, SharedRepositories: v.SharedRepositories}
+	if top := v.Topology; top != nil {
+		dto := &api.ReferenceTopology{Total: len(top.Nodes), Truncated: top.Truncated, Items: make([]api.ReferenceNode, len(top.Nodes)), Links: make([]api.ReferenceLink, len(top.Links))}
+		for i, n := range top.Nodes {
+			dto.Items[i] = api.ReferenceNode{Kind: n.Kind, Label: n.Label, Digest: n.Digest, MediaType: n.MediaType, SizeBytes: n.SizeBytes, Missing: n.Missing, SharedRepositories: n.SharedRepositories}
+		}
+		for i, l := range top.Links {
+			dto.Links[i] = api.ReferenceLink(l)
+		}
+		out.Topology = dto
+	}
 	return &out
 }

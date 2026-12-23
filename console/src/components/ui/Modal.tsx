@@ -8,7 +8,7 @@ export interface ModalProps {
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: string;
-  size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | 'wide';
+  size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | 'wide' | 'canvas';
   children: ReactNode;
 }
 
@@ -30,7 +30,7 @@ export function Modal({
           ? 'max-w-2xl'
           : size === '2xl'
             ? 'max-w-3xl'
-            : size === 'wide' ? 'max-w-6xl' : 'max-w-md';
+            : size === 'wide' ? 'max-w-6xl' : size === 'canvas' ? 'max-w-none' : 'max-w-md';
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -40,7 +40,7 @@ export function Modal({
           data-arka-modal
           className={`lin-dialog fixed inset-0 z-50 m-auto h-fit w-[calc(100vw-2rem)] ${maxWidthCls} rounded-xl`}
         >
-          <div className="max-h-[88dvh] overflow-y-auto p-5">
+          <div className={size === 'canvas' ? 'h-[calc(100dvh-2rem)] overflow-y-auto p-5' : 'max-h-[88dvh] overflow-y-auto p-5'}>
           <div className="mb-4 flex items-start justify-between gap-3">
             <div className="min-w-0">
               <Dialog.Title className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
