@@ -180,6 +180,7 @@ type GrantReview struct {
 }
 
 type GrantBatch struct {
+	SelectorID *SelectorID
 	UserID     *UserID
 	TeamID     *TeamID
 	PathPrefix string

@@ -2,8 +2,8 @@ import { useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useI18n } from '../lib/i18n';
 import { readOciTagDigest } from '../lib/ociBrowser';
-import { deleteRepositoryNamedReferences } from '../client/sdk.gen';
-import { ApiError, unwrapVoid } from '../lib/api';
+import { deleteRepositoryNamedReferences, getAssetDeleteImpact } from '../client/sdk.gen';
+import { ApiError, unwrap, unwrapVoid } from '../lib/api';
 import { Button } from './ui/Button';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 
@@ -29,7 +29,12 @@ export function OciTagBatchDelete({ repo, repoId, image, onRemoved, children }: 
     queryFn: async ({ signal }) => {
       const rows = [];
       // Keep load bounded and return a real registry digest for each exact name.
-      for (const tag of reviewed) rows.push({ tag, digest: await readOciTagDigest(repo, image, tag, signal) });
+      for (const tag of reviewed) {
+        const digest = await readOciTagDigest(repo, image, tag, signal);
+        const impact = unwrap(await getAssetDeleteImpact({ path: { id: repoId }, query: { subject: image, name: tag }, signal }));
+        if (digest !== 'sha256:' + impact.sha256) throw new Error(t('oci.batchConflict'));
+        rows.push({ tag, digest, impact });
+      }
       return rows;
     },
   });
@@ -82,9 +87,15 @@ export function OciTagBatchDelete({ repo, repoId, image, onRemoved, children }: 
     >
       {preview.isError && <Button type="button" size="sm" variant="secondary" onClick={() => void preview.refetch()}>{t('oci.retryLoad')}</Button>}
       <ul className="max-h-56 overflow-y-auto text-xs">
-        {preview.data?.map(({ tag, digest }) => <li key={tag} className="border-b border-[var(--border-subtle)] py-1.5">
+        {preview.data?.map(({ tag, digest, impact }) => <li key={tag} className="border-b border-[var(--border-subtle)] py-1.5">
           <span className="block break-all font-medium">{tag}</span>
           <code className="break-all text-[var(--text-muted)]">{digest}</code>
+          {impact.detailed && <p className="text-[var(--text-secondary)]">
+            {t('impact.count', { count: impact.total })} · {t('impact.unselected', {
+              count: Math.max(0, impact.namedReferences - preview.data.filter((r) => r.tag !== tag && r.digest === digest).length),
+            })}
+          </p>}
+          {impact.held && <p className="text-[var(--status-warning-text)]">{t('impact.held')}</p>}
         </li>)}
       </ul>
     </ConfirmDialog>

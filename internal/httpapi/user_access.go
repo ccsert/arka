@@ -56,6 +56,12 @@ func (s *Server) registerAccessReview() {
 		out := api.AccessReviewList{Items: make([]api.AccessFinding, 0, len(rows)), Total: total}
 		for _, r := range rows {
 			f := api.AccessFinding{Subject: r.Subject, RepoName: r.RepoName, Permission: string(r.Permission), PathPrefix: r.Prefix, Selector: r.Selector, Reason: r.Reason, LastActivity: r.LastActivity}
+			if r.SelectorID != nil {
+				f.SelectorID = r.SelectorID.String()
+			}
+			if r.GrantID != nil {
+				f.GrantID = r.GrantID.String()
+			}
 			if r.UserID != nil {
 				f.UserID = r.UserID.String()
 			}

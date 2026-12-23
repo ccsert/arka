@@ -1,0 +1,97 @@
+package core
+
+import (
+	"context"
+	"strings"
+
+	"github.com/ccsert/arka/internal/auth"
+	"github.com/ccsert/arka/internal/domain"
+	"github.com/ccsert/arka/internal/spi"
+)
+
+func (k *Kernel) AssetDeleteImpact(ctx context.Context, p domain.Principal, id domain.RepoID, path, subject, name string) (domain.AssetImpact, error) {
+	var result domain.AssetImpact
+	err := k.withReadSnapshot(ctx, func(ctx context.Context) error {
+		repo, err := k.store.GetRepository(ctx, id)
+		if err != nil {
+			return err
+		}
+		driver, _ := k.formats.Get(repo.Format)
+		resolver, named := driver.(spi.NamedReferenceResolver)
+		if name != "" || subject != "" {
+			if !named || path != "" || subject == "" || name == "" {
+				return domain.InvalidInput("provide a path or a valid named reference")
+			}
+			var ok bool
+			path, ok = resolver.NamedReferencePath(subject, name)
+			if !ok {
+				return domain.InvalidInput("invalid named reference")
+			}
+		}
+		if path == "" || strings.HasPrefix(path, "/") || !auth.ValidResourcePath(path) {
+			return domain.InvalidInput("invalid asset path")
+		}
+		if err := k.auth.AuthorizeRepositoryScope(ctx, p, repo, domain.PermWrite, k.AssetScope(repo, path, nil)); err != nil {
+			return err
+		}
+		if err := repo.CheckWrite(); err != nil {
+			return err
+		}
+		a, err := k.store.GetAssetByPath(ctx, id, path)
+		if err != nil {
+			return err
+		}
+		// Build names and other paths can reveal repositories outside a
+		// writer's scope. Only platform admins get the extended inventory.
+		if auth.RequireAdmin(p) == nil {
+			store, ok := k.store.(spi.AssetImpactStore)
+			if !ok {
+				return domain.InvalidState("asset impact unavailable")
+			}
+			var prefix string
+			if provider, ok := driver.(spi.SearchPrimaryAssets); named && ok {
+				prefix = provider.PrimaryAssetPathPrefix()
+			}
+			result, err = store.AssetImpact(ctx, a, prefix)
+			if err != nil {
+				return err
+			}
+			result.Detailed = true
+		}
+		result.Path, result.SHA256, result.SizeBytes = a.Path, a.SHA256, a.SizeBytes
+		return nil
+	})
+	return result, err
+}
+
+// DeleteReviewedAsset verifies the bytes and current permission under the
+// same repository and RBAC locks used for a directory deletion.
+func (k *Kernel) DeleteReviewedAsset(ctx context.Context, p domain.Principal, id domain.RepoID, path, expected string) error {
+	store, ok := k.store.(spi.AssetMutationStore)
+	if !ok {
+		return domain.InvalidState("asset mutation unavailable")
+	}
+	return withPublicationEvents(ctx, id, func(ctx context.Context) error {
+		return store.WithAssetMutation(ctx, id, func(ctx context.Context) error {
+			current, err := k.auth.RefreshPrincipal(ctx, p)
+			if err != nil {
+				return err
+			}
+			repo, err := k.store.GetRepository(ctx, id)
+			if err != nil {
+				return err
+			}
+			if err := k.auth.AuthorizeRepositoryScope(ctx, current, repo, domain.PermWrite, k.AssetScope(repo, path, nil)); err != nil {
+				return err
+			}
+			a, err := k.store.GetAssetByPath(ctx, id, path)
+			if domain.IsCode(err, domain.ErrCodeNotFound) || err == nil && a.SHA256 != expected {
+				return domain.Conflict("file changed or disappeared after preview")
+			}
+			if err != nil {
+				return err
+			}
+			return k.DeleteAsset(ctx, repo, path)
+		})
+	})
+}

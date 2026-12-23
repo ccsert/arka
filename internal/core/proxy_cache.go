@@ -79,6 +79,7 @@ type proxyCacheKey struct {
 }
 
 type proxyCacheManager struct {
+	diagnostics     proxyDiagnostics
 	releaseTimes    releaseTimeCache
 	mu              sync.Mutex
 	neg             map[proxyCacheKey]negCacheEntry
@@ -238,23 +239,24 @@ func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, 
 	hasCached := headErr == nil
 	if k.outboundProxies.settings(repo).OutboundBlocked {
 		if hasCached {
-			k.metrics.RecordProxyCache(repo.Format, "hit")
+			k.recordCacheResult(repo, "hit")
 			return cached, true, nil
 		}
 		if headErr != nil && !domain.IsCode(headErr, domain.ErrCodeNotFound) {
 			return domain.Asset{}, false, headErr
 		}
+		k.proxyCache.diagnostics.record(repo.ID, "blocked", nil)
 		return domain.Asset{}, false, blockedError()
 	}
 	if hasCached && isAssetFresh(cached, ttl, k.proxyCache.now()) {
-		k.metrics.RecordProxyCache(repo.Format, "hit")
+		k.recordCacheResult(repo, "hit")
 		return cached, true, nil
 	}
 
 	evidence := cacheKey.evidence
 	negativeEnabled := !evidence && repo.Upstream != nil && repo.Upstream.NegativeCacheTTLSec > 0
 	if negativeEnabled && k.proxyCache.isNegativeCached(cacheKey) {
-		k.metrics.RecordProxyCache(repo.Format, "negative_hit")
+		k.recordCacheResult(repo, "negative_hit")
 		return domain.Asset{}, false, nil
 	}
 
@@ -270,11 +272,11 @@ func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, 
 		}
 		hasCached := err == nil
 		if hasCached && isAssetFresh(cached, ttl, k.proxyCache.now()) {
-			k.metrics.RecordProxyCache(repo.Format, "hit")
+			k.recordCacheResult(repo, "hit")
 			return cached, true, nil
 		}
 		if negativeEnabled && k.proxyCache.isNegativeCached(cacheKey) {
-			k.metrics.RecordProxyCache(repo.Format, "negative_hit")
+			k.recordCacheResult(repo, "negative_hit")
 			return domain.Asset{}, false, nil
 		}
 
@@ -303,17 +305,17 @@ func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, 
 			// upstream outage for which stale data is allowed.
 			failure, typed := domain.AsError(err)
 			if hasCached && !evidence && (!typed || failure.Status != http.StatusRequestEntityTooLarge) {
-				k.metrics.RecordProxyCache(repo.Format, "stale")
+				k.recordCacheResult(repo, "stale")
 				return cached, true, nil
 			}
-			k.metrics.RecordProxyCache(repo.Format, "error")
+			k.recordCacheResult(repo, "error")
 			return domain.Asset{}, false, err
 		}
 		defer func() { _ = up.Body.Close() }()
 
 		if up.StatusCode == http.StatusNotModified {
 			if !validator.validates(up) {
-				k.metrics.RecordProxyCache(repo.Format, "error")
+				k.recordCacheResult(repo, "error")
 				return domain.Asset{}, false, domain.UpstreamError("upstream 304 did not validate the cached representation", nil)
 			}
 			if err := k.authorizeProxyPath(ctx, repo, relPath); err != nil {
@@ -331,9 +333,9 @@ func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, 
 				if err != nil {
 					return domain.Asset{}, false, err
 				}
-				k.metrics.RecordProxyCache(repo.Format, "hit")
+				k.recordCacheResult(repo, "hit")
 			} else {
-				k.metrics.RecordProxyCache(repo.Format, "revalidated")
+				k.recordCacheResult(repo, "revalidated")
 			}
 			k.proxyCache.clearNegativeCache(cacheKey, flight)
 			return asset, true, nil
@@ -343,16 +345,16 @@ func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, 
 			if negativeEnabled {
 				k.proxyCache.setNegativeCache(cacheKey, flight, time.Duration(repo.Upstream.NegativeCacheTTLSec)*time.Second)
 			}
-			k.metrics.RecordProxyCache(repo.Format, "miss_not_found")
+			k.recordCacheResult(repo, "miss_not_found")
 			return domain.Asset{}, false, nil
 		}
 
 		if up.StatusCode != http.StatusOK {
 			if hasCached && (up.StatusCode >= http.StatusInternalServerError || up.StatusCode == http.StatusTooManyRequests) {
-				k.metrics.RecordProxyCache(repo.Format, "stale")
+				k.recordCacheResult(repo, "stale")
 				return cached, true, nil
 			}
-			k.metrics.RecordProxyCache(repo.Format, "error")
+			k.recordCacheResult(repo, "error")
 			return domain.Asset{}, false, nil
 		}
 
@@ -364,10 +366,11 @@ func (k *Kernel) resolveProxyAsset(ctx context.Context, repo domain.Repository, 
 			stored, err = spi.StoreProxyResponse(storeCtx, k, repo, relPath, opts, up)
 		}
 		if err != nil {
+			k.recordCacheResult(repo, "error")
 			return domain.Asset{}, false, err
 		}
 		k.proxyCache.clearNegativeCache(cacheKey, flight)
-		k.metrics.RecordProxyCache(repo.Format, "miss")
+		k.recordCacheResult(repo, "miss")
 		return stored, true, nil
 	})
 	if err != nil {

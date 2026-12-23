@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { client } from '../client/client.gen';
-import type { Asset, AssetDetailResponse, Repository, RetentionPolicy } from '../client/types.gen';
+import type { Asset, AssetDeleteImpact, AssetDetailResponse, Repository, RetentionPolicy } from '../client/types.gen';
 import { AppErrorBoundary } from '../components/ui/AppErrorBoundary';
 import { Button } from '../components/ui/Button';
 import { ToastProvider } from '../components/ui/Toast';
@@ -52,6 +52,7 @@ let root: ReturnType<typeof createRoot>;
 let queryClient: QueryClient;
 let detailRequests: string[];
 let deleteRequests: string[];
+let invalidPreview: boolean;
 
 function repository(id: string): Repository {
   return {
@@ -79,8 +80,15 @@ function fixtureAPI(request: Request) {
 
   if (repoId && !area) return Response.json(repository(repoId));
   if (request.method === 'DELETE' && area === 'assets') {
+    expect(url.searchParams.get('expectedSha256')).toBe(repoId.repeat(64));
     deleteRequests.push(`${repoId}:${path}`);
     return new Response(null, { status: 204 });
+  }
+  if (area === 'assets' && operation === 'delete-impact') {
+    return Response.json({
+      path, sha256: invalidPreview ? '' : repoId.repeat(64), sizeBytes: 2, detailed: true, held: false,
+      otherPaths: 0, siblings: 0, namedReferences: 0, relatedPaths: [], items: [], total: 0,
+    } satisfies AssetDeleteImpact);
   }
   if (area === 'assets' && operation === 'detail') {
     detailRequests.push(`${repoId}:${path}`);
@@ -118,6 +126,7 @@ beforeEach(() => {
   for (const id of ['a', 'b']) queryClient.setQueryData(['repository', id], repository(id));
   detailRequests = [];
   deleteRequests = [];
+  invalidPreview = false;
   client.setConfig({
     baseUrl: 'https://registry.test',
     fetch: async (request) => fixtureAPI(request instanceof Request ? request : new Request(request)),
@@ -206,6 +215,7 @@ it('discards the old delete confirmation and asset selection when history change
   await waitForUI(() => expect(button('Delete')).toBeDefined());
   expect(dialog()).toBeNull();
   await click(button('Delete'));
+  await waitForUI(() => expect(button('Delete', dialog() ?? document)?.disabled).toBe(false));
   await click(button('Delete', dialog() ?? document));
   await waitForUI(() => expect(deleteRequests).toEqual([`a:${sharedPath}`]));
 });
@@ -345,4 +355,17 @@ it('pages HTML directories without loading the entire asset list and preserves U
   const href = new URL((find(name) as HTMLAnchorElement).href);
   expect(href.searchParams.get('path')).toBe(prefix + name);
   expect(href.searchParams.has('action')).toBe(false);
+});
+
+it('blocks deletion if the preview has no digest', async () => {
+  invalidPreview = true;
+  await renderPage();
+  await waitForUI(() => expect(button('Delete')).toBeDefined());
+  await click(button('Delete'));
+  await waitForUI(() => {
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain('File preview is incomplete');
+    expect(button('Delete', dialog ?? document)?.disabled).toBe(true);
+  });
+  expect(deleteRequests).toEqual([]);
 });

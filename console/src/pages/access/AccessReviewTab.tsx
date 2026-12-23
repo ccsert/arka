@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { reviewAccess } from '../../client/sdk.gen';
-import type { User } from '../../client/types.gen';
+import type { AccessFinding, User } from '../../client/types.gen';
 import { Button } from '../../components/ui/Button';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
@@ -11,6 +11,7 @@ import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { AppSelect } from '../../components/ui/Select';
 import { formatDate, unwrap } from '../../lib/api';
 import { useI18n } from '../../lib/i18n';
+import { RevokeGrantDialog } from './RevokeGrantDialog';
 import { UserRepositoryAccessDialog } from './UserRepositoryAccessDialog';
 
 const kinds = ['redundant', 'broad', 'idle'] as const;
@@ -21,6 +22,8 @@ export function AccessReviewTab({ users }: { users: User[] }) {
   const [days, duration] = useState('90');
   const [offset, go] = useState(0);
   const [user, inspect] = useState<User>();
+  const [finding, revoke] = useState<AccessFinding>();
+  const [receipt, setReceipt] = useState<AccessFinding>();
   const query = { kind, days: kind === 'idle' ? Number(days) : undefined, limit, offset };
   const review = useQuery({
     queryKey: ['access-review', query], staleTime: 0, gcTime: 0,
@@ -42,6 +45,11 @@ export function AccessReviewTab({ users }: { users: User[] }) {
       <p className="max-w-3xl leading-5">{t(`accessReview.hint.${kind}`)}</p>
       {review.data && <span role="status">{t('accessReview.count', { count: total })}</span>}
     </div>
+    {receipt?.grantId && <div role="status" className="flex flex-wrap items-center gap-3 rounded border border-[var(--border-subtle)] px-3 py-2">
+      <span className="break-all">{t('revoke.done', { subject: receipt.subject, repo: receipt.repoName ?? '' })}</span>
+      <Link className="text-[var(--accent-text)] hover:underline" to={'/audits?q=' + receipt.grantId}>{t('revoke.history')}</Link>
+      <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setReceipt(undefined)}>{t('common.close')}</Button>
+    </div>}
     {review.isError ? <ErrorState error={review.error} onRetry={() => void review.refetch()} />
       : review.isPending ? <p>{t('common.loading')}</p>
         : !review.data.items.length ? <EmptyState compact title={t('accessReview.empty')} /> :
@@ -59,8 +67,14 @@ export function AccessReviewTab({ users }: { users: User[] }) {
                   {row.selector && <code>{row.selector}</code>}
                 </div> : <span>{row.lastActivity ? formatDate(row.lastActivity) : t('accessReview.unknown')}</span>}
                 <span className="text-[var(--text-secondary)]">{t(`accessReview.reason.${row.reason}`)}</span>
+                <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                 {account ? <Button variant="secondary" size="sm" onClick={() => inspect(account)}>{t('explain.access')}</Button>
                   : row.teamId && <Link className="text-[var(--accent-text)]" to="/access?tab=teams">{t('access.tabTeams')}</Link>}
+                {row.grantId && row.repoId && <>
+                  <Button variant="secondary" size="sm" onClick={() => revoke(row)}>{t('revoke.preview')}</Button>
+                  <Link className="text-[var(--accent-text)] hover:underline" to={'/audits?q=' + row.grantId}>{t('revoke.history')}</Link>
+                </>}
+                </div>
               </div>;
             })}
           </div>}
@@ -69,6 +83,12 @@ export function AccessReviewTab({ users }: { users: User[] }) {
       {Math.min(offset + 1, total)}–{Math.min(offset + limit, total)} / {total}
       <Button size="sm" variant="secondary" disabled={offset + limit >= total} onClick={() => go(offset + limit)}>{t('search.next')}</Button>
     </div>}
+    {finding && <RevokeGrantDialog finding={finding} close={() => revoke(undefined)}
+      done={() => {
+        setReceipt(finding);
+        revoke(undefined);
+        if (offset > 0 && review.data?.items.length === 1) go(offset - limit);
+      }} />}
     {user && <UserRepositoryAccessDialog user={user} close={() => inspect(undefined)} />}
   </div>;
 }

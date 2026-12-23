@@ -464,6 +464,14 @@ func (k *Kernel) fetchUpstream(ctx context.Context, repo domain.Repository, relP
 	client.Transport = &proxyIdleTransport{base: client.Transport, timeout: k.proxyCache.readIdleTimeout}
 	start := time.Now()
 	resp, err := client.Do(req)
+	if ctx.Value(diagnosticProbeKey{}) == nil {
+		status := 0
+		if resp != nil {
+			status = resp.StatusCode
+		}
+		event := proxyObservation(start, status, err)
+		k.proxyCache.diagnostics.record(repo.ID, "", &event)
+	}
 	if err != nil {
 		k.metrics.ObserveProxyUpstream(repo.Format, 599, time.Since(start))
 		spanErr = domain.UpstreamError("upstream request failed", err)

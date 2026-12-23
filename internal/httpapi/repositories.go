@@ -14,6 +14,7 @@ import (
 
 func (s *Server) registerRepositoryRoutes() {
 	s.registerRepositoryQuotas()
+	s.registerRepositoryOperations()
 	huma.Register(s.humaAPI, huma.Operation{
 		OperationID: "listFormats",
 		Method:      http.MethodGet,
@@ -434,8 +435,9 @@ func (s *Server) registerRepositoryRoutes() {
 		DefaultStatus: http.StatusNoContent,
 		Tags:          []string{"Artifacts"},
 	}, func(ctx context.Context, input *struct {
-		ID   string `path:"id" format:"uuid"`
-		Path string `query:"path" required:"true" minLength:"1"`
+		ID             string `path:"id" format:"uuid"`
+		Path           string `query:"path" required:"true" minLength:"1"`
+		ExpectedSHA256 string `query:"expectedSha256" pattern:"^[a-f0-9]{64}$" doc:"Reject a replacement or missing file under the repository write lock"`
 	}) (*struct{}, error) {
 		id, err := domain.ParseRepoID(input.ID)
 		if err != nil {
@@ -448,7 +450,12 @@ func (s *Server) registerRepositoryRoutes() {
 		if err := s.kernel.Auth().AuthorizeRepositoryScope(ctx, auth.PrincipalFrom(ctx), repo, domain.PermWrite, s.kernel.AssetScope(repo, input.Path, nil)); err != nil {
 			return nil, toAPIError(ctx, err)
 		}
-		if err := s.kernel.DeleteAsset(ctx, repo, input.Path); err != nil {
+		if input.ExpectedSHA256 != "" {
+			err = s.kernel.DeleteReviewedAsset(ctx, auth.PrincipalFrom(ctx), id, input.Path, input.ExpectedSHA256)
+		} else {
+			err = s.kernel.DeleteAsset(ctx, repo, input.Path)
+		}
+		if err != nil {
 			return nil, toAPIError(ctx, err)
 		}
 		return &struct{}{}, nil

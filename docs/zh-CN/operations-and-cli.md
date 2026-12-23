@@ -91,7 +91,7 @@ arkactl branding reset --json
 
 ### 复核权限与账号活动
 
-平台管理员打开 **访问与令牌 → 权限复核**。结果仅供检查，不会自动删除授权或停用用户。点击仓库名可进入设置，点击「仓库权限」可查看账号的实际授权来源。`GET /api/v1/access-review` 支持 `kind`、`days`、`limit` 和 `offset`。
+平台管理员打开 **访问与令牌 → 权限复核**。检查不会自动删除授权或停用用户。点击仓库名可进入设置，点击「仓库权限」可查看账号的实际授权来源。`GET /api/v1/access-review` 支持 `kind`、`days`、`limit` 和 `offset`。
 
 | 类型 | 复核依据 |
 | --- | --- |
@@ -104,6 +104,12 @@ arkactl grants review --kind redundant --json
 arkactl grants review --kind broad --limit 20 --offset 0 --json
 arkactl grants review --kind idle --days 90 --json
 ```
+
+### 从复核结果撤销授权
+
+在重复授权或全仓高权限列表点击「预览撤销」。核对主体、仓库、权限、路径前缀、选择器和预计影响人数。勾选确认项后才可撤销。若检测到直接授权或影响版本变化，关闭对话框并刷新复核列表。撤销后可点击「变更记录」按该条授权 ID 查询审计日志。重新创建同一范围的授权会产生新 ID。长期无活动记录的账号只提供核查入口。
+
+`arkactl grants review` 返回的 `grantId` 标识具体授权。使用批量授权接口预览时设置 `permission=none`，填写对应的 `userId` 或 `teamId`、`pathPrefix` 和单个仓库。若结果含 `selectorId`，必须原样传入。核对预览中返回的授权 ID 与复核记录相同，再携带 `before`、`grantId` 和 `impactRevision` 提交。带选择器的请求仅允许针对单条授权执行撤销，省略选择器时只匹配无选择器的直接授权。
 
 ### 查询账号的仓库权限
 
@@ -166,6 +172,19 @@ arkactl asset space --data @selected.json --json
 | `exclusive` | 仅所选路径引用，且未命中前述条件，计入 `exclusiveBytes` |
 
 估算只覆盖所选对象，未执行留存策略或构建、版本分组检查。整仓预演还可能包含未选择的文件。以实际执行记录和存储池垃圾回收结果核对释放量。
+
+### 排查代理仓库
+
+平台管理员在代理仓库 **访问与设置 → 代理运行诊断** 查看本实例的缓存统计、最近上游请求、最近异常原因与耗时。打开或刷新面板只读取本地记录。点击「检查上游」会向已保存的上游基地址发送一次 HEAD 请求，超时 5 秒。沿用仓库路由、出站代理、凭据和重定向策略。仓库离线或禁止出站时不发出请求。检查不会填充缓存或替换面板中的业务请求记录。
+
+```bash
+arkactl repo proxy-status "$REPO_ID" --json
+arkactl repo check-upstream "$REPO_ID" --json
+```
+
+- `GET /api/v1/repositories/{id}/proxy-diagnostics` 返回本进程内的观测。按仓库 ID 累计，最多保留 2,048 个仓库，重启或记录被淘汰后重新计数。修改上游配置后可能仍包含此前的请求。多副本需分别核对。
+- 命中率按 `hits / (hits + misses + missing)` 计算。没有样本时展示横线。负缓存、重新验证、旧缓存回退、错误和禁止出站时的冷请求单列。并发合并的回源只按实际缓存处理次数统计。
+- `POST /api/v1/repositories/{id}/proxy-diagnostics/check` 返回本次检查结果。状态码为 0 表示未收到 HTTP 响应。401、403、407 可先检查凭据和访问范围。404、405 可能只表示基地址不提供资源或不支持 HEAD。结合已知制品的实际请求判断，避免仅凭基地址认定上游不可用。
 
 ## 浏览和下载制品
 
@@ -586,9 +605,22 @@ make test-e2e && make test-s3
 
 更多排查指南见[常见安装与排障 FAQ](troubleshooting.md)与[发行版验签与离线部署指南](release-verification.md)。
 
+### 单文件删除前核对关联
+
+在仓库详情选择文件并点击删除。确认框读取当前路径、大小和 SHA-256。平台管理员还可以查看同仓同内容的其他路径、同版本其他文件数、匹配的文件保护、构建产物、仓库内依赖及已完成晋级记录。点击构建可在新页打开详情。同内容路径最多展示 10 条，按构建与关系类型去重后最多展示最近 20 条。带写权限的普通账号只返回当前文件信息。
+
+```bash
+arkactl asset delete-impact "$REPO_ID" --path ci/app.zip --json
+arkactl asset delete-impact "$REPO_ID" --subject team/app --name stable --json
+```
+
+`GET /api/v1/repositories/{id}/assets/delete-impact` 只读元数据。构建关联要求仓库、路径和摘要均匹配，外部依赖、未登记的消费者和镜像层引用未计入。同内容文件之间可能只是共享对象。手动删除不受留存保护阻止，也不进入留存回收站。
+
+Console 删除时带回 `expectedSha256`，在仓库写锁内重新核对权限和文件摘要。文件缺失或内容改变时返回 409。自动化可在人工复核后向 `arkactl asset delete` 传入 `--expected-sha256`。旧调用方省略该参数仍按路径删除。关联信息是预览时的快照，确认条件不锁定新增构建或保护记录。
+
 ### 按镜像批量删除 OCI 标签
 
-在可写的 OCI Hosted 仓库「镜像」视图选择一个镜像，点击「批量选择」。每批最多选 20 个具体 Tag；预演会列出 Tag 和当前指向的 digest。先在 CI、部署清单和定时任务中确认不再使用这些 Tag，再输入镜像名确认。每个 Tag 都需要读写权限。只要任一个 Tag 在预演后被改指或移除，整批停止，不删除任何 Tag。此操作不会删除同一 digest 的其他标签、清单或镜像层，也不会自动识别外部部署引用。
+在可写的 OCI Hosted 仓库「镜像」视图选择一个镜像，点击「批量选择」。每批最多选 20 个具体 Tag。预演列出 Tag 和当前指向的 digest，管理员还可看到构建关联数、文件保护以及同仓指向同一摘要且不在本批中的标签数量。先在 CI、部署清单和定时任务中确认不再使用这些 Tag，再输入镜像名确认。每个 Tag 都需要读写权限。只要任一个 Tag 在预演后被改指或移除，整批停止，不删除任何 Tag。此操作不会删除同一 digest 的其他标签、清单或镜像层，也不会自动识别外部部署引用。
 
 自动化可先生成审核清单，再使用 `arkactl asset delete-refs <repo-id> --data @reviewed.json`。请求需要 `subject`（例如 `team/app`）及 `items`（每项含 `name`、`digest`）。删除 Tag 不等于释放存储，物理回收由独立的 GC 处理。
 

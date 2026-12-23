@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowUpRight } from 'lucide-react';
 import {
   deleteRepositoryAsset,
+  getAssetDeleteImpact,
   getRepository,
   listFormats,
   promoteRepository,
@@ -14,6 +15,7 @@ import { RepositoryBrowser } from '../components/RepositoryBrowser';
 import { AppErrorBoundary } from '../components/ui/AppErrorBoundary';
 import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
 import { Button } from '../components/ui/Button';
+import { AssetDeleteSummary } from '../components/AssetDeleteSummary';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { RepositoryClientEndpoint } from '../components/RepositoryClientEndpoint';
 import { ErrorState } from '../components/ui/ErrorState';
@@ -22,7 +24,7 @@ import { RouteFallback } from '../components/ui/RouteFallback';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { useToast } from '../components/ui/Toast';
 import { WritePolicyBadge } from '../components/ui/WritePolicyBadge';
-import { formatBytes, unwrap, unwrapVoid } from '../lib/api';
+import { ApiError, formatBytes, unwrap, unwrapVoid } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useBreadcrumbDetail } from '../lib/breadcrumb';
 import { useI18n } from '../lib/i18n';
@@ -186,10 +188,20 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
     onError: (err) => toast.apiError(err),
   });
 
+  const deleteImpact = useQuery({
+    queryKey: ['asset-delete-impact', principal?.userId, id, pendingDeleteAsset?.path],
+    enabled: !!pendingDeleteAsset && pendingDeleteAsset.repoId === id, gcTime: 0, staleTime: Infinity, retry: false,
+    queryFn: async ({ signal }) => {
+      const path = pendingDeleteAsset!.path;
+      const impact = unwrap(await getAssetDeleteImpact({ path: { id }, query: { path }, signal }));
+      if (impact.path !== path || !/^[a-f0-9]{64}$/.test(impact.sha256)) throw new Error(t('impact.invalid'));
+      return impact;
+    },
+  });
   const deleteAssetMut = useMutation({
-    mutationFn: async ({ repoId, path }: AssetDeleteTarget) =>
-      unwrapVoid(await deleteRepositoryAsset({ path: { id: repoId }, query: { path } })),
-    onSuccess: (_result, target) => {
+    mutationFn: async ({ target, expectedSha256 }: { target: AssetDeleteTarget; expectedSha256: string }) =>
+      unwrapVoid(await deleteRepositoryAsset({ path: { id: target.repoId }, query: { path: target.path, expectedSha256 } })),
+    onSuccess: (_result, { target }) => {
       setPendingDeleteAsset((current) => current === target ? null : current);
       toast.success(t('toast.deleted'));
       void qc.invalidateQueries({ queryKey: ['repository', target.repoId] });
@@ -206,7 +218,10 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
         setSearchParams(next, { replace: true });
       }
     },
-    onError: (err) => toast.apiError(err),
+    onError: (err) => {
+      if (err instanceof ApiError && err.status === 409) toast.error(t('impact.moved'));
+      else toast.apiError(err);
+    },
   });
 
   const repo = repoQuery.data;
@@ -354,7 +369,7 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
             showAssetEvidence={
               tab === 'assets' && !publicMode && Boolean(principal?.authenticated) && hasRepoAction(repo, 'read')
             }
-            onDeleteAsset={(path) => setPendingDeleteAsset({ repoId: id, path })}
+            onDeleteAsset={(path) => { deleteAssetMut.reset(); setPendingDeleteAsset({ repoId: id, path }); }}
             deletingAsset={deleteAssetMut.isPending}
           />}
         </Tabs.Content>
@@ -427,10 +442,19 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
         targetName={pendingDeleteAsset?.path}
         confirmLabel={t('common.delete')}
         loading={deleteAssetMut.isPending}
+        confirmDisabled={!deleteImpact.isSuccess || deleteAssetMut.isError}
+        confirmCheckboxLabel={deleteImpact.data && (deleteImpact.data.held || deleteImpact.data.total > 0)
+          ? t('impact.ack') : undefined}
         onConfirm={() => {
-          if (pendingDeleteAsset?.repoId === id) deleteAssetMut.mutate(pendingDeleteAsset);
+          if (pendingDeleteAsset?.repoId === id && deleteImpact.isSuccess && !deleteAssetMut.isError)
+            deleteAssetMut.mutate({ target: pendingDeleteAsset, expectedSha256: deleteImpact.data.sha256 });
         }}
-      />
+      >
+        {deleteImpact.isPending && <p role="status">{t('common.loading')}</p>}
+        {deleteImpact.isError && <ErrorState compact error={deleteImpact.error} onRetry={() => void deleteImpact.refetch()} />}
+        {deleteImpact.data && <AssetDeleteSummary impact={deleteImpact.data} />}
+        {deleteAssetMut.isError && <p className="text-xs text-[var(--status-warning-text)]">{t('impact.retry')}</p>}
+      </ConfirmDialog>
 
     </div>
   );

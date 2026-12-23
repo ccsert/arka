@@ -24,6 +24,7 @@ import { isM4AdvancedConfigFormat } from '../../lib/m4Payloads';
 import type { Repository } from '../../client/types.gen';
 
 import { DeleteRepositoryGrantDialog, RepositoryGrants, useRepositoryGrants } from './RepositoryGrants';
+import { ProxyDiagnostics } from './ProxyDiagnostics';
 import { RepositoryPanel, repositorySection } from './RepositoryPanel';
 import { RepositoryProxySettings, useRepositoryProxySettings } from './RepositoryProxySettings';
 import { useRepositorySettingsMutation } from './useRepositorySettingsMutation';
@@ -270,6 +271,7 @@ export function RepositorySettingsTab({ repo, active, isAdmin, canManageRouting,
         )}
 
 
+        {isAdmin && repo.type === 'proxy' && active && <ProxyDiagnostics key={repo.id + repo.updatedAt} id={repo.id} />}
         <RepositoryProxySettings repo={repo} canManageRouting={canManageRouting} model={proxy} updateSettingsMut={updateSettingsMut} />
 
         {/* Storage Capacity Quota */}

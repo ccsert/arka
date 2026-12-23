@@ -134,6 +134,9 @@ func (k *Kernel) ReviewRepositoryGrants(ctx context.Context, actor domain.Princi
 	if (b.UserID == nil) == (b.TeamID == nil) || b.Permission != "" && !b.Permission.Valid() || len(b.Targets) == 0 || len(b.Targets) > 100 {
 		return nil, domain.InvalidInput("invalid grant batch")
 	}
+	if b.SelectorID != nil && (b.Permission != "" || len(b.Targets) != 1 || apply && (b.Targets[0].GrantID.IsZero() || b.Targets[0].ImpactRevision == "")) {
+		return nil, domain.InvalidInput("selector revocation requires one reviewed grant and its impact revision")
+	}
 	rows, err := store.ReviewRepositoryGrants(ctx, b, apply)
 	if err != nil {
 		return nil, err

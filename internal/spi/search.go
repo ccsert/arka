@@ -115,3 +115,7 @@ type AssetReviewStore interface {
 	ReviewAssets(context.Context, domain.AssetReviewFilter) (domain.AssetReviewPage, error)
 	ReviewSpace(context.Context, []domain.ReviewTarget) ([]domain.ReviewedObject, error)
 }
+
+type AssetImpactStore interface {
+	AssetImpact(context.Context, domain.Asset, string) (domain.AssetImpact, error)
+}

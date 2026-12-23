@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   ChevronDown,
@@ -44,7 +44,8 @@ const PAGE_SIZE = 100;
 export function AuditsPage() {
   const { t } = useI18n();
   const toast = useToast();
-  const [search, setSearch] = useState('');
+  const [params] = useSearchParams();
+  const [search, setSearch] = useState(() => params.get('q') ?? '');
   const [outcomeFilter, setOutcomeFilter] = useState<'all' | 'success' | 'denied' | 'failure'>('all');
   const [actorFilter, setActorFilter] = useState('');
   const [actionFilter, setActionFilter] = useState('__all__');
@@ -314,9 +315,9 @@ export function AuditsPage() {
         <ErrorState error={audits.error} onRetry={() => void audits.refetch()} />
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-[13px]">
+          <table className="w-full text-left text-[13px] max-md:block">
             <thead
-              className="sticky top-0 z-10 border-b text-[11px] font-medium uppercase tracking-wider backdrop-blur-xs"
+              className="sticky top-0 z-10 border-b max-md:sr-only text-[11px] font-medium uppercase tracking-wider backdrop-blur-xs"
               style={{
                 backgroundColor: 'var(--bg-sticky)',
                 borderColor: 'var(--border-subtle)',
@@ -335,7 +336,7 @@ export function AuditsPage() {
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            <tbody className="divide-y max-md:block" style={{ borderColor: 'var(--border-subtle)' }}>
               {audits.isLoading ? (
                 <TableSkeleton rows={6} columns={7} />
               ) : items.length === 0 ? (
@@ -374,7 +375,7 @@ export function AuditsPage() {
                   return (
                     <Fragment key={ev.id}>
                       <tr
-                        className="lin-row cursor-pointer"
+                        className="lin-row cursor-pointer max-md:grid max-md:grid-cols-[auto_minmax(0,1fr)_auto] max-md:items-center max-md:gap-x-2 max-md:gap-y-1 max-md:px-4 max-md:py-3 max-md:[&>td]:p-0"
                         style={{
                           borderColor: 'var(--border-subtle)',
                           backgroundColor: expanded ? 'var(--bg-hover)' : undefined,
@@ -382,19 +383,18 @@ export function AuditsPage() {
                         onClick={() => setExpandedId(expanded ? '' : ev.id)}
                       >
                         <td className="py-3 pl-6 pr-1 align-top" style={{ color: 'var(--text-muted)' }}>
-                          {expanded ? (
-                            <ChevronDown className="mt-0.5 h-3.5 w-3.5" />
-                          ) : (
-                            <ChevronRight className="mt-0.5 h-3.5 w-3.5" />
-                          )}
+                          <Button variant="ghost" size="sm" aria-expanded={expanded}
+                            aria-label={t('audits.detailTitle') + ' · ' + actionLabel}>
+                            {expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                          </Button>
                         </td>
                         <td
-                          className="tabular-nums whitespace-nowrap px-3 py-3 align-top text-xs"
+                          className="tabular-nums whitespace-nowrap px-3 py-3 align-top text-xs max-md:col-start-2 max-md:row-start-3"
                           style={{ color: 'var(--text-muted)' }}
                         >
                           {formatDate(ev.createdAt)}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-3 align-top">
+                        <td className="whitespace-nowrap px-3 py-3 align-top max-md:col-span-2 max-md:col-start-2 max-md:row-start-2 max-md:whitespace-normal max-md:break-all">
                           <div className="flex items-center gap-1.5">
                             <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
                               {ev.actor || '—'}
@@ -413,8 +413,8 @@ export function AuditsPage() {
                             )}
                           </div>
                         </td>
-                        <td className="whitespace-nowrap px-3 py-3 align-top" title={ev.action}>
-                          <div className="flex items-center gap-2">
+                        <td className="whitespace-nowrap px-3 py-3 align-top max-md:col-start-2 max-md:row-start-1 max-md:whitespace-normal max-md:break-words" title={ev.action}>
+                          <div className="flex flex-wrap items-center gap-2">
                             <StatusBadge tone={categoryTone(meta.category)} dot={false}>
                               {categoryLabel}
                             </StatusBadge>
@@ -431,7 +431,7 @@ export function AuditsPage() {
                           </div>
                         </td>
                         <td
-                          className="max-w-md px-3 py-3 align-top"
+                          className="min-w-0 max-w-md px-3 py-3 align-top max-md:col-span-2 max-md:col-start-2 max-md:row-start-4"
                           style={{ color: 'var(--text-secondary)' }}
                           onClick={(e) => e.stopPropagation()}
                         >
@@ -474,7 +474,7 @@ export function AuditsPage() {
                             </p>
                           )}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-3 align-top">
+                        <td className="whitespace-nowrap px-3 py-3 align-top max-md:col-start-3 max-md:row-start-1">
                           <StatusBadge tone={outcome.tone} variant="dot">
                             {t(outcome.labelKey)}
                           </StatusBadge>
@@ -496,13 +496,13 @@ export function AuditsPage() {
                       </tr>
 
                       {expanded && (
-                        <tr
+                        <tr className="max-md:block"
                           style={{
                             borderColor: 'var(--border-subtle)',
                             backgroundColor: 'var(--bg-subtle)',
                           }}
                         >
-                          <td colSpan={7} className="px-6 py-4">
+                          <td colSpan={7} className="px-6 py-4 max-md:block max-md:px-4">
                             <div className="space-y-3">
                               {/* Metadata summary strip */}
                               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">

@@ -29,6 +29,7 @@ export type ApiTokenList = {
 };
 
 export type AccessFinding = {
+    grantId?: string;
     /**
      * Most recent retained successful login or API token usage
      */
@@ -39,6 +40,7 @@ export type AccessFinding = {
     repoId?: string;
     repoName?: string;
     selector?: string;
+    selectorId?: string;
     subject: string;
     teamId?: string;
     userId?: string;
@@ -95,6 +97,49 @@ export type Asset = {
     uploader: string;
     uploaderIp: string;
     upstreamEtag?: string;
+};
+
+export type AssetBuildUse = {
+    buildId: string;
+    kind: 'output' | 'dependency' | 'promotion';
+    name: string;
+    number: string;
+};
+
+export type AssetDeleteImpact = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Only platform admins can see relationships and file holds
+     */
+    detailed: boolean;
+    held: boolean;
+    /**
+     * Up to twenty recorded build relationships
+     */
+    items: Array<AssetBuildUse>;
+    /**
+     * Other named references to this blob, including any also selected for deletion
+     */
+    namedReferences: number;
+    /**
+     * Other paths referencing this blob in the same repository
+     */
+    otherPaths: number;
+    path: string;
+    /**
+     * Up to ten other paths, named references first
+     */
+    relatedPaths: Array<string>;
+    sha256: string;
+    /**
+     * Other files associated with this artifact version
+     */
+    siblings: number;
+    sizeBytes: number;
+    total: number;
 };
 
 export type AssetDetailResponse = {
@@ -1920,6 +1965,38 @@ export type ProvisionedRepository = {
     upstreamUrl?: string;
 };
 
+export type ProxyDiagnostics = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    blocked: number;
+    errors: number;
+    failure?: ProxyObservation;
+    hits: number;
+    last?: ProxyObservation;
+    misses: number;
+    missing: number;
+    negativeHits: number;
+    probe?: ProxyObservation;
+    revalidated: number;
+    /**
+     * First observation on this instance, reset on restart or eviction
+     */
+    since?: string;
+    stale: number;
+};
+
+export type ProxyObservation = {
+    at: string;
+    durationMs: number;
+    reason?: 'offline' | 'blocked' | 'policy' | 'timeout' | 'dns' | 'certificate' | 'connection' | 'credentials' | 'rateLimit' | 'missing' | 'unsupported' | 'server' | 'request' | 'redirect';
+    /**
+     * Zero when no HTTP response was received
+     */
+    status: number;
+};
+
 export type ProxyPolicy = {
     allowedRedirectHosts?: Array<string> | null;
     minimumReleaseAgeMinutes?: number;
@@ -2167,6 +2244,10 @@ export type RepositoryGrantBatchRequest = {
      * Use none to revoke a direct grant
      */
     permission: 'read' | 'write' | 'admin' | 'none';
+    /**
+     * Only for revoking one reviewed selector grant. Omit for ordinary direct assignments.
+     */
+    selectorId?: string;
     targets: Array<GrantBatchTarget> | null;
     teamId?: string;
     userId?: string;
@@ -4011,6 +4092,38 @@ export type ArtifactListWritable = {
     total: number;
 };
 
+export type AssetDeleteImpactWritable = {
+    /**
+     * Only platform admins can see relationships and file holds
+     */
+    detailed: boolean;
+    held: boolean;
+    /**
+     * Up to twenty recorded build relationships
+     */
+    items: Array<AssetBuildUse>;
+    /**
+     * Other named references to this blob, including any also selected for deletion
+     */
+    namedReferences: number;
+    /**
+     * Other paths referencing this blob in the same repository
+     */
+    otherPaths: number;
+    path: string;
+    /**
+     * Up to ten other paths, named references first
+     */
+    relatedPaths: Array<string>;
+    sha256: string;
+    /**
+     * Other files associated with this artifact version
+     */
+    siblings: number;
+    sizeBytes: number;
+    total: number;
+};
+
 export type AssetDetailResponseWritable = {
     /**
      * Readable aliases currently pointing to the selected version
@@ -5044,6 +5157,24 @@ export type ProvisionFromSourceResponseWritable = {
     unsupported: number;
 };
 
+export type ProxyDiagnosticsWritable = {
+    blocked: number;
+    errors: number;
+    failure?: ProxyObservation;
+    hits: number;
+    last?: ProxyObservation;
+    misses: number;
+    missing: number;
+    negativeHits: number;
+    probe?: ProxyObservation;
+    revalidated: number;
+    /**
+     * First observation on this instance, reset on restart or eviction
+     */
+    since?: string;
+    stale: number;
+};
+
 export type PublishRetentionDefinitionRequestWritable = {
     /**
      * Explicit whole-repository scope. Mutually exclusive with pathPrefix.
@@ -5171,6 +5302,10 @@ export type RepositoryGrantBatchRequestWritable = {
      * Use none to revoke a direct grant
      */
     permission: 'read' | 'write' | 'admin' | 'none';
+    /**
+     * Only for revoking one reviewed selector grant. Omit for ordinary direct assignments.
+     */
+    selectorId?: string;
     targets: Array<GrantBatchTarget> | null;
     teamId?: string;
     userId?: string;
@@ -8318,6 +8453,10 @@ export type DeleteRepositoryAssetData = {
     };
     query: {
         path: string;
+        /**
+         * Reject a replacement or missing file under the repository write lock
+         */
+        expectedSha256?: string;
     };
     url: '/api/v1/repositories/{id}/assets';
 };
@@ -8382,6 +8521,40 @@ export type ListRepositoryAssetsResponses = {
 };
 
 export type ListRepositoryAssetsResponse = ListRepositoryAssetsResponses[keyof ListRepositoryAssetsResponses];
+
+export type GetAssetDeleteImpactData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        /**
+         * Exact stored path, or supply subject and name instead
+         */
+        path?: string;
+        subject?: string;
+        name?: string;
+    };
+    url: '/api/v1/repositories/{id}/assets/delete-impact';
+};
+
+export type GetAssetDeleteImpactErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetAssetDeleteImpactError = GetAssetDeleteImpactErrors[keyof GetAssetDeleteImpactErrors];
+
+export type GetAssetDeleteImpactResponses = {
+    /**
+     * OK
+     */
+    200: AssetDeleteImpact;
+};
+
+export type GetAssetDeleteImpactResponse = GetAssetDeleteImpactResponses[keyof GetAssetDeleteImpactResponses];
 
 export type GetRepositoryAssetDetailData = {
     body?: never;
@@ -8778,6 +8951,60 @@ export type PromoteRepositoryResponses = {
 };
 
 export type PromoteRepositoryResponse = PromoteRepositoryResponses[keyof PromoteRepositoryResponses];
+
+export type GetProxyDiagnosticsData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/proxy-diagnostics';
+};
+
+export type GetProxyDiagnosticsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetProxyDiagnosticsError = GetProxyDiagnosticsErrors[keyof GetProxyDiagnosticsErrors];
+
+export type GetProxyDiagnosticsResponses = {
+    /**
+     * OK
+     */
+    200: ProxyDiagnostics;
+};
+
+export type GetProxyDiagnosticsResponse = GetProxyDiagnosticsResponses[keyof GetProxyDiagnosticsResponses];
+
+export type CheckProxyUpstreamData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/proxy-diagnostics/check';
+};
+
+export type CheckProxyUpstreamErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type CheckProxyUpstreamError = CheckProxyUpstreamErrors[keyof CheckProxyUpstreamErrors];
+
+export type CheckProxyUpstreamResponses = {
+    /**
+     * OK
+     */
+    200: ProxyDiagnostics;
+};
+
+export type CheckProxyUpstreamResponse = CheckProxyUpstreamResponses[keyof CheckProxyUpstreamResponses];
 
 export type GetReportSettingsData = {
     body?: never;

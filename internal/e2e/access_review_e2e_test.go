@@ -69,6 +69,35 @@ func TestLiveAccessReviewAndReportSettings(t *testing.T) {
 	if page := review("redundant", 5); page.Total != 2 || len(page.Items) != 0 {
 		t.Fatal(page)
 	}
+	selector, err := c.CreateContentSelector(ctx, api.ContentSelectorInput{Name: "scope-" + repo.ID, Expression: `path == '/ci/100/index.html'`})
+	mustOperations(t, err)
+	scoped, err := c.UpsertRepositoryGrant(ctx, repo.ID, api.UpsertGrantRequest{UserID: reader.ID, Permission: "read", PathPrefix: "ci/", SelectorID: selector.ID})
+	mustOperations(t, err)
+	found := false
+	for _, item := range review("redundant", 0).Items {
+		if item.GrantID == scoped.ID && item.SelectorID == selector.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("review did not identify selector grant")
+	}
+	remove := api.RepositoryGrantBatchRequest{UserID: reader.ID, SelectorID: selector.ID, Mode: "preview", Permission: "none", PathPrefix: "ci/", Targets: []api.GrantBatchTarget{{RepoID: repo.ID}}}
+	plan, err := c.BatchRepositoryGrants(ctx, remove)
+	mustOperations(t, err)
+	target := plan.Items[0]
+	if target.GrantID != scoped.ID || target.RemainingAccounts != 1 || target.ChangedAccounts != 0 {
+		t.Fatal(target)
+	}
+	remove.Mode = "apply"
+	remove.Targets[0] = api.GrantBatchTarget{RepoID: repo.ID, GrantID: target.GrantID, Before: target.Before, ImpactRevision: target.ImpactRevision}
+	_, err = c.BatchRepositoryGrants(ctx, remove)
+	mustOperations(t, err)
+	_, err = c.BatchRepositoryGrants(ctx, remove)
+	expectArkaStatus(t, err, 409)
+	if page := review("redundant", 0); page.Total != 2 {
+		t.Fatal(page)
+	}
 	if page := review("idle", 0); page.Total != 1 || page.Items[0].UserID != idle.ID || page.Items[0].LastActivity != nil {
 		t.Fatal(page)
 	}

@@ -15,7 +15,7 @@ var _ spi.GrantBatchStore = (*Store)(nil)
 
 // Lock repositories in a stable order before reading exact assignments.
 // The FK on repository_grants makes a concurrent insertion wait even when
-// there is no grant row to lock. Never replace selector or inherited grants.
+// there is no grant row to lock. A selector grant can only be removed by an explicit selector target.
 func (s *Store) ReviewRepositoryGrants(ctx context.Context, b domain.GrantBatch, apply bool) ([]domain.GrantReview, error) {
 	targets := slices.Clone(b.Targets)
 	slices.SortFunc(targets, func(a, b domain.GrantReview) int { return strings.Compare(a.RepoID.String(), b.RepoID.String()) })
@@ -44,8 +44,8 @@ func (s *Store) ReviewRepositoryGrants(ctx context.Context, b domain.GrantBatch,
 				return domain.Internal("read grant repository", err)
 			}
 			err = tx.QueryRow(ctx, `SELECT id,permission FROM repository_grants
- WHERE repo_id=$1 AND (user_id=$2 OR team_id=$3) AND path_prefix=$4 AND selector_id IS NULL`+lock,
-				row.RepoID, b.UserID, b.TeamID, b.PathPrefix).Scan(&row.GrantID, &row.Before)
+ WHERE repo_id=$1 AND (user_id=$2 OR team_id=$3) AND path_prefix=$4 AND selector_id IS NOT DISTINCT FROM $5::uuid`+lock,
+				row.RepoID, b.UserID, b.TeamID, b.PathPrefix, b.SelectorID).Scan(&row.GrantID, &row.Before)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return domain.Internal("read direct grant", err)
 			}
@@ -104,11 +104,11 @@ func measureGrantImpact(ctx context.Context, tx pgx.Tx, b domain.GrantBatch, tar
  SELECT r.id AS repo,u.id AS account,
  greatest(CASE WHEN u.elevated THEN 3 WHEN r.anonymous_read THEN 1 ELSE 0 END,
  coalesce(max(array_position(ARRAY['read','write','admin'],g.permission)) FILTER (WHERE
- (g.path_prefix=$3 AND (g.user_id=$1 OR g.team_id=$2)) IS NOT TRUE),0)) AS other,
+ (g.path_prefix=$3 AND g.selector_id IS NOT DISTINCT FROM $6::uuid AND (g.user_id=$1 OR g.team_id=$2)) IS NOT TRUE),0)) AS other,
  coalesce(max(array_position(ARRAY['read','write','admin'],g.permission)) FILTER (WHERE
- g.path_prefix=$3 AND (g.user_id=$1 OR g.team_id=$2)),0) AS direct
+ g.path_prefix=$3 AND g.selector_id IS NOT DISTINCT FROM $6::uuid AND (g.user_id=$1 OR g.team_id=$2)),0) AS direct
  FROM repositories r CROSS JOIN subjects u
- LEFT JOIN repository_grants g ON g.repo_id=r.id AND g.selector_id IS NULL AND g.path_prefix IN ('',$3)
+ LEFT JOIN repository_grants g ON g.repo_id=r.id AND (g.selector_id IS NULL OR g.selector_id=$6) AND g.path_prefix IN ('',$3)
  AND (g.user_id=u.id OR EXISTS(SELECT FROM team_members m WHERE m.user_id=u.id AND m.team_id=g.team_id))
  WHERE r.id=ANY($4::uuid[]) GROUP BY r.id,u.id,u.elevated
 ), levels AS (
@@ -118,8 +118,8 @@ func measureGrantImpact(ctx context.Context, tx pgx.Tx, b domain.GrantBatch, tar
 )
 SELECT repo,count(*),count(*) FILTER(WHERE old_level<>new_level),
  count(*) FILTER(WHERE new_level>0),
- bit_xor(hashtextextended(ROW(account,old_level,new_level)::text,0))::text
- FROM levels GROUP BY repo`, b.UserID, b.TeamID, b.PathPrefix, ids, b.Permission)
+ bit_xor(hashtextextended(ROW(account,old_level,new_level,(SELECT expression FROM content_selectors WHERE id=$6))::text,0))::text
+ FROM levels GROUP BY repo`, b.UserID, b.TeamID, b.PathPrefix, ids, b.Permission, b.SelectorID)
 	if err != nil {
 		return domain.Internal("estimate grant impact", err)
 	}

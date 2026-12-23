@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -52,7 +52,14 @@ export function BuildsPage() {
 
   const [nameFilter, setNameFilter] = useState('');
   const [propInput, setPropInput] = useState('');
-  const [selectedId, setSelectedId] = useState('');
+  const [params, changeParams] = useSearchParams();
+  const selectedId = params.get('buildId');
+  function setSelectedId(id: string) {
+    const next = new URLSearchParams(params);
+    if (id) next.set('buildId', id);
+    else next.delete('buildId');
+    changeParams(next, { replace: true });
+  }
   const [detailTab, setDetailTab] = useState('artifacts');
   const [promoting, setPromoting] = useState('');
   const [deleting, setDeleting] = useState('');
@@ -109,9 +116,7 @@ export function BuildsPage() {
   });
 
   const builds = buildsQuery.data?.items ?? [];
-  const resolvedSelectedId = builds.some((b) => b.id === selectedId)
-    ? selectedId
-    : builds[0]?.id ?? '';
+  const resolvedSelectedId = selectedId || builds[0]?.id || '';
 
   const detailQuery = useQuery({
     queryKey: ['builds', resolvedSelectedId, ...identity],
@@ -157,7 +162,7 @@ export function BuildsPage() {
         <div className="w-full max-w-xs">
           <TextInput
             value={nameFilter}
-            onChange={setNameFilter}
+            onChange={(value) => { setNameFilter(value); if (selectedId) setSelectedId(''); }}
             clearable
             placeholder={t('builds.filterName')}
             leftIcon={<Search className="h-3.5 w-3.5" />}
@@ -166,7 +171,7 @@ export function BuildsPage() {
         <div className="w-full max-w-xs">
           <TextInput
             value={propInput}
-            onChange={setPropInput}
+            onChange={(value) => { setPropInput(value); if (selectedId) setSelectedId(''); }}
             clearable
             placeholder={t('builds.filterProperty')}
             leftIcon={<Tag className="h-3.5 w-3.5" />}
@@ -193,7 +198,7 @@ export function BuildsPage() {
         <div className="grid grid-cols-1 lg:grid-cols-12">
           {/* Left master list */}
           <div
-            className="border-b lg:col-span-5 lg:border-b-0 lg:border-r"
+            className="min-w-0 border-b max-lg:max-h-64 max-lg:overflow-y-auto lg:col-span-5 lg:border-b-0 lg:border-r"
             style={{ borderColor: 'var(--border-subtle)' }}
           >
             {buildsQuery.isLoading ? (
@@ -293,7 +298,7 @@ export function BuildsPage() {
                 >
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      <h2 className="break-all text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
                         {detail.name}
                       </h2>
                       <span
@@ -378,9 +383,9 @@ export function BuildsPage() {
                       </div>
                     ) : (
                       <div className="overflow-x-auto">
-                        <table className="w-full text-left text-[13px]">
+                        <table className="w-full text-left text-[13px] max-sm:block">
                           <thead
-                            className="border-b text-[11px] font-medium uppercase tracking-wider"
+                            className="max-sm:sr-only border-b text-[11px] font-medium uppercase tracking-wider"
                             style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
                           >
                             <tr>
@@ -390,12 +395,12 @@ export function BuildsPage() {
                               <th className="whitespace-nowrap px-6 py-2.5">SHA-256</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                          <tbody className="divide-y max-sm:block" style={{ borderColor: 'var(--border-subtle)' }}>
                             {(detail.artifacts ?? []).map((art, i) => {
                               const r = repoById.get(art.repositoryId);
                               return (
-                                <tr key={`${art.repositoryId}-${art.path}-${i}`} className="lin-row">
-                                  <td className="px-6 py-2.5 font-mono text-xs break-words">
+                                <tr key={`${art.repositoryId}-${art.path}-${i}`} className="lin-row max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-5 max-sm:py-3 max-sm:[&>td]:p-0">
+                                  <td className="px-6 py-2.5 font-mono text-xs break-words max-sm:w-full max-sm:break-all">
                                     <Link
                                       to={`/repositories/${art.repositoryId}?path=${encodeURIComponent(art.path)}`}
                                       className="hover:underline"
@@ -405,7 +410,7 @@ export function BuildsPage() {
                                       {art.path}
                                     </Link>
                                   </td>
-                                  <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs" style={{ color: 'var(--text-secondary)' }}>
+                                  <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs max-sm:whitespace-normal max-sm:break-all" style={{ color: 'var(--text-secondary)' }}>
                                     {art.moduleName || '—'}
                                   </td>
                                   <td className="tabular-nums whitespace-nowrap px-4 py-2.5 text-right text-xs" style={{ color: 'var(--text-secondary)' }}>
@@ -430,9 +435,9 @@ export function BuildsPage() {
                       </div>
                     ) : (
                       <div className="overflow-x-auto">
-                        <table className="w-full text-left text-[13px]">
+                        <table className="w-full text-left text-[13px] max-sm:block">
                           <thead
-                            className="border-b text-[11px] font-medium uppercase tracking-wider"
+                            className="max-sm:sr-only border-b text-[11px] font-medium uppercase tracking-wider"
                             style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
                           >
                             <tr>
@@ -442,14 +447,14 @@ export function BuildsPage() {
                               <th className="whitespace-nowrap px-6 py-2.5">SHA-256</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                          <tbody className="divide-y max-sm:block" style={{ borderColor: 'var(--border-subtle)' }}>
                             {(detail.dependencies ?? []).map((dep, i) => {
                               const r = dep.repositoryId ? repoById.get(dep.repositoryId) : undefined;
                               return (
-                                <tr key={`${dep.path}-${i}`} className="lin-row">
-                                  <td className="px-6 py-2.5 font-mono text-xs break-words" style={{ color: 'var(--text-primary)' }}>
-                                    {r ? `${r.name}/` : ''}
-                                    {dep.path}
+                                <tr key={`${dep.path}-${i}`} className="lin-row max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-5 max-sm:py-3 max-sm:[&>td]:p-0">
+                                  <td className="px-6 py-2.5 font-mono text-xs break-words max-sm:w-full max-sm:break-all" style={{ color: 'var(--text-primary)' }}>
+                                    {r ? <Link className="text-[var(--accent-text)] hover:underline"
+                                      to={'/repositories/' + r.id + '?view=tree&path=' + encodeURIComponent(dep.path)}>{r.name}/{dep.path}</Link> : dep.path}
                                     {!dep.repositoryId && (
                                       <span
                                         className="ml-2 rounded border px-1 py-0.5 text-[10px]"
@@ -462,10 +467,10 @@ export function BuildsPage() {
                                       </span>
                                     )}
                                   </td>
-                                  <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs" style={{ color: 'var(--text-secondary)' }}>
+                                  <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs max-sm:whitespace-normal max-sm:break-all" style={{ color: 'var(--text-secondary)' }}>
                                     {dep.scope || '—'}
                                   </td>
-                                  <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs" style={{ color: 'var(--text-secondary)' }}>
+                                  <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs max-sm:whitespace-normal max-sm:break-all" style={{ color: 'var(--text-secondary)' }}>
                                     {dep.moduleName || '—'}
                                   </td>
                                   <td className="whitespace-nowrap px-6 py-2.5 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>

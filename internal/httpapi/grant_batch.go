@@ -47,10 +47,11 @@ func (s *Server) registerGrantBatch() {
 
 func parseGrantBatch(req api.RepositoryGrantBatchRequest) (domain.GrantBatch, error) {
 	var b domain.GrantBatch
-	grant, err := parseGrantInput(domain.RepoID{}, api.UpsertGrantRequest{UserID: req.UserID, TeamID: req.TeamID, Permission: req.Permission, PathPrefix: req.PathPrefix})
+	grant, err := parseGrantInput(domain.RepoID{}, api.UpsertGrantRequest{SelectorID: req.SelectorID, UserID: req.UserID, TeamID: req.TeamID, Permission: req.Permission, PathPrefix: req.PathPrefix})
 	if err != nil {
 		return b, err
 	}
+	b.SelectorID = grant.SelectorID
 	b.UserID, b.TeamID, b.PathPrefix = grant.UserID, grant.TeamID, req.PathPrefix
 	if req.Permission != "none" {
 		b.Permission = grant.Permission

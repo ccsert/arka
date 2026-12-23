@@ -65,6 +65,11 @@ func TestLiveCombinedCleanup(t *testing.T) {
 		if digest != "sha256:"+sha256Hex(data) {
 			t.Fatalf("HEAD returned %q", digest)
 		}
+		impact, err := cli.GetAssetDeleteImpact(f.ctx, repo.ID, &client.GetAssetDeleteImpactParams{Subject: new("team/app"), Name: new("ci-one")})
+		mustV10(t, err)
+		if impact.NamedReferences != 3 || impact.SHA256 != sha256Hex(data) {
+			t.Fatal(impact)
+		}
 		body := api.DeleteRepositoryNamedReferencesRequest{Subject: "team/app", Items: []api.NamedReferenceVersion{{Name: "ci-one", Digest: digest}, {Name: "ci-two", Digest: digest}}}
 		request(http.MethodPut, prefix+"ci-two", media, newData, http.StatusCreated)
 		expectArkaStatus(t, cli.DeleteRepositoryNamedReferences(f.ctx, repo.ID, body), http.StatusConflict)

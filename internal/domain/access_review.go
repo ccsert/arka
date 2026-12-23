@@ -3,6 +3,8 @@ package domain
 import "time"
 
 type AccessFinding struct {
+	SelectorID                                  *SelectorID
+	GrantID                                     *GrantID
 	UserID                                      *UserID
 	TeamID                                      *TeamID
 	RepoID                                      *RepoID

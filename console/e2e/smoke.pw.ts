@@ -441,6 +441,7 @@ test('OCI bulk deletion previews exact digests, rejects a moved tag, and preserv
     return confirm;
   };
   const firstReview = await review();
+  await expect(dialog.getByText(/Unselected tags with this digest · 1/)).toHaveCount(2);
   await firstReview.press('Escape');
   await expect(page.getByRole('button', { name: 'Preview (2)', exact: true })).toBeFocused();
   const confirm = await review();
@@ -1618,7 +1619,21 @@ test('bulk grant review limits report history to visible paths and preserves ind
   await expect(page.getByText('batch-report-team', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Inactive accounts', exact: true }).click();
   await expect(page.getByText(username, { exact: true })).toHaveCount(0);
-  expect((await page.request.delete(grants + '/' + wideId, { headers })).ok()).toBe(true);
+  await page.getByRole('button', { name: 'Broad permissions', exact: true }).click();
+  const finding = page.getByText('batch-report-team', { exact: true }).locator('../..');
+  await finding.getByRole('button', { name: 'Preview revocation' }).click();
+  await expect(dialog.getByText(/Active accounts · 1 .*Estimated changes · 1/)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Confirm revocation' })).toBeDisabled();
+  expect((await (await page.request.get(grants, { headers })).json()).total).toBe(3);
+  await dialog.getByRole('switch').click();
+  await page.screenshot({ path: testInfo.outputPath('review-revoke.png'), animations: 'disabled' });
+  await dialog.getByRole('button', { name: 'Confirm revocation' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText(/Revoked one grant for batch-report-team/)).toBeVisible();
+  await page.getByRole('status').getByRole('link', { name: 'Grant history' }).click();
+  await expect(page.getByPlaceholder('Filter by actor, action, or resource...')).toHaveValue(wideId);
+  await expect(page.getByText('Removed repo grant').first()).toBeVisible();
+  expect((await (await page.request.get(grants, { headers })).json()).total).toBe(2);
   const catalogUrl = '/repositories/' + repo.id + '?tab=html&catalog=1';
   await page.goto(catalogUrl);
   await page.getByRole('button', { name: 'Set team home · builds/101/index.html' }).click();
@@ -1904,4 +1919,76 @@ test('inventory selection spans pages and filtered CSV rejects changes at equal 
   await search.fill('inventory/000021');
   await expect(page.getByText('Selected on this page · 0')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Bulk protection' })).toBeDisabled();
+});
+
+test('proxy diagnostics explain cached traffic without probing until requested', async ({ page }, testInfo) => {
+  const origin = process.env.ARKA_CONSOLE_E2E_NEXUS_URL ?? '';
+  test.skip(!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin), 'requires the disposable upstream fixture');
+  const headers = await signIn(page);
+  const created = await page.request.post('/api/v1/repositories', { headers, data: {
+    name: 'ops-diagnostic', format: 'raw', type: 'proxy', upstream: { url: origin + '/repository/legacy-raw', cacheTtlSeconds: 600 },
+  } });
+  expect(created.status()).toBe(201);
+  const repo: Repository = await created.json();
+  for (let i = 0; i < 2; i++) {
+    const got = await page.request.get('/repository/' + repo.name + '/nexus-smoke/alpha.txt', { headers });
+    expect(got.status()).toBe(200);
+  }
+  let probes = 0;
+  page.on('request', (req) => { if (req.url().endsWith('/proxy-diagnostics/check')) probes++; });
+  await page.goto('/repositories/' + repo.id + '?tab=settings');
+  await expect(page.getByText('50.0%', { exact: true })).toBeVisible();
+  expect(probes).toEqual(0);
+  await page.getByRole('button', { name: 'Check upstream' }).click();
+  await expect(page.getByText('HTTP 404 · Resource not found')).toBeVisible();
+  expect(probes).toEqual(1);
+  await page.getByRole('heading', { name: 'Proxy diagnostics' }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath('proxy-diagnostics.png'), animations: 'disabled' });
+});
+
+test('file deletion explains build references and rejects a replacement', async ({ page }, testInfo) => {
+  const headers = await signIn(page);
+  const response = await page.request.post('/api/v1/repositories', { headers, data: {
+    name: 'ops-impact', type: 'hosted', format: 'raw', writePolicy: 'allow',
+  } });
+  expect(response.status()).toBe(201);
+  const repo: Repository = await response.json();
+  const path = 'ci/version.bin';
+  const file = '/repository/' + repo.name + '/' + path;
+  for (const key of [path, 'ci/copy.bin']) {
+    expect((await page.request.put('/repository/' + repo.name + '/' + key, { headers, data: 'before' })).status()).toBe(201);
+  }
+  const build = await page.request.post('/api/v1/builds', { headers, data: {
+    name: 'ops-build', number: '11', status: 'success', artifacts: [{ repositoryId: repo.id, path }],
+  } });
+  expect(build.status()).toBe(201);
+  await page.goto('/repositories/' + repo.id + '?view=tree&path=' + encodeURIComponent(path));
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Delete Asset' });
+  const buildLink = dialog.getByRole('link', { name: 'ops-build · 11' });
+  await expect(buildLink).toBeVisible();
+  const opened = page.waitForEvent('popup');
+  await buildLink.click();
+  const linkedBuild = await opened;
+  await expect(linkedBuild.getByRole('heading', { name: 'ops-build', exact: true })).toBeVisible();
+  await linkedBuild.close();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText('ci/copy.bin', { exact: true })).toBeVisible();
+  const remove = dialog.getByRole('button', { name: 'Delete', exact: true });
+  await expect(remove).toBeDisabled();
+  await dialog.getByRole('switch').click();
+  await page.screenshot({ path: testInfo.outputPath('file-impact.png'), animations: 'disabled' });
+  expect((await page.request.put(file, { headers, data: 'after' })).status()).toBe(201);
+  const conflict = responseFor(page, 'DELETE', /\/assets$/);
+  await remove.click();
+  expect((await conflict).status()).toBe(409);
+  await expect(remove).toBeDisabled();
+  expect(await (await page.request.get(file, { headers })).text()).toBe('after');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await page.reload();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(dialog.getByText('Build relationships · 0')).toBeVisible();
+  await remove.click();
+  await expect(dialog).toBeHidden();
+  expect((await page.request.get(file, { headers })).status()).toBe(404);
 });

@@ -112,6 +112,7 @@ type GrantBatchTarget struct {
 }
 
 type RepositoryGrantBatchRequest struct {
+	SelectorID string             `json:"selectorId,omitempty" format:"uuid" doc:"Only for revoking one reviewed selector grant. Omit for ordinary direct assignments."`
 	Mode       string             `json:"mode" enum:"preview,apply"`
 	UserID     string             `json:"userId,omitempty" format:"uuid"`
 	TeamID     string             `json:"teamId,omitempty" format:"uuid"`
@@ -175,6 +176,8 @@ type AccessReviewInput struct {
 }
 
 type AccessFinding struct {
+	SelectorID   string     `json:"selectorId,omitempty" format:"uuid"`
+	GrantID      string     `json:"grantId,omitempty" format:"uuid"`
 	UserID       string     `json:"userId,omitempty"`
 	TeamID       string     `json:"teamId,omitempty"`
 	Subject      string     `json:"subject"`
