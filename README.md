@@ -253,7 +253,7 @@ Use `--wave core`, `--wave wave2`, or `--wave wave3` to run a single wave. Set `
 - [Security, Scanner & SBOM License Gate (`docs/security-and-governance.md`)](docs/security-and-governance.md) & [External Scanner Guide (`docs/guides/scanner.md`)](docs/guides/scanner.md) — two-stage DB rotation, 96h DB alerts, and `off`/`audit`/`enforce` SPDX 2.3 license policies.
 - [Installation & Operations Troubleshooting FAQ (`docs/troubleshooting.md`)](docs/troubleshooting.md) — PG 16, required keys, S3 path-style, Scanner 503, and large-upload reverse proxies.
 - [Operations & `arkactl` Reference (`docs/operations-and-cli.md`)](docs/operations-and-cli.md) & [Production Operations Handbook (`docs/OPERATIONS.md`)](docs/OPERATIONS.md) — CLI cheatsheet, retention/GC, backup/restore drills, and secret rotation SOP.
-- [System Architecture (`docs/ARCHITECTURE.md`)](./docs/ARCHITECTURE.md) · [Performance & Tuning (`docs/PERFORMANCE.md`)](./docs/PERFORMANCE.md) · [`/api/v1` Stability Contract (`docs/API_STABILITY.md`)](./docs/API_STABILITY.md) · [Roadmap (`docs/ROADMAP.md`)](./docs/ROADMAP.md) · [Engineering Constitution (`AGENTS.md`)](./AGENTS.md).
+- [System Architecture (`docs/ARCHITECTURE.md`)](./docs/ARCHITECTURE.md) · [Performance & Tuning (`docs/PERFORMANCE.md`)](./docs/PERFORMANCE.md) · [`/api/v1` and upgrade policy (`docs/API_STABILITY.md`)](./docs/API_STABILITY.md) · [Roadmap (`docs/ROADMAP.md`)](./docs/ROADMAP.md) · [Engineering Constitution (`AGENTS.md`)](./AGENTS.md).
 
 ---
 

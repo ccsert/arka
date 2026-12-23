@@ -254,7 +254,7 @@ curl -fsS -u admin:arka-admin-dev "$BASE/repository/my-raw/hello.txt"
 - [安全扫描与许可证合规门禁](docs/zh-CN/security-and-governance.md) · [独立扫描器指南](docs/zh-CN/guides/scanner.md) — 双阶段漏洞库轮换、96h 告警与 `off`/`audit`/`enforce` SPDX 2.3 许可证策略。
 - [常见安装与排障 FAQ](docs/zh-CN/troubleshooting.md) — PG 16、必填密钥、S3 Path Style、Scanner 503 与大文件上传反代调优。
 - [运维、清理与 `arkactl`](docs/zh-CN/operations-and-cli.md) · [Nexus 3 迁移与切换](docs/zh-CN/migration-nexus3.md) · [Demo 与静态文档站](docs/zh-CN/DEMO_AND_DOCS.md)。
-- [工程守则](AGENTS.md) · [系统架构](docs/ARCHITECTURE.md) · [规模与性能](docs/PERFORMANCE.md) · [API 稳定性契约](docs/API_STABILITY.md) · [路线图](docs/ROADMAP.md)。
+- [工程守则](AGENTS.md) · [系统架构](docs/ARCHITECTURE.md) · [规模与性能](docs/PERFORMANCE.md) · [管理 API 与升级策略](docs/zh-CN/API_STABILITY.md) · [路线图](docs/ROADMAP.md)。
 
 ---
 

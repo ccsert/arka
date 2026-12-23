@@ -184,7 +184,7 @@ export default defineConfig({
             text: 'OpenAPI Reference',
             items: [
               { text: 'Management API', link: '/api-reference' },
-              { text: 'API stability', link: '/API_STABILITY' },
+              { text: 'API and upgrade policy', link: '/API_STABILITY' },
             ],
           },
         ],
@@ -239,6 +239,7 @@ export default defineConfig({
           { text: '26 种格式接入指南', link: '/zh-CN/guides/' },
           ...formatSidebar('zh-CN', '/zh-CN'),
           { text: 'OpenAPI 参考', link: '/zh-CN/api-reference' },
+          { text: '管理 API 与升级策略', link: '/zh-CN/API_STABILITY' },
         ],
         footer: { message: '采用 Apache 2.0 许可证发布。' },
       },

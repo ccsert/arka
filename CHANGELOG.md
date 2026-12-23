@@ -1,10 +1,16 @@
 # Changelog
 
-All notable changes to Arka are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+All notable changes to Arka are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with numeric release tags. During rapid development, minor releases may include [management API changes that require migration](docs/API_STABILITY.md).
 
 ## [Unreleased]
 
-- **Migration required before release.** Manual retention execution now requires a reviewed `planId`. A direct `dryRun=false` request without a plan or a manually queued destructive cleanup returns HTTP 409. See the [migration steps](docs/zh-CN/operations-and-cli.md) and [compatibility decision pending](docs/zh-CN/adr/0003-retention-policy-library.md).
+### Breaking changes
+
+- Arka maintains one release line. The previous v1.x management API compatibility guarantee and fixed dual-support window end after v1.4.0. Stored artifacts, configuration, grants and supported native client protocols remain protected.
+- **Manual retention requires confirmation.** `POST /api/v1/repositories/{id}/retention/run` with `dryRun=false` and no `planId`, and `POST /api/v1/jobs` for a destructive `retention_run`, return HTTP 409. Replace direct execution with preview, review and confirmation. Manual jobs can only preview. See the [v1.5.0 candidate upgrade steps](docs/releases/v1.5.0.md#upgrade-and-rollback) and [中文迁移说明](docs/zh-CN/operations-and-cli.md#留存清理升级预检).
+
+### Other changes
+
 - Add read-only `arkactl retention preflight` checks for legacy cleanup calls and active jobs. Record unconfirmed requests in the audit log and validate manual cleanup inputs across CLI entry points.
 - Reuse versioned retention policies across repositories, review combined candidates and recover protected batches for hosted Raw, Maven, npm and OCI repositories.
 - Browse permission-scoped HTML directories and Raw reports, inspect OCI dependencies and review shared storage usage.

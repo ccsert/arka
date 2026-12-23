@@ -106,7 +106,24 @@ preflight(){
     -v "$stage/new/bin:/candidate:ro" -e ARKA_TOKEN alpine:3.24 \
     /candidate/arkactl --url http://127.0.0.1:8080 retention preflight --json "$@"
 }
+# Use a fresh member session on every binary. An admin-only readback cannot
+# detect lost grants or a path restriction that became repository-wide.
+verify_reader(){
+  local reader_token root code
+  reader_token=$(jq -nc --arg p "$reader_password" '{username:"upgrade-reader",password:$p}' |
+    curl --noproxy '*' -fsS -H 'Content-Type: application/json' --data-binary @- "$base/api/v1/auth/login" | jq -er .token)
+  root="$base/repository/upgrade-fixture"
+  curl --noproxy '*' -fsS -H "Authorization: Bearer $reader_token" "$root/protected.txt" > "$stage/member-read"
+  cmp "$stage/protected.txt" "$stage/member-read"
+  code=$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $reader_token" "$root/old.log")
+  [[ $code == 403 ]] || { echo "Out-of-scope read returned $code" >&2; return 1; }
+  code=$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $reader_token" \
+    -X PUT --data-binary 'denied write' "$root/protected.txt")
+  [[ $code == 403 ]] || { echo "Read-only write returned $code" >&2; return 1; }
+  echo "PASS: scoped member read, denied sibling read and denied write"
+}
 assets_still_present(){
+  verify_reader
   local tag
   for tag in protected.txt old.log; do
     req "$base/repository/upgrade-fixture/$tag" > "$stage/readback"
@@ -136,6 +153,12 @@ for path in protected.txt old.log; do
   printf 'isolated upgrade fixture: %s\n' "$path" > "$stage/$path"
   req -X PUT -H 'Content-Type: application/octet-stream' --data-binary "@$stage/$path" "$base/repository/upgrade-fixture/$path" >/dev/null
 done
+reader_password=$(openssl rand -hex 24)
+reader=$(json POST api/v1/users "$(jq -nc --arg p "$reader_password" \
+  '{username:"upgrade-reader",role:"member",password:$p}')" | jq -er .id)
+json PUT "api/v1/repositories/$repo/grants" "$(jq -nc --arg id "$reader" \
+  '{userId:$id,permission:"read",pathPrefix:"protected.txt"}')" >/dev/null
+assets_still_present
 archived_job=f1000000-0000-4000-8000-000000001400
 psql_fixture -c "INSERT INTO async_jobs (id,kind,status,payload,attempts,last_error,completed_at) VALUES ('$archived_job','migration_sync','dead_letter','{}',5,'isolated historical failure',NOW())" >/dev/null
 stop
@@ -215,4 +238,4 @@ login
 req "$base/$retention" | jq -e --argjson manual "$manual" '.enabled and (.manualOnly // false)==$manual and (.rules | length)==1' >/dev/null
 req "$base/api/v1/jobs/$archived_job" | jq -e '.acknowledgementReason=="upgrade rehearsal history" and .status=="dead_letter"' >/dev/null
 assets_still_present
-echo "PASS: v$baseline_version -> $version -> binary rollback -> $version; stored bytes, legacy defaults, combined rule safety, and failure history verified"
+echo "PASS: v$baseline_version -> $version -> binary rollback -> $version; stored bytes, scoped grants, legacy defaults, combined rule safety, and failure history verified"

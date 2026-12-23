@@ -16,7 +16,7 @@ Arka serves 26 native package formats from a Go micro-kernel. PostgreSQL 16 hold
 
 ### Contract and build versions
 
-`api/openapi.json` uses the fixed `/api/v1` contract version `1.0.0` in `info.version`. The code-first export and `make console-gen` produce the same contract and clients for development and release builds with the same source. See the [API stability contract](API_STABILITY.md).
+`api/openapi.json` uses the fixed `/api/v1` contract version `1.0.0` in `info.version`. The code-first export and `make console-gen` produce the same contract and clients for development and release builds with the same source. The identifier stays fixed when management behavior changes. Check the [API and upgrade policy](API_STABILITY.md) and release notes before updating automation.
 
 Release builds inject `Version`, `Commit`, and `BuildDate` using `-X` on `github.com/ccsert/arka/internal/buildinfo`. Arka reports the binary version in `/api/v1/health`, `/api/v1/health/live`, and `/api/v1/ready`, and Arka-to-Arka preflight reads the source version from readiness. Arka and Scanner startup logs include build metadata. `arkactl version` prints the version, `arkactl version --json` also includes known commit and build-date fields, and Scanner `/healthz` reports its own binary version. Without injection the version comes from the Go module version when available, with `dev` as the local fallback. The commit can come from Go VCS metadata, and the build date is supplied by release tooling. `github.com/ccsert/arka/internal/cli.Version` remains a fallback injection target for existing `arkactl` builds.
 

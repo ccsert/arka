@@ -125,7 +125,7 @@
 
 - [x] **Scale & Performance Verification**: Published reproducible benchmark suite (`scripts/bench.sh`, `internal/e2e/v10_ga_scale_cutover_e2e_test.go`) & tuning guide ([docs/PERFORMANCE.md](./PERFORMANCE.md)) verified at **1,000 repositories** on real PostgreSQL 16 + RustFS (admin list `60.6ms`, lookup `0.21ms`, 16-concurrency protocol throughput `652 ops/s`, scoped RBAC `33,042 ops/s`).
 - [x] **Zero-Downtime Cutover Toolkit**: Added `POST /api/v1/migrations/sources/{id}/verify`, `arkactl migration verify --shadow-read N --json` (CI exit-code gating), and Console **Verify Parity** cutover audit panel (`MigrationsPage.tsx`) for checksum parity auditing + live byte-stream shadow-read validation and documented instant rollback.
-- [x] **Operations Handbook & `/api/v1` Contract Gate**: Published [docs/OPERATIONS.md](./OPERATIONS.md) (automated [`scripts/backup-drill.sh`](../scripts/backup-drill.sh) PostgreSQL + RustFS restore drill, secret rotation SOP, Nexus 3 cutover/rollback playbook) and [docs/API_STABILITY.md](./API_STABILITY.md) enforced by automated OpenAPI contract guardrails (`internal/archtest/openapi_compat_test.go`).
+- [x] **Operations Handbook & `/api/v1` Contract Gate**: Published [docs/OPERATIONS.md](./OPERATIONS.md) (automated [`scripts/backup-drill.sh`](../scripts/backup-drill.sh) PostgreSQL + RustFS restore drill, secret rotation SOP, Nexus 3 cutover/rollback playbook) and [docs/API_STABILITY.md](./API_STABILITY.md). Automated checks in `internal/archtest/openapi_compat_test.go` protect core routes, response envelopes and sensitive fields. The [upgrade policy](./API_STABILITY.md) describes how management behavior can change after v1.4.0.
 
 ---
 

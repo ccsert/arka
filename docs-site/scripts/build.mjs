@@ -27,6 +27,8 @@ const labels = {
   'zh-CN': {
     title: '管理 API 参考',
     intro: '下表由 Arka 的 OpenAPI 契约生成。原始契约包含参数、请求和响应结构，以及各操作的认证要求。',
+    contract: '契约版本',
+    policy: '管理 API 与升级策略',
     download: '下载完整的 OpenAPI JSON',
     method: '方法',
     path: '路径',
@@ -35,6 +37,8 @@ const labels = {
   en: {
     title: 'Management API Reference',
     intro: 'This reference is generated from the Arka OpenAPI contract. The contract includes parameters, request and response schemas, and operation security requirements.',
+    contract: 'Contract version',
+    policy: 'Management API and upgrade policy',
     download: 'Download the full OpenAPI JSON',
     method: 'Method',
     path: 'Path',
@@ -70,7 +74,8 @@ for (const [locale, copy] of Object.entries(labels)) {
   await writeFile(join(source, prefix, 'api-reference.md'), [
     '# ' + copy.title, '',
     copy.intro, '',
-    'OpenAPI ' + spec.openapi + ' · Arka ' + spec.info.version, '',
+    'OpenAPI ' + spec.openapi + ' · ' + copy.contract + ' ' + spec.info.version, '',
+    '[' + copy.policy + '](./API_STABILITY.md)', '',
     '[' + copy.download + '](/openapi.json)', '',
     ...sections,
   ].join('\n'))
@@ -80,7 +85,6 @@ for (const [locale, copy] of Object.entries(labels)) {
 // to the closest available page in the requested language.
 const localizedAlternatives = {
   'ARCHITECTURE.md': ['index.md', '系统架构', '首页的系统架构图'],
-  'API_STABILITY.md': ['api-reference.md', 'API 稳定性', '管理 API 参考'],
   'OPERATIONS.md': ['operations-and-cli.md', '生产运维', '运维、清理与 arkactl'],
   'PERFORMANCE.md': ['deployment.md', '性能与资源规格', '生产部署与存储'],
   'ROADMAP.md': ['index.md', 'Arka 路线图', '中文文档首页'],
