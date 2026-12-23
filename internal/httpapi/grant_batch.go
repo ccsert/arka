@@ -29,7 +29,7 @@ func (s *Server) registerGrantBatch() {
 		}
 		out := api.RepositoryGrantBatch{Total: len(rows), PathPrefix: batch.PathPrefix, Items: make([]api.GrantDifference, 0, len(rows))}
 		for _, r := range rows {
-			item := api.GrantDifference{RepoID: r.RepoID.String(), RepoName: r.RepoName, Before: string(r.Before), After: req.Permission}
+			item := api.GrantDifference{ActiveAccounts: r.ActiveAccounts, ChangedAccounts: r.ChangedAccounts, RemainingAccounts: r.RemainingAccounts, ImpactRevision: r.ImpactRevision, RepoID: r.RepoID.String(), RepoName: r.RepoName, Before: string(r.Before), After: req.Permission}
 			if !r.GrantID.IsZero() {
 				item.GrantID = r.GrantID.String()
 			}
@@ -62,7 +62,7 @@ func parseGrantBatch(req api.RepositoryGrantBatchRequest) (domain.GrantBatch, er
 			return b, domain.InvalidInput("select distinct repositories")
 		}
 		seen[id] = true
-		row := domain.GrantReview{RepoID: id}
+		row := domain.GrantReview{RepoID: id, ImpactRevision: t.ImpactRevision}
 		if req.Mode == "apply" {
 			if t.Before == "none" {
 				if t.GrantID != "" {

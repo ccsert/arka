@@ -44,3 +44,15 @@ type FederatedMembershipStore interface {
 type GrantBatchStore interface {
 	ReviewRepositoryGrants(context.Context, domain.GrantBatch, bool) ([]domain.GrantReview, error)
 }
+
+type AccessReviewStore interface {
+	ReviewAccess(context.Context, string, int, int, int) ([]domain.AccessFinding, int, error)
+}
+
+type ReportSettingsStore interface {
+	WithReadSnapshot(context.Context, func(context.Context) error) error
+	ReportSettings(context.Context, domain.RepoID, domain.UserID, bool) (domain.ReportSettings, error)
+	ReportSizes(context.Context, domain.RepoID, []string) (map[string]int64, error)
+	SaveReportSettings(context.Context, domain.RepoID, domain.UserID, domain.ReportSettings) error
+	SaveTeamHome(context.Context, domain.RepoID, domain.TeamHome) error
+}

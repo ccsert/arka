@@ -171,10 +171,12 @@ type RepositoryQuotas struct {
 }
 
 type GrantReview struct {
-	RepoID           RepoID
-	GrantID          GrantID
-	Before           Permission
-	RepoName, Format string
+	ActiveAccounts, ChangedAccounts, RemainingAccounts int
+	ImpactRevision                                     string
+	RepoID                                             RepoID
+	GrantID                                            GrantID
+	Before                                             Permission
+	RepoName, Format                                   string
 }
 
 type GrantBatch struct {

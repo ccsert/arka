@@ -8,7 +8,7 @@ import { unwrap } from '../../lib/api';
 import { useI18n } from '../../lib/i18n';
 import { reportBuild } from '../../lib/reportPreferences';
 
-export function ReportBuildJump({ id, path, show }: { id: string; path: string; show: (path: string) => void }) {
+export function ReportBuildJump({ id, path, show, compare }: { id: string; path: string; show: (path: string) => void; compare: (path: string) => void }) {
   const { t } = useI18n();
   const build = reportBuild(path);
   const [value, setValue] = useState('');
@@ -19,12 +19,16 @@ export function ReportBuildJump({ id, path, show }: { id: string; path: string; 
     },
   });
   if (!build) return null;
+  const disabled = jump.isPending || !/^\d+$/.test(value) || value === build.number;
+  const choose = (open: (path: string) => void) => jump.mutate(build.pathFor(value), {
+    onSuccess: (item) => { if (item) open(item.path); },
+  });
   return <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
     <span>{t('reports.build', { n: build.number })}</span>
     <TextInput className="w-36" value={value} onChange={(v) => { setValue(v); jump.reset(); }} maxLength={24}
       disabled={jump.isPending} inputLabel={t('reports.number')} placeholder={t('reports.number')} />
-    <Button size="sm" variant="secondary" disabled={jump.isPending || !/^\d+$/.test(value) || value === build.number}
-      onClick={() => jump.mutate(build.pathFor(value), { onSuccess: (item) => { if (item) show(item.path); } })}>{t('reports.jump')}</Button>
+    <Button size="sm" variant="secondary" disabled={disabled} onClick={() => choose(show)}>{t('reports.jump')}</Button>
+    <Button size="sm" variant="secondary" disabled={disabled} onClick={() => choose(compare)}>{t('reports.compare')}</Button>
     {jump.isSuccess && !jump.data && <span role="status">{t('reports.unavailable')}</span>}
     {jump.isError && <ErrorState compact error={jump.error} />}
   </div>;

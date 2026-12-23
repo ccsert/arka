@@ -83,10 +83,27 @@ arkactl branding reset --json
 ```
 
 1. 比对 `items` 中的 `before`、`after` 和仓库名。`none` 表示该主体在这个前缀下没有直接授权。用户仍可能通过团队、其他前缀、匿名读取、平台权限或内容选择器访问仓库。预览不写入授权。
-2. 保持主体、前缀和目标权限不变，改用 `mode=apply`。每个目标从预览中带回 `repoId` 和 `before`。已有授权还需带回 `grantId`。例如新增时目标为 `{"repoId":"<first-id>","before":"none"}`，修改已有授权时为 `{"repoId":"<second-id>","before":"write","grantId":"<grant-id>"}`。
-3. 若匹配授权的 ID 或权限已经变化，整批返回 409。重新预览并核对后再提交。提交成功后仅对有变更的仓库发出授权变更事件。
+2. 核对每仓的 `activeAccounts`（启用账号数）、`changedAccounts`（预计授权级别改变的账号数）、`remainingAccounts`（变更后仍有覆盖整个目标范围的授权的账号数）。团队按启用成员去重，个人最多计 1 人。估算考虑管理员、匿名读取、全仓授权和相同前缀授权。其他前缀和内容选择器仍可能允许部分文件访问。仓库在线状态、写入策略与令牌范围另行限制实际操作。
+3. 保持主体、前缀和目标权限不变，改用 `mode=apply`。每个目标从预览中带回 `repoId`、`before` 和 `impactRevision`，已有授权还要带回 `grantId`。Console 自动回传这些字段。兼容旧客户端时，缺少 `impactRevision` 的目标仅检查直接授权。
+4. 若匹配授权的 ID、权限或回传的账号影响版本已经变化，整批返回 409。重新预览并核对后再提交。提交成功后仅对有变更的仓库发出授权变更事件。
 
 权限可选 `read`、`write`、`admin`、`none`。目标为 `none` 只撤销对应的直接授权。留空前缀表示整个仓库。`admin` 不接受路径前缀。填写前缀时使用仓库内相对路径或坐标，不加开头的斜杠和首尾空格。
+
+### 复核权限与账号活动
+
+平台管理员打开 **访问与令牌 → 权限复核**。结果仅供检查，不会自动删除授权或停用用户。点击仓库名可进入设置，点击「仓库权限」可查看账号的实际授权来源。`GET /api/v1/access-review` 支持 `kind`、`days`、`limit` 和 `offset`。
+
+| 类型 | 复核依据 |
+| --- | --- |
+| `redundant` | 启用账号的个人授权已被管理员角色、匿名读取、团队授权或全仓个人授权覆盖。只识别可确认的覆盖关系，不推断任意前缀或选择器表达式之间的包含关系 |
+| `broad` | 未限制路径前缀和内容选择器的个人或团队全仓写入、管理授权。请结合账号职责确认是否需要缩小范围 |
+| `idle` | 账号已启用且创建超过指定天数，默认 90 天。取现存成功登录审计与 API 令牌最近使用时间的较新值。缺失记录、审计过期、部分协议访问可能使活跃账号出现在列表中 |
+
+```bash
+arkactl grants review --kind redundant --json
+arkactl grants review --kind broad --limit 20 --offset 0 --json
+arkactl grants review --kind idle --days 90 --json
+```
 
 ### 查询账号的仓库权限
 
@@ -187,14 +204,35 @@ arkactl asset html-report "$REPO_ID" --path 'ci/build 42/index.html' --json
 
 在支持静态报告的托管仓库中，打开 **HTML 目录 → 报告中心**。可按路径搜索 `.html` 和 `.htm` 文件，按最近更新时间倒序显示。点击「同名历史」可查找不同构建目录中的同名文件。历史来自现存文件，不会找回同一路径被覆盖前的内容。点击目录返回对应位置，预览中的上下篇在当前结果页内切换。
 
-星标可以收藏报告，房屋图标可将一份可预览的报告设为个人首页。设置按登录账号和仓库保存在当前浏览器中，每仓最多收藏 20 份。点击 HTML 目录或报告中心的「打开报告首页」才会读取报告正文。访问权限变更后，失去权限的报告不会出现在收藏列表中。可手动移除失效收藏或清除首页。
+星标用于收藏报告，房屋图标用于设置个人首页。登录后按账号和仓库同步到服务器，每仓最多收藏 20 份。旧版本的浏览器数据可通过「导入本机可见收藏和首页」主动合并。导入时优先保留服务器首页，未导入的记录保留在原浏览器。
 
-预览 `builds/101/index.html`、`build-101/coverage/index.html` 等报告时，可输入构建编号跳转到相同目录结构中的另一份报告。编号保留前导零。目标必须存在、可读且可预览。
+平台管理员可在报告行选择「设置团队首页」，选择团队并核对原首页后保存。同一仓库可为不同团队设置不同首页。团队首页不会授予读取权限，也不会覆盖个人首页。账号退出团队后相应入口消失。成员仅能看到所属团队中当前可读且可预览的入口。
+
+报告目录只查询元数据。访问权限变更后，重新加载不会返回不可读的首页和收藏路径。未明确清理时，失效收藏仍占用名额。点击「移除不可用的首页和收藏」可清除这些个人记录。团队配置需由平台管理员更新。
+
+使用 `GET /api/v1/repositories/{id}/report-settings` 读取个人设置和可用团队入口。个人设置通过 `PUT` 同一路径保存，团队首页使用 `PUT /api/v1/repositories/{id}/report-settings/team`。保存时带上对应记录的 `revision`，首次创建传 0。版本过期返回 409，请重新读取并核对。清除团队首页时传空 `path`，仍需保留版本检查。
+
+预览 `builds/101/index.html`、`build-101/coverage/index.html` 等报告时，可输入构建编号跳转到相同目录结构中的另一份报告。编号保留前导零。目标必须存在、可读且可预览。点击「对比构建」并排查看两份报告，窄屏上下排列。系统比较文件摘要与静态预览内容，分别标明文件相同、文件不同但预览相同或内容不同。每份报告均独立校验下载策略并在沙箱中展示，打开后记录下载。
 
 `GET /api/v1/repositories/{id}/reports` 先按读取权限筛选，再计数和分页。`q` 表示不区分大小写的路径子串，`filename` 表示区分大小写的完整文件名。可重复传递 `paths`，限定最多 20 个精确的仓库内路径。查询不读取文件正文，不增加下载计数。超过 1 MiB 的报告可从文件详情下载。预览时仍检查内容、读取权限和下载策略。
 
 ```bash
 arkactl asset reports "$REPO_ID" --filename index.html --limit 20 --offset 0 --json
+arkactl asset report-settings "$REPO_ID" --json
+arkactl asset save-report-settings "$REPO_ID" --data @personal-reports.json --json
+arkactl asset team-home "$REPO_ID" --data @team-home.json --json
+```
+
+个人设置示例 `personal-reports.json`
+
+```json
+{"revision":0,"home":"builds/101/index.html","favorites":["builds/100/index.html","builds/101/index.html"]}
+```
+
+团队首页示例 `team-home.json`
+
+```json
+{"teamId":"<team-id>","revision":0,"path":"builds/101/index.html"}
 ```
 
 ### 浏览组合仓库的合并目录

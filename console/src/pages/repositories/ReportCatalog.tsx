@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, History, House, Search, Star } from 'lucide-react';
+import { ArrowLeft, History, House, Search, Star, Users } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { listRepositoryReports } from '../../client/sdk.gen';
 import type { Repository } from '../../client/types.gen';
@@ -12,76 +12,32 @@ import { useDebouncedValue } from '../../lib/hooks';
 import { useI18n } from '../../lib/i18n';
 import { StaticReport } from './StaticReport';
 import { useAuth } from '../../lib/auth';
-import { useToast } from '../../components/ui/Toast';
-import { maxFavorites, parsePreferences, reportBuild, type ReportPreferences } from '../../lib/reportPreferences';
+import { isPlatformAdmin } from '../../lib/m2Payloads';
+import { reportBuild } from '../../lib/reportPreferences';
+import { TeamHomeDialog, useReportPreferences } from './ReportPreferences';
 
 const limit = 20;
 const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 const folder = (path: string) => path.slice(0, path.lastIndexOf('/') + 1);
 
-function useReportKey(repoId: string) {
+export function ReportCatalog({ repo, back, publicMode }: { repo: Repository; back: string; publicMode: boolean }) {
   const { principal } = useAuth();
-  return principal?.userId ? 'arka.reports.' + principal.userId + '.' + repoId : '';
+  const userId = publicMode ? '' : principal?.userId ?? '';
+  return <Catalog key={repo.id + userId} repo={repo} back={back} userId={userId} admin={!publicMode && isPlatformAdmin(principal)} />;
 }
 
-function readPreferences(key: string) {
-  try { return parsePreferences(key ? localStorage.getItem(key) : null); }
-  catch { return parsePreferences(null); }
-}
-
-function useReportHome(id: string, storageKey: string, path: string) {
-  return useQuery({
-    queryKey: ['repository', id, 'report-home', storageKey, path],
-    enabled: !!path, gcTime: 0, staleTime: 0, retry: false,
-    queryFn: async ({ signal }) => {
-      const page = unwrap(await listRepositoryReports({ path: { id }, query: { paths: [path] }, signal }));
-      return (page.items ?? []).some((item) => item.previewable && item.path === path);
-    },
-  });
-}
-
-export function ReportHomeLink({ id, directory }: { id: string; directory: string }) {
+function Catalog({ repo, back, userId, admin }: { repo: Repository; back: string; userId: string; admin: boolean }) {
   const { t } = useI18n();
-  const storageKey = useReportKey(id);
-  const { home } = readPreferences(storageKey);
-  const available = useReportHome(id, storageKey, home);
-  if (!available.data || available.isError) return null;
-  return <Link className="inline-flex items-center gap-1 text-[var(--accent-text)] hover:underline"
-    to={directory + '&catalog=1&preview=' + encodeURIComponent(home)}>
-    <House className="size-3.5" />{t('reports.openHome')}
-  </Link>;
-}
-
-export function ReportCatalog({ repo, back }: { repo: Repository; back: string }) {
-  const storageKey = useReportKey(repo.id);
-  return <Catalog key={storageKey || repo.id} repo={repo} back={back} storageKey={storageKey} />;
-}
-
-function Catalog({ repo, back, storageKey }: { repo: Repository; back: string; storageKey: string }) {
-  const { t } = useI18n();
-  const toast = useToast();
-  const [prefs, setPrefs] = useState(() => readPreferences(storageKey));
+  const { prefs, current, settings, save, toggle, busy, canImport } = useReportPreferences(repo.id, userId);
   const [favorites, setFavorites] = useState(false);
-  const save = (value: ReportPreferences) => {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(value));
-      setPrefs(value);
-    } catch { toast.error(t('reports.saveError')); }
-  };
-  const toggle = (path: string) => {
-    const items = prefs.favorites;
-    if (items.includes(path)) save({ ...prefs, favorites: items.filter((p) => p !== path) });
-    else if (items.length >= maxFavorites) toast.error(t('reports.full'));
-    else save({ ...prefs, favorites: [...items, path] });
-  };
-  const home = useReportHome(repo.id, storageKey, prefs.home);
+  const [teamPath, setTeamPath] = useState<string>();
   const [params, setParams] = useSearchParams();
   const [search, setSearch] = useState('');
   const filename = params.get('historyName') ?? '';
   const preview = params.get('preview') ?? '';
   const q = useDebouncedValue(search.trim(), 250);
   const paths = favorites ? prefs.favorites : undefined;
-  const filter = JSON.stringify([storageKey, filename, q, paths]);
+  const filter = JSON.stringify([userId, filename, q, paths]);
   const [position, go] = useState({ filter, offset: 0 });
   const offset = filter === position.filter ? position.offset : 0;
   const catalog = useQuery({
@@ -106,7 +62,7 @@ function Catalog({ repo, back, storageKey }: { repo: Repository; back: string; s
       <Link to={back} className="inline-flex items-center gap-1 text-[var(--accent-text)] hover:underline">
         <ArrowLeft className="size-3.5" />{t('directory.title')}
       </Link>
-      {catalog.data && <span className="text-[var(--text-muted)]">{t('reports.count', { count: total })}</span>}
+      {(catalog.data || paths?.length === 0) && <span className="text-[var(--text-muted)]">{t('reports.count', { count: total })}</span>}
     </div>
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0 space-y-1">
@@ -119,22 +75,31 @@ function Catalog({ repo, back, storageKey }: { repo: Repository; back: string; s
           leftIcon={<Search className="size-3.5" />} value={search} maxLength={512} onChange={setSearch} />
       </div>
     </div>
-    {storageKey && <div className="flex flex-wrap items-center gap-2">
+    {userId && settings.isError && <ErrorState compact error={settings.error} onRetry={() => void settings.refetch()} />}
+    {current && <div className="flex flex-wrap items-center gap-2">
       <Button size="sm" variant={favorites ? 'primary' : 'secondary'} aria-pressed={favorites}
         onClick={() => { update('historyName', ''); setFavorites(!favorites); }}>
         <Star className="size-3.5" />{t('reports.favorites')}
       </Button>
       {prefs.home && <>
-        {home.data && !home.isError && <Button size="sm" variant="secondary" onClick={() => update('preview', prefs.home)}>
+        <Button size="sm" variant="secondary" onClick={() => update('preview', prefs.home)}>
           <House className="size-3.5" />{t('reports.openHome')}
-        </Button>}
-        {(home.isError || home.data === false) && <span>{t('reports.unavailable')}</span>}
-        <Button size="sm" variant="ghost" onClick={() => save({ ...prefs, home: '' })}>{t('reports.clearHome')}</Button>
+        </Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => save({ ...prefs, home: '' })}>{t('reports.clearHome')}</Button>
       </>}
-      {favorites && !!prefs.favorites.length && catalog.isSuccess && !q && !search && !filename && total < prefs.favorites.length &&
-        <Button size="sm" variant="ghost" onClick={() => save({ ...prefs, favorites: items.map((r) => r.path) })}>{t('reports.clean')}</Button>}
-      <span className="text-[var(--text-muted)]">{t('reports.local')}</span>
+      {current.items.map((h) => h.path && <Button key={h.teamId} size="sm" variant="secondary"
+        onClick={() => update('preview', h.path!)}>
+        <Users className="size-3.5" />{t('reports.teamLink', { name: h.teamName })}
+      </Button>)}
+      {admin && current.items.some((h) => h.path) && <Button size="sm" variant="ghost"
+        onClick={() => setTeamPath('')}>{t('reports.clearTeam')}</Button>}
+      {canImport && <Button size="sm" variant="secondary" disabled={busy} onClick={() => save(prefs, false, true)}>{t('reports.import')}</Button>}
+      {(current.unavailableHome || current.unavailableFavorites > 0) && <Button size="sm" variant="ghost"
+        disabled={busy} onClick={() => save(prefs, true)}>{t('reports.clean')}</Button>}
+      <span className="text-[var(--text-muted)]">{t('reports.synced')}</span>
     </div>}
+    {teamPath !== undefined && admin && current && <TeamHomeDialog id={repo.id} path={teamPath}
+      settings={current} close={() => setTeamPath(undefined)} />}
     {paths?.length === 0 ? <p className="py-8 text-center">{t('reports.noFavorites')}</p> : catalog.isError ? <ErrorState error={catalog.error} onRetry={() => void catalog.refetch()} />
       : catalog.isPending ? <p role="status">{t('common.loading')}</p>
       : !items.length ? <p className="py-8 text-center text-[var(--text-muted)]">{t('reports.empty')}</p> :
@@ -155,14 +120,18 @@ function Catalog({ repo, back, storageKey }: { repo: Repository; back: string; s
               </div>
               <span className="tabular-nums text-[var(--text-secondary)]">{formatDate(item.updatedAt)} · {formatBytes(item.sizeBytes)}</span>
               <div className="flex flex-wrap gap-2">
-                {storageKey && <>
+                {current && <>
                   <Button size="sm" variant="ghost" title={starLabel} aria-label={starLabel + ' · ' + item.path}
-                    aria-pressed={pinned} onClick={() => toggle(item.path)}>
+                    disabled={busy} aria-pressed={pinned} onClick={() => toggle(item.path)}>
                     <Star className="size-3.5" fill={pinned ? 'currentColor' : 'none'} />
                   </Button>
                   {item.previewable && <Button size="sm" variant="ghost" title={homeLabel} aria-label={homeLabel + ' · ' + item.path}
-                    aria-pressed={isHome} onClick={() => save({ ...prefs, home: isHome ? '' : item.path })}>
+                    disabled={busy} aria-pressed={isHome} onClick={() => save({ ...prefs, home: isHome ? '' : item.path })}>
                     <House className="size-3.5" fill={isHome ? 'currentColor' : 'none'} />
+                  </Button>}
+                  {admin && item.previewable && <Button size="sm" variant="ghost" title={t('reports.setTeam')}
+                    aria-label={t('reports.setTeam') + ' · ' + item.path} onClick={() => setTeamPath(item.path)}>
+                    <Users className="size-3.5" />
                   </Button>}
                 </>}
                 {!filename && <Button size="sm" variant="ghost" onClick={() => update('historyName', name)}>

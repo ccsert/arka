@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ReportCatalog, ReportHomeLink } from './ReportCatalog';
+import { ReportCatalog } from './ReportCatalog';
+import { ReportHomeLink } from './ReportPreferences';
 import { StaticReport } from './StaticReport';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { ArrowUp, ExternalLink, File, Folder } from 'lucide-react';
@@ -61,7 +62,7 @@ export function RepositoryDirectory({ repo, publicMode, manageHolds }: { repo: R
   }
 
   if (pages[0]?.htmlReports && params.get('catalog') === '1') {
-    return <ReportCatalog repo={repo} back={directoryLink(current)} />;
+    return <ReportCatalog publicMode={publicMode} repo={repo} back={directoryLink(current)} />;
   }
   return (
     <div className="mx-auto max-w-6xl px-4 py-4 text-xs text-[var(--text-secondary)] sm:px-6">

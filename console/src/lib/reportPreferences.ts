@@ -30,3 +30,12 @@ export function reportBuild(path: string) {
     };
   }
 }
+
+// Keep old local entries that the server could not accept, including a
+// conflicting home. Importing on another device must not replace its home.
+export function remainingPreferences(local: ReportPreferences, saved: { home?: string; favorites: string[] }): ReportPreferences {
+  return {
+    home: local.home === saved.home ? '' : local.home,
+    favorites: local.favorites.filter((path) => !saved.favorites.includes(path)),
+  };
+}

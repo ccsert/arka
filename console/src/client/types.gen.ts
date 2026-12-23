@@ -28,6 +28,31 @@ export type ApiTokenList = {
     total: number;
 };
 
+export type AccessFinding = {
+    /**
+     * Most recent retained successful login or API token usage
+     */
+    lastActivity?: string;
+    pathPrefix?: string;
+    permission?: 'read' | 'write' | 'admin';
+    reason: 'admin' | 'public' | 'team' | 'direct' | 'broad' | 'idle';
+    repoId?: string;
+    repoName?: string;
+    selector?: string;
+    subject: string;
+    teamId?: string;
+    userId?: string;
+};
+
+export type AccessReviewList = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items: Array<AccessFinding>;
+    total: number;
+};
+
 export type Artifact = {
     attributes?: unknown;
     createdAt: string;
@@ -1127,13 +1152,30 @@ export type GrantBatchTarget = {
      * Required on apply when a grant exists
      */
     grantId?: string;
+    /**
+     * Echo the preview revision to reject changed account coverage
+     */
+    impactRevision?: string;
     repoId: string;
 };
 
 export type GrantDifference = {
+    /**
+     * Enabled accounts assigned to the subject
+     */
+    activeAccounts: number;
     after: 'none' | 'read' | 'write' | 'admin';
     before: 'none' | 'read' | 'write' | 'admin';
+    /**
+     * Estimated level changes using whole-repository and identical prefixes only
+     */
+    changedAccounts: number;
     grantId?: string;
+    impactRevision: string;
+    /**
+     * Accounts retaining a covering grant after the change
+     */
+    remainingAccounts: number;
     repoId: string;
     repoName: string;
 };
@@ -1984,6 +2026,23 @@ export type RemoteRepositoryList = {
     total: number;
 };
 
+export type ReportSettings = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    favorites: Array<string>;
+    home?: string;
+    /**
+     * Accessible team homes. Administrators also see cleared revision markers.
+     */
+    items: Array<TeamReportHome>;
+    revision: number;
+    total: number;
+    unavailableFavorites: number;
+    unavailableHome: boolean;
+};
+
 export type Repository = {
     /**
      * A URL to the JSON Schema for this object.
@@ -2767,6 +2826,36 @@ export type RoutingRuleTestResult = {
     normalizedPath: string;
 };
 
+export type SaveReportSettingsRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    favorites: Array<string>;
+    /**
+     * Personal home path. Omit to clear a visible home.
+     */
+    home?: string;
+    /**
+     * Also discard settings for files no longer visible.
+     */
+    prune?: boolean;
+    revision: number;
+};
+
+export type SaveTeamReportHomeRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * A previewable report, or empty to clear.
+     */
+    path: string;
+    revision: number;
+    teamId: string;
+};
+
 export type ScannerStatus = {
     /**
      * A URL to the JSON Schema for this object.
@@ -3245,6 +3334,13 @@ export type TeamMember = {
     userId: string;
     userRole: 'member' | 'admin';
     username: string;
+};
+
+export type TeamReportHome = {
+    path?: string;
+    revision: number;
+    teamId: string;
+    teamName: string;
 };
 
 export type TriggerScanRequest = {
@@ -3902,6 +3998,11 @@ export type WorkloadOidcProviderList = {
 
 export type ApiTokenListWritable = {
     items: Array<ApiToken> | null;
+    total: number;
+};
+
+export type AccessReviewListWritable = {
+    items: Array<AccessFinding>;
     total: number;
 };
 
@@ -4991,6 +5092,19 @@ export type RemoteRepositoryListWritable = {
     total: number;
 };
 
+export type ReportSettingsWritable = {
+    favorites: Array<string>;
+    home?: string;
+    /**
+     * Accessible team homes. Administrators also see cleared revision markers.
+     */
+    items: Array<TeamReportHome>;
+    revision: number;
+    total: number;
+    unavailableFavorites: number;
+    unavailableHome: boolean;
+};
+
 export type RepositoryWritable = {
     allowedActions?: Array<string> | null;
     anonymousRead: boolean;
@@ -5351,6 +5465,28 @@ export type RoutingRuleTestResultWritable = {
     matched: boolean;
     matcher?: string;
     normalizedPath: string;
+};
+
+export type SaveReportSettingsRequestWritable = {
+    favorites: Array<string>;
+    /**
+     * Personal home path. Omit to clear a visible home.
+     */
+    home?: string;
+    /**
+     * Also discard settings for files no longer visible.
+     */
+    prune?: boolean;
+    revision: number;
+};
+
+export type SaveTeamReportHomeRequestWritable = {
+    /**
+     * A previewable report, or empty to clear.
+     */
+    path: string;
+    revision: number;
+    teamId: string;
 };
 
 export type ScannerStatusWritable = {
@@ -6184,6 +6320,36 @@ export type WorkloadOidcProviderListWritable = {
     items: Array<WorkloadOidcProviderWritable> | null;
     total: number;
 };
+
+export type ReviewAccessData = {
+    body?: never;
+    path?: never;
+    query: {
+        kind: 'redundant' | 'broad' | 'idle';
+        days?: number;
+        limit?: number;
+        offset?: number;
+    };
+    url: '/api/v1/access-review';
+};
+
+export type ReviewAccessErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type ReviewAccessError = ReviewAccessErrors[keyof ReviewAccessErrors];
+
+export type ReviewAccessResponses = {
+    /**
+     * OK
+     */
+    200: AccessReviewList;
+};
+
+export type ReviewAccessResponse = ReviewAccessResponses[keyof ReviewAccessResponses];
 
 export type ReviewAssetsData = {
     body?: never;
@@ -8612,6 +8778,87 @@ export type PromoteRepositoryResponses = {
 };
 
 export type PromoteRepositoryResponse = PromoteRepositoryResponses[keyof PromoteRepositoryResponses];
+
+export type GetReportSettingsData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/report-settings';
+};
+
+export type GetReportSettingsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type GetReportSettingsError = GetReportSettingsErrors[keyof GetReportSettingsErrors];
+
+export type GetReportSettingsResponses = {
+    /**
+     * OK
+     */
+    200: ReportSettings;
+};
+
+export type GetReportSettingsResponse = GetReportSettingsResponses[keyof GetReportSettingsResponses];
+
+export type SaveReportSettingsData = {
+    body: SaveReportSettingsRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/report-settings';
+};
+
+export type SaveReportSettingsErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type SaveReportSettingsError = SaveReportSettingsErrors[keyof SaveReportSettingsErrors];
+
+export type SaveReportSettingsResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type SaveReportSettingsResponse = SaveReportSettingsResponses[keyof SaveReportSettingsResponses];
+
+export type SaveTeamReportHomeData = {
+    body: SaveTeamReportHomeRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/repositories/{id}/report-settings/team';
+};
+
+export type SaveTeamReportHomeErrors = {
+    /**
+     * Error
+     */
+    default: ProblemDetail;
+};
+
+export type SaveTeamReportHomeError = SaveTeamReportHomeErrors[keyof SaveTeamReportHomeErrors];
+
+export type SaveTeamReportHomeResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type SaveTeamReportHomeResponse = SaveTeamReportHomeResponses[keyof SaveTeamReportHomeResponses];
 
 export type ListRepositoryReportsData = {
     body?: never;

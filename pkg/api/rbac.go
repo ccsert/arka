@@ -105,9 +105,10 @@ type LDAPTestResponse struct {
 }
 
 type GrantBatchTarget struct {
-	RepoID  string `json:"repoId" format:"uuid"`
-	GrantID string `json:"grantId,omitempty" format:"uuid" doc:"Required on apply when a grant exists"`
-	Before  string `json:"before,omitempty" enum:"none,read,write,admin" doc:"Required on apply, from the preview"`
+	ImpactRevision string `json:"impactRevision,omitempty" maxLength:"64" doc:"Echo the preview revision to reject changed account coverage"`
+	RepoID         string `json:"repoId" format:"uuid"`
+	GrantID        string `json:"grantId,omitempty" format:"uuid" doc:"Required on apply when a grant exists"`
+	Before         string `json:"before,omitempty" enum:"none,read,write,admin" doc:"Required on apply, from the preview"`
 }
 
 type RepositoryGrantBatchRequest struct {
@@ -120,11 +121,15 @@ type RepositoryGrantBatchRequest struct {
 }
 
 type GrantDifference struct {
-	RepoID   string `json:"repoId"`
-	RepoName string `json:"repoName"`
-	GrantID  string `json:"grantId,omitempty"`
-	Before   string `json:"before" enum:"none,read,write,admin"`
-	After    string `json:"after" enum:"none,read,write,admin"`
+	ActiveAccounts    int    `json:"activeAccounts" doc:"Enabled accounts assigned to the subject"`
+	ChangedAccounts   int    `json:"changedAccounts" doc:"Estimated level changes using whole-repository and identical prefixes only"`
+	RemainingAccounts int    `json:"remainingAccounts" doc:"Accounts retaining a covering grant after the change"`
+	ImpactRevision    string `json:"impactRevision"`
+	RepoID            string `json:"repoId"`
+	RepoName          string `json:"repoName"`
+	GrantID           string `json:"grantId,omitempty"`
+	Before            string `json:"before" enum:"none,read,write,admin"`
+	After             string `json:"after" enum:"none,read,write,admin"`
 }
 type RepositoryGrantBatch struct {
 	Items      []GrantDifference `json:"items"`
@@ -160,4 +165,28 @@ type UserRepositoryAccessList struct {
 	Items    []UserRepositoryAccess `json:"items" nullable:"false"`
 	Total    int                    `json:"total"`
 	Disabled bool                   `json:"disabled"`
+}
+
+type AccessReviewInput struct {
+	Kind   string `query:"kind" required:"true" enum:"redundant,broad,idle"`
+	Days   int    `query:"days" minimum:"1" maximum:"3650" default:"90"`
+	Limit  int    `query:"limit" minimum:"1" maximum:"100" default:"20"`
+	Offset int    `query:"offset" minimum:"0" default:"0"`
+}
+
+type AccessFinding struct {
+	UserID       string     `json:"userId,omitempty"`
+	TeamID       string     `json:"teamId,omitempty"`
+	Subject      string     `json:"subject"`
+	RepoID       string     `json:"repoId,omitempty"`
+	RepoName     string     `json:"repoName,omitempty"`
+	Permission   string     `json:"permission,omitempty" enum:"read,write,admin"`
+	PathPrefix   string     `json:"pathPrefix,omitempty"`
+	Selector     string     `json:"selector,omitempty"`
+	Reason       string     `json:"reason" enum:"admin,public,team,direct,broad,idle"`
+	LastActivity *time.Time `json:"lastActivity,omitempty" doc:"Most recent retained successful login or API token usage"`
+}
+type AccessReviewList struct {
+	Items []AccessFinding `json:"items" nullable:"false"`
+	Total int             `json:"total"`
 }

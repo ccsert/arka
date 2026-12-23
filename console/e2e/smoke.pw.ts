@@ -1571,6 +1571,7 @@ test('bulk grant review limits report history to visible paths and preserves ind
   await selectOption(page, 'Target permission', 'Read');
   await review.click();
   await expect(dialog.getByText('No direct grant', { exact: false })).toHaveCount(2);
+  await expect(dialog.getByText(/Active accounts · 1 .*Estimated changes · 1/)).toHaveCount(2);
   const apply = dialog.getByRole('button', { name: 'Apply permissions' });
   await expect(apply).toBeDisabled();
   expect((await (await page.request.get(grants, { headers })).json()).total).toBe(1);
@@ -1605,6 +1606,25 @@ test('bulk grant review limits report history to visible paths and preserves ind
   await expect(dialog.getByText('Direct grant', { exact: true })).toHaveCount(2);
   await expect(dialog.getByText('other/', { exact: true })).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('account-access.png') });
+  const teamId = (await team.json()).id as string;
+  expect((await page.request.put('/api/v1/teams/' + teamId + '/members/' + user.id, { headers })).ok()).toBe(true);
+  const wide = await page.request.put(grants, { headers, data: { teamId, permission: 'write' } });
+  expect(wide.ok()).toBe(true);
+  const wideId = (await wide.json()).id as string;
+  await page.goto('/access?tab=review');
+  await expect(page.getByText('Covered by a team grant').first()).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('access-review.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: 'Broad permissions', exact: true }).click();
+  await expect(page.getByText('batch-report-team', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Inactive accounts', exact: true }).click();
+  await expect(page.getByText(username, { exact: true })).toHaveCount(0);
+  expect((await page.request.delete(grants + '/' + wideId, { headers })).ok()).toBe(true);
+  const catalogUrl = '/repositories/' + repo.id + '?tab=html&catalog=1';
+  await page.goto(catalogUrl);
+  await page.getByRole('button', { name: 'Set team home · builds/101/index.html' }).click();
+  await selectOption(page, 'Team', 'batch-report-team');
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'batch-report-team · Team home' })).toBeVisible();
   const context = await browser.newContext({ baseURL: process.env.ARKA_CONSOLE_E2E_URL, locale: 'en-US' });
   try {
     const reader = await context.newPage();
@@ -1615,6 +1635,18 @@ test('bulk grant review limits report history to visible paths and preserves ind
     await reader.getByRole('link', { name: 'Report catalog' }).click();
     await expect(reader.getByText('Reports · 3')).toBeVisible();
     await expect(reader.getByText('private/')).toHaveCount(0);
+    const legacyKey = 'arka.reports.' + user.id + '.' + repo.id;
+    await reader.evaluate((key) => localStorage.setItem(key, JSON.stringify({
+      home: '', favorites: ['builds/101/coverage.htm', 'private/index.html'],
+    })), legacyKey);
+    await reader.reload();
+    await reader.getByRole('button', { name: 'Import accessible browser bookmarks' }).click();
+    const migrated = reader.getByRole('button', { name: 'Remove favorite · builds/101/coverage.htm' });
+    await expect(migrated).toBeVisible();
+    expect(await reader.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{}'), legacyKey))
+      .toEqual({ home: '', favorites: ['private/index.html'] });
+    await migrated.click();
+    await expect(reader.getByRole('button', { name: 'Add favorite · builds/101/coverage.htm' })).toBeVisible();
     const input = reader.getByRole('textbox', { name: 'Search report paths' });
     await input.fill('100/');
     await expect(reader.getByText('Reports · 1')).toBeVisible();
@@ -1633,6 +1665,19 @@ test('bulk grant review limits report history to visible paths and preserves ind
     await expect(reader.getByText('Reports · 2', { exact: true })).toBeVisible();
     await reader.getByRole('button', { name: 'Add favorite · builds/101/index.html' }).click();
     await reader.getByRole('button', { name: 'Set as report home · builds/100/index.html' }).click();
+    await expect(reader.getByRole('button', { name: 'Open report home' })).toBeVisible();
+    const device = await browser.newContext({ baseURL: process.env.ARKA_CONSOLE_E2E_URL, locale: 'en-US' });
+    try {
+      const other = await device.newPage();
+      await signIn(other, username, password);
+      await other.goto(catalogUrl);
+      await expect(other.getByRole('button', { name: 'Open report home' })).toBeVisible();
+      await expect(other.getByRole('button', { name: 'Remove favorite · builds/101/index.html' })).toBeVisible();
+      await other.getByRole('button', { name: 'batch-report-team · Team home' }).click();
+      await expect(other.frameLocator('iframe').getByRole('heading')).toHaveText('builds/101/index.html');
+    } finally {
+      await device.close();
+    }
     await reader.reload();
     await reader.getByRole('button', { name: 'Favorites', exact: true }).click();
     await expect(reader.getByText('Reports · 1', { exact: true })).toBeVisible();
@@ -1645,6 +1690,14 @@ test('bulk grant review limits report history to visible paths and preserves ind
     await reader.getByRole('button', { name: 'Go to build' }).click();
     await expect(reader.getByText('Report unavailable or cannot be previewed.')).toBeVisible();
     await number.fill('101');
+    await reader.getByRole('button', { name: 'Compare builds' }).click();
+    await expect(reader.getByText('Report content differs')).toBeVisible();
+    await expect(reader.frameLocator('iframe').first().getByRole('heading')).toHaveText('builds/100/index.html');
+    await expect(reader.frameLocator('iframe').last().getByRole('heading')).toHaveText('builds/101/index.html');
+    await expect(reader.locator('iframe[sandbox=""]')).toHaveCount(2);
+    await expect(reader.frameLocator('iframe').last().locator('script')).toHaveCount(0);
+    await reader.screenshot({ path: testInfo.outputPath('compare-builds.png'), animations: 'disabled' });
+    await reader.getByRole('button', { name: 'Exit comparison' }).click();
     await reader.getByRole('button', { name: 'Go to build' }).click();
     await expect(frame.getByRole('heading')).toHaveText('builds/101/index.html');
     await reader.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
@@ -1659,6 +1712,7 @@ test('bulk grant review limits report history to visible paths and preserves ind
     await reader.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
     await reader.getByRole('link', { name: 'Report catalog' }).click();
     await reader.getByRole('button', { name: 'Add favorite · builds/100/index.html' }).click();
+    await expect(reader.getByRole('button', { name: 'Remove favorite · builds/100/index.html' })).toBeVisible();
     await reader.getByRole('button', { name: 'Favorites', exact: true }).click();
     await expect(reader.getByText('Reports · 2', { exact: true })).toBeVisible();
     const existing: { items: Grant[] } = await (await page.request.get(grants, { headers })).json();
@@ -1669,7 +1723,10 @@ test('bulk grant review limits report history to visible paths and preserves ind
     await expect(reader.getByText('Reports · 0', { exact: true })).toBeVisible();
     await expect(reader.getByRole('button', { name: 'Open report home' })).toHaveCount(0);
     await expect(reader.getByText('builds/101/')).toHaveCount(0);
-    await reader.getByRole('button', { name: 'Remove unavailable favorites' }).click();
+    await expect(reader.getByRole('button', { name: 'batch-report-team · Team home' })).toHaveCount(0);
+    const cleared = responseFor(reader, 'PUT', '/api/v1/repositories/' + repo.id + '/report-settings');
+    await reader.getByRole('button', { name: 'Remove unavailable bookmarks' }).click();
+    expect((await cleared).status()).toBe(204);
     await expect(reader.getByText(/No favorites yet/)).toBeVisible();
   } finally {
     await context.close();

@@ -53,13 +53,15 @@ export function GrantBatchDialog({ repos, close }: { repos: Repository[]; close:
       for (const r of repos) void qc.invalidateQueries({ queryKey: ['repository', r.id] });
       void qc.invalidateQueries({ queryKey: ['repositories'] });
       void qc.invalidateQueries({ queryKey: ['audits'] });
+      void qc.invalidateQueries({ queryKey: ['access-review'] });
+      void qc.invalidateQueries({ queryKey: ['user-access'] });
     },
   });
   const busy = review.isPending || apply.isPending;
   const diff = review.data;
   function submit() {
     if (!diff || !review.variables || !confirmed || !diff.items?.length || !diff.changed) return;
-    apply.mutate({ ...review.variables, mode: 'apply', targets: diff.items.map(({ repoId, grantId, before }) => ({ repoId, grantId, before })) });
+    apply.mutate({ ...review.variables, mode: 'apply', targets: diff.items.map(({ repoId, grantId, before, impactRevision }) => ({ repoId, grantId, before, impactRevision })) });
   }
   return <Modal open size="xl" title={t('grantBatch.title')} description={t('grantBatch.scope')}
     onOpenChange={(open) => { if (!open && !busy) close(); }}>
@@ -79,11 +81,15 @@ export function GrantBatchDialog({ repos, close }: { repos: Repository[]; close:
       {subjects.isError && <ErrorState compact error={subjects.error} onRetry={() => void subjects.refetch()} />}
       {invalid && <p role="alert" className="text-xs text-[var(--status-warning-text)]">{t('grantBatch.invalid')}</p>}
       {diff ? <>
+        <p className="text-xs leading-5 text-[var(--text-secondary)]">{t('grantBatch.impactHint')}</p>
         <div className="max-h-60 divide-y divide-[var(--border-subtle)] overflow-y-auto border-y border-[var(--border-subtle)]">
           {diff.items?.map((row) => <div key={row.repoId} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
             <span className="break-all font-medium">{row.repoName}</span>
             {row.before === row.after ? <span className="text-[var(--text-muted)]">{label(row.before)} · {t('grantBatch.same')}</span>
               : <span>{label(row.before)} → <strong className="text-[var(--accent-text)]">{label(row.after)}</strong></span>}
+            <p className="w-full text-[var(--text-secondary)]">{t('grantBatch.impact', {
+              active: row.activeAccounts, changed: row.changedAccounts, remaining: row.remainingAccounts,
+            })}</p>
           </div>)}
         </div>
         {diff.changed > 0 && <AppSwitch checked={confirmed} onCheckedChange={confirm} disabled={busy}

@@ -36,7 +36,7 @@ func (o *options) grants() *cobra.Command {
 	upsert.Flags().StringVar(&in.Permission, "permission", "", "Permission (read, write, or admin)")
 	upsert.Flags().StringVar(&in.PathPrefix, "path-prefix", "", "Restrict the grant to a path or coordinate prefix")
 	upsert.MarkFlagsMutuallyExclusive("user-id", "team-id")
-	return group("grants", "Manage repository grants", o.operation("list", "listRepositoryGrants"), o.operation("batch", "batchRepositoryGrants"), o.operation("explain", "getUserRepositoryAccess"),
+	return group("grants", "Manage repository grants", o.operation("list", "listRepositoryGrants"), o.operation("batch", "batchRepositoryGrants"), o.operation("explain", "getUserRepositoryAccess"), o.operation("review", "reviewAccess"),
 		upsert, o.operation("delete", "deleteRepositoryGrant"))
 }
 

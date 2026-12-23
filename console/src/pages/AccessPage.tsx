@@ -21,6 +21,7 @@ import { canManageContentSelectors, isPlatformAdmin } from '../lib/m2Payloads';
 
 import { AccessTeamsTab } from './access/AccessTeamsTab';
 import { AccessTokensTab } from './access/AccessTokensTab';
+import { AccessReviewTab } from './access/AccessReviewTab';
 import { AccessUsersTab } from './access/AccessUsersTab';
 import { ChangePassword } from './access/ChangePassword';
 import { WorkloadOidcTab } from './access/WorkloadOidcTab';
@@ -38,8 +39,8 @@ export function AccessPage() {
       ? 'selectors'
       : rawTab === 'teams' && isAdmin
         ? 'teams'
-        : rawTab === 'users' && isAdmin
-          ? 'users'
+        : (rawTab === 'users' || rawTab === 'review') && isAdmin
+          ? rawTab
           : (rawTab === 'sso' || rawTab === 'identity') && isAdmin
             ? 'sso'
             : rawTab === 'workload-oidc' && isAdmin
@@ -124,6 +125,7 @@ export function AccessPage() {
               {t('access.users')} ({users.length})
             </AppTabTrigger>
           )}
+          {isAdmin && <AppTabTrigger value="review">{t('accessReview.title')}</AppTabTrigger>}
           {isAdmin && (
             <AppTabTrigger value="sso">
               {t('access.tabSso')} ({(oidcCountQuery.data?.items?.length ?? 0) + (ldapCountQuery.data?.items?.length ?? 0)})
@@ -147,6 +149,8 @@ export function AccessPage() {
 
         {isAdmin && <AccessTeamsTab teamsQuery={teamsQuery} users={users} />}
         {isAdmin && <AccessUsersTab usersQuery={usersQuery} currentUserId={principal?.userId} />}
+
+        {isAdmin && <Tabs.Content value="review"><AccessReviewTab users={users} /></Tabs.Content>}
 
         {/* Tab 4: SSO & LDAP (Admin-only) */}
         {isAdmin && (

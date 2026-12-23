@@ -8,7 +8,7 @@ export interface ModalProps {
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: string;
-  size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl';
+  size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | 'wide';
   children: ReactNode;
 }
 
@@ -30,7 +30,7 @@ export function Modal({
           ? 'max-w-2xl'
           : size === '2xl'
             ? 'max-w-3xl'
-            : 'max-w-md';
+            : size === 'wide' ? 'max-w-6xl' : 'max-w-md';
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>

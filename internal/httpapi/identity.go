@@ -15,6 +15,7 @@ import (
 func (s *Server) registerIdentityRoutes() {
 	s.registerGrantBatch()
 	s.registerUserAccess()
+	s.registerAccessReview()
 	huma.Register(s.humaAPI, huma.Operation{
 		OperationID: "login",
 		Method:      http.MethodPost,

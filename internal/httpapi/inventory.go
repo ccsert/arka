@@ -16,6 +16,7 @@ import (
 )
 
 func (s *Server) registerInventoryRoutes() {
+	s.registerReportSettings()
 	huma.Register(s.humaAPI, huma.Operation{
 		OperationID: "reviewAssets", Method: http.MethodGet, Path: "/api/v1/asset-review",
 		Summary: "Review expiring holds, idle files, duplicate content or large files across repositories (admin only)", Tags: []string{"Artifacts"},
