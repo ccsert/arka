@@ -163,7 +163,7 @@ export function MigrationJobsTab({
       )}
 
       <div
-        className={`overflow-x-auto ${selectedJob ? 'max-h-[420px] overflow-y-auto' : ''}`}
+        className={`lin-records overflow-x-auto ${selectedJob ? 'max-h-[420px] overflow-y-auto' : ''}`}
       >
         <table className="w-full text-left text-[13px]">
           <thead
@@ -234,10 +234,10 @@ export function MigrationJobsTab({
                         )}
                       </div>
                     </td>
-                    <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    <td data-label={t('mig.colTargetRepoJob')} className="whitespace-nowrap px-4 py-2.5 font-mono text-xs" style={{ color: 'var(--text-secondary)' }}>
                       {targetRepo?.name ?? (j.targetRepoId.length <= 16 ? j.targetRepoId : j.targetRepoId.slice(0, 8))}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-2.5">
+                    <td data-label={t('mig.colStatus')} className="whitespace-nowrap px-4 py-2.5">
                       <StatusBadge tone={meta.tone} variant="dot" pulse={j.status === 'running' || pollingJobId === j.id}>
                         {meta.label}
                       </StatusBadge>
@@ -247,7 +247,7 @@ export function MigrationJobsTab({
                         </p>
                       )}
                     </td>
-                    <td className="min-w-[230px] px-4 py-2.5">
+                    <td data-label={t('mig.colProgress')} className="min-w-[230px] px-4 py-2.5">
                       <div className="space-y-1">
                         <div
                           className="h-1.5 w-full max-w-[230px] overflow-hidden rounded-full"
@@ -281,10 +281,10 @@ export function MigrationJobsTab({
                         </div>
                       </div>
                     </td>
-                    <td className="tabular-nums whitespace-nowrap px-4 py-2.5 text-right text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    <td data-label={t('mig.colTransferred')} className="tabular-nums whitespace-nowrap px-4 py-2.5 text-right text-xs" style={{ color: 'var(--text-secondary)' }}>
                       {formatBytes(j.bytesTransferred)}
                     </td>
-                    <td className="tabular-nums whitespace-nowrap px-4 py-2.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                    <td data-label={t('mig.colStarted')} className="tabular-nums whitespace-nowrap px-4 py-2.5 text-xs" style={{ color: 'var(--text-muted)' }}>
                       <div>{formatDate(j.startedAt)}</div>
                       {elapsed && (
                         <div className="text-[11px] opacity-80">

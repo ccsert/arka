@@ -30,7 +30,7 @@ const limit = 20;
 
 function Totals({ page }: { page: BatchPage }) {
   const { t } = useI18n();
-  return <div className="border-y border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-6 py-3">
+  return <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-3 md:px-6">
     <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
       {([
         ['bin.batches', page.total], ['bin.soon', page.expiring], ['bin.logical', formatBytes(page.logicalBytes)],
@@ -87,7 +87,7 @@ export function RecoveryPage() {
         <RefreshCw className="size-3.5" />{t('common.refresh')}
       </Button>
     } />
-    <div className="flex flex-wrap items-center gap-2 px-6 py-3">
+    <div className="lin-toolbar flex flex-wrap items-center gap-2">
       <div className="min-w-0 max-w-md flex-1 basis-72">
         <TextInput inputLabel={t('bin.search')} placeholder={t('bin.search')} value={text} maxLength={1024}
           onChange={(value) => { setText(value); go(0); }} leftIcon={<Search className="size-3.5" />} clearable />

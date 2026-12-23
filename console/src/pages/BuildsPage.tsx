@@ -152,13 +152,7 @@ export function BuildsPage() {
       <PageHeader title={t('builds.title')} subtitle={t('builds.subtitle')} />
 
       {/* Filter bar */}
-      <div
-        className="flex flex-wrap items-center gap-2.5 border-b px-6 py-3"
-        style={{
-          backgroundColor: 'var(--bg-subtle)',
-          borderColor: 'var(--border-subtle)',
-        }}
-      >
+      <div className="lin-toolbar flex flex-wrap items-center gap-2.5">
         <div className="w-full max-w-xs">
           <TextInput
             value={nameFilter}

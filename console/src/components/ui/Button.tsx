@@ -55,7 +55,7 @@ export function Button({
   return (
     <button
       {...rest}
-      className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-all disabled:cursor-not-allowed disabled:opacity-45 ${sizeCls} ${v.cls} ${className}`}
+      className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-55 ${sizeCls} ${v.cls} ${className}`}
       style={{ ...v.style, ...rest.style }}
     >
       {children}

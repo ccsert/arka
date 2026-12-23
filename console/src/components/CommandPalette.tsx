@@ -1,4 +1,5 @@
-import { fileOnly, repositoryResultHref, useRepositoryDirectory } from '../lib/repositoryQueries';
+import { artifactLabel } from '../lib/artifactLabel';
+import { repositoryResultHref, useRepositoryDirectory } from '../lib/repositoryQueries';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -203,15 +204,18 @@ export function CommandPalette({
     const liveArtifacts: CommandItem[] =
       debouncedQuery.length >= 2
         ? [
-            ...(artifactsSearchQuery.data?.items ?? []).map((a) => ({
-              id: `artifact-${a.assetId}`,
-              group: gArts,
-              label: a.name && !fileOnly(a.format) ? `${a.namespace ? `${a.namespace}/` : ''}${a.name}${a.version ? `@${a.version}` : ''}` : a.path,
-              meta: `${a.repoName} · ${a.format}`,
-              icon: <FileCode2 className="h-3.5 w-3.5" />,
-              run: () =>
-                go(repositoryResultHref(a, isAuth)),
-            })),
+            ...(artifactsSearchQuery.data?.items ?? []).map((a) => {
+              const { name, version } = artifactLabel(a);
+              return {
+                id: `artifact-${a.assetId}`,
+                group: gArts,
+                label: name,
+                meta: [version, a.repoName, a.format].filter(Boolean).join(' · '),
+                icon: <FileCode2 className="h-3.5 w-3.5" />,
+                run: () =>
+                  go(repositoryResultHref(a, isAuth)),
+              };
+            }),
             {
               id: 'search-all-artifacts',
               group: gArts,

@@ -7,7 +7,7 @@
 
 :root,
 [data-theme="light"] {
-  --bg-app: #f4f5f7;
+  --bg-app: #f4f6fa;
   --bg-surface: #ffffff;
   --bg-elevated: #ffffff;
   --bg-subtle: #f7f8fa;
@@ -17,12 +17,12 @@
   --bg-code: #f6f8fa;
   --text-code: #1f2329;
 
-  --border-subtle: #e6e8ec;
+  --border-subtle: #e2e7ef;
   --border-strong: #d0d5dd;
 
   --text-primary: #101318;
   --text-secondary: #474d59;
-  --text-muted: #6c7482;
+  --text-muted: #626e82;
 
   /* Cloud-Native Precision Vault — Cobalt / Precision Blue */
   --accent: #2563eb;
@@ -77,7 +77,7 @@
 
   --text-primary: #f2f4f7;
   --text-secondary: #b4bac7;
-  --text-muted: #8b93a4;
+  --text-muted: #99a5b9;
 
   /* Cloud-Native Precision Vault — Precision Blue (Dark) */
   --accent: #4f83ff;
@@ -158,9 +158,6 @@ a:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-.lin-row {
-  transition: background-color 120ms ease;
-}
 .lin-row:hover {
   background-color: var(--bg-hover);
 }
@@ -247,4 +244,175 @@ a:focus-visible {
 [data-theme-switching="true"] *::before,
 [data-theme-switching="true"] *::after {
   transition-duration: 0s;
+}
+
+/* Shared page rhythm. Tables in report iframes have their own styles. */
+:root {
+  --page-gutter: 24px;
+}
+@media (width < 768px) {
+  :root { --page-gutter: 16px; }
+}
+@layer base {
+  *, ::before, ::after { border-color: var(--border-subtle); }
+}
+.lin-toolbar {
+  padding: 12px var(--page-gutter);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+.lin-toolbar > * { min-width: 0; }
+.lin-row { border-color: var(--border-subtle); }
+.lin-row:focus-within { background-color: var(--bg-hover); }
+:where(main, .lin-dialog) table > thead > tr > th {
+  background-color: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 550;
+  text-transform: none;
+  letter-spacing: normal;
+  border-bottom: 1px solid var(--border-subtle);
+}
+:where(main, .lin-dialog) table > tbody > tr {
+  border-color: var(--border-subtle);
+}
+:where(main, .lin-dialog) table > tbody > tr:has(> td > [role="checkbox"][aria-checked="true"]) {
+  background-color: var(--accent-soft);
+}
+.lin-page-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  min-height: 60px;
+  padding: 14px var(--page-gutter);
+}
+.lin-page-title h1, .lin-dialog [role="heading"] { overflow-wrap: anywhere; }
+.lin-page-title:has(+ [data-orientation] > [role="tablist"]) { border-bottom: 0; padding-bottom: 6px; }
+.lin-tabs { padding-inline: var(--page-gutter); }
+.lin-tabs [role="tab"] { min-height: 38px; }
+.lin-dialog { outline: none; }
+.lin-dialog > div { overscroll-behavior: contain; }
+.lin-dialog h2, .lin-dialog p { overflow-wrap: anywhere; }
+@media (width < 768px) {
+  .lin-toolbar :where(input, [role="combobox"]) { max-width: 100%; }
+  .lin-toolbar > div { max-width: 100%; }
+  .lin-page-title { padding-block: 12px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lin-row, .lin-tabs [role="tab"] { transition: background-color 120ms ease, color 120ms ease; }
+}
+
+/* Search keeps coordinates readable without hiding actions behind a horizontal scroll. */
+.lin-search :is(th, td) {
+  padding: 9px 12px;
+  vertical-align: middle;
+}
+.lin-search :where(th, td):first-child { padding-left: var(--page-gutter); }
+.lin-search :where(th, td):last-child { padding-right: var(--page-gutter); }
+.lin-search td { color: var(--text-secondary); }
+.lin-search td:first-child { color: var(--text-primary); }
+.lin-search td:first-child a { vertical-align: middle; }
+.lin-search th:nth-child(1) { width: 22%; }
+.lin-search th:nth-child(2) { width: 20%; }
+@media (width < 1280px) {
+  .lin-search, .lin-search tbody { display: block; }
+  .lin-search thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .lin-search tbody .lin-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: "name version actions" "repo size hash" "date date date";
+    align-items: center;
+    gap: 4px 16px;
+    padding: 10px 16px;
+  }
+  .lin-search .lin-row > td { min-width: 0; padding: 0; }
+  .lin-search .lin-row > td:nth-child(1) { grid-area: name; }
+  .lin-search .lin-row > td:nth-child(2) { grid-area: version; max-width: 35vw; }
+  .lin-search .lin-row > td:nth-child(3) { grid-area: repo; }
+  .lin-search .lin-row > td:nth-child(4) { grid-area: size; font-size: 12px; }
+  .lin-search .lin-row > td:nth-child(5) { grid-area: hash; text-align: right; }
+  .lin-search .lin-row > td:nth-child(6) { grid-area: date; color: var(--text-muted); }
+  .lin-search .lin-row > td:nth-child(7) { grid-area: actions; }
+}
+@media (768px <= width < 1280px) {
+  .lin-search tbody .lin-row {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 9rem 5rem;
+    grid-template-areas: "name version size actions" "repo date hash actions";
+    padding-inline: 24px;
+  }
+}
+@media (width < 640px) {
+  .lin-search tbody .lin-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "name actions" "version version" "repo size" "date hash";
+    gap: 3px 8px;
+  }
+  .lin-search .lin-row > td:nth-child(2) { max-width: 100%; }
+}
+
+/* Switch at the width available to a table, including when the sidebar is open. */
+.lin-records, .lin-repository-list { container: records / inline-size; }
+@container records (width < 56rem) {
+  .lin-records > table, .lin-records > table > tbody,
+  .lin-repository-list table, .lin-repository-list :is(thead, tbody) { display: block; }
+  .lin-records > table > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  :is(.lin-records, .lin-repository-list) > table > tbody > tr {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 14px var(--page-gutter);
+  }
+  :is(.lin-records, .lin-repository-list) > table > tbody > tr > td {
+    min-width: 0;
+    max-width: 100%;
+    padding: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  :is(.lin-records, .lin-repository-list) td[colspan] { width: 100%; }
+  .lin-records > table > tbody > tr > td[data-label]:not(.hidden) {
+    display: grid;
+    grid-template-columns: minmax(5rem, 27%) minmax(0, 1fr);
+    align-items: baseline;
+    gap: 4px 10px;
+    flex-basis: 100%;
+    text-align: left;
+    font-size: 12px;
+  }
+  .lin-records td[data-label] > * { min-width: 0; grid-column: 2; }
+  .lin-records td[data-label]::before, .lin-repository-list td[data-label]::before {
+    content: attr(data-label);
+    color: var(--text-muted);
+    font: 12px/1.5 var(--font-sans);
+  }
+  .lin-records td[data-label].hidden::before { margin-right: 6px; }
+  .lin-records td[data-label] code { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .lin-records tr > td:last-child:not([colspan], [data-label]) { margin-left: auto; }
+  .lin-records tr > td:last-child > div { flex-wrap: wrap; }
+  .lin-repository-list thead tr {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    padding: 8px var(--page-gutter);
+    background: var(--bg-subtle);
+  }
+  .lin-repository-list thead tr th { width: auto; padding: 0; border-bottom: 0; }
+  .lin-repository-list th:not(:has(button)) { display: none; }
+  .lin-repository-list tbody tr td:has([role="checkbox"]) { width: auto; }
+  .lin-repository-list tbody tr td:nth-last-child(7) { flex: 1 1 70%; }
+  .lin-repository-list tbody tr td:nth-last-child(6) { flex-basis: 52%; }
+  .lin-repository-list tbody tr td:nth-last-child(5) { display: block; }
+  .lin-repository-list td[data-label]::before { margin-right: 5px; }
+  .lin-repository-list tbody tr td:last-child { margin-left: auto; }
 }

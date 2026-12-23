@@ -185,7 +185,7 @@ export function StoragePoolsPage() {
       {poolsQuery.isError ? (
         <ErrorState error={poolsQuery.error} onRetry={() => void poolsQuery.refetch()} />
       ) : (
-        <div className="overflow-x-auto">
+        <div className="lin-records overflow-x-auto">
           <table className="w-full text-left text-[13px]">
             <thead
               className="border-b text-[11px] font-medium uppercase tracking-wider"
@@ -269,7 +269,7 @@ export function StoragePoolsPage() {
                         </div>
                       )}
                     </td>
-                    <td className="px-4 py-3">
+                    <td data-label={t('pools.colDriver')} className="px-4 py-3">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span
                           className="inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[11px] uppercase"
@@ -411,7 +411,7 @@ export function StoragePoolsPage() {
                         </div>
                       )}
                     </td>
-                    <td className="min-w-36 max-w-xs px-4 py-3 text-xs [overflow-wrap:anywhere]">
+                    <td data-label={t('pools.colTarget')} className="min-w-36 max-w-xs px-4 py-3 text-xs [overflow-wrap:anywhere]">
                       {isS3 ? (
                         <div className="space-y-0.5">
                           <div className="font-mono" style={{ color: 'var(--text-primary)' }}>
@@ -460,10 +460,10 @@ export function StoragePoolsPage() {
                         </div>
                       )}
                     </td>
-                    <td className="tabular-nums px-4 py-3 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    <td data-label={t('pools.colRepos')} className="tabular-nums px-4 py-3 text-xs" style={{ color: 'var(--text-secondary)' }}>
                       {pool.repositoryCount}
                     </td>
-                    <td className="tabular-nums px-4 py-3 text-xs">
+                    <td data-label={t('pools.colUsage')} className="tabular-nums px-4 py-3 text-xs">
                       <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
                         {formatBytes(pool.totalBytes)}
                       </div>
@@ -472,7 +472,7 @@ export function StoragePoolsPage() {
                       </div>
                     </td>
                     <td className="px-6 py-3 text-right">
-                      <div className="inline-flex items-center gap-1.5">
+                      <div className="inline-flex flex-wrap items-center gap-1.5">
                         <Button
                           size="sm"
                           variant="secondary"

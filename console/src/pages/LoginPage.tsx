@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ArrowRight, Compass, KeyRound, Lock, User } from 'lucide-react';
 import loginVaultDark from '../assets/login-vault-dark.jpg';
@@ -14,6 +14,7 @@ import { useAuth } from '../lib/auth';
 import { useBranding } from '../lib/branding';
 import { useI18n } from '../lib/i18n';
 import { useTheme } from '../lib/theme';
+import { directoryReturn, directoryReturnKey } from '../lib/directoryLinks';
 import { OIDC_PROVIDER_STORAGE_KEY } from './OidcCallbackPage';
 
 export function LoginPage() {
@@ -22,6 +23,8 @@ export function LoginPage() {
   const { resolved } = useTheme();
   const { t } = useI18n();
   const navigate = useNavigate();
+  const location = useLocation();
+  const destination = directoryReturn(location.pathname + location.search);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [pendingProvider, setPendingProvider] = useState('');
@@ -50,7 +53,7 @@ export function LoginPage() {
     },
     onSuccess: (res) => {
       setToken(res.token);
-      navigate('/', { replace: true });
+      navigate(destination, { replace: true });
     },
   });
 
@@ -59,6 +62,8 @@ export function LoginPage() {
       setPendingProvider(provider);
       const res = unwrap(await startOidcLogin({ path: { provider } }));
       sessionStorage.setItem(OIDC_PROVIDER_STORAGE_KEY, provider);
+      if (destination === '/') sessionStorage.removeItem(directoryReturnKey);
+      else sessionStorage.setItem(directoryReturnKey, destination);
       return res;
     },
     onSuccess: (res) => {

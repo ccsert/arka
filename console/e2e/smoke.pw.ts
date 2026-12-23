@@ -246,6 +246,22 @@ test('a member can browse and download only the CSEL scope and cannot write or a
     await expect(directory.getByRole('link', { name: 'allowed/' })).toBeVisible();
     await expect(directory).not.toContainText('restricted');
     await directory.getByRole('link', { name: 'allowed/' }).click();
+    const popup = member.waitForEvent('popup');
+    await member.getByRole('link', { name: 'Open standalone index' }).click();
+    const privateIndex = await popup;
+    await expect(privateIndex.getByRole('link', { name: 'visible.txt' })).toBeVisible();
+    expect(new URL(privateIndex.url()).pathname).toBe('/directory/' + repo.id);
+    expect([...new URL(privateIndex.url()).searchParams.keys()]).toEqual(['tab', 'dir']);
+    await privateIndex.reload();
+    const standaloneDownload = privateIndex.waitForEvent('download');
+    await privateIndex.getByRole('link', { name: 'visible.txt' }).click();
+    expect(sha256(await readFile(await (await standaloneDownload).path()))).toBe(sha256(visibleBytes));
+    await privateIndex.getByRole('link', { name: 'Parent directory' }).click();
+    await expect(privateIndex.getByRole('link', { name: 'Parent directory' })).toHaveCount(0);
+    await expect(privateIndex.getByRole('link', { name: 'allowed/' })).toBeVisible();
+    await expect(privateIndex.locator('main')).not.toContainText('restricted');
+    await privateIndex.screenshot({ path: testInfo.outputPath('private-directory.png') });
+    await privateIndex.close();
     await member.reload();
     await directory.getByRole('link', { name: 'visible.txt' }).click();
     await downloadAndCheck(member, 'visible.txt', sha256(visibleBytes));
@@ -769,7 +785,7 @@ test('Maven tree descending versions and off-page deep link stay consistent', as
   await expect(treeNames).toHaveText(['2.10.0', '2.9.0', '1.0.0-rc.100', '1.0.0-rc.10', '1.0.0-rc.2']);
 });
 
-test('npm tarball tree orders stored prerelease coordinates across pages', async ({ page }) => {
+test('npm tarball tree orders stored prerelease coordinates across pages', async ({ page }, testInfo) => {
   const headers = await signIn(page);
   const name = 'smoke-npm-tree-order';
   const created = await page.request.post('/api/v1/repositories', { headers, data: { name, format: 'npm', type: 'hosted' } });
@@ -800,6 +816,20 @@ test('npm tarball tree orders stored prerelease coordinates across pages', async
   await expect(filenames).toHaveText(ordered);
   await filenames.last().click();
   await expect(filenames).toHaveText(ordered);
+  await page.goto('/search?q=api&repo=' + name);
+  const table = page.getByRole('table');
+  await expect(table.getByRole('columnheader', { name: 'Artifact name' })).toBeVisible();
+  await expect(table.getByRole('columnheader', { name: 'Asset Path' })).toHaveCount(0);
+  const hit = table.getByRole('row').filter({ hasText: '0.1.0-rc.100.abc' }).first();
+  await expect(hit.getByRole('cell').nth(0)).toHaveText('@team/api');
+  await expect(hit.getByRole('cell').nth(1)).toHaveText('0.1.0-rc.100.abc');
+  await expect(table).not.toContainText('/-/');
+  await page.screenshot({ path: testInfo.outputPath('artifact-search.png') });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(hit.getByRole('link', { name: 'Download', exact: true })).toBeInViewport();
+  await page.screenshot({ path: testInfo.outputPath('artifact-search-mobile.png') });
+  await hit.getByRole('link', { name: '@team/api' }).click();
+  await expect(page).toHaveURL((url) => url.searchParams.get('path') === prefix + ordered[2]);
 });
 
 test('protected Raw cleanup survives GC, rejects a path collision and restores the complete batch', async ({ page }, testInfo) => {
@@ -1482,7 +1512,7 @@ test('repository batches apply quotas and require impact review for retention', 
   }
 });
 
-test('HTML report links survive reload and reviewed files support expiring and indefinite holds', async ({ page }, testInfo) => {
+test('HTML report links survive reload and reviewed files support expiring and indefinite holds', async ({ page, browser }, testInfo) => {
   const headers = await signIn(page);
   const repo = await createRawRepository(page, 'report-holds');
   const root = '/repositories/' + repo.id;
@@ -1497,6 +1527,18 @@ test('HTML report links survive reload and reviewed files support expiring and i
   const saved = await page.request.put(api, { headers, data: { enabled: true, manualOnly: true, maxAgeDays: 0, keepLastVersions: 0, minSizeBytes: 1 } });
   expect(saved.ok()).toBe(true);
   await page.goto(root + '?tab=html&dir=reports%2F');
+  const target = await page.getByRole('link', { name: 'Open standalone index' }).getAttribute('href');
+  expect(target).toBe('/directory/' + repo.id + '?tab=html&dir=reports%2F');
+  const guest = await browser.newPage({ baseURL: process.env.ARKA_CONSOLE_E2E_URL, locale: 'en-US' });
+  try {
+    await guest.goto(target + '&report=a+%2B+1.html');
+    await expect(guest.getByRole('button', { name: 'Sign In' })).toBeVisible();
+    await guest.getByLabel(/^Username\*?$/).fill('admin');
+    await guest.getByLabel(/^Password\*?$/).fill(adminPassword);
+    await guest.getByRole('button', { name: 'Sign In' }).click();
+    await expect(guest.frameLocator('iframe').getByRole('heading')).toHaveText(paths[0]!);
+    await expect(guest.locator('iframe')).toHaveAttribute('sandbox', '');
+  } finally { await guest.close(); }
   const dialog = page.getByRole('dialog');
   const heading = page.frameLocator('iframe').getByRole('heading');
   await page.getByRole('button', { name: 'Preview report' }).first().click();
@@ -2342,11 +2384,27 @@ test('admin navigation keeps controls inside the viewport across themes', async 
     const path = 'reports/' + version + '/' + 'a'.repeat(96) + '/reports/' + 'b'.repeat(96) + '/index.html';
     expect((await page.request.put('/repository/' + repo.name + '/' + path, { headers, data: 'same report' })).status()).toBe(201);
   }
+  const repository = '/repositories/' + repo.id;
   const routes = ['/', '/repositories', '/builds', '/search', '/storage-pools', '/retention', '/recycle-bin', '/jobs',
+    '/migrations?tab=jobs',
+    ...['assets', 'html', 'snippets', 'security', 'retention', 'settings'].map((tab) => repository + '?tab=' + tab),
+    repository + '?tab=html&dir=reports%2F', repository + '?tab=html&catalog=1',
     '/migrations', '/audits', '/public',
     ...['health', 'routing', 'outbound-proxy', 'gc', 'keys', 'webhooks', 'branding'].map((tab) => '/platform?tab=' + tab),
     ...['tokens', 'selectors', 'teams', 'users', 'review', 'sso', 'workload-oidc'].map((tab) => '/access?tab=' + tab),
     ...['expiring', 'idle', 'duplicates', 'large'].map((view) => '/asset-review?view=' + view)];
+  // Wait for lazy chunks and API data, not just the application shell.
+  const requests = new Set<import('@playwright/test').Request>();
+  page.on('request', (request) => {
+    if (['fetch', 'xhr', 'script'].includes(request.resourceType())) requests.add(request);
+  });
+  page.on('requestfinished', (request) => requests.delete(request));
+  page.on('requestfailed', (request) => requests.delete(request));
+  const settled = async () => {
+    await expect(page.getByTestId('route-fallback')).toHaveCount(0);
+    await expect.poll(() => requests.size).toBe(0);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  };
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   for (const [width, height, theme] of [[1728, 960, 'light'], [1280, 800, 'dark'], [390, 844, 'light']] as const) {
@@ -2356,7 +2414,6 @@ test('admin navigation keeps controls inside the viewport across themes', async 
       localStorage.setItem('arka_theme', mode);
     }, theme);
     for (const route of routes) {
-      if (width === 390 && !['/platform?tab=branding', '/platform?tab=outbound-proxy', '/platform?tab=gc', '/asset-review?view=duplicates', '/access?tab=users'].includes(route)) continue;
       await page.goto(route);
       const main = page.locator('main').first();
       await expect(main.locator('h1').first()).toBeVisible();
@@ -2368,12 +2425,67 @@ test('admin navigation keeps controls inside the viewport across themes', async 
         await expect(access).toBeVisible();
         expect(await access.evaluate((button) => button.getBoundingClientRect().right <= innerWidth)).toBe(true);
       }
-      await page.evaluate(() => document.fonts.ready.then(() => undefined));
-      const name = (width === 390 ? 'mobile' : theme) + '-' + (route.slice(1).replace(/[?=]/g, '-') || 'overview');
+      if (route.startsWith(repository)) await expect(main.getByRole('tabpanel').first()).toBeVisible();
+      if (route.endsWith('?tab=security')) await expect(main.getByRole('tablist').nth(1)).toBeVisible();
+      if (route.endsWith('?tab=settings')) await expect(main.getByText('允许匿名只读访问', { exact: true })).toBeVisible();
+      if (route.endsWith('?tab=retention')) await expect(main.getByText('仓库留存与清理策略', { exact: true })).toBeVisible();
+      if (route.endsWith('?tab=snippets')) await expect(main.locator('pre').first()).toBeVisible();
+      await settled();
+      const name = (width === 390 ? 'mobile' : theme) + '-' + (route.replace(repository, '/detail').slice(1).replace(/[?=&]/g, '-') || 'overview');
       await page.screenshot({ path: testInfo.outputPath(name + '.png'), animations: 'disabled' });
+      const clipped = await main.evaluate((node) => [...node.querySelectorAll<HTMLElement>('[role="tabpanel"], .lin-toolbar, .lin-page-title, .lin-tabs, .lin-search, .overflow-x-auto')]
+        .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 2)
+        .map((el) => [el.getAttribute('role') || el.className.split(' ')[0], el.scrollWidth - el.clientWidth]));
+      expect.soft(clipped, name).toEqual([]);
+      if (route.endsWith('?tab=security')) {
+        const tabs = main.getByRole('tablist').nth(1).getByRole('tab');
+        await expect(tabs.first()).toBeVisible();
+        for (let i = 1; i < await tabs.count(); i++) {
+          await tabs.nth(i).click();
+          await expect(tabs.nth(i)).toHaveAttribute('aria-selected', 'true');
+          await settled();
+          await page.screenshot({ path: testInfo.outputPath(name + '-' + i + '.png'), animations: 'disabled' });
+        }
+      }
       expect.soft(await main.evaluate((node) => node.scrollWidth - node.clientWidth), name).toBeLessThanOrEqual(1);
       expect.soft(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name).toBeTruthy();
     }
   }
   expect(errors).toEqual([]);
+});
+
+test('private report returns to its own directory after a simulated OIDC callback', async ({ page, browser }) => {
+  const headers = await signIn(page);
+  const repo = await createRawRepository(page, 'directory-sso');
+  const upload = await page.request.put('/repository/' + repo.name + '/ci/report.html', {
+    headers, data: '<h1>Private build results</h1>',
+  });
+  expect(upload.status()).toBe(201);
+  const context = await browser.newContext({ baseURL: process.env.ARKA_CONSOLE_E2E_URL, locale: 'en-US' });
+  const reader = await context.newPage();
+  try {
+    // Only the identity provider flow is stubbed. Arka issues the session and checks report access.
+    await reader.route('**/api/v1/auth/oidc/providers', (route) => route.fulfill({
+      json: { total: 1, items: [{ id: 'fixture', name: 'fixture', enabled: true }] },
+    }));
+    await reader.route('**/api/v1/auth/oidc/fixture/start', (route) => route.fulfill({
+      json: { authorizationUrl: '/auth/oidc/callback?code=fixture&state=example', state: 'example' },
+    }));
+    await reader.route('**/api/v1/auth/oidc/fixture/callback', async (route) => {
+      expect(route.request().postDataJSON()).toMatchObject({ code: 'fixture', state: 'example' });
+      const session = await reader.request.post('/api/v1/auth/login', { data: { username: 'admin', password: adminPassword } });
+      expect(session.ok()).toBeTruthy();
+      await route.fulfill({ json: await session.json() });
+    });
+    const index = '/directory/' + repo.id + '?tab=html&dir=ci%2F&report=report.html';
+    await reader.goto(index);
+    await reader.getByRole('button', { name: 'Continue with fixture' }).click();
+    await expect(reader).toHaveURL((url) => url.pathname + url.search === index);
+    await expect(reader.frameLocator('iframe').getByRole('heading')).toHaveText('Private build results');
+    const other = await context.newPage();
+    await other.goto('/');
+    await other.getByRole('button', { name: 'Sign Out', exact: true }).click();
+    await expect(reader.getByRole('button', { name: 'Sign In' })).toBeVisible();
+    await expect(reader.locator('iframe')).toHaveCount(0);
+  } finally { await context.close(); }
 });

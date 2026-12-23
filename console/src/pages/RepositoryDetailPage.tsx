@@ -250,25 +250,22 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Compact single-strip repository header */}
-      <div
-        className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b px-6 py-2.5"
-        style={{ borderColor: 'var(--border-subtle)' }}
-      >
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 px-4 pt-3 pb-1 md:px-6">
+        <div className="flex min-w-0 items-start gap-2.5 md:items-center">
           <Link
             to={publicMode ? '/public' : '/repositories'}
-            className="inline-flex items-center gap-1 rounded p-1 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+            className="inline-flex shrink-0 items-center gap-1 rounded p-1 text-xs transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-muted)' }}
             title={publicMode ? t('nav.publicBrowse') : t('repos.title')}
             aria-label={publicMode ? t('nav.publicBrowse') : t('repos.title')}
           >
             <ArrowLeft className="h-3.5 w-3.5" />
           </Link>
-          <FormatIcon format={repo.format} size="md" framed />
+          <span className="hidden shrink-0 sm:inline-flex"><FormatIcon format={repo.format} size="md" framed /></span>
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <h1
-                className="text-[17px] font-semibold tracking-[-0.02em]"
+                className="break-all text-[18px] leading-7 font-semibold tracking-tight"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {repo.name}
@@ -294,7 +291,7 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
               )}
             </div>
 
-            <div className="mt-0.5 flex flex-wrap items-center gap-3 text-xs">
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
               <RepositoryClientEndpoint repo={repo} publicMode={publicMode} />
 
               {!repo.usageRestricted && repo.quotaBytes > 0 && (

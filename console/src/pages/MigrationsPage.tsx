@@ -206,7 +206,7 @@ export function MigrationsPage() {
       {/* 4-Step Migration Workflow Stepper (hidden on active jobs view for maximum table + workbench room) */}
       {(activeTab === 'sources' || jobs.length === 0) && (
       <div
-        className="grid grid-cols-2 gap-2 border-b px-6 py-3 lg:grid-cols-4"
+        className="grid grid-cols-2 gap-2 border-b px-4 py-3 md:px-6 lg:grid-cols-4"
         style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
       >
         {(

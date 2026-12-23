@@ -1,4 +1,4 @@
-import { fileOnly, repositoryResultHref, useRepositoryDirectory } from '../lib/repositoryQueries';
+import { repositoryResultHref, useRepositoryDirectory } from '../lib/repositoryQueries';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -18,7 +18,7 @@ import { formatBytes, formatDate, unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useDebouncedValue } from '../lib/hooks';
 import { useI18n } from '../lib/i18n';
-import { parseOciTagPath } from '../lib/ociBrowser';
+import { artifactLabel } from '../lib/artifactLabel';
 import { formatPropertyFilter, parsePropertyFilter } from '../lib/v11Payloads';
 
 const PAGE_SIZE = 50;
@@ -47,7 +47,7 @@ export function SearchPage() {
   const [showAdvanced, setShowAdvanced] = useState(() =>
     Boolean(
       searchParams.get('view') === 'all' ||
-        searchParams.get('repo') ||
+        searchParams.get('sha256') ||
         searchParams.get('namespace') ||
         searchParams.get('name') ||
         searchParams.get('version') ||
@@ -167,9 +167,9 @@ export function SearchPage() {
 
   const resetOffset = () => setOffset(0);
   const advCount =
-    [repo !== '__all__' ? repo : '', namespace, name, version].filter((v) => v.trim() !== '').length +
-    properties.length;
-  const hasAnyFilter = Boolean(showInternals || q.trim() || format !== '__all__' || sha256.trim() || advCount > 0);
+    [sha256, namespace, name, version].filter((v) => v.trim() !== '').length +
+    properties.length + Number(showInternals);
+  const hasAnyFilter = Boolean(repo !== '__all__' || showInternals || q.trim() || format !== '__all__' || sha256.trim() || advCount > 0);
 
   const addPropertyFilter = () => {
     const parsed = parsePropertyFilter(propDraft);
@@ -206,20 +206,47 @@ export function SearchPage() {
     setOffset(0);
   };
 
+  const pagination = total > PAGE_SIZE && (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={offset === 0}
+        onClick={() => setOffset((o) => Math.max(0, o - PAGE_SIZE))}
+      >
+        {t('search.prev')}
+      </Button>
+      <span className="tabular-nums">
+        {offset + 1}–{Math.min(offset + PAGE_SIZE, total)} / {total}
+      </span>
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={offset + PAGE_SIZE >= total}
+        onClick={() => setOffset((o) => o + PAGE_SIZE)}
+      >
+        {t('search.next')}
+      </Button>
+    </div>
+  );
+
   return (
     <div>
       <PageHeader
         title={t('search.title')}
-        subtitle={t('search.subtitle')}
+        meta={<span role="status" className="text-xs tabular-nums text-[var(--text-muted)]">
+          {searchQuery.isFetching ? t('common.loading') : !searchQuery.isError && t('search.resultCount', { count: total })}
+        </span>}
         actions={
           <>
+            {pagination}
             {hasAnyFilter && (
               <Button size="sm" variant="ghost" onClick={clearAll}>
                 <X className="h-3.5 w-3.5" />
                 {t('common.clearFilters')}
               </Button>
             )}
-            <Button size="sm" variant="secondary" onClick={() => setShowAdvanced((v) => !v)}>
+            <Button size="sm" variant="secondary" aria-expanded={showAdvanced} onClick={() => setShowAdvanced((v) => !v)}>
               <Filter className="h-3.5 w-3.5" />
               {showAdvanced ? t('search.hideAdvanced') : t('search.showAdvanced')}
               {advCount > 0 && (
@@ -236,15 +263,10 @@ export function SearchPage() {
       />
 
       {/* Primary filter bar */}
-      <div
-        className="space-y-3 border-b px-6 py-3"
-        style={{
-          backgroundColor: 'var(--bg-subtle)',
-          borderColor: 'var(--border-subtle)',
-        }}
-      >
-        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
+      <div className="lin-toolbar space-y-3">
+        <div className="grid max-w-6xl grid-cols-2 gap-2.5 md:grid-cols-12">
           <TextInput
+            inputLabel={t('search.queryPlaceholder')}
             value={q}
             onChange={(val) => {
               setQ(val);
@@ -253,11 +275,12 @@ export function SearchPage() {
             clearable
             placeholder={t('search.queryPlaceholder')}
             leftIcon={<Search className="h-3.5 w-3.5" />}
-            className="md:col-span-5"
+            className="col-span-2 md:col-span-5"
           />
-          <div className="md:col-span-3">
+          <div className="min-w-0 md:col-span-3">
             <AppSelect
               searchable
+              ariaLabel={t('common.allFormats')}
               value={format}
               onValueChange={(val) => {
                 setFormat(val);
@@ -273,33 +296,10 @@ export function SearchPage() {
               ]}
             />
           </div>
-          <TextInput
-            value={sha256}
-            onChange={(val) => {
-              setSha256(val);
-              resetOffset();
-            }}
-            clearable
-            placeholder={t('search.sha256Placeholder')}
-            leftIcon={<Hash className="h-3.5 w-3.5" />}
-            className="md:col-span-4"
-          />
-        </div>
-
-        {showAdvanced && (
-          <Button type="button" size="sm" variant="secondary" aria-pressed={showInternals} onClick={() => {
-            const next = new URLSearchParams(searchParams);
-            if (showInternals) next.delete('view'); else next.set('view', 'all');
-            next.delete('offset');
-            setOffset(0);
-            setSearchParams(next, { replace: true });
-          }}>{t('search.showAllFiles')}</Button>
-        )}
-        {showAdvanced && (
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="min-w-0 md:col-span-4">
             <AppSelect
               searchable
-              label={t('search.fieldRepo')}
+              ariaLabel={t('search.fieldRepo')}
               value={repo}
               onValueChange={(val) => {
                 setRepo(val);
@@ -314,6 +314,31 @@ export function SearchPage() {
                   icon: <FormatIcon format={r.format} size="sm" />,
                 })),
               ]}
+            />
+          </div>
+        </div>
+
+        {showAdvanced && (
+          <Button type="button" size="sm" variant="secondary" aria-pressed={showInternals} onClick={() => {
+            const next = new URLSearchParams(searchParams);
+            if (showInternals) next.delete('view'); else next.set('view', 'all');
+            next.delete('offset');
+            setOffset(0);
+            setSearchParams(next, { replace: true });
+          }}>{t('search.showAllFiles')}</Button>
+        )}
+        {showAdvanced && (
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            <TextInput
+              label={t('search.digest')}
+              value={sha256}
+              onChange={(val) => {
+                setSha256(val);
+                resetOffset();
+              }}
+              clearable
+              placeholder={t('search.sha256Placeholder')}
+              leftIcon={<Hash className="h-3.5 w-3.5" />}
             />
             <TextInput
               label={t('search.fieldNamespace')}
@@ -416,67 +441,20 @@ export function SearchPage() {
         )}
       </div>
 
-      {/* Results count & pagination bar */}
-      <div
-        className="flex items-center justify-between border-b px-6 py-2 text-xs"
-        style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
-      >
-        <span className="tabular-nums">
-          {searchQuery.isFetching
-            ? t('common.loading')
-            : t('search.resultCount', { count: total })}
-        </span>
-        {total > PAGE_SIZE && (
-          <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={offset === 0}
-              onClick={() => setOffset((o) => Math.max(0, o - PAGE_SIZE))}
-            >
-              {t('search.prev')}
-            </Button>
-            <span className="tabular-nums">
-              {offset + 1}–{Math.min(offset + PAGE_SIZE, total)} / {total}
-            </span>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={offset + PAGE_SIZE >= total}
-              onClick={() => setOffset((o) => o + PAGE_SIZE)}
-            >
-              {t('search.next')}
-            </Button>
-          </div>
-        )}
-      </div>
-
       {searchQuery.isError ? (
         <ErrorState error={searchQuery.error} onRetry={() => void searchQuery.refetch()} />
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[780px] table-fixed text-left text-[13px]">
-            <colgroup>
-              <col className="w-[25%]" />
-              <col className="w-[14%]" />
-              <col className="w-[19%]" />
-              <col className="w-[8%]" />
-              <col className="w-[12%]" />
-              <col className="w-[14%]" />
-              <col className="w-[8%]" />
-            </colgroup>
-            <thead
-              className="border-b text-[11px] font-medium uppercase tracking-wider"
-              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
-            >
+        <div className="min-w-0">
+          <table aria-label={t('search.title')} className="lin-search w-full table-fixed text-left text-[13px]">
+            <thead>
               <tr>
-                <th className="whitespace-nowrap px-6 py-2.5">{t('search.colAsset')}</th>
-                <th className="whitespace-nowrap px-3 py-2.5">{t('search.colRepo')}</th>
-                <th className="whitespace-nowrap px-3 py-2.5">{t('search.colCoord')}</th>
-                <th className="whitespace-nowrap px-3 py-2.5 text-right">{t('repos.colSize')}</th>
-                <th className="whitespace-nowrap px-3 py-2.5">SHA-256</th>
-                <th className="whitespace-nowrap px-3 py-2.5">{t('jobs.colUpdated')}</th>
-                <th className="whitespace-nowrap px-3 py-2.5 text-right">{t('repos.colActions')}</th>
+                <th scope="col">{t('search.colName')}</th>
+                <th scope="col">{t('search.colVersion')}</th>
+                <th scope="col">{t('search.colRepo')}</th>
+                <th scope="col" className="w-24 text-right">{t('repos.colSize')}</th>
+                <th scope="col" className="w-36">SHA-256</th>
+                <th scope="col" className="w-44">{t('jobs.colUpdated')}</th>
+                <th scope="col" className="w-24 text-right">{t('repos.colActions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -503,70 +481,39 @@ export function SearchPage() {
                   const repoHref = isAuthenticated
                     ? `/repositories/${item.repoId}`
                     : `/public/repositories/${item.repoId}`;
-                  const ociTag = !showInternals && item.format === 'oci' ? parseOciTagPath(item.path) : null;
-                  const assetLabel = ociTag ? ociTag.image + ':' + ociTag.tag : item.path;
-                  const fullDownloadUrl = item.downloadPath ? new URL(item.downloadPath, window.location.origin).href : "";
-                  const coordFull = item.name
-                    ? `${item.namespace ? `${item.namespace}/` : ''}${item.name}${item.version ? `@${item.version}` : ''}`
-                    : '';
+                  const label = artifactLabel(item);
+                  const fullDownloadUrl = item.downloadPath ? new URL(item.downloadPath, window.location.origin).href : '';
                   return (
-                    <tr key={item.assetId} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
-                      <td className="px-6 py-2.5">
-                        <Link
-                          to={repositoryResultHref(item, isAuthenticated)}
-                          className="block truncate font-mono font-medium hover:underline"
-                          style={{ color: 'var(--text-primary)' }}
-                          title={item.path}
-                        >
-                          {assetLabel}
-                          {item.role && item.role !== 'primary' && <span className="ml-2 text-[11px] text-[var(--text-muted)]">{t(`role.${item.role}`)}</span>}
-                        </Link>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <div className="flex min-w-0 items-center gap-2">
+                    <tr key={item.assetId} className="lin-row">
+                      <td>
+                        <Link to={repositoryResultHref(item, isAuthenticated)} title={item.path}
+                          className="inline-flex max-w-full items-center gap-2 font-medium hover:text-[var(--accent-text)] hover:underline">
                           <FormatIcon format={item.format} size="sm" framed />
-                          <Link
-                            to={repoHref}
-                            className="truncate font-medium hover:underline"
-                            style={{ color: 'var(--text-primary)' }}
-                            title={`${item.repoName} (${item.format} · ${item.repoType})`}
-                          >
-                            {item.repoName}
-                          </Link>
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 font-mono">
-                        {item.name && !fileOnly(item.format) && coordFull !== assetLabel ? (
-                          <div className="truncate" title={coordFull}>
-                            {item.namespace && (
-                              <span style={{ color: 'var(--text-muted)' }}>{item.namespace}/</span>
-                            )}
-                            <span style={{ color: 'var(--text-primary)' }}>{item.name}</span>
-                            {item.version && (
-                              <span style={{ color: 'var(--accent-text)' }}>@{item.version}</span>
-                            )}
+                          <bdi className="min-w-0 [overflow-wrap:anywhere]">{label.name}</bdi>
+                        </Link>
+                        {item.role && item.role !== 'primary' && (
+                          <div className="mt-0.5 break-all text-xs text-[var(--text-muted)]">
+                            {t(`role.${item.role}`)}{label.name !== label.filename && ' · ' + label.filename}
                           </div>
-                        ) : (
-                          <span style={{ color: 'var(--text-muted)' }}>—</span>
                         )}
                       </td>
-                      <td className="tabular-nums whitespace-nowrap px-3 py-2.5 text-right" style={{ color: 'var(--text-secondary)' }}>
-                        {formatBytes(item.sizeBytes)}
+                      <td className="font-mono text-xs [overflow-wrap:anywhere]">{label.version || '—'}</td>
+                      <td>
+                        <Link to={repoHref} title={`${item.repoName} (${item.format} · ${item.repoType})`}
+                          className="break-all text-[var(--accent-text)] hover:underline">{item.repoName}</Link>
                       </td>
-                      <td className="px-3 py-2.5 font-mono" style={{ color: 'var(--text-muted)' }}>
-                        <span className="inline-flex items-center gap-1" title={item.sha256}>
-                          <span>{item.sha256.slice(0, 10)}…</span>
-                          <CopyButton value={item.sha256} />
+                      <td className="text-right tabular-nums">{formatBytes(item.sizeBytes)}</td>
+                      <td>
+                        <span className="inline-flex items-center gap-1 font-mono text-xs text-[var(--text-muted)]" title={item.sha256}>
+                          {item.sha256.slice(0, 10)}…<CopyButton value={item.sha256} />
                         </span>
                       </td>
-                      <td className="tabular-nums truncate px-3 py-2.5" style={{ color: 'var(--text-muted)' }} title={formatDate(item.updatedAt)}>
-                        {formatDate(item.updatedAt)}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-right">
-                        <div className="inline-flex items-center gap-0.5">
+                      <td className="text-xs tabular-nums">{formatDate(item.updatedAt)}</td>
+                      <td className="text-right">
+                        <div className="inline-flex items-center gap-1">
                           {fullDownloadUrl && <CopyButton value={fullDownloadUrl} title={t('search.copyUrl')} />}
-                          <AssetDownloadLink path={item.downloadPath} filename={item.path.split('/').pop() || item.path}
-                            authenticated={isAuthenticated} compact manifest={Boolean(ociTag)} />
+                          <AssetDownloadLink path={item.downloadPath} filename={label.filename || item.path}
+                            authenticated={isAuthenticated} compact manifest={label.manifest} />
                         </div>
                       </td>
                     </tr>
@@ -575,6 +522,7 @@ export function SearchPage() {
               )}
             </tbody>
           </table>
+          {pagination && <div className="flex justify-end border-t border-[var(--border-subtle)] px-4 py-2 md:px-6">{pagination}</div>}
         </div>
       )}
     </div>

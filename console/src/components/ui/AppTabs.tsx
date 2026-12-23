@@ -10,9 +10,9 @@ export function AppTabsList({
 }) {
   return (
     <Tabs.List
-      className={`flex shrink-0 flex-wrap gap-x-1 border-b px-2 md:px-4 ${className}`}
+      className={`lin-tabs flex shrink-0 flex-wrap gap-x-4 border-b md:gap-x-6 ${className}`}
       style={{
-        backgroundColor: 'var(--bg-subtle)',
+        backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-subtle)',
       }}
     >
@@ -31,7 +31,7 @@ export function AppTabTrigger({
   return (
     <Tabs.Trigger
       value={value}
-      className="cursor-pointer whitespace-nowrap rounded-t-md border-b-2 border-transparent px-2 py-2 text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] data-[state=active]:border-[var(--accent)] data-[state=active]:text-[var(--text-primary)]"
+      className="cursor-pointer whitespace-nowrap border-b-2 border-transparent py-2 text-[13px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] data-[state=active]:border-[var(--accent)] data-[state=active]:text-[var(--accent-text)]"
     >
       {children}
     </Tabs.Trigger>
@@ -48,7 +48,7 @@ export function AppSubTabTrigger({
   return (
     <Tabs.Trigger
       value={value}
-      className="cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] data-[state=active]:bg-[var(--bg-active)] data-[state=active]:text-[var(--text-primary)]"
+      className="cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] data-[state=active]:bg-[var(--accent-soft)] data-[state=active]:text-[var(--accent-text)]"
     >
       {children}
     </Tabs.Trigger>

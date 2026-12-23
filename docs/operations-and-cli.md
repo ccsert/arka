@@ -64,6 +64,10 @@ In **Storage Maintenance**, scan up to 2,000 objects per job. The current browse
 
 ## Browsing and downloading assets
 
+Global Search shows artifact names and versions separately. Select a name to open its original location. Search by path, filter by repository or format, or use advanced filters for exact SHA-256, coordinates and properties.
+
+**Open standalone index** uses `/directory/{repository ID}` for private repositories and signed-in group views. The new tab uses your Console session, including after a reload. If authentication is required, sign in with a local account or SSO to return to the requested directory or report. Links contain no credentials. These pages need JavaScript and must be served by the Console. Public repositories and anonymous group views retain script-free `/browse/` pages. Direct `/browse/` requests to private repositories still require HTTP Basic or Bearer authentication.
+
 - Console uses `/api/v1/search?view=primary` for main files and variants, including standalone POMs. Select **Include companion files and internal objects** in advanced search for the full inventory. Exact digest searches cover all readable files. Raw and model files remain visible regardless of extension.
 - Repository `assets` and `assets/tree` accept `order=version`. Ordering runs before pagination. Version details prefer the archive. Cross-format searches group results by format and apply the driver comparator within each group. An exact tree `focus` returns an off-page match separately without changing the page size or cursor. Path-scoped readers see components and versions only for readable files.
 - Private Console downloads request `X-Arka-Download: stream` on the authenticated protocol route. Forward this header and `Range` through reverse proxies. It disables the signed storage redirect for that request and grants no access. Other clients keep the configured offload behavior.

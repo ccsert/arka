@@ -5,6 +5,10 @@ export type Locale = 'zh-CN' | 'en-US';
 const LOCALE_KEY = 'arka_locale';
 
 const zhCN = {
+  'search.digest': "完整 SHA-256",
+  'directory.back': "返回仓库",
+  'search.colName': "制品名称",
+  'search.colVersion': "版本",
   'account.search': "搜索用户名、姓名或邮箱",
   'account.noUsers': "没有匹配的用户",
   'outboundProxy.repositories': "代理仓库",
@@ -787,7 +791,7 @@ const zhCN = {
   'public.badge': '公开制品目录 · 多格式通用制品库',
   'public.title': '浏览与拉取公开制品仓库',
   'public.subtitle':
-    '无需登录即可检索、下载开放公开只读的 26 种格式制品，并一键复制各包管理器客户端配置。',
+    '浏览和下载公开制品，或复制客户端配置。',
   'public.statRepos': '公开仓库',
   'public.statAssets': '公开资产文件',
   'public.statSize': '公开存储体量',
@@ -822,7 +826,7 @@ const zhCN = {
   'repos.partial': '部分可见',
   'repos.privateHint': '仅获授权的用户可以读取。开启匿名访问后，任何能连接服务的人均可下载。',
   'overview.title': '总览仪表盘',
-  'overview.subtitle': '云原生微内核通用制品库 · 26 种包格式插件化架构，原生兼容 Nexus 3 协议路径',
+  'overview.subtitle': "查看仓库用量、近期活动和需要处理的任务。",
   'overview.ctaMigrate': '多源迁移',
   'overview.statRepos': '仓库总数',
   'overview.statArtifacts': '逻辑制品版本',
@@ -839,7 +843,7 @@ const zhCN = {
 
   // Repositories
   'repos.title': '制品仓库',
-  'repos.subtitle': '管理托管库、代理库和组合库，查看各格式对应的客户端配置。',
+  'repos.subtitle': "浏览制品、获取客户端配置或管理仓库。",
   'repos.new': '新建仓库',
   'repos.empty': '暂无匹配的制品仓库，可调整筛选条件或点击右上角「新建仓库」。',
   'repos.colName': '仓库名称',
@@ -900,7 +904,6 @@ const zhCN = {
   'repoDetail.tabAssets': '资产文件',
   'directory.title': 'HTML 目录',
   'directory.standalone': '打开独立目录',
-  'directory.auth': '独立目录和报告链接不会携带控制台登录信息。访问私有仓库时，请使用有读取权限的账号或 API 令牌。',
   'directory.report': '静态 HTML 报告',
   'directory.preview': '预览报告',
   'directory.noContent': '没有可显示的静态内容，请下载原文件查看。',
@@ -1063,7 +1066,7 @@ const zhCN = {
 
   // Migrations
   'mig.title': '多源仓库迁移与集群同步',
-  'mig.subtitle': '支持 Sonatype Nexus 3 与远程 Arka 集群等多迁移源：预检拓扑、批量建库、可断点恢复同步及零停机割接校验。',
+  'mig.subtitle': "连接数据源，核对仓库映射并跟踪迁移进度。",
   'mig.addTitle': '添加迁移源',
   'mig.addBtn': '添加迁移源',
   'mig.fieldDriver': '迁移源驱动',
@@ -1200,7 +1203,7 @@ const zhCN = {
   'platform.ldapEdit': '编辑',
 
   // Access & Audits
-  'access.title': '访问控制、团队与 API 令牌',
+  'access.title': "访问与令牌",
   'access.subtitle': '生成的 arkat_* 令牌可同时用于 Bearer 认证、arkactl CLI 以及 Maven / npm / curl Basic Auth 密码。',
   'access.myTeams': '所属团队',
   'access.createToken': '签发新 API 令牌',
@@ -1248,7 +1251,7 @@ const zhCN = {
   'access.addUserBtn': '创建用户',
   'access.userCreated': '已创建用户 {username}',
   'audits.title': '不可变审计日志',
-  'audits.subtitle': '通过 Arka 领域事件总线自动记录所有关键操作与请求追踪 ID。',
+  'audits.subtitle': "按操作者、事件或请求 ID 查找变更。",
   'audits.searchPlaceholder': '筛选操作人、动作或资源路径...',
   'audits.allOutcomes': '全部结果',
   'audits.outcomeSuccess': '成功',
@@ -1265,7 +1268,7 @@ const zhCN = {
 
   // Storage Pools
   'pools.title': '多存储池管理',
-  'pools.subtitle': '在线配置多个 RustFS / S3 对象存储桶或本地存储池，支持热加载生效、实时连通测试与密钥脱敏保护。',
+  'pools.subtitle': "查看存储用量、测试连接并管理默认存储池。",
   'pools.new': '新建存储池',
   'pools.edit': '编辑存储池',
   'pools.empty': '暂无已配置的存储池。',
@@ -1300,7 +1303,7 @@ const zhCN = {
   'pools.blobsUnit': '{count} 个 Blob',
 
   // Async Jobs & Maintenance Center
-  'jobs.title': '异步任务与维护中心',
+  'jobs.title': "任务中心",
   'jobs.subtitle': '查看迁移和维护任务的进展、失败原因，并重试失败任务。',
   'jobs.enqueueTitle': '触发运维维护任务',
   'jobs.fieldKind': '任务类型',
@@ -1426,21 +1429,18 @@ const zhCN = {
 
   // Global Search
   'search.title': '全局制品检索',
-  'search.subtitle': '跨 26 种格式与全部授权仓库检索包路径、坐标与 SHA-256 校验和，自动按当前会话 RBAC 与路径前缀权限过滤。',
-  'search.queryPlaceholder': '搜索路径、组件名、版本号或仓库名...',
+  'search.queryPlaceholder': "搜索制品名称、版本或路径",
   'search.sha256Placeholder': '按完整 SHA-256 精确反查...',
-  'search.showAdvanced': '坐标筛选',
-  'search.hideAdvanced': '收起坐标筛选',
-  'search.fieldRepo': '仓库名称或 ID',
+  'search.showAdvanced': "高级筛选",
+  'search.hideAdvanced': "收起筛选",
+  'search.fieldRepo': "仓库",
   'search.fieldNamespace': '命名空间 / Group',
   'search.fieldName': '组件名',
   'search.fieldVersion': '版本号',
-  'search.resultCount': '共匹配 {count} 条授权资产',
+  'search.resultCount': "{count} 条结果",
   'search.prev': '上一页',
   'search.next': '下一页',
-  'search.colAsset': '资产路径',
   'search.colRepo': '所属仓库',
-  'search.colCoord': '制品坐标',
   'search.copyUrl': '复制下载链接',
   'search.empty': '未找到匹配的授权制品资产。',
 
@@ -2623,7 +2623,7 @@ const zhCN = {
   // v1.1 Navigation & Builds / Promotion
   'nav.builds': '构建与晋级',
   'builds.title': '构建信息与制品晋级',
-  'builds.subtitle': '追踪 CI 构建产出、依赖谱系，并将制品不可变地从暂存仓晋级至生产仓',
+  'builds.subtitle': "查看构建产物与依赖，将选定制品晋级到目标仓库。",
   'builds.filterName': '按构建名称筛选...',
   'builds.filterProperty': '属性筛选（key=value）',
   'builds.empty': '暂无构建记录',
@@ -2765,6 +2765,10 @@ const zhCN = {
 export type MessageKey = keyof typeof zhCN;
 
 const enUS: Record<MessageKey, string> = {
+  'search.digest': "Full SHA-256",
+  'directory.back': "Back to repository",
+  'search.colName': "Artifact name",
+  'search.colVersion': "Version",
   'account.search': "Search username, name or email",
   'account.noUsers': "No matching users",
   'outboundProxy.repositories': "Proxy repositories",
@@ -3575,7 +3579,7 @@ const enUS: Record<MessageKey, string> = {
   'repos.partial': 'Partial access',
   'repos.privateHint': 'Only authorized users can read this repository. Allowing anonymous access lets anyone who can reach the service download files.',
   'overview.title': 'Overview',
-  'overview.subtitle': 'Cloud-native universal artifact registry with 26 pluggable formats and drop-in Nexus 3 protocol support',
+  'overview.subtitle': "Review repository usage, recent activity and tasks that need attention.",
   'overview.ctaMigrate': 'Migrations',
   'overview.statRepos': 'Repositories',
   'overview.statArtifacts': 'Logical Artifacts',
@@ -3591,7 +3595,7 @@ const enUS: Record<MessageKey, string> = {
   'overview.nexusCompat': 'Nexus Path Compat',
 
   'repos.title': 'Repositories',
-  'repos.subtitle': 'Manage hosted, proxy and group repositories and find the correct client setup for each format.',
+  'repos.subtitle': "Browse artifacts, get client settings and manage repositories.",
   'repos.new': 'New Repository',
   'repos.empty': 'No matching repositories. Adjust filters or click "New Repository".',
   'repos.colName': 'Name',
@@ -3651,7 +3655,6 @@ const enUS: Record<MessageKey, string> = {
   'repoDetail.tabAssets': 'Assets',
   'directory.title': 'HTML View',
   'directory.standalone': 'Open standalone index',
-  'directory.auth': 'Index and report links do not include your Console session. Use an account or API token with read access for private repositories.',
   'directory.report': 'Static HTML report',
   'directory.preview': 'Preview report',
   'directory.noContent': 'No static content. Download the original file to view it.',
@@ -3813,7 +3816,7 @@ const enUS: Record<MessageKey, string> = {
   'repoDetail.grantsColGrantedAt': 'Granted',
 
   'mig.title': 'Multi-Source Migration & Cluster Sync',
-  'mig.subtitle': 'Connect Sonatype Nexus 3 or remote Arka clusters to preflight topology, batch-provision repos, run resumable syncs, and verify cutover parity.',
+  'mig.subtitle': "Connect a source, review repository mappings and track progress.",
   'mig.addTitle': 'Add Migration Source',
   'mig.addBtn': 'Add Source',
   'mig.fieldDriver': 'Source Driver',
@@ -3948,7 +3951,7 @@ const enUS: Record<MessageKey, string> = {
   'platform.ldapTestFail': 'Failed: {msg}',
   'platform.ldapEdit': 'Edit',
 
-  'access.title': 'Access, Teams & API Tokens',
+  'access.title': "Access & Tokens",
   'access.subtitle': 'Generated arkat_* tokens work with Bearer auth, arkactl CLI, and Maven/npm/curl Basic Auth passwords.',
   'access.myTeams': 'Teams',
   'access.createToken': 'Issue New API Token',
@@ -3996,7 +3999,7 @@ const enUS: Record<MessageKey, string> = {
   'access.addUserBtn': 'Create User',
   'access.userCreated': 'Created user {username}',
   'audits.title': 'Immutable Audit Log',
-  'audits.subtitle': 'All critical operations streamed automatically via the Arka EventBus with request IDs.',
+  'audits.subtitle': "Find changes by actor, event or request ID.",
   'audits.searchPlaceholder': 'Filter by actor, action, or resource...',
   'audits.allOutcomes': 'All Outcomes',
   'audits.outcomeSuccess': 'Success',
@@ -4012,7 +4015,7 @@ const enUS: Record<MessageKey, string> = {
   'audits.detailTitle': 'Event Payload Detail',
 
   'pools.title': 'Storage Pools',
-  'pools.subtitle': 'Manage multiple RustFS / S3 buckets or local filesystem backends with live hot-reload, connectivity checks, and redacted secrets.',
+  'pools.subtitle': "Inspect storage usage, test connections and manage the default pool.",
   'pools.new': 'New Storage Pool',
   'pools.edit': 'Edit Storage Pool',
   'pools.empty': 'No storage pools configured yet.',
@@ -4046,7 +4049,7 @@ const enUS: Record<MessageKey, string> = {
   'pools.credentialsConfigured': 'Credentials stored',
   'pools.blobsUnit': '{count} blobs',
 
-  'jobs.title': 'Async Jobs & Maintenance Center',
+  'jobs.title': "Jobs",
   'jobs.subtitle': 'Track maintenance and migration tasks, inspect errors, and retry failed jobs.',
   'jobs.enqueueTitle': 'Dispatch Maintenance Job',
   'jobs.fieldKind': 'Job Kind',
@@ -4170,21 +4173,18 @@ const enUS: Record<MessageKey, string> = {
   'sec.assetCleanBadge': 'Clean',
 
   'search.title': 'Global Artifact Search',
-  'search.subtitle': 'Search asset paths, coordinates, and SHA-256 digests across all 26 formats and authorized repositories with live RBAC filtering.',
-  'search.queryPlaceholder': 'Search path, component name, version, or repository...',
+  'search.queryPlaceholder': "Search by name, version or path",
   'search.sha256Placeholder': 'Lookup by exact SHA-256 digest...',
-  'search.showAdvanced': 'Coordinate Filters',
-  'search.hideAdvanced': 'Hide Coordinate Filters',
-  'search.fieldRepo': 'Repository Name or ID',
+  'search.showAdvanced': "Advanced filters",
+  'search.hideAdvanced': "Hide filters",
+  'search.fieldRepo': "Repository",
   'search.fieldNamespace': 'Namespace / Group',
   'search.fieldName': 'Component Name',
   'search.fieldVersion': 'Version',
-  'search.resultCount': '{count} authorized assets matched',
+  'search.resultCount': "{count} results",
   'search.prev': 'Previous',
   'search.next': 'Next',
-  'search.colAsset': 'Asset Path',
   'search.colRepo': 'Repository',
-  'search.colCoord': 'Coordinate',
   'search.copyUrl': 'Copy download URL',
   'search.empty': 'No authorized artifact assets matched your query.',
 
@@ -5366,7 +5366,7 @@ const enUS: Record<MessageKey, string> = {
   // v1.1 Navigation & Builds / Promotion
   'nav.builds': 'Builds',
   'builds.title': 'Builds & Immutable Promotion',
-  'builds.subtitle': 'Track CI build artifacts and dependency lineage, and promote verified builds immutably from staging to production',
+  'builds.subtitle': "Inspect outputs and dependencies, then promote selected artifacts.",
   'builds.filterName': 'Filter by build name...',
   'builds.filterProperty': 'Filter property (key=value)',
   'builds.empty': 'No builds recorded yet',

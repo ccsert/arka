@@ -107,7 +107,7 @@ export function WorkloadOidcTab({ users }: { users: User[] }) {
       {providersQuery.isError ? (
         <ErrorState error={providersQuery.error} onRetry={() => void providersQuery.refetch()} />
       ) : (
-        <div className="overflow-x-auto">
+        <div className="lin-records overflow-x-auto">
           <table className="w-full text-left text-[13px]">
             <thead
               className="border-b text-[11px] font-medium uppercase tracking-wider"
@@ -180,7 +180,7 @@ export function WorkloadOidcTab({ users }: { users: User[] }) {
                           aud: {p.audience} · <span className="whitespace-nowrap">TTL ≤ {p.maxTtlSeconds}s</span>
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-xs">
+                      <td data-label={t('woidc.fieldIssuer')} className="px-4 py-3 text-xs">
                         <div className="font-mono" style={{ color: 'var(--text-primary)' }}>
                           {p.issuerUrl}
                         </div>
@@ -207,12 +207,12 @@ export function WorkloadOidcTab({ users }: { users: User[] }) {
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-xs">
+                      <td data-label={t('woidc.fieldPrincipal')} className="px-4 py-3 text-xs">
                         <span className="font-mono" style={{ color: 'var(--text-primary)' }}>
                           {mappedUser ? mappedUser.username : p.principalUserId}
                         </span>
                       </td>
-                      <td className="px-4 py-3">
+                      <td data-label={t('woidc.fieldScopes')} className="px-4 py-3">
                         <div className="flex flex-wrap gap-1">
                           {(p.scopes ?? []).map((sc) => (
                             <span

@@ -65,7 +65,7 @@ export function RepositorySnippetsTab({ id, active }: { id: string; active: bool
               </Button>
             </div>
             <pre
-              className="mt-3 overflow-x-auto rounded-md border p-3.5 font-mono text-xs leading-relaxed"
+              className="mt-3 whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md border p-3.5 font-mono text-xs leading-relaxed"
               style={{
                 backgroundColor: 'var(--bg-code)',
                 borderColor: 'var(--border-subtle)',

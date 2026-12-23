@@ -168,7 +168,7 @@ export function ContentSelectorsTab() {
       {selectorsQuery.isError ? (
           <ErrorState error={selectorsQuery.error} onRetry={() => void selectorsQuery.refetch()} />
         ) : (
-          <div className="overflow-x-auto">
+          <div className="lin-records overflow-x-auto">
             <table className="w-full text-left text-[13px]">
               <thead
                 className="border-b text-[11px] font-medium uppercase tracking-wider"
@@ -215,7 +215,7 @@ export function ContentSelectorsTab() {
                           </div>
                         )}
                       </td>
-                      <td className="max-w-md px-4 py-3 align-top">
+                      <td data-label={t('selector.colExpression')} className="max-w-md px-4 py-3 align-top">
                         <div className="inline-flex max-w-full items-center gap-1.5">
                           <code
                             className="block truncate rounded border px-2 py-0.5 font-mono text-[11px]"
@@ -231,7 +231,7 @@ export function ContentSelectorsTab() {
                           <CopyButton value={sel.expression} />
                         </div>
                       </td>
-                      <td
+                      <td data-label={t('selector.colUpdated')}
                         className="tabular-nums hidden whitespace-nowrap px-4 py-3 align-top md:table-cell"
                         style={{ color: 'var(--text-muted)' }}
                       >

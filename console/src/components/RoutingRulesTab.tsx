@@ -200,7 +200,7 @@ export function RoutingRulesTab() {
       {rulesQuery.isError ? (
         <ErrorState error={rulesQuery.error} onRetry={() => void rulesQuery.refetch()} />
       ) : (
-        <div className="overflow-x-auto">
+        <div className="lin-records overflow-x-auto">
           <table className="w-full text-left text-[13px]">
             <thead
               className="border-b text-[11px] font-medium uppercase tracking-wider"
@@ -250,12 +250,12 @@ export function RoutingRulesTab() {
                             </div>
                           )}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3 align-top">
+                        <td data-label={t('routing.colMode')} className="whitespace-nowrap px-4 py-3 align-top">
                           <StatusBadge tone={rule.mode === 'allow' ? 'success' : 'danger'}>
                             {rule.mode === 'allow' ? t('routing.modeAllow') : t('routing.modeBlock')}
                           </StatusBadge>
                         </td>
-                        <td className="max-w-sm px-4 py-3 align-top">
+                        <td data-label={t('routing.colMatchers')} className="max-w-sm px-4 py-3 align-top">
                           <div className="flex items-center gap-1.5">
                             <span
                               className="tabular-nums shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px]"
@@ -282,7 +282,7 @@ export function RoutingRulesTab() {
                             )}
                           </div>
                         </td>
-                        <td
+                        <td data-label={t('routing.colUpdated')}
                           className="tabular-nums hidden whitespace-nowrap px-4 py-3 align-top md:table-cell"
                           style={{ color: 'var(--text-muted)' }}
                         >

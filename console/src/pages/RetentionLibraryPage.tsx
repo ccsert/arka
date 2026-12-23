@@ -139,7 +139,7 @@ export function RetentionLibraryPage() {
       : library.isLoading || repos.isLoading ? <p className="p-6 text-xs">{t('common.loading')}</p>
       : !definitions.length ? <EmptyState icon={<Archive className="size-4" />} title={t('library.empty')} description={t('library.emptyHint')} />
       : <>
-        <div className="flex flex-wrap items-center gap-3 px-6 py-3">
+        <div className="lin-toolbar flex flex-wrap items-center gap-3">
           <div className="min-w-0 max-w-md flex-1 basis-64">
             <TextInput value={filter} onChange={setFilter} inputLabel={t('library.filter')} placeholder={t('library.filter')}
               leftIcon={<Search className="size-3.5" />} clearable />

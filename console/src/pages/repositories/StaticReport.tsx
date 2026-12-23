@@ -22,7 +22,7 @@ export function StaticReport({ repoId, path, index, reports, show, close }: {
   const position = reports.indexOf(path);
   const previous = reports[position - 1];
   const next = position >= 0 ? reports[position + 1] : undefined;
-  const consoleURL = new URL(window.location.pathname, window.location.origin);
+  const consoleURL = new URL(window.location.pathname.startsWith('/directory/') ? '/repositories/' + repoId : window.location.pathname, window.location.origin);
   consoleURL.searchParams.set('tab', 'html');
   const dir = path.slice(0, path.lastIndexOf('/') + 1);
   if (dir) consoleURL.searchParams.set('dir', dir);

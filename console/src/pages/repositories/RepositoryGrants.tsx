@@ -316,7 +316,7 @@ export function RepositoryGrants({ model, isAdmin, canManageSelectors }: {
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-lg border" style={{ borderColor: 'var(--border-subtle)' }}>
+      <div className="lin-records overflow-x-auto rounded-lg border" style={{ borderColor: 'var(--border-subtle)' }}>
         <table className="w-full text-left text-[13px]">
           <thead
             className="border-b text-[11px] font-medium uppercase tracking-wider"
@@ -392,7 +392,7 @@ export function RepositoryGrants({ model, isAdmin, canManageSelectors }: {
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-2.5">
+                    <td data-label={t('repoDetail.grantsColScope')} className="px-4 py-2.5">
                       {g.pathPrefix || g.selectorId ? (
                         <div className="flex flex-wrap items-center gap-1.5">
                           {g.pathPrefix && (
@@ -431,7 +431,7 @@ export function RepositoryGrants({ model, isAdmin, canManageSelectors }: {
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-2.5">
+                    <td data-label={t('repoDetail.grantsColPermission')} className="px-4 py-2.5">
                       <span
                         className="inline-flex items-center gap-1.5 font-medium uppercase"
                         style={{ color: 'var(--text-secondary)' }}
@@ -443,7 +443,7 @@ export function RepositoryGrants({ model, isAdmin, canManageSelectors }: {
                         {g.permission}
                       </span>
                     </td>
-                    <td className="tabular-nums px-4 py-2.5" style={{ color: 'var(--text-muted)' }}>
+                    <td data-label={t('repoDetail.grantsColGrantedAt')} className="tabular-nums px-4 py-2.5" style={{ color: 'var(--text-muted)' }}>
                       {formatDate(g.createdAt)}
                     </td>
                     <td className="px-4 py-2.5 text-right">

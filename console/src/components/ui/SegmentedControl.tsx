@@ -1,7 +1,10 @@
+import type { ReactNode } from 'react';
+
 export interface SegmentedOption<T extends string> {
   value: T;
   label: string;
   dotColor?: string;
+  icon?: ReactNode;
 }
 
 export function SegmentedControl<T extends string>({
@@ -17,7 +20,7 @@ export function SegmentedControl<T extends string>({
 }) {
   return (
     <div
-      className={`inline-flex rounded-md border p-0.5 ${className}`}
+      className={`inline-flex max-w-full flex-wrap rounded-md border p-0.5 ${className}`}
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-subtle)',
@@ -33,8 +36,8 @@ export function SegmentedControl<T extends string>({
             aria-pressed={active}
             className="inline-flex h-6.5 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 text-xs font-medium transition-colors"
             style={{
-              backgroundColor: active ? 'var(--bg-active)' : 'transparent',
-              color: active ? 'var(--text-primary)' : 'var(--text-muted)',
+              backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+              color: active ? 'var(--accent-text)' : 'var(--text-muted)',
             }}
           >
             {opt.dotColor && (
@@ -43,6 +46,7 @@ export function SegmentedControl<T extends string>({
                 style={{ backgroundColor: opt.dotColor }}
               />
             )}
+            {opt.icon}
             <span>{opt.label}</span>
           </button>
         );

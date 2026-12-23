@@ -5,6 +5,7 @@ import { completeOidcCallback } from '../client/sdk.gen';
 import { BrandLogo } from '../components/ui/BrandLogo';
 import { ThemeLangControls } from '../components/ui/Button';
 import { unwrap } from '../lib/api';
+import { directoryReturn, directoryReturnKey } from '../lib/directoryLinks';
 import { useAuth } from '../lib/auth';
 import { useBranding } from '../lib/branding';
 import { useI18n } from '../lib/i18n';
@@ -52,8 +53,10 @@ export function OidcCallbackPage() {
           }),
         );
         sessionStorage.removeItem(OIDC_PROVIDER_STORAGE_KEY);
+        const destination = directoryReturn(sessionStorage.getItem(directoryReturnKey));
+        sessionStorage.removeItem(directoryReturnKey);
         setToken(res.token);
-        navigate('/', { replace: true });
+        navigate(destination, { replace: true });
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : t('oidc.failed'));
       }

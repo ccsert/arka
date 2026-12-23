@@ -1,3 +1,4 @@
+import { standaloneIndex } from '../../lib/directoryLinks';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, History, House, Search, Star, Users } from 'lucide-react';
@@ -56,8 +57,8 @@ function Catalog({ repo, back, userId, admin }: { repo: Repository; back: string
   }
   const items = catalog.data?.items ?? [];
   const total = catalog.data?.total ?? 0;
-  const index = '/browse/' + [repo.name, ...folder(preview).split('/').filter(Boolean)].map(encodeURIComponent).join('/') + '/';
-  return <div className="mx-auto max-w-6xl space-y-4 px-4 py-4 text-xs sm:px-6">
+  const index = standaloneIndex(repo, folder(preview), Boolean(userId));
+  return <div className="space-y-4 px-4 py-4 text-xs sm:px-6">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <Link to={back} className="inline-flex items-center gap-1 text-[var(--accent-text)] hover:underline">
         <ArrowLeft className="size-3.5" />{t('directory.title')}

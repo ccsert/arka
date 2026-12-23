@@ -250,13 +250,7 @@ export function RepositoriesPage() {
       />
 
       {/* Filter Bar */}
-      <div
-        className="flex flex-wrap items-center justify-between gap-2.5 border-b px-6 py-2.5"
-        style={{
-          backgroundColor: 'var(--bg-subtle)',
-          borderColor: 'var(--border-subtle)',
-        }}
-      >
+      <div className="lin-toolbar flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <TextInput
             value={search}
@@ -265,14 +259,14 @@ export function RepositoriesPage() {
             clearable
             placeholder={t('common.search')}
             leftIcon={<Search className="h-3.5 w-3.5" />}
-            className="w-52 sm:w-60"
+            className="min-w-0 flex-1 basis-44 sm:w-60 sm:flex-none"
           />
 
           <AppSelect
             searchable
             value={formatFilter}
             onValueChange={handleFormatChange}
-            className="w-48"
+            className="w-36 sm:w-48"
             options={[
               { value: '__all__', label: t('common.allFormats') },
               ...formatList.map((f) => ({
@@ -334,7 +328,7 @@ export function RepositoriesPage() {
       {repos.isError ? (
         <ErrorState error={repos.error} onRetry={() => void repos.refetch()} />
       ) : (
-        <div className="overflow-x-auto">
+        <div className="lin-repository-list overflow-x-auto">
           <table className="w-full text-left text-[13px]">
             <thead
               className="border-b text-[11px] font-medium uppercase tracking-wider"
@@ -389,7 +383,7 @@ export function RepositoriesPage() {
                     />
                   </div>
                 </th>
-                <th className="hidden whitespace-nowrap px-4 py-2.5 xl:table-cell">{t('repos.colEndpoint')}</th>
+                <th className="hidden whitespace-nowrap px-4 py-2.5 2xl:table-cell">{t('repos.colEndpoint')}</th>
                 <th className="whitespace-nowrap px-6 py-2.5 text-right">{t('repos.colActions')}</th>
               </tr>
             </thead>
@@ -426,11 +420,11 @@ export function RepositoriesPage() {
                           onChange={() => toggleSelection(repo.id)} />
                       </td>}
                       <td className={isAdmin ? 'px-2 py-2.5' : 'px-6 py-2.5'}>
-                        <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="flex min-w-0 items-center gap-2">
                           <FormatIcon format={repo.format} size="sm" framed />
                           <Link
                             to={`/repositories/${repo.id}`}
-                            className="truncate font-medium hover:underline"
+                            className="min-w-0 max-w-64 break-all font-medium hover:underline"
                             style={{ color: 'var(--text-primary)' }}
                             title={repo.name}
                           >
@@ -449,7 +443,7 @@ export function RepositoriesPage() {
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-4 py-2.5">
-                        <div className="inline-flex items-center gap-1.5">
+                        <div className="inline-flex flex-wrap items-center gap-1.5">
                           <RepoTypeBadge type={repo.type} />
                           {repo.type === 'hosted' && <WritePolicyBadge policy={repo.writePolicy} />}
                           {repo.type === 'proxy' && repo.proxyPolicy?.outboundBlocked && (
@@ -462,10 +456,10 @@ export function RepositoriesPage() {
                       <td className="hidden whitespace-nowrap px-4 py-2.5 sm:table-cell">
                         <AccessBadge anonymousRead={repo.anonymousRead} />
                       </td>
-                      <td className="tabular-nums whitespace-nowrap px-4 py-2.5 text-right text-xs" style={{ color: 'var(--text-secondary)' }}>
+                      <td data-label={t('repos.colAssets')} className="tabular-nums whitespace-nowrap px-4 py-2.5 text-right text-xs" style={{ color: 'var(--text-secondary)' }}>
                         {repo.usageRestricted ? (repo.online ? t('repos.partial') : '—') : repo.assetCount}
                       </td>
-                      <td className="tabular-nums whitespace-nowrap px-4 py-2.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                      <td data-label={t('repos.colSize')} className="tabular-nums whitespace-nowrap px-4 py-2.5 text-xs" style={{ color: 'var(--text-muted)' }}>
                         <div>{repo.usageRestricted ? '—' : formatBytes(repo.totalBytes)}</div>
                         {!repo.usageRestricted && repo.quotaBytes > 0 && (
                           <div className="mt-1 space-y-0.5">
@@ -502,12 +496,12 @@ export function RepositoriesPage() {
                           </div>
                         )}
                       </td>
-                      <td className="hidden whitespace-nowrap px-4 py-2.5 font-mono text-xs xl:table-cell" style={{ color: 'var(--text-muted)' }}>
+                      <td className="hidden whitespace-nowrap px-4 py-2.5 font-mono text-xs 2xl:table-cell" style={{ color: 'var(--text-muted)' }}>
                         <RepositoryClientEndpoint repo={repo} />
                       </td>
                       <td className="whitespace-nowrap px-6 py-2.5 text-right">
                         <div className="inline-flex items-center gap-1">
-                          <span className="xl:hidden">
+                          <span className="2xl:hidden">
                             <RepositoryClientEndpoint repo={repo} compact />
                           </span>
                           {repo.type === 'hosted' && repo.format !== 'oci' &&

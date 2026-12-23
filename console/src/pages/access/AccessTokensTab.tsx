@@ -121,7 +121,7 @@ export function AccessTokensTab({ tokensQuery, username }: { tokensQuery: UseQue
           </div>
         )}
 
-        <div className="overflow-x-auto">
+        <div className="lin-records overflow-x-auto">
           <table className="w-full text-left text-[13px]">
             <thead
               className="border-b text-[11px] font-medium uppercase tracking-wider"
@@ -179,10 +179,10 @@ export function AccessTokensTab({ tokensQuery, username }: { tokensQuery: UseQue
                               </span>
                             </div>
                           </td>
-                          <td className="whitespace-nowrap px-4 py-2.5">
+                          <td data-label={t('access.tokenColStatus')} className="whitespace-nowrap px-4 py-2.5">
                             <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
                           </td>
-                          <td className="whitespace-nowrap px-4 py-2.5">
+                          <td data-label={t('access.tokenColScopes')} className="whitespace-nowrap px-4 py-2.5">
                             {tok.scopes && tok.scopes.length > 0 ? (
                               <div className="flex flex-wrap gap-1">
                                 {tok.scopes.map((s) => (
@@ -205,13 +205,13 @@ export function AccessTokensTab({ tokensQuery, username }: { tokensQuery: UseQue
                               </span>
                             )}
                           </td>
-                          <td className="tabular-nums whitespace-nowrap px-4 py-2.5" style={{ color: 'var(--text-secondary)' }}>
+                          <td data-label={t('access.tokenColExpires')} className="tabular-nums whitespace-nowrap px-4 py-2.5" style={{ color: 'var(--text-secondary)' }}>
                             {tok.expiresAt ? formatDate(tok.expiresAt) : t('access.tokenNeverExpires')}
                           </td>
-                          <td className="tabular-nums hidden whitespace-nowrap px-4 py-2.5 md:table-cell" style={{ color: 'var(--text-muted)' }}>
+                          <td data-label={t('access.tokenColLastUsed')} className="tabular-nums hidden whitespace-nowrap px-4 py-2.5 md:table-cell" style={{ color: 'var(--text-muted)' }}>
                             {tok.lastUsedAt ? formatDate(tok.lastUsedAt) : t('access.tokenNeverUsed')}
                           </td>
-                          <td className="tabular-nums hidden whitespace-nowrap px-4 py-2.5 lg:table-cell" style={{ color: 'var(--text-muted)' }}>
+                          <td data-label={t('access.colCreated')} className="tabular-nums hidden whitespace-nowrap px-4 py-2.5 lg:table-cell" style={{ color: 'var(--text-muted)' }}>
                             {formatDate(tok.createdAt)}
                           </td>
                           <td className="whitespace-nowrap px-6 py-3 text-right">

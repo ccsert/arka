@@ -33,6 +33,7 @@ export const ROUTE_LOADERS = {
     import('./pages/PublicPortalPage').then((m) => ({ default: m.PublicPortalPage })),
   repositories: () =>
     import('./pages/RepositoriesPage').then((m) => ({ default: m.RepositoriesPage })),
+  directory: () => import('./pages/DirectoryPage').then((m) => ({ default: m.DirectoryPage })),
   repositoryDetail: () =>
     import('./pages/RepositoryDetailPage').then((m) => ({ default: m.RepositoryDetailPage })),
   search: () => import('./pages/SearchPage').then((m) => ({ default: m.SearchPage })),
@@ -54,6 +55,7 @@ const OverviewPage = lazy(ROUTE_LOADERS.overview);
 const PlatformPage = lazy(ROUTE_LOADERS.platform);
 const PublicPortalPage = lazy(ROUTE_LOADERS.publicPortal);
 const RepositoriesPage = lazy(ROUTE_LOADERS.repositories);
+const DirectoryPage = lazy(ROUTE_LOADERS.directory);
 const RepositoryDetailPage = lazy(ROUTE_LOADERS.repositoryDetail);
 const SearchPage = lazy(ROUTE_LOADERS.search);
 const StoragePoolsPage = lazy(ROUTE_LOADERS.storagePools);
@@ -82,6 +84,8 @@ export function App() {
             element={isAuthenticated ? <Navigate to="/" replace /> : <LoginPage />}
           />
           <Route path="/auth/oidc/callback" element={<OidcCallbackPage />} />
+
+          <Route path="/directory/:id" element={isAuthenticated ? <DirectoryPage /> : <LoginPage />} />
 
           <Route element={<Layout />}>
             {/* Anonymous Public Portal & Global Search — always accessible with RBAC-filtered results */}

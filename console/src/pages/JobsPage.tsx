@@ -387,20 +387,14 @@ export function JobsPage() {
         </form>
       </Modal>
 
-      <div role="group" aria-label={t('jobs.attentionFilter')} className="flex flex-wrap gap-1.5 border-b border-[var(--border-subtle)] px-6 py-2">
+      <div role="group" aria-label={t('jobs.attentionFilter')} className="flex flex-wrap gap-1.5 border-b border-[var(--border-subtle)] px-4 py-2 md:px-6">
         {attentionFilters.map((value) => <Button key={value} type="button" size="sm" variant={attention === value ? 'secondary' : 'ghost'}
           aria-pressed={attention === value} onClick={() => changeAttention(value)}>
           {t(value === 'open' ? 'jobs.openFailures' : value === 'acknowledged' ? 'jobs.archivedFailures' : 'jobs.allJobs')}
         </Button>)}
       </div>
       {/* Compact single-row filter bar */}
-      <div
-        className="flex flex-wrap items-center justify-between gap-2.5 border-b px-6 py-2.5"
-        style={{
-          backgroundColor: 'var(--bg-subtle)',
-          borderColor: 'var(--border-subtle)',
-        }}
-      >
+      <div className="lin-toolbar flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <AppSelect
             value={kindFilter}
@@ -473,7 +467,7 @@ export function JobsPage() {
       {jobsQuery.isError ? (
         <ErrorState error={jobsQuery.error} onRetry={() => void jobsQuery.refetch()} />
       ) : (
-        <div className="overflow-x-auto">
+        <div className="lin-records overflow-x-auto">
           <table className="w-full text-left text-[13px]">
             <thead
               className="border-b text-[11px] font-medium uppercase tracking-wider"
@@ -546,7 +540,7 @@ export function JobsPage() {
                         </StatusBadge>
                         {archived && <span className="ml-1.5 text-[11px] text-[var(--text-muted)]">{t('jobs.archivedBadge')}</span>}
                       </td>
-                      <td className="px-4 py-2.5">
+                      <td data-label={t('jobs.colTarget')} className="px-4 py-2.5">
                         {job.bindingImpact ? (
                           <Link to={`/retention?impactJob=${job.id}`} onClick={(e) => e.stopPropagation()}
                             className="text-xs text-[var(--accent-text)] hover:underline">
@@ -569,13 +563,13 @@ export function JobsPage() {
                           <span style={{ color: 'var(--text-muted)' }}>—</span>
                         )}
                       </td>
-                      <td className="tabular-nums px-4 py-2.5" style={{ color: 'var(--text-secondary)' }}>
+                      <td data-label={t('jobs.colAttempts')} className="tabular-nums px-4 py-2.5" style={{ color: 'var(--text-secondary)' }}>
                         {job.attempts} / {job.maxAttempts}
                       </td>
-                      <td className="hidden px-4 py-2.5 font-mono text-[11px] md:table-cell" style={{ color: 'var(--text-muted)' }}>
+                      <td data-label={t('jobs.colWorker')} className="hidden px-4 py-2.5 font-mono text-[11px] md:table-cell" style={{ color: 'var(--text-muted)' }}>
                         {job.lockedBy || '—'}
                       </td>
-                      <td className="tabular-nums whitespace-nowrap px-4 py-2.5" style={{ color: 'var(--text-muted)' }}>
+                      <td data-label={t('jobs.colUpdated')} className="tabular-nums whitespace-nowrap px-4 py-2.5" style={{ color: 'var(--text-muted)' }}>
                         {formatDate(job.updatedAt)}
                       </td>
                       <td

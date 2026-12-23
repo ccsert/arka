@@ -101,16 +101,7 @@ export function MigrationSourcesTab({ sources, model, onAddSource, children }: {
     <>
       <Tabs.Content value="sources" className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
         <section style={{ borderColor: 'var(--border-subtle)' }}>
-          <div
-            className="border-b px-6 py-2 text-xs font-medium"
-            style={{
-              backgroundColor: 'var(--bg-subtle)',
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--text-secondary)',
-            }}
-          >
-            {t('mig.sourcesTitle')} ({sources.length})
-          </div>
+          <h2 className="sr-only">{t('mig.sourcesTitle')}</h2>
           {sources.length === 0 ? (
             <EmptyState
               icon={<ArrowLeftRight className="h-4 w-4" />}

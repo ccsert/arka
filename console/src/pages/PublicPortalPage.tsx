@@ -86,13 +86,7 @@ export function PublicPortalPage() {
       />
 
       {/* Crisp single-row filter bar */}
-      <div
-        className="flex flex-wrap items-center justify-between gap-2.5 border-b px-6 py-2.5"
-        style={{
-          backgroundColor: 'var(--bg-subtle)',
-          borderColor: 'var(--border-subtle)',
-        }}
-      >
+      <div className="lin-toolbar flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <TextInput
             value={search}

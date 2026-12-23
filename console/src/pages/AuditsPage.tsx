@@ -180,13 +180,7 @@ export function AuditsPage() {
       />
 
       {/* Filter & Pagination Toolbar */}
-      <div
-        className="space-y-2.5 border-b px-6 py-2.5"
-        style={{
-          backgroundColor: 'var(--bg-subtle)',
-          borderColor: 'var(--border-subtle)',
-        }}
-      >
+      <div className="lin-toolbar space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <TextInput
@@ -331,7 +325,7 @@ export function AuditsPage() {
                 <th className="whitespace-nowrap px-3 py-2.5">{t('audits.colAction')}</th>
                 <th className="whitespace-nowrap px-3 py-2.5">{t('audits.colTargetSummary')}</th>
                 <th className="whitespace-nowrap px-3 py-2.5">{t('audits.colOutcome')}</th>
-                <th className="hidden whitespace-nowrap py-2.5 pl-3 pr-6 text-right lg:table-cell">
+                <th className="hidden whitespace-nowrap py-2.5 pl-3 pr-6 text-right xl:table-cell">
                   {t('audits.colRequestId')}
                 </th>
               </tr>
@@ -431,7 +425,7 @@ export function AuditsPage() {
                           </div>
                         </td>
                         <td
-                          className="min-w-0 max-w-md px-3 py-3 align-top max-md:col-span-2 max-md:col-start-2 max-md:row-start-4"
+                          className="min-w-0 max-w-52 px-3 py-3 align-top max-md:max-w-full 2xl:max-w-md max-md:col-span-2 max-md:col-start-2 max-md:row-start-4"
                           style={{ color: 'var(--text-secondary)' }}
                           onClick={(e) => e.stopPropagation()}
                         >
@@ -480,7 +474,7 @@ export function AuditsPage() {
                           </StatusBadge>
                         </td>
                         <td
-                          className="hidden whitespace-nowrap py-3 pl-3 pr-6 text-right align-top font-mono text-[11px] lg:table-cell"
+                          className="hidden whitespace-nowrap py-3 pl-3 pr-6 text-right align-top font-mono text-[11px] xl:table-cell"
                           style={{ color: 'var(--text-muted)' }}
                           onClick={(e) => e.stopPropagation()}
                         >

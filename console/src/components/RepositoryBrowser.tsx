@@ -56,6 +56,7 @@ import { buildAssetSbomQueryKey } from '../lib/m4Payloads';
 import { DirectoryDeleteModal } from './DirectoryDeleteModal';
 import { MultiFileUploadModal } from './MultiFileUploadModal';
 import { Button } from './ui/Button';
+import { SegmentedControl } from './ui/SegmentedControl';
 import { ErrorState } from './ui/ErrorState';
 import { CopyButton } from './ui/CopyButton';
 import { FormatIcon } from './ui/FormatIcon';
@@ -293,53 +294,27 @@ export function RepositoryBrowser({
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Browser Toolbar */}
-      <div
-        className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b px-6 py-2"
-        style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)' }}
-      >
-        <div
-          className="inline-flex rounded-md border p-0.5"
-          style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-        >
-          {(
-            [
-              ...(isOCI ? [{ id: 'images', label: t('oci.images'), icon: Layers }] as const : []),
-              { id: 'tree', label: t('browser.viewTree'), icon: FolderTree },
-              ...(hasPackages ? [{ id: 'packages', label: t(repo.format === 'huggingface' ? 'browser.revisions' : 'browser.viewPackages'), icon: Package }] as const : []),
-              { id: 'list', label: t('browser.viewList'), icon: List },
-            ] as const
-          ).map((opt) => {
-            const Icon = opt.icon;
-            const active = viewMode === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => {
-                  setViewMode(opt.id);
-                  setFilter('');
-                  if (opt.id !== 'packages') setOpenedVersion(undefined);
-                  const next = new URLSearchParams(searchParams);
-                  if (opt.id === 'images') next.delete('view'); else next.set('view', opt.id);
-                  setSearchParams(next, { replace: true });
-                  setListOffset(0);
-                  setPkgOffset(0);
-                }}
-                className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded px-2 text-xs font-medium transition-colors"
-                style={{
-                  backgroundColor: active ? 'var(--bg-active)' : 'transparent',
-                  color: active ? 'var(--text-primary)' : 'var(--text-muted)',
-                }}
-              >
-                <Icon className="h-3 w-3" />
-                <span>{opt.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center gap-2">
+      <div className="lin-toolbar flex shrink-0 flex-wrap items-center justify-between gap-2">
+        <SegmentedControl<ViewMode>
+          value={viewMode}
+          options={[
+            ...(isOCI ? [{ value: 'images' as const, label: t('oci.images'), icon: <Layers size={13} /> }] : []),
+            { value: 'tree', label: t('browser.viewTree'), icon: <FolderTree size={13} /> },
+            ...(hasPackages ? [{ value: 'packages' as const, label: t(repo.format === 'huggingface' ? 'browser.revisions' : 'browser.viewPackages'), icon: <Package size={13} /> }] : []),
+            { value: 'list', label: t('browser.viewList'), icon: <List size={13} /> },
+          ]}
+          onChange={(mode) => {
+            setViewMode(mode);
+            setFilter('');
+            if (mode !== 'packages') setOpenedVersion(undefined);
+            const next = new URLSearchParams(searchParams);
+            if (mode === 'images') next.delete('view'); else next.set('view', mode);
+            setSearchParams(next, { replace: true });
+            setListOffset(0);
+            setPkgOffset(0);
+          }}
+        />
+        <div className="flex max-w-full flex-wrap items-center gap-2 max-sm:w-full">
           {isOCI && viewMode !== 'images' && (
             <Button type="button" size="sm" variant="secondary" aria-pressed={showRawOCI} onClick={() => {
               if (showRawOCI && !parseOciTagPath(selectedPath)) clearSelectedPath();
@@ -362,7 +337,7 @@ export function RepositoryBrowser({
                 : t('browser.filterPrefixPlaceholder')
             }
             leftIcon={<Search className="h-3.5 w-3.5" />}
-            className="w-56 sm:w-64"
+            className="min-w-0 flex-1 basis-40 sm:w-64 sm:flex-none"
           />}
           {canWrite && repo.type === 'hosted' && isOCI && !isReadOnlyHosted && (
             <Button size="sm" variant="secondary" onClick={() => setSearchParams({ tab: 'snippets' })}>
@@ -398,7 +373,7 @@ export function RepositoryBrowser({
       {canWrite && isReadOnlyHosted && (
         <div
           role="status"
-          className="flex shrink-0 items-center gap-2 border-b px-6 py-2 text-xs"
+          className="flex shrink-0 items-center gap-2 border-b px-4 py-2 text-xs md:px-6"
           style={{
             backgroundColor: 'var(--status-warning-bg)',
             borderColor: 'var(--status-warning-border)',
@@ -1137,9 +1112,9 @@ function AssetInspectorPane({
   return (
     <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
       {/* Header */}
-      <div className="space-y-2.5 px-6 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
+      <div className="space-y-2.5 px-4 py-4 md:px-6" style={{ borderColor: 'var(--border-subtle)' }}>
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1 space-y-1">
+          <div className="min-w-0 flex-1 basis-64 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <FormatIcon format={detail.format} size="md" />
               <h2 className="min-w-0 font-mono text-sm font-semibold [overflow-wrap:anywhere]" style={{ color: 'var(--text-primary)' }}>
@@ -1178,7 +1153,7 @@ function AssetInspectorPane({
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex max-w-full flex-wrap items-center gap-1.5">
             {detail.downloadPath && <CopyButton
               value={new URL(detail.downloadPath, window.location.origin).href}
               label={t('search.copyUrl')}
@@ -1287,7 +1262,7 @@ function AssetInspectorPane({
 
       {/* Usage Snippets */}
       {snippets.length > 0 && activeSnippet && (
-        <section className="px-6 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
+        <section className="px-4 py-4 md:px-6" style={{ borderColor: 'var(--border-subtle)' }}>
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <h3 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
               <Terminal className="h-3.5 w-3.5" />
@@ -1347,7 +1322,7 @@ function AssetInspectorPane({
             </p>
           )}
           <pre
-            className="overflow-x-auto rounded-md border p-3 font-mono text-xs leading-relaxed"
+            className="whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md border p-3 font-mono text-xs leading-relaxed"
             style={{ backgroundColor: 'var(--bg-code)', borderColor: 'var(--border-subtle)', color: 'var(--text-code)' }}
           >
             {activeSnippet.content}
@@ -1356,7 +1331,7 @@ function AssetInspectorPane({
       )}
 
       {/* Checksums */}
-      <section className="px-6 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
+      <section className="px-4 py-4 md:px-6" style={{ borderColor: 'var(--border-subtle)' }}>
         <h3 className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
           {t('inspector.checksumsTitle')}
         </h3>
@@ -1380,7 +1355,7 @@ function AssetInspectorPane({
       </section>
 
       {/* Summary & Provenance */}
-      <section className="px-6 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
+      <section className="px-4 py-4 md:px-6" style={{ borderColor: 'var(--border-subtle)' }}>
         <h3 className="mb-3 text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
           {t('inspector.summaryTitle')}
         </h3>
@@ -1431,7 +1406,7 @@ function AssetInspectorPane({
 
       {/* Structured Attributes */}
       {attrs && Object.keys(attrs).length > 0 && (
-        <section className="px-6 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
+        <section className="px-4 py-4 md:px-6" style={{ borderColor: 'var(--border-subtle)' }}>
           <h3 className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
             {t('inspector.attributesTitle')}
           </h3>
@@ -1454,7 +1429,7 @@ function AssetInspectorPane({
 
       {/* Sibling Files */}
       {!hideSiblings && siblings.length > 0 && (
-        <section className="px-6 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
+        <section className="px-4 py-4 md:px-6" style={{ borderColor: 'var(--border-subtle)' }}>
           <h3 className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
             {t('inspector.siblingsTitle')} ({siblings.length})
           </h3>

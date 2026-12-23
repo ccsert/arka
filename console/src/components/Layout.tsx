@@ -312,7 +312,7 @@ function LayoutShell() {
           <div key={group.label}>
             {!compact && (
               <div
-                className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider"
+                className="mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-wider"
                 style={{ color: 'var(--text-muted)' }}
               >
                 {group.label}
@@ -328,12 +328,12 @@ function LayoutShell() {
                     end={item.end}
                     title={compact ? item.label : undefined}
                     aria-label={item.label}
-                    className={`flex h-7.5 items-center rounded-md text-[13px] font-medium transition-colors hover:bg-[var(--bg-hover)] ${
-                      compact ? 'justify-center px-0' : 'gap-2 px-2'
+                    className={`flex h-8 items-center rounded-md text-[13px] font-medium transition-colors hover:bg-[var(--bg-hover)] ${
+                      compact ? 'justify-center px-0' : 'gap-2.5 px-2.5'
                     }`}
                     style={({ isActive }) => ({
-                      backgroundColor: isActive ? 'var(--bg-active)' : undefined,
-                      color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+                      backgroundColor: isActive ? 'var(--accent-soft)' : undefined,
+                      color: isActive ? 'var(--accent-text)' : 'var(--text-secondary)',
                     })}
                   >
                     {({ isActive }) => (
@@ -364,11 +364,11 @@ function LayoutShell() {
             title={compact ? t('nav.publicBrowse') : undefined}
             aria-label={t('nav.publicBrowse')}
             className={`flex h-7 items-center rounded-md text-xs transition-colors hover:bg-[var(--bg-hover)] ${
-              compact ? 'justify-center px-0' : 'gap-2 px-2'
+              compact ? 'justify-center px-0' : 'gap-2.5 px-2.5'
             }`}
             style={({ isActive }) => ({
-              backgroundColor: isActive ? 'var(--bg-active)' : undefined,
-              color: isActive ? 'var(--text-primary)' : 'var(--text-muted)',
+              backgroundColor: isActive ? 'var(--accent-soft)' : undefined,
+              color: isActive ? 'var(--accent-text)' : 'var(--text-muted)',
             })}
           >
             <Compass className="h-3.5 w-3.5 shrink-0" />
@@ -382,7 +382,7 @@ function LayoutShell() {
           title={compact ? t('nav.apiDocs') : undefined}
           aria-label={t('nav.apiDocs')}
           className={`flex h-7 items-center rounded-md text-xs transition-colors hover:bg-[var(--bg-hover)] ${
-            compact ? 'justify-center px-0' : 'gap-2 px-2'
+            compact ? 'justify-center px-0' : 'gap-2.5 px-2.5'
           }`}
           style={{ color: 'var(--text-muted)' }}
         >
@@ -494,9 +494,9 @@ function LayoutShell() {
       </Dialog.Root>
 
       {/* Full-bleed inset workspace canvas */}
-      <div className="flex min-h-0 min-w-0 flex-1 p-1.5 lg:p-2 lg:pl-0">
+      <div className="flex min-h-0 min-w-0 flex-1 lg:p-2 lg:pl-0">
         <div
-          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border"
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:rounded-xl lg:border"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-subtle)',
@@ -505,7 +505,7 @@ function LayoutShell() {
         >
           {/* Contextual top bar */}
           <header
-            className="flex h-10 shrink-0 items-center justify-between gap-2 border-b px-3 lg:px-5"
+            className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3 lg:px-5"
             style={{ borderColor: 'var(--border-subtle)' }}
           >
             <div className="flex min-w-0 items-center gap-1.5 text-xs">

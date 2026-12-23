@@ -48,7 +48,7 @@ export function CopyButton({
       style={{ color: copied ? 'var(--status-success-text)' : 'var(--text-muted)' }}
     >
       {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-      {label && <span className="text-[11px]">{copied ? t('common.copied') : label}</span>}
+      {label && <span className="text-xs">{copied ? t('common.copied') : label}</span>}
     </button>
   );
 }

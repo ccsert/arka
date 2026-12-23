@@ -468,7 +468,7 @@ export function RepositorySecurityTab({
   return (
     <Tabs.Root defaultValue="scans">
       <Tabs.List
-        className="flex flex-wrap items-center gap-1 border-b px-6 py-2"
+        className="flex flex-wrap items-center gap-1 border-b px-4 py-2 md:px-6"
         style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
       >
         <AppSubTabTrigger value="scans">
@@ -494,7 +494,7 @@ export function RepositorySecurityTab({
 
       {/* Sub-tab 1: Policy & Scans */}
       <Tabs.Content value="scans" className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-        <section className="space-y-4 px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+        <section className="max-w-6xl space-y-4 px-4 py-5 md:px-6" style={{ borderColor: 'var(--border-subtle)' }}>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -787,7 +787,7 @@ export function RepositorySecurityTab({
             )}
           </div>
 
-          <div className="overflow-x-auto">
+          <div className="lin-records overflow-x-auto">
             <table className="w-full text-left text-[13px]">
               <thead className="border-b text-[11px] font-medium uppercase tracking-wider" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}>
                 <tr>
@@ -823,7 +823,7 @@ export function RepositorySecurityTab({
                           </td>
                           <td className="px-4 py-2.5">
                             <div className="flex items-center gap-1">
-                              <span className="font-mono font-medium" style={{ color: 'var(--text-primary)' }}>
+                              <span className="min-w-0 break-all font-mono font-medium" style={{ color: 'var(--text-primary)' }}>
                                 {scan.assetPath}
                               </span>
                               <CopyButton value={scan.assetPath} />
@@ -833,7 +833,7 @@ export function RepositorySecurityTab({
                               <CopyButton value={scan.sha256} />
                             </div>
                           </td>
-                          <td className="px-4 py-2.5">
+                          <td data-label={t('sec.colScanner')} className="px-4 py-2.5">
                             <div className="flex flex-wrap items-center gap-1.5">
                               {scan.scanner === 'sidecar' ? (
                                 <StatusBadge tone="info" dot={false} className="font-mono text-[10px]">
@@ -877,7 +877,7 @@ export function RepositorySecurityTab({
                               </div>
                             )}
                           </td>
-                          <td className="whitespace-nowrap px-4 py-2.5">
+                          <td data-label={t('sec.colStatus')} className="whitespace-nowrap px-4 py-2.5">
                             <StatusBadge
                               variant="dot"
                               tone={SCAN_STATUS_TONE[scan.status]}
@@ -886,7 +886,7 @@ export function RepositorySecurityTab({
                               {scanStatusLabel(scan.status)}
                             </StatusBadge>
                           </td>
-                          <td className="px-4 py-2.5">
+                          <td data-label={t('sec.colSummary')} className="px-4 py-2.5">
                             {scan.status === 'failed' ? (
                               <span style={{ color: 'var(--status-danger-text)' }}>
                                 {scan.errorMessage || t('sec.status.failed')}
@@ -904,7 +904,7 @@ export function RepositorySecurityTab({
                               </div>
                             )}
                           </td>
-                          <td className="tabular-nums whitespace-nowrap px-6 py-2.5" style={{ color: 'var(--text-muted)' }}>
+                          <td data-label={t('sec.colScanned')} className="tabular-nums whitespace-nowrap px-6 py-2.5" style={{ color: 'var(--text-muted)' }}>
                             {formatDate(scan.scannedAt ?? scan.createdAt)}
                           </td>
                         </tr>
