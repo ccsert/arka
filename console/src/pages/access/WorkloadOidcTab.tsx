@@ -176,8 +176,9 @@ export function WorkloadOidcTab({ users }: { users: User[] }) {
                             {p.enabled ? t('woidc.enabledBadge') : t('woidc.disabledBadge')}
                           </span>
                         </div>
-                        <div className="mt-1 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                          aud: {p.audience} · <span className="whitespace-nowrap">TTL ≤ {p.maxTtlSeconds}s</span>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          <span className="break-all">aud: {p.audience}</span>
+                          <span className="whitespace-nowrap">TTL ≤ {p.maxTtlSeconds}s</span>
                         </div>
                       </td>
                       <td data-label={t('woidc.fieldIssuer')} className="px-4 py-3 text-xs">
@@ -252,8 +253,8 @@ export function WorkloadOidcTab({ users }: { users: User[] }) {
                           <button
                             type="button"
                             onClick={() => setPendingDelete(p)}
-                            className="cursor-pointer rounded p-1.5 transition-colors hover:bg-[var(--bg-hover)]"
-                            style={{ color: 'var(--status-danger-text)' }}
+                            className="cursor-pointer rounded p-1.5 transition-colors hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-text)]"
+                            style={{ color: 'var(--text-muted)' }}
                             title={t('common.delete')}
                             aria-label={t('common.delete')}
                           >

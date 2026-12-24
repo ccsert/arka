@@ -12,6 +12,8 @@ interface TextInputProps {
   inputLabel?: string;
   inputClassName?: string;
   maxLength?: number;
+  autoComplete?: string;
+  autoFocus?: boolean;
   onKeyDown?: KeyboardEventHandler<HTMLInputElement>;
   placeholder?: string;
   required?: boolean;
@@ -31,6 +33,8 @@ export function TextInput({
   inputLabel,
   inputClassName = '',
   maxLength,
+  autoComplete,
+  autoFocus,
   onKeyDown,
   placeholder,
   required,
@@ -71,13 +75,13 @@ export function TextInput({
         </div>
       )}
       <div
-        className="flex h-8 items-center gap-2 rounded-md border px-2.5 transition-colors"
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: focused ? 'var(--accent)' : 'var(--border-strong)',
-          boxShadow: focused ? '0 0 0 2px var(--accent-soft)' : 'none',
-          opacity: disabled ? 0.55 : 1,
-        }}
+        className={`flex h-8 items-center gap-2 rounded-md border bg-[var(--bg-surface)] px-2.5 transition-[border-color,box-shadow] duration-120 ${
+          focused
+            ? 'border-[var(--accent)] shadow-[0_0_0_2px_var(--accent-soft)]'
+            : disabled
+              ? 'border-[var(--border-strong)] opacity-55'
+              : 'border-[var(--border-strong)] hover:border-[var(--border-hover)]'
+        }`}
       >
         {leftIcon && (
           <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>
@@ -96,6 +100,8 @@ export function TextInput({
           disabled={disabled}
           aria-label={inputLabel}
           maxLength={maxLength}
+          autoComplete={autoComplete}
+          autoFocus={autoFocus}
           onKeyDown={onKeyDown}
           className={`min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-[var(--text-muted)] ${inputClassName}`}
           style={{ color: 'var(--text-primary)' }}
@@ -104,7 +110,7 @@ export function TextInput({
           <button
             type="button"
             onClick={() => onChange('')}
-            className="cursor-pointer rounded p-0.5 hover:opacity-80"
+            className="cursor-pointer rounded p-0.5 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             style={{ color: 'var(--text-muted)' }}
             aria-label={t('input.clear')}
             title={t('input.clear')}
@@ -116,7 +122,7 @@ export function TextInput({
           <button
             type="button"
             onClick={() => setReveal((v) => !v)}
-            className="cursor-pointer rounded p-0.5 hover:opacity-80"
+            className="cursor-pointer rounded p-0.5 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             style={{ color: 'var(--text-muted)' }}
             aria-label={passwordToggleLabel}
             title={passwordToggleLabel}

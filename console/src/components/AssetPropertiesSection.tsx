@@ -93,7 +93,7 @@ export function AssetPropertiesSection({
 
   return (
     <section
-      className="border-b px-6 py-4"
+      className="border-b px-4 py-4 md:px-6"
       style={{ borderColor: 'var(--border-subtle)' }}
     >
       <div className="mb-3 flex items-center justify-between gap-2">

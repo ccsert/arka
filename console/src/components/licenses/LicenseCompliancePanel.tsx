@@ -76,9 +76,9 @@ export function LicenseComplianceContent({ data, repoId, activeExemptions, filte
   return (
     <>
       <dl className="grid grid-cols-2 gap-px border-b border-[var(--border-subtle)] bg-[var(--border-subtle)] sm:grid-cols-4">
-        {metrics.map((metric) => <div key={metric.label} className="min-w-0 bg-[var(--bg-surface)] px-3.5 py-3">
+        {metrics.map((metric) => <div key={metric.label} className="flex min-w-0 flex-col justify-between bg-[var(--bg-surface)] px-3.5 py-3">
           <dt className="text-[11px] font-medium leading-tight text-[var(--text-secondary)]">{metric.label}</dt>
-          <dd className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5 tabular-nums">
+          <dd className="mt-2 flex flex-wrap items-baseline gap-x-1.5 tabular-nums">
             <span className="text-xl leading-none font-semibold tracking-tight text-[var(--text-primary)]">{metric.value}</span>
             {metric.note && <span className="text-[11px] text-[var(--text-secondary)]">{metric.note}</span>}
           </dd>

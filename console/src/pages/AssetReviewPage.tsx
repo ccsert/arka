@@ -11,6 +11,7 @@ import { TextInput } from '../components/ui/Input';
 import { PageHeader } from '../components/ui/PageHeader';
 import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { AppSelect } from '../components/ui/Select';
+import { ListSkeleton } from '../components/ui/TableSkeleton';
 import { formatBytes, formatDate, unwrap } from '../lib/api';
 import { useDebouncedValue } from '../lib/hooks';
 import { useI18n } from '../lib/i18n';
@@ -77,10 +78,10 @@ export function AssetReviewPage() {
   return <div>
     <PageHeader title={t('nav.assetReview')} meta={result.data && !changing ? <span className={muted}>{t('review.count', { count: total })}</span> : undefined} actions={
       <Button variant="secondary" size="sm" disabled={result.isFetching} onClick={() => { void repos.refetch(); void result.refetch(); }}>
-        <RefreshCw className="size-3.5" />{t('common.refresh')}
+        <RefreshCw className={`size-3.5 ${result.isFetching ? 'motion-safe:animate-spin' : ''}`} />{t('common.refresh')}
       </Button>
     } />
-    <div className="flex flex-wrap items-center gap-2 px-4 py-3 md:px-6">
+    <div className="lin-toolbar flex flex-wrap items-center gap-2">
       <SegmentedControl className="max-w-full flex-wrap" value={view} onChange={(value) => setParams({ view: value })}
         options={views.map((v) => ({ value: v, label: t(`review.${v}`) }))} />
       {digest ? <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -114,8 +115,8 @@ export function AssetReviewPage() {
     {!changing && !result.isError && <AssetReviewActions key={key} filters={filters} duplicates={duplicates} selectFiltered={revision && !result.isFetching ? selectFiltered : undefined}
       stale={!!duplicates && !!result.data && (duplicates.revision !== revision || duplicates.total !== total)} total={total} rows={rows}
       repos={repos.data?.items ?? []} selected={selected} select={select} toggle={toggle} clearRepository={clearRepository} />}
-    {changing ? <p role="status" className="px-6 text-xs">{t('common.loading')}</p> : result.isError ? <ErrorState error={result.error} onRetry={() => void result.refetch()} />
-      : result.isPending ? <p className="px-6 text-xs">{t('common.loading')}</p>
+    {changing ? <div role="status" aria-label={t('common.loading')}><ListSkeleton rows={5} /></div> : result.isError ? <ErrorState error={result.error} onRetry={() => void result.refetch()} />
+      : result.isPending ? <div role="status" aria-label={t('common.loading')}><ListSkeleton rows={5} /></div>
       : !rows.length ? <EmptyState compact title={t('review.empty')} /> :
         <div className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
           {rows.map((row) => <div key={row.repoId + '/' + row.path}
@@ -150,7 +151,7 @@ export function AssetReviewPage() {
             </div>
           </div>)}
         </div>}
-    {!changing && (total > limit || offset > 0) && <div className="flex items-center justify-end gap-2 px-6 py-3 text-xs">
+    {!changing && (total > limit || offset > 0) && <div className="flex items-center justify-end gap-2 px-4 py-3 text-xs tabular-nums md:px-6">
       <Button size="sm" variant="secondary" disabled={!offset} onClick={() => setPosition({ key, offset: offset - limit })}>{t('search.prev')}</Button>
       {Math.min(offset + 1, total)}–{Math.min(offset + limit, total)} / {total}
       <Button size="sm" variant="secondary" disabled={offset + limit >= total} onClick={() => setPosition({ key, offset: offset + limit })}>{t('search.next')}</Button>

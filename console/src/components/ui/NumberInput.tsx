@@ -59,19 +59,19 @@ export function NumberInput({
         </label>
       )}
       <div
-        className="flex h-8 items-center overflow-hidden rounded-md border transition-colors"
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: focused ? 'var(--accent)' : 'var(--border-strong)',
-          boxShadow: focused ? '0 0 0 2px var(--accent-soft)' : 'none',
-          opacity: disabled ? 0.55 : 1,
-        }}
+        className={`flex h-8 items-center overflow-hidden rounded-md border bg-[var(--bg-surface)] transition-[border-color,box-shadow] duration-120 ${
+          focused
+            ? 'border-[var(--accent)] shadow-[0_0_0_2px_var(--accent-soft)]'
+            : disabled
+              ? 'border-[var(--border-strong)] opacity-55'
+              : 'border-[var(--border-strong)] hover:border-[var(--border-hover)]'
+        }`}
       >
         <button
           type="button"
           disabled={disabled || value <= effectiveMin}
           onClick={() => adjust(-step)}
-          className="flex h-full w-7 shrink-0 cursor-pointer items-center justify-center border-r transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-35"
+          className="flex h-full w-7 shrink-0 cursor-pointer items-center justify-center border-r transition-colors hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] disabled:cursor-not-allowed disabled:opacity-35"
           style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
           aria-label={t('input.decrease')}
           title={t('input.decrease')}
@@ -111,7 +111,7 @@ export function NumberInput({
           type="button"
           disabled={disabled || value >= effectiveMax}
           onClick={() => adjust(step)}
-          className="flex h-full w-7 shrink-0 cursor-pointer items-center justify-center border-l transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-35"
+          className="flex h-full w-7 shrink-0 cursor-pointer items-center justify-center border-l transition-colors hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] disabled:cursor-not-allowed disabled:opacity-35"
           style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
           aria-label={t('input.increase')}
           title={t('input.increase')}

@@ -63,6 +63,7 @@ import { CopyButton } from './ui/CopyButton';
 import { FormatIcon } from './ui/FormatIcon';
 import { TextInput } from './ui/Input';
 import { AppSelect } from './ui/Select';
+import { ListSkeleton } from './ui/TableSkeleton';
 import { copyToClipboard } from '../lib/clipboard';
 import { formatBytes, formatDate, unwrap } from '../lib/api';
 import { usageDescription, useI18n } from '../lib/i18n';
@@ -270,8 +271,8 @@ export function RepositoryBrowser({
                 {t('browser.selectHint')}
               </div>
             ) : detailQuery.isLoading ? (
-              <div className="px-6 py-12 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                {t('common.loading')}
+              <div role="status" aria-label={t('common.loading')}>
+                <ListSkeleton rows={5} />
               </div>
             ) : detailQuery.isError ? (
               <div className="px-6 py-8 text-xs" style={{ color: 'var(--status-danger-text)' }}>
@@ -453,8 +454,8 @@ export function RepositoryBrowser({
                   {pagedArtifactsQuery.isError ? (
                     <ErrorState compact error={pagedArtifactsQuery.error} onRetry={() => void pagedArtifactsQuery.refetch()} />
                   ) : pagedArtifactsQuery.isLoading && components.length === 0 ? (
-                    <div className="px-6 py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                      {t('common.loading')}
+                    <div role="status" aria-label={t('common.loading')}>
+                      <ListSkeleton rows={4} />
                     </div>
                   ) : components.length === 0 ? (
                     <div className="px-6 py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
@@ -479,8 +480,8 @@ export function RepositoryBrowser({
                   {pagedAssetsQuery.isError ? (
                     <ErrorState compact error={pagedAssetsQuery.error} onRetry={() => void pagedAssetsQuery.refetch()} />
                   ) : pagedAssetsQuery.isLoading && pagedAssets.length === 0 ? (
-                    <div className="px-6 py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                      {t('common.loading')}
+                    <div role="status" aria-label={t('common.loading')}>
+                      <ListSkeleton rows={4} />
                     </div>
                   ) : pagedAssets.length === 0 ? (
                     <div className="px-6 py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
@@ -631,7 +632,7 @@ function LazyTreeLevel({
         className="flex items-center gap-1.5 py-1.5 text-[11px]"
         style={{ paddingLeft: treeIndent(depth), color: 'var(--text-muted)' }}
       >
-        <Loader2 className="h-3 w-3 animate-spin" />
+        <Loader2 className="h-3 w-3 motion-safe:animate-spin" />
         <span>{t('common.loading')}</span>
       </div>
     );
@@ -689,7 +690,7 @@ function LazyTreeLevel({
           className="mt-1 flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1.5 text-left text-xs font-medium hover:bg-[var(--bg-hover)]"
           style={{ paddingLeft: treeIndent(depth), color: 'var(--accent-text)' }}
         >
-          {treeQuery.isFetchingNextPage && <Loader2 className="h-3 w-3 animate-spin" />}
+          {treeQuery.isFetchingNextPage && <Loader2 className="h-3 w-3 motion-safe:animate-spin" />}
           <span>{t(treeQuery.isFetchNextPageError ? 'common.retry' : 'browser.loadMore')}</span>
         </button>
       )}

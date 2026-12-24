@@ -24,14 +24,14 @@ export function AppSwitch({
         onCheckedChange={onCheckedChange}
         disabled={disabled}
         aria-label={ariaLabel}
-        className="relative mt-0.5 inline-flex h-[18px] w-8 shrink-0 items-center rounded-full border transition-colors outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
-        style={{
-          backgroundColor: checked ? 'var(--accent)' : 'var(--bg-subtle)',
-          borderColor: checked ? 'var(--accent)' : 'var(--border-strong)',
-        }}
+        className={`relative mt-0.5 inline-flex h-[18px] w-8 shrink-0 items-center rounded-full border transition-colors duration-150 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${
+          checked
+            ? 'border-[var(--accent-btn)] bg-[var(--accent-btn)]'
+            : 'border-[var(--border-strong)] bg-[var(--bg-subtle)] hover:border-[var(--border-hover)]'
+        }`}
       >
         <SwitchPrimitive.Thumb
-          className={`block h-3 w-3 rounded-full bg-white shadow-xs transition-transform ${
+          className={`block h-3 w-3 rounded-full bg-white shadow-xs transition-transform duration-150 ease-out ${
             checked ? 'translate-x-4' : 'translate-x-0.5'
           }`}
         />

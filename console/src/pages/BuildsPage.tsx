@@ -26,7 +26,7 @@ import { ErrorState } from '../components/ui/ErrorState';
 import { TextInput } from '../components/ui/Input';
 import { PageHeader } from '../components/ui/PageHeader';
 import { StatusBadge, type StatusTone } from '../components/ui/StatusBadge';
-import { TableSkeleton } from '../components/ui/TableSkeleton';
+import { ListSkeleton, TableSkeleton } from '../components/ui/TableSkeleton';
 import { useToast } from '../components/ui/Toast';
 import { formatBytes, formatDate, unwrap, unwrapVoid } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -149,11 +149,11 @@ export function BuildsPage() {
     [detail, repositories, reposQuery.isSuccess]);
 
   return (
-    <div>
-      <PageHeader title={t('builds.title')} subtitle={t('builds.subtitle')} />
+    <div className="flex h-full min-h-0 flex-col">
+      <PageHeader title={t('builds.title')} subtitle={t('builds.subtitle')} className="shrink-0" />
 
       {/* Filter bar */}
-      <div className="lin-toolbar flex flex-wrap items-center gap-2.5">
+      <div className="lin-toolbar flex shrink-0 flex-wrap items-center gap-2.5">
         <div className="w-full max-w-xs">
           <TextInput
             value={nameFilter}
@@ -190,10 +190,10 @@ export function BuildsPage() {
       {buildsQuery.isError ? (
         <ErrorState error={buildsQuery.error} onRetry={() => void buildsQuery.refetch()} />
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:grid lg:grid-cols-12">
           {/* Left master list */}
           <div
-            className="min-w-0 border-b max-lg:max-h-64 max-lg:overflow-y-auto lg:col-span-5 lg:border-b-0 lg:border-r"
+            className="min-h-0 min-w-0 overflow-y-auto border-b max-lg:shrink-0 max-lg:max-h-64 lg:col-span-5 lg:border-b-0 lg:border-r"
             style={{ borderColor: 'var(--border-subtle)' }}
           >
             {buildsQuery.isLoading ? (
@@ -270,22 +270,20 @@ export function BuildsPage() {
           </div>
 
           {/* Right detail inspector */}
-          <div className="lg:col-span-7">
+          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto lg:col-span-7">
             {!resolvedSelectedId ? (
-              <div className="px-6 py-16 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+              <div className="flex h-full min-h-56 items-center justify-center px-6 py-16 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                 {t('builds.selectHint')}
               </div>
             ) : detailQuery.isError ? (
               <ErrorState error={detailQuery.error} onRetry={() => void detailQuery.refetch()} />
             ) : detailQuery.isLoading || !detail ? (
-              <div className="p-6 text-xs" style={{ color: 'var(--text-muted)' }}>
-                {t('common.loading')}
-              </div>
+              <ListSkeleton rows={4} />
             ) : (
               <div>
                 {/* Detail header */}
                 <div
-                  className="flex flex-wrap items-start justify-between gap-3 border-b px-6 py-4"
+                  className="flex flex-wrap items-start justify-between gap-3 border-b px-4 py-4 md:px-6"
                   style={{ borderColor: 'var(--border-subtle)' }}
                 >
                   <div className="space-y-1">
@@ -381,10 +379,10 @@ export function BuildsPage() {
                             style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
                           >
                             <tr>
-                              <th className="px-6 py-2.5">{t('builds.colPath')}</th>
-                              <th className="whitespace-nowrap px-4 py-2.5">{t('builds.colModule')}</th>
-                              <th className="whitespace-nowrap px-4 py-2.5 text-right">{t('builds.colSize')}</th>
-                              <th className="whitespace-nowrap px-6 py-2.5">SHA-256</th>
+                              <th className="px-4 py-2.5 md:px-6">{t('builds.colPath')}</th>
+                              <th className="whitespace-nowrap px-3 py-2.5">{t('builds.colModule')}</th>
+                              <th className="whitespace-nowrap px-3 py-2.5 text-right">{t('builds.colSize')}</th>
+                              <th className="whitespace-nowrap py-2.5 pl-3 pr-4 md:pr-6">SHA-256</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y max-sm:block" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -392,7 +390,7 @@ export function BuildsPage() {
                               const r = repoById.get(art.repositoryId);
                               return (
                                 <tr key={`${art.repositoryId}-${art.path}-${i}`} className="lin-row max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-5 max-sm:py-3 max-sm:[&>td]:p-0">
-                                  <td className="px-6 py-2.5 font-mono text-xs break-words max-sm:w-full max-sm:break-all">
+                                  <td className="px-4 py-2.5 font-mono text-xs break-all md:px-6 max-sm:w-full">
                                     <Link
                                       to={`/repositories/${art.repositoryId}?path=${encodeURIComponent(art.path)}`}
                                       className="hover:underline"
@@ -402,14 +400,14 @@ export function BuildsPage() {
                                       {art.path}
                                     </Link>
                                   </td>
-                                  <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs max-sm:whitespace-normal max-sm:break-all" style={{ color: 'var(--text-secondary)' }}>
+                                  <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs max-sm:whitespace-normal max-sm:break-all" style={{ color: 'var(--text-secondary)' }}>
                                     {art.moduleName || '—'}
                                   </td>
-                                  <td className="tabular-nums whitespace-nowrap px-4 py-2.5 text-right text-xs" style={{ color: 'var(--text-secondary)' }}>
+                                  <td className="tabular-nums whitespace-nowrap px-3 py-2.5 text-right text-xs" style={{ color: 'var(--text-secondary)' }}>
                                     {formatBytes(art.sizeBytes)}
                                   </td>
-                                  <td className="whitespace-nowrap px-6 py-2.5 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                                    {art.sha256.slice(0, 16)}…
+                                  <td className="whitespace-nowrap py-2.5 pl-3 pr-4 font-mono text-[11px] md:pr-6" style={{ color: 'var(--text-muted)' }} title={art.sha256}>
+                                    {art.sha256.slice(0, 12)}…
                                   </td>
                                 </tr>
                               );
@@ -433,10 +431,10 @@ export function BuildsPage() {
                             style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
                           >
                             <tr>
-                              <th className="px-6 py-2.5">{t('builds.colPath')}</th>
-                              <th className="whitespace-nowrap px-4 py-2.5">{t('builds.colScope')}</th>
-                              <th className="whitespace-nowrap px-4 py-2.5">{t('builds.colModule')}</th>
-                              <th className="whitespace-nowrap px-6 py-2.5">SHA-256</th>
+                              <th className="px-4 py-2.5 md:px-6">{t('builds.colPath')}</th>
+                              <th className="whitespace-nowrap px-3 py-2.5">{t('builds.colScope')}</th>
+                              <th className="whitespace-nowrap px-3 py-2.5">{t('builds.colModule')}</th>
+                              <th className="whitespace-nowrap py-2.5 pl-3 pr-4 md:pr-6">SHA-256</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y max-sm:block" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -444,7 +442,7 @@ export function BuildsPage() {
                               const r = dep.repositoryId ? repoById.get(dep.repositoryId) : undefined;
                               return (
                                 <tr key={`${dep.path}-${i}`} className="lin-row max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-5 max-sm:py-3 max-sm:[&>td]:p-0">
-                                  <td className="px-6 py-2.5 font-mono text-xs break-words max-sm:w-full max-sm:break-all" style={{ color: 'var(--text-primary)' }}>
+                                  <td className="px-4 py-2.5 font-mono text-xs break-all md:px-6 max-sm:w-full" style={{ color: 'var(--text-primary)' }}>
                                     {r ? <Link className="text-[var(--accent-text)] hover:underline"
                                       to={'/repositories/' + r.id + '?view=tree&path=' + encodeURIComponent(dep.path)}>{r.name}/{dep.path}</Link> : dep.path}
                                     {!dep.repositoryId && (
@@ -459,14 +457,14 @@ export function BuildsPage() {
                                       </span>
                                     )}
                                   </td>
-                                  <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs max-sm:whitespace-normal max-sm:break-all" style={{ color: 'var(--text-secondary)' }}>
+                                  <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs max-sm:whitespace-normal max-sm:break-all" style={{ color: 'var(--text-secondary)' }}>
                                     {dep.scope || '—'}
                                   </td>
-                                  <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs max-sm:whitespace-normal max-sm:break-all" style={{ color: 'var(--text-secondary)' }}>
+                                  <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs max-sm:whitespace-normal max-sm:break-all" style={{ color: 'var(--text-secondary)' }}>
                                     {dep.moduleName || '—'}
                                   </td>
-                                  <td className="whitespace-nowrap px-6 py-2.5 font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                                    {dep.sha256 ? `${dep.sha256.slice(0, 16)}…` : '—'}
+                                  <td className="whitespace-nowrap py-2.5 pl-3 pr-4 font-mono text-[11px] md:pr-6" style={{ color: 'var(--text-muted)' }} title={dep.sha256 || undefined}>
+                                    {dep.sha256 ? `${dep.sha256.slice(0, 12)}…` : '—'}
                                   </td>
                                 </tr>
                               );

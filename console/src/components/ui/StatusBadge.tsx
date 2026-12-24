@@ -63,7 +63,7 @@ export function StatusBadge({
       >
         {dot && (
           <span
-            className={`h-1.5 w-1.5 shrink-0 rounded-full ${pulse ? 'animate-pulse' : ''}`}
+            className={`h-1.5 w-1.5 shrink-0 rounded-full ${pulse ? 'motion-safe:animate-pulse' : ''}`}
             style={{ backgroundColor: palette.base }}
           />
         )}
@@ -83,7 +83,7 @@ export function StatusBadge({
     >
       {dot && (
         <span
-          className={`h-1.5 w-1.5 shrink-0 rounded-full ${pulse ? 'animate-pulse' : ''}`}
+          className={`h-1.5 w-1.5 shrink-0 rounded-full ${pulse ? 'motion-safe:animate-pulse' : ''}`}
           style={{ backgroundColor: palette.base }}
         />
       )}

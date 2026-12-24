@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpRight, RefreshCw, Search } from 'lucide-react';
+import { ArchiveRestore, ArrowUpRight, RefreshCw, Search } from 'lucide-react';
 import { listRecoveryBatches } from '../client/sdk.gen';
 import type { RecoveryEntry, RecoveryPage as BatchPage } from '../client/types.gen';
 import { Button } from '../components/ui/Button';
@@ -13,6 +13,7 @@ import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
 import { AppSelect } from '../components/ui/Select';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { ListSkeleton } from '../components/ui/TableSkeleton';
 import { formatBytes, formatDate, unwrap } from '../lib/api';
 import { useDebouncedValue } from '../lib/hooks';
 import { useI18n } from '../lib/i18n';
@@ -84,7 +85,7 @@ export function RecoveryPage() {
   return <div>
     <PageHeader title={t('bin.title')} subtitle={t('bin.subtitle')} actions={
       <Button variant="secondary" size="sm" disabled={batches.isFetching} onClick={() => void batches.refetch()}>
-        <RefreshCw className="size-3.5" />{t('common.refresh')}
+        <RefreshCw className={`size-3.5 ${batches.isFetching ? 'motion-safe:animate-spin' : ''}`} />{t('common.refresh')}
       </Button>
     } />
     <div className="lin-toolbar flex flex-wrap items-center gap-2">
@@ -104,20 +105,20 @@ export function RecoveryPage() {
       </Button>}
     </div>
     {batches.isError ? <ErrorState error={batches.error} onRetry={() => void batches.refetch()} />
-      : !page ? <p className="px-6 text-xs">{t('common.loading')}</p>
-      : !page.total ? <EmptyState title={t(filtered ? 'bin.noMatches' : 'recovery.binEmpty')} />
+      : !page ? <ListSkeleton rows={4} />
+      : !page.total ? <EmptyState icon={<ArchiveRestore className="h-4 w-4" />} title={t(filtered ? 'bin.noMatches' : 'recovery.binEmpty')} />
       : <>
         <Totals page={page} />
         {page.items?.map((row) => {
           const soon = Date.parse(row.recoverUntil) - Date.now() <= 86_400_000;
-          return <article key={row.planId} className="flex flex-wrap items-center gap-3 border-b border-[var(--border-subtle)] px-6 py-3">
+          return <article key={row.planId} className="lin-row flex flex-wrap items-center gap-3 border-b border-[var(--border-subtle)] px-4 py-3 md:px-6">
             <div className="min-w-0 flex-1 basis-64 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <Link className="inline-flex min-w-0 items-center gap-2 break-all text-sm font-medium hover:underline"
                   to={'/repositories/' + row.repoId + '?tab=retention&history=bin'}>
                   <FormatIcon format={row.format} size="sm" />{row.name}
                 </Link>
-                <StatusBadge tone="neutral">{t(sources[row.source])}</StatusBadge>
+                <StatusBadge tone="neutral" dot={false}>{t(sources[row.source])}</StatusBadge>
               </div>
               {row.target && <p className="break-all font-mono text-xs">{row.target}</p>}
               {row.matchedPath && row.matchedPath !== row.target && <p className={muted}>
@@ -132,7 +133,7 @@ export function RecoveryPage() {
             <Button size="sm" variant="secondary" onClick={() => select(row)}>{t('bin.inspect')}</Button>
           </article>;
         })}
-        {page.total > limit && <div className="flex items-center justify-end gap-2 px-6 py-3 text-xs">
+        {page.total > limit && <div className="flex items-center justify-end gap-2 px-4 py-3 text-xs tabular-nums md:px-6">
           <Button size="sm" variant="secondary" disabled={!offset} onClick={() => go(offset - limit)}>{t('search.prev')}</Button>
           {offset + 1}–{Math.min(offset + limit, page.total)} / {page.total}
           <Button size="sm" variant="secondary" disabled={offset + limit >= page.total} onClick={() => go(offset + limit)}>{t('search.next')}</Button>

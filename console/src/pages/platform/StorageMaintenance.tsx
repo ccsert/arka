@@ -72,17 +72,17 @@ export function StorageMaintenance({ account }: { account: string }) {
     <p className="text-xs leading-5 text-[var(--text-secondary)]">{t('platform.gcHint')}</p>
     <div className="flex flex-wrap items-end gap-2">
       <NumberInput label={t('platform.gcBatchLimit')} value={limit} onChange={setLimit} min={1} max={2000} disabled={busy} step={100} className="w-40" />
-      <Button disabled={busy} onClick={() => submit.mutate(true)}>
-        {scanning ? <LoaderCircle className="size-4 animate-spin" /> : <ScanSearch size={15} />}
+      <Button className="h-9" disabled={busy} onClick={() => submit.mutate(true)}>
+        {scanning ? <LoaderCircle className="size-4 motion-safe:animate-spin" /> : <ScanSearch size={15} />}
         {scanning ? t('gc.scanning') : t('platform.gcDryRun')}
       </Button>
-      <Button variant="danger" disabled={!canReclaim} onClick={() => setConfirm(true)}>
+      <Button className="h-9" variant="danger" disabled={!canReclaim} onClick={() => setConfirm(true)}>
         <Trash2 size={14} />{t('platform.gcRun')}
       </Button>
     </div>
     <section role="status" aria-live="polite" className="space-y-3 rounded-lg border border-[var(--border-subtle)] p-4 text-xs">
       {busy ? <div className="flex items-center gap-2 font-medium">
-        <LoaderCircle className="size-4 animate-spin text-[var(--accent-text)]" />
+        <LoaderCircle className="size-4 motion-safe:animate-spin text-[var(--accent-text)]" />
         {posting ? t('gc.submitting') : running}
         {!posting && job && <StatusBadge tone="info">{t(`jobs.status.${job.status}`)}</StatusBadge>}
       </div> : submit.isError ? <ErrorState compact error={submit.error} />

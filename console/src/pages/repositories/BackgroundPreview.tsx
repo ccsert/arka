@@ -140,7 +140,7 @@ function PreviewStatus({ id, repoId, revision }: { id: string; repoId: string; r
   return <div className="space-y-3">
     <div className="flex flex-wrap items-center gap-2">
       <StatusBadge tone={done ? 'success' : running ? 'info' : 'warning'}>
-        {running && <LoaderCircle className="size-3 animate-spin" />}{t(`jobs.status.${job.status}`)}
+        {running && <LoaderCircle className="size-3 motion-safe:animate-spin" />}{t(`jobs.status.${job.status}`)}
       </StatusBadge>
       <code className="break-all text-[11px] text-[var(--text-secondary)]">{id}</code>
       <CopyButton value={`${window.location.origin}/repositories/${repoId}?tab=retention&previewJob=${id}`} label={t('background.copyLink')} />

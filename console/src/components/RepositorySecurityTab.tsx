@@ -496,7 +496,7 @@ export function RepositorySecurityTab({
       <Tabs.Content value="scans" className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
         <section className="max-w-6xl space-y-4 px-4 py-5 md:px-6" style={{ borderColor: 'var(--border-subtle)' }}>
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
                   <ShieldCheck className="h-4 w-4" style={{ color: 'var(--accent)' }} />

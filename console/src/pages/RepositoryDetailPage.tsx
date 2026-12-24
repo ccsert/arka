@@ -240,11 +240,7 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
     );
   }
   if (!repo) {
-    return (
-      <div className="px-6 py-8 text-xs" style={{ color: 'var(--text-muted)' }}>
-        {t('common.loading')}
-      </div>
-    );
+    return <RouteFallback />;
   }
 
   return (

@@ -144,7 +144,7 @@ function OciManifestDetails({ repo, image, tag, repoId }: { repoId?: string; rep
   const current = platform ? platformManifest.data : manifest.data;
   const layers = current?.layers ?? [];
   return (
-    <div className="space-y-2 border-b border-[var(--border-subtle)] px-6 py-3">
+    <div className="space-y-2 border-b border-[var(--border-subtle)] px-5 py-3">
       <div className="flex flex-wrap items-baseline gap-2">
         <h2 className="break-all font-mono text-sm font-semibold">{image}:{tag}</h2>
         {manifest.data?.digest && <CopyButton value={manifest.data.digest} title={manifest.data.digest} />}

@@ -119,7 +119,7 @@ export function ContentSelectorsTab() {
       {deleteConflict && (
         <div
           role="alert"
-          className="border-b px-6 py-3 text-xs"
+          className="border-b px-4 py-3 text-xs md:px-6"
           style={{
             backgroundColor: 'var(--status-warning-bg)',
             borderColor: 'var(--status-warning-border)',
@@ -205,7 +205,7 @@ export function ContentSelectorsTab() {
                 ) : (
                   selectors.map((sel) => (
                     <tr key={sel.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
-                      <td className="px-5 py-3 align-top">
+                      <td className="px-6 py-3 align-top">
                         <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
                           {sel.name}
                         </div>
@@ -237,7 +237,7 @@ export function ContentSelectorsTab() {
                       >
                         {formatDate(sel.updatedAt)}
                       </td>
-                      <td className="whitespace-nowrap px-5 py-3 text-right align-top">
+                      <td className="whitespace-nowrap px-6 py-3 text-right align-top">
                         <div className="inline-flex items-center gap-1">
                           <Button
                             size="sm"

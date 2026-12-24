@@ -39,13 +39,15 @@ export function AppSelect({
   value,
   onValueChange,
   options,
-  placeholder = 'Select...',
+  placeholder,
   searchPlaceholder,
   searchable,
   disabled,
   className = '',
 }: AppSelectProps) {
   const id = useId();
+  const { t } = useI18n();
+  const resolvedPlaceholder = placeholder ?? t('select.placeholder');
   const useSearchable = searchable ?? options.length >= 8;
 
   if (useSearchable) {
@@ -57,7 +59,7 @@ export function AppSelect({
         value={value}
         onValueChange={onValueChange}
         options={options}
-        placeholder={placeholder}
+        placeholder={resolvedPlaceholder}
         searchPlaceholder={searchPlaceholder}
         disabled={disabled}
         className={className}
@@ -82,19 +84,17 @@ export function AppSelect({
         <SelectPrimitive.Trigger
           id={id}
           aria-label={ariaLabel}
-          className="flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 text-[13px] outline-none transition-colors focus:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-55"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-strong)',
-            color: 'var(--text-primary)',
-          }}
+          className="group flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-[13px] text-[var(--text-primary)] outline-none transition-[border-color,box-shadow,background-color] duration-120 hover:border-[var(--border-hover)] focus-visible:border-[var(--accent)] focus-visible:shadow-[0_0_0_2px_var(--accent-soft)] data-[state=open]:border-[var(--accent)] data-[state=open]:shadow-[0_0_0_2px_var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-55"
         >
           <span className="flex min-w-0 items-center gap-2 truncate">
             {selected?.icon}
-            <SelectPrimitive.Value placeholder={placeholder} />
+            <SelectPrimitive.Value placeholder={resolvedPlaceholder} />
           </span>
           <SelectPrimitive.Icon>
-            <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+            <ChevronDown
+              className="h-3.5 w-3.5 shrink-0 transition-transform duration-150 group-data-[state=open]:rotate-180"
+              style={{ color: 'var(--text-muted)' }}
+            />
           </SelectPrimitive.Icon>
         </SelectPrimitive.Trigger>
 
@@ -104,7 +104,7 @@ export function AppSelect({
             sideOffset={4}
             align="start"
             collisionPadding={8}
-            className="lin-popover z-[60] max-h-[min(16rem,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] max-w-[calc(100vw-1rem)] overflow-hidden rounded-lg p-1"
+            className="lin-popover lin-popover-animate z-[60] max-h-[min(16rem,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] max-w-[calc(100vw-1rem)] overflow-hidden rounded-lg p-1"
           >
             <SelectPrimitive.Viewport className="space-y-0.5">
               {options.map((opt) => (
@@ -292,11 +292,10 @@ function SearchableSelect({
         }}
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
-        className="flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 text-left text-[13px] outline-none transition-colors focus:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-55"
+        className={`flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border bg-[var(--bg-surface)] px-2.5 text-left text-[13px] outline-none transition-[border-color,box-shadow,background-color] duration-120 focus-visible:border-[var(--accent)] focus-visible:shadow-[0_0_0_2px_var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-55 ${
+          open ? 'border-[var(--accent)] shadow-[0_0_0_2px_var(--accent-soft)]' : 'border-[var(--border-strong)] hover:border-[var(--border-hover)]'
+        }`}
         style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: open ? 'var(--accent)' : 'var(--border-strong)',
-          boxShadow: open ? '0 0 0 2px var(--accent-soft)' : 'none',
           color: selected ? 'var(--text-primary)' : 'var(--text-muted)',
         }}
       >
@@ -305,7 +304,7 @@ function SearchableSelect({
           <span className="truncate">{selected?.label ?? placeholder}</span>
         </span>
         <ChevronDown
-          className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
+          className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
           style={{ color: 'var(--text-muted)' }}
         />
       </button>
@@ -314,7 +313,7 @@ function SearchableSelect({
         createPortal(
           <div
             ref={popoverRef}
-            className="lin-popover pointer-events-auto fixed z-[65] flex flex-col overflow-hidden rounded-lg"
+            className="lin-popover lin-popover-animate pointer-events-auto fixed z-[65] flex flex-col overflow-hidden rounded-lg"
             data-side={coords?.above ? 'top' : 'bottom'}
             style={{
               top: coords?.anchor, left: coords?.left, width: coords?.width,
@@ -356,7 +355,7 @@ function SearchableSelect({
                 aria-controls={listId}
                 aria-activedescendant={filtered[activeIdx] ? listId + '-option-' + activeIdx : undefined}
                 placeholder={searchPlaceholder ?? t('select.searchPlaceholder')}
-                className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:opacity-55"
+                className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
                 style={{ color: 'var(--text-primary)' }}
               />
               {query && (

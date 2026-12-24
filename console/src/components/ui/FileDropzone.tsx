@@ -1,6 +1,7 @@
 import { useRef, useState, type DragEvent } from 'react';
 import { FileUp, Paperclip, X } from 'lucide-react';
 import { formatBytes } from '../../lib/api';
+import { useI18n } from '../../lib/i18n';
 
 interface FileDropzoneProps {
   file: File | null;
@@ -10,6 +11,7 @@ interface FileDropzoneProps {
 }
 
 export function FileDropzone({ file, onFileChange, placeholder, accept }: FileDropzoneProps) {
+  const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
 
@@ -48,8 +50,9 @@ export function FileDropzone({ file, onFileChange, placeholder, accept }: FileDr
           <button
             type="button"
             onClick={() => onFileChange(null)}
-            className="cursor-pointer rounded p-0.5 hover:opacity-75"
-            aria-label="Remove file"
+            className="cursor-pointer rounded p-0.5 transition-colors hover:bg-[var(--bg-hover)]"
+            aria-label={t('common.removeFile')}
+            title={t('common.removeFile')}
           >
             <X className="h-3 w-3" />
           </button>
@@ -60,7 +63,10 @@ export function FileDropzone({ file, onFileChange, placeholder, accept }: FileDr
           tabIndex={0}
           onClick={() => inputRef.current?.click()}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') inputRef.current?.click();
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              inputRef.current?.click();
+            }
           }}
           onDragOver={(e) => {
             e.preventDefault();
@@ -68,7 +74,7 @@ export function FileDropzone({ file, onFileChange, placeholder, accept }: FileDr
           }}
           onDragLeave={() => setDragging(false)}
           onDrop={handleDrop}
-          className="flex h-8 cursor-pointer items-center gap-2 rounded-md border border-dashed px-2.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+          className="flex h-8 cursor-pointer items-center gap-2 rounded-md border border-dashed px-2.5 text-xs transition-colors hover:border-[var(--border-hover)] hover:bg-[var(--bg-hover)]"
           style={{
             backgroundColor: dragging ? 'var(--accent-soft)' : 'var(--bg-surface)',
             borderColor: dragging ? 'var(--accent)' : 'var(--border-strong)',

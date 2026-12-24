@@ -20,9 +20,9 @@ export function SegmentedControl<T extends string>({
 }) {
   return (
     <div
-      className={`inline-flex max-w-full flex-wrap rounded-md border p-0.5 ${className}`}
+      className={`inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-md border p-0.5 ${className}`}
       style={{
-        backgroundColor: 'var(--bg-surface)',
+        backgroundColor: 'var(--bg-subtle)',
         borderColor: 'var(--border-subtle)',
       }}
     >
@@ -34,10 +34,13 @@ export function SegmentedControl<T extends string>({
             type="button"
             onClick={() => onChange(opt.value)}
             aria-pressed={active}
-            className="inline-flex h-6.5 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 text-xs font-medium transition-colors"
+            className={`inline-flex h-6.5 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[5px] px-2.5 text-xs font-medium transition-[background-color,color,box-shadow,transform] duration-100 active:scale-[0.985] ${
+              active
+                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                : 'bg-transparent text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+            }`}
             style={{
-              backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
-              color: active ? 'var(--accent-text)' : 'var(--text-muted)',
+              boxShadow: active ? 'var(--shadow-segment)' : undefined,
             }}
           >
             {opt.dotColor && (
@@ -46,7 +49,14 @@ export function SegmentedControl<T extends string>({
                 style={{ backgroundColor: opt.dotColor }}
               />
             )}
-            {opt.icon}
+            {opt.icon && (
+              <span
+                className="inline-flex shrink-0 items-center"
+                style={{ color: active ? 'var(--accent)' : undefined }}
+              >
+                {opt.icon}
+              </span>
+            )}
             <span>{opt.label}</span>
           </button>
         );

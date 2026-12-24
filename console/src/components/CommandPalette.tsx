@@ -272,10 +272,10 @@ export function CommandPalette({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/45" />
+        <Dialog.Overlay className="lin-scrim fixed inset-0 z-50" />
         <Dialog.Content
-          aria-label="Command palette"
-          className="lin-dialog fixed top-[15%] left-1/2 z-50 w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 overflow-hidden rounded-xl"
+          aria-label={t('cmdk.title')}
+          className="lin-dialog lin-dialog-animate fixed top-[14%] left-1/2 z-50 w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 overflow-hidden rounded-xl"
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') {
               e.preventDefault();
@@ -292,12 +292,12 @@ export function CommandPalette({
             }
           }}
         >
-          <Dialog.Title className="sr-only">Command Menu</Dialog.Title>
+          <Dialog.Title className="sr-only">{t('cmdk.title')}</Dialog.Title>
           <Dialog.Description className="sr-only">
-            Quickly navigate pages, repositories, and search artifacts ({shortcutLabel})
+            {t('cmdk.desc')} ({shortcutLabel})
           </Dialog.Description>
           <div
-            className="flex h-11 items-center gap-2.5 border-b px-3.5"
+            className="flex h-12 items-center gap-2.5 border-b px-3.5"
             style={{ borderColor: 'var(--border-subtle)' }}
           >
             <Search className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
@@ -306,7 +306,7 @@ export function CommandPalette({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t('cmdk.placeholder')}
-              className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:opacity-50"
+              className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-[var(--text-muted)]"
               style={{ color: 'var(--text-primary)' }}
             />
             <kbd className="lin-kbd">ESC</kbd>
@@ -314,7 +314,7 @@ export function CommandPalette({
 
           <div ref={listRef} className="max-h-84 overflow-y-auto p-1.5">
             {items.length === 0 ? (
-              <div className="py-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+              <div className="py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                 {t('cmdk.empty')}
               </div>
             ) : (
@@ -337,25 +337,55 @@ export function CommandPalette({
                         onClick={(e) => item.run(e)}
                         className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-[13px] transition-colors"
                         style={{
-                          backgroundColor: selected ? 'var(--bg-active)' : 'transparent',
-                          color: 'var(--text-primary)',
+                          backgroundColor: selected ? 'var(--accent-soft)' : 'transparent',
+                          color: selected ? 'var(--accent-text)' : 'var(--text-primary)',
                         }}
                       >
                         <span className="flex min-w-0 items-center gap-2.5">
-                          <span style={{ color: 'var(--text-muted)' }}>{item.icon}</span>
+                          <span style={{ color: selected ? 'var(--accent)' : 'var(--text-muted)' }}>
+                            {item.icon}
+                          </span>
                           <span className="truncate font-medium">{item.label}</span>
                         </span>
-                        {item.meta && (
-                          <span className="shrink-0 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                            {item.meta}
-                          </span>
-                        )}
+                        <span className="flex shrink-0 items-center gap-2">
+                          {item.meta && (
+                            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              {item.meta}
+                            </span>
+                          )}
+                          {selected && <kbd className="lin-kbd">↵</kbd>}
+                        </span>
                       </button>
                     );
                   })}
                 </div>
               ))
             )}
+          </div>
+
+          <div
+            className="flex items-center justify-between gap-3 border-t px-3.5 py-2 text-[11px]"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-muted)',
+            }}
+          >
+            <div className="flex items-center gap-3">
+              <span className="inline-flex items-center gap-1">
+                <kbd className="lin-kbd">↑</kbd>
+                <kbd className="lin-kbd">↓</kbd>
+                <span>{t('cmdk.hintNavigate')}</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="lin-kbd">↵</kbd>
+                <span>{t('cmdk.hintSelect')}</span>
+              </span>
+            </div>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="lin-kbd">ESC</kbd>
+              <span>{t('cmdk.hintClose')}</span>
+            </span>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

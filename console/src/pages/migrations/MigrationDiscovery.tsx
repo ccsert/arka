@@ -152,7 +152,7 @@ export function MigrationDiscovery({ selectedSourceId, hostedRepos, openStartJob
                 {t('mig.provisionTopology')}
               </Button>
               <Button size="sm" variant="ghost" onClick={() => void discoveryQuery.refetch()}>
-                <RefreshCw className={`h-3.5 w-3.5 ${discoveryQuery.isFetching ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`h-3.5 w-3.5 ${discoveryQuery.isFetching ? 'motion-safe:animate-spin' : ''}`} />
               </Button>
             </div>
           </div>

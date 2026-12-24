@@ -129,7 +129,7 @@ export function OidcCallbackPage() {
               color: 'var(--text-secondary)',
             }}
           >
-            <Loader2 className="h-4 w-4 shrink-0 animate-spin" style={{ color: 'var(--accent)' }} />
+            <Loader2 className="h-4 w-4 shrink-0 motion-safe:animate-spin" style={{ color: 'var(--accent)' }} />
             <span>{t('oidc.processing')}</span>
           </div>
         )}

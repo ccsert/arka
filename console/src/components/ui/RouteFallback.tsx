@@ -40,7 +40,7 @@ export function RouteFallback({ fullScreen = false, label }: RouteFallbackProps)
             boxShadow: 'var(--shadow-canvas)',
           }}
         >
-          <ArkaMark size={18} className="shrink-0 animate-pulse" />
+          <ArkaMark size={18} className="shrink-0 motion-safe:animate-pulse" />
           <span className="font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
             Arka
           </span>
@@ -67,21 +67,21 @@ export function RouteFallback({ fullScreen = false, label }: RouteFallbackProps)
 
       {/* Page header skeleton */}
       <div
-        className="flex items-center justify-between gap-4 border-b px-6 py-4"
+        className="flex items-center justify-between gap-4 border-b px-4 py-4 md:px-6"
         style={{ borderColor: 'var(--border-subtle)' }}
       >
         <div className="space-y-2">
           <div
-            className="h-4 w-40 animate-pulse rounded"
+            className="h-4 w-40 motion-safe:animate-pulse rounded"
             style={{ backgroundColor: 'var(--bg-active)' }}
           />
           <div
-            className="h-3 w-72 max-w-[60vw] animate-pulse rounded"
+            className="h-3 w-72 max-w-[60vw] motion-safe:animate-pulse rounded"
             style={{ backgroundColor: 'var(--bg-hover)' }}
           />
         </div>
         <div
-          className="h-7 w-24 animate-pulse rounded-md"
+          className="h-7 w-24 motion-safe:animate-pulse rounded-md"
           style={{ backgroundColor: 'var(--bg-active)' }}
         />
       </div>
@@ -94,15 +94,15 @@ export function RouteFallback({ fullScreen = false, label }: RouteFallbackProps)
         {[0, 1, 2, 3].map((idx) => (
           <div
             key={idx}
-            className="space-y-2 px-6 py-3.5"
+            className="space-y-2 px-4 py-3.5 md:px-6"
             style={{ borderColor: 'var(--border-subtle)' }}
           >
             <div
-              className="h-2.5 w-16 animate-pulse rounded"
+              className="h-2.5 w-16 motion-safe:animate-pulse rounded"
               style={{ backgroundColor: 'var(--bg-hover)' }}
             />
             <div
-              className="h-5 w-12 animate-pulse rounded"
+              className="h-5 w-12 motion-safe:animate-pulse rounded"
               style={{ backgroundColor: 'var(--bg-active)' }}
             />
           </div>
@@ -112,14 +112,14 @@ export function RouteFallback({ fullScreen = false, label }: RouteFallbackProps)
       {/* List / table rows skeleton */}
       <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
         {[0, 1, 2, 3, 4].map((idx) => (
-          <div key={idx} className="flex items-center justify-between gap-4 px-6 py-3.5">
+          <div key={idx} className="flex items-center justify-between gap-4 px-4 py-3.5 md:px-6">
             <div className="flex min-w-0 flex-1 items-center gap-3">
               <div
-                className="h-5 w-5 shrink-0 animate-pulse rounded"
+                className="h-5 w-5 shrink-0 motion-safe:animate-pulse rounded"
                 style={{ backgroundColor: 'var(--bg-active)' }}
               />
               <div
-                className="h-3.5 animate-pulse rounded"
+                className="h-3.5 motion-safe:animate-pulse rounded"
                 style={{
                   backgroundColor: 'var(--bg-active)',
                   width: idx % 2 === 0 ? '42%' : '34%',
@@ -127,7 +127,7 @@ export function RouteFallback({ fullScreen = false, label }: RouteFallbackProps)
               />
             </div>
             <div
-              className="h-3 w-20 animate-pulse rounded"
+              className="h-3 w-20 motion-safe:animate-pulse rounded"
               style={{ backgroundColor: 'var(--bg-hover)' }}
             />
           </div>

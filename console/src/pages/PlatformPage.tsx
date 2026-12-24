@@ -46,6 +46,7 @@ import { StatusBadge } from '../components/ui/StatusBadge';
 import { AppSwitch } from '../components/ui/Switch';
 import { useToast } from '../components/ui/Toast';
 import { formatBytes, unwrap, unwrapVoid } from '../lib/api';
+import { formatRegistryVersion } from '../lib/buildVersion';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { hasCapability, isPlatformAdmin } from '../lib/m2Payloads';
@@ -260,7 +261,7 @@ function PlatformTabs({ searchParams, setSearchParams }: {
         {/* Tab 1: Health & Telemetry */}
         {isAdmin && (
           <Tabs.Content value="health" className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-            <section className="px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+            <section className="px-4 py-5 md:px-6" style={{ borderColor: 'var(--border-subtle)' }}>
             <div className="mb-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Server className="h-4 w-4" style={{ color: 'var(--text-muted)' }} />
@@ -280,15 +281,15 @@ function PlatformTabs({ searchParams, setSearchParams }: {
                 title={t('common.refresh')}
                 onClick={() => void readyQuery.refetch()}
               >
-                <RefreshCw className="h-3.5 w-3.5" />
+                <RefreshCw className={`h-3.5 w-3.5 ${readyQuery.isFetching ? 'motion-safe:animate-spin' : ''}`} />
               </Button>
             </div>
             {readyQuery.data && (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div className="rounded-md border px-3.5 py-2.5 text-xs" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}>
                   <div style={{ color: 'var(--text-muted)' }}>{t('platform.readinessReplica')}</div>
-                  <div className="mt-0.5 font-mono font-medium" style={{ color: 'var(--text-primary)' }}>
-                    {readyQuery.data.replicaId} · v{readyQuery.data.version}
+                  <div className="mt-0.5 break-all font-mono font-medium" style={{ color: 'var(--text-primary)' }}>
+                    {readyQuery.data.replicaId} · {formatRegistryVersion(readyQuery.data.version)}
                   </div>
                 </div>
                 {(readyQuery.data.checks ?? []).map((chk) => (
@@ -311,7 +312,7 @@ function PlatformTabs({ searchParams, setSearchParams }: {
             )}
           </section>
 
-          <section className="px-6 py-5" style={{ borderColor: 'var(--border-subtle)' }}>
+          <section className="px-4 py-5 md:px-6" style={{ borderColor: 'var(--border-subtle)' }}>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -410,7 +411,7 @@ function PlatformTabs({ searchParams, setSearchParams }: {
               signingKeys.map((k) => (
                 <div
                   key={k.id}
-                  className="lin-row flex flex-wrap items-center justify-between gap-3 px-6 py-3.5 text-[13px]"
+                  className="lin-row flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 text-[13px] md:px-6"
                   style={{ borderColor: 'var(--border-subtle)' }}
                 >
                       <div className="min-w-0 space-y-0.5">

@@ -17,6 +17,7 @@ import { AppTabsList, AppTabTrigger } from '../components/ui/AppTabs';
 import { Button } from '../components/ui/Button';
 import { ForbiddenState } from '../components/ui/ErrorState';
 import { PageHeader } from '../components/ui/PageHeader';
+import { ListSkeleton } from '../components/ui/TableSkeleton';
 import { useToast } from '../components/ui/Toast';
 import { unwrap } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -289,7 +290,7 @@ export function MigrationsPage() {
         {sourcesQuery.isError || sourcesQuery.isPending ? (
           <Tabs.Content value="sources">
             {sourcesQuery.isError ? <ErrorState error={sourcesQuery.error} onRetry={() => void sourcesQuery.refetch()} />
-              : <p role="status" className="px-6 py-5 text-xs text-[var(--text-muted)]">{t('common.loading')}</p>}
+              : <div role="status" aria-label={t('common.loading')}><ListSkeleton rows={4} /></div>}
           </Tabs.Content>
         ) : <MigrationSourcesTab sources={sources} model={sourceModel} onAddSource={() => setAddDialogOpen(true)}>
           <MigrationDiscovery
@@ -302,7 +303,7 @@ export function MigrationsPage() {
         {jobsQuery.isError || jobsQuery.isPending ? (
           <Tabs.Content value="jobs">
             {jobsQuery.isError ? <ErrorState error={jobsQuery.error} onRetry={() => void jobsQuery.refetch()} />
-              : <p role="status" className="px-6 py-5 text-xs text-[var(--text-muted)]">{t('common.loading')}</p>}
+              : <div role="status" aria-label={t('common.loading')}><ListSkeleton rows={4} /></div>}
           </Tabs.Content>
         ) : <MigrationJobsTab
           jobs={jobs}

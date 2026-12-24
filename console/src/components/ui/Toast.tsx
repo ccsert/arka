@@ -8,8 +8,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
-import { extractErrorInfo } from '../../lib/clipboard';
+import { AlertCircle, Check, CheckCircle2, Copy, Info, X } from 'lucide-react';
+import { copyToClipboard, extractErrorInfo } from '../../lib/clipboard';
 import { useI18n } from '../../lib/i18n';
 
 export type ToastTone = 'success' | 'error' | 'info';
@@ -132,6 +132,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 function ToastCard({ item, onDismiss }: { item: ToastRecord; onDismiss: () => void }) {
   const { t } = useI18n();
   const [paused, setPaused] = useState(false);
+  const [copiedId, setCopiedId] = useState(false);
 
   useEffect(() => {
     if (paused || item.durationMs <= 0) return;
@@ -168,7 +169,7 @@ function ToastCard({ item, onDismiss }: { item: ToastRecord; onDismiss: () => vo
       role={item.tone === 'error' ? 'alert' : 'status'}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
-      className="lin-popover pointer-events-auto flex items-start gap-2.5 rounded-lg p-3 text-xs"
+      className="lin-popover lin-toast-animate pointer-events-auto flex items-start gap-2.5 rounded-lg p-3 text-xs"
       style={{
         borderColor: toneVars.border,
       }}
@@ -190,8 +191,22 @@ function ToastCard({ item, onDismiss }: { item: ToastRecord; onDismiss: () => vo
           </div>
         )}
         {item.requestId && (
-          <div className="font-mono text-[10px]" style={{ color: 'var(--text-muted)' }}>
-            Request ID: {item.requestId}
+          <div className="flex items-center gap-1.5 font-mono text-[10px]" style={{ color: 'var(--text-muted)' }}>
+            <span className="truncate">Request ID: {item.requestId}</span>
+            <button
+              type="button"
+              onClick={() => {
+                void copyToClipboard(item.requestId ?? '').then((ok) => {
+                  if (ok) setCopiedId(true);
+                });
+              }}
+              aria-label={copiedId ? t('common.copied') : t('common.copy')}
+              title={copiedId ? t('common.copied') : t('common.copy')}
+              className="inline-flex shrink-0 cursor-pointer items-center rounded p-0.5 transition-colors hover:bg-[var(--bg-hover)]"
+              style={{ color: copiedId ? 'var(--status-success-text)' : 'var(--text-muted)' }}
+            >
+              {copiedId ? <Check className="h-2.5 w-2.5" /> : <Copy className="h-2.5 w-2.5" />}
+            </button>
           </div>
         )}
         {item.action && (

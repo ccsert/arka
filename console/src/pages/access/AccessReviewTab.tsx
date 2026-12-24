@@ -9,6 +9,7 @@ import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { AppSelect } from '../../components/ui/Select';
+import { ListSkeleton } from '../../components/ui/TableSkeleton';
 import { formatDate, unwrap } from '../../lib/api';
 import { useI18n } from '../../lib/i18n';
 import { RevokeGrantDialog } from './RevokeGrantDialog';
@@ -30,7 +31,7 @@ export function AccessReviewTab({ users }: { users: User[] }) {
     queryFn: async ({ signal }) => unwrap(await reviewAccess({ query, signal })),
   });
   const total = review.data?.total ?? 0;
-  return <div className="space-y-3 px-6 py-4 text-xs">
+  return <div className="space-y-3 px-4 py-4 text-xs md:px-6">
     <div className="flex flex-wrap items-center gap-3">
       <SegmentedControl value={kind} className="max-w-full flex-wrap" onChange={(v) => { change(v); go(0); }}
         options={kinds.map((value) => ({ value, label: t(`accessReview.${value}`) }))} />
@@ -38,7 +39,7 @@ export function AccessReviewTab({ users }: { users: User[] }) {
         onValueChange={(value) => { duration(value); go(0); }}
         options={['30', '60', '90', '180', '365'].map((value) => ({ value, label: t('review.days', { n: value }) }))} />}
       <Button variant="secondary" size="sm" className="ml-auto" disabled={review.isFetching} onClick={() => void review.refetch()}>
-        <RefreshCw className="size-3.5" />{t('common.refresh')}
+        <RefreshCw className={`size-3.5 ${review.isFetching ? 'motion-safe:animate-spin' : ''}`} />{t('common.refresh')}
       </Button>
     </div>
     <div className="flex flex-wrap justify-between gap-2 text-[var(--text-secondary)]">
@@ -51,7 +52,7 @@ export function AccessReviewTab({ users }: { users: User[] }) {
       <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setReceipt(undefined)}>{t('common.close')}</Button>
     </div>}
     {review.isError ? <ErrorState error={review.error} onRetry={() => void review.refetch()} />
-      : review.isPending ? <p>{t('common.loading')}</p>
+      : review.isPending ? <div role="status" aria-label={t('common.loading')}><ListSkeleton rows={4} /></div>
         : !review.data.items.length ? <EmptyState compact title={t('accessReview.empty')} /> :
           <div className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
             {review.data.items.map((row, i) => {

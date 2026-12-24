@@ -139,7 +139,7 @@ export function StoragePoolUsageModal({ pool, onClose }: { pool: StoragePool | n
         <span className="text-[11px] text-[var(--text-muted)]">{t('capacity.measured', { time: formatDate(usage.measuredAt) })}</span>
         <div className="flex gap-2">
           <Button size="sm" variant="ghost" onClick={refresh} disabled={query.isFetching}>
-            <RefreshCw className={`size-3.5 ${query.isFetching ? 'animate-spin' : ''}`} />{t('common.refresh')}
+            <RefreshCw className={`size-3.5 ${query.isFetching ? 'motion-safe:animate-spin' : ''}`} />{t('common.refresh')}
           </Button>
           <Button size="sm" variant="secondary" onClick={onClose}>{t('common.close')}</Button>
         </div>

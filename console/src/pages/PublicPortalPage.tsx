@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, Search, X } from 'lucide-react';
+import { ArrowRight, Compass, Search, X } from 'lucide-react';
 import { listFormats, listRepositories } from '../client/sdk.gen';
+import { EmptyState } from '../components/ui/EmptyState';
 import { ErrorState } from '../components/ui/ErrorState';
 import { Button } from '../components/ui/Button';
 import { RepositoryClientEndpoint } from '../components/RepositoryClientEndpoint';
@@ -11,6 +12,7 @@ import { TextInput } from '../components/ui/Input';
 import { PageHeader } from '../components/ui/PageHeader';
 import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { AppSelect } from '../components/ui/Select';
+import { ListSkeleton } from '../components/ui/TableSkeleton';
 import { formatBytes, unwrap } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 
@@ -148,18 +150,34 @@ export function PublicPortalPage() {
       {reposQuery.isError ? (
         <ErrorState error={reposQuery.error} onRetry={() => void reposQuery.refetch()} />
       ) : reposQuery.isPending ? (
-        <p role="status" className="px-6 py-10 text-center text-xs text-[var(--text-muted)]">{t('common.loading')}</p>
+        <div role="status" aria-label={t('common.loading')}><ListSkeleton rows={5} /></div>
       ) : filtered.length === 0 ? (
-        <div className="px-6 py-16 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-          {t('public.empty')}
-        </div>
+        <EmptyState
+          icon={<Compass className="h-4 w-4" />}
+          title={t('public.empty')}
+          action={
+            hasFilters ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setFormatFilter('__all__');
+                  setTypeFilter('all');
+                  setSearch('');
+                }}
+              >
+                {t('common.clearFilters')}
+              </Button>
+            ) : undefined
+          }
+        />
       ) : (
         <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
           {filtered.map((repo) => {
             return (
               <div
                 key={repo.id}
-                className="lin-row flex flex-wrap items-center justify-between gap-4 px-6 py-3"
+                className="lin-row flex flex-wrap items-center justify-between gap-4 px-4 py-3 md:px-6"
                 style={{ borderColor: 'var(--border-subtle)' }}
               >
                 <div className="flex min-w-0 flex-1 items-center gap-3">

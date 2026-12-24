@@ -411,12 +411,7 @@ export function MultiFileUploadModal({
                         }
                         placeholder={t('upload.targetPathPlaceholder')}
                         aria-label={t('upload.targetPathPlaceholder')}
-                        className="h-7 w-full rounded border px-2 font-mono text-[11px] outline-none focus:border-[var(--accent)]"
-                        style={{
-                          backgroundColor: 'var(--bg-subtle)',
-                          borderColor: 'var(--border-subtle)',
-                          color: 'var(--text-primary)',
-                        }}
+                        className="h-7 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 font-mono text-[11px] text-[var(--text-primary)] outline-none transition-[border-color,box-shadow] duration-120 hover:border-[var(--border-hover)] focus:border-[var(--accent)] focus:shadow-[0_0_0_2px_var(--accent-soft)]"
                       />
                     ) : (
                       <div className="truncate font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>

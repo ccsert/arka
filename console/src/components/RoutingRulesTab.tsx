@@ -130,7 +130,7 @@ export function RoutingRulesTab() {
       {deleteConflict && (
         <div
           role="alert"
-          className="border-b px-6 py-3 text-xs"
+          className="border-b px-4 py-3 text-xs md:px-6"
           style={{
             backgroundColor: 'var(--status-warning-bg)',
             borderColor: 'var(--status-warning-border)',
@@ -240,7 +240,7 @@ export function RoutingRulesTab() {
                     const matchers = rule.matchers ?? [];
                     return (
                       <tr key={rule.id} className="lin-row" style={{ borderColor: 'var(--border-subtle)' }}>
-                        <td className="px-5 py-3 align-top">
+                        <td className="px-6 py-3 align-top">
                           <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
                             {rule.name}
                           </div>
@@ -288,7 +288,7 @@ export function RoutingRulesTab() {
                         >
                           {formatDate(rule.updatedAt)}
                         </td>
-                        <td className="whitespace-nowrap px-5 py-3 text-right align-top">
+                        <td className="whitespace-nowrap px-6 py-3 text-right align-top">
                           <div className="inline-flex items-center gap-1">
                             <Button
                               size="sm"
@@ -473,7 +473,7 @@ function RoutingRuleDialog({
                     setMode(opt.value);
                     setTestResult(null);
                   }}
-                  className="flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors"
+                  className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors ${selected ? '' : 'hover:border-[var(--border-hover)] hover:bg-[var(--bg-hover)]'}`}
                   style={{
                     borderColor: selected ? 'var(--accent)' : 'var(--border-subtle)',
                     backgroundColor: selected ? 'var(--accent-soft)' : 'var(--bg-surface)',

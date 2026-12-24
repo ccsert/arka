@@ -66,7 +66,7 @@ export function AssetDownloadLink({ path, filename, authenticated, compact = fal
       : compact
       ? 'inline-flex rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
       : 'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-[var(--border-strong)] px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'}>
-    {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+    {busy ? <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" /> : <Download className="h-3.5 w-3.5" />}
     {!compact && <bdi>{busy ? t('common.cancel') : label}</bdi>}
   </a>;
 }

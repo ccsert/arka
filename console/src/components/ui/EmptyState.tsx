@@ -21,10 +21,11 @@ export function EmptyState({
       }`}
     >
       <span
-        className="mb-2.5 flex h-9 w-9 items-center justify-center rounded-lg border"
+        className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg border"
         style={{
           backgroundColor: 'var(--bg-subtle)',
           borderColor: 'var(--border-subtle)',
+          boxShadow: 'var(--shadow-card-highlight)',
           color: 'var(--text-muted)',
         }}
       >

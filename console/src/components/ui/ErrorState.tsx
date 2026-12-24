@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, RefreshCw, ShieldOff } from 'lucide-react';
 import { extractErrorInfo } from '../../lib/clipboard';
 import { useI18n } from '../../lib/i18n';
@@ -23,6 +23,7 @@ export function ErrorState({
   compact?: boolean;
 }) {
   const { t } = useI18n();
+  const navigate = useNavigate();
   const { message, requestId } = extractErrorInfo(error, t('error.genericDesc'));
 
   return (
@@ -61,13 +62,11 @@ export function ErrorState({
         </div>
       )}
       {(onRetry || onReload || backTo) && (
-        <div className="mt-4 flex items-center gap-2">
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
           {backTo && (
-            <Link to={backTo}>
-              <Button size="sm" variant="secondary">
-                {backLabel ?? t('common.back')}
-              </Button>
-            </Link>
+            <Button size="sm" variant="secondary" onClick={() => navigate(backTo)}>
+              {backLabel ?? t('common.back')}
+            </Button>
           )}
           {onRetry && (
             <Button size="sm" variant="primary" onClick={onRetry}>
@@ -88,6 +87,7 @@ export function ErrorState({
 
 export function ForbiddenState() {
   const { t } = useI18n();
+  const navigate = useNavigate();
   return (
     <div className="flex flex-col items-center justify-center px-6 py-20 text-center">
       <span
@@ -116,17 +116,13 @@ export function ForbiddenState() {
       <p className="mt-1 max-w-md text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
         {t('rbac.forbiddenDesc')}
       </p>
-      <div className="mt-5 flex items-center gap-2">
-        <Link to="/">
-          <Button size="sm" variant="primary">
-            {t('rbac.backHome')}
-          </Button>
-        </Link>
-        <Link to="/repositories">
-          <Button size="sm" variant="secondary">
-            {t('nav.repositories')}
-          </Button>
-        </Link>
+      <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+        <Button size="sm" variant="primary" onClick={() => navigate('/')}>
+          {t('rbac.backHome')}
+        </Button>
+        <Button size="sm" variant="secondary" onClick={() => navigate('/repositories')}>
+          {t('nav.repositories')}
+        </Button>
       </div>
     </div>
   );

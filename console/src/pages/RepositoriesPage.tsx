@@ -313,7 +313,7 @@ export function RepositoriesPage() {
       </div>
 
       {isAdmin && selected.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-6 py-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2 text-xs md:px-6">
           <span className="mr-1 font-medium tabular-nums" role="status">{t('repos.bulkSelected', { count: selected.length })}</span>
           <RepositoryBatch selected={selected} />
           <Button size="sm" variant="secondary" disabled={selected.every((repo) => repo.anonymousRead)}
@@ -509,8 +509,7 @@ export function RepositoriesPage() {
                             repo.writePolicy !== 'deny' && (
                               <Link
                                 to={`/repositories/${repo.id}?action=upload`}
-                                className="rounded p-1 transition-colors hover:bg-[var(--bg-hover)]"
-                                style={{ color: 'var(--text-muted)' }}
+                                className="rounded p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                                 title={t('repos.actionUpload')}
                                 aria-label={t('repos.actionUpload')}
                               >
@@ -520,8 +519,7 @@ export function RepositoriesPage() {
                           {hasRepoAction(repo, 'admin') && (
                             <Link
                               to={`/repositories/${repo.id}?tab=settings`}
-                              className="rounded p-1 transition-colors hover:bg-[var(--bg-hover)]"
-                              style={{ color: 'var(--text-muted)' }}
+                              className="rounded p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                               title={t('repos.actionSettings')}
                               aria-label={t('repos.actionSettings')}
                             >
@@ -532,8 +530,7 @@ export function RepositoriesPage() {
                             <button
                               type="button"
                               onClick={() => setPendingDelete({ id: repo.id, name: repo.name })}
-                              className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--status-danger-bg)]"
-                              style={{ color: 'var(--text-muted)' }}
+                              className="cursor-pointer rounded p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-text)]"
                               title={t('common.delete')}
                               aria-label={t('common.delete')}
                             >
@@ -549,7 +546,7 @@ export function RepositoriesPage() {
             </tbody>
           </table>
           {lastPage > 0 && (
-            <div className="flex items-center justify-end gap-3 px-4 py-2 text-xs">
+            <div className="flex items-center justify-end gap-3 border-t border-[var(--border-subtle)] px-4 py-2.5 text-xs tabular-nums md:px-6">
               <Button size="sm" variant="secondary" disabled={repos.isPlaceholderData || page === 0} onClick={() => setPage(page - 1)}>{t('search.prev')}</Button>
               <span aria-live="polite">{page + 1} / {lastPage + 1}</span>
               <Button size="sm" variant="secondary" disabled={repos.isPlaceholderData || page >= lastPage} onClick={() => setPage(page + 1)}>{t('search.next')}</Button>

@@ -74,7 +74,7 @@ export function Nexus3CompatCard() {
           title={t('common.refresh')}
           onClick={() => void compatQuery.refetch()}
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${compatQuery.isFetching ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`h-3.5 w-3.5 ${compatQuery.isFetching ? 'motion-safe:animate-spin' : ''}`} />
         </Button>
       </div>
 

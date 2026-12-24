@@ -24,30 +24,21 @@ export function Button({
   const variantStyles: Record<ButtonVariant, { cls: string; style?: React.CSSProperties }> = {
     primary: {
       cls: 'text-white bg-[var(--accent-btn)] hover:bg-[var(--accent-btn-hover)]',
+      style: { boxShadow: 'var(--shadow-btn-primary)' },
     },
     success: {
-      cls: 'text-white hover:brightness-110',
-      style: { backgroundColor: 'var(--status-success-text)' },
+      cls: 'text-white bg-[var(--status-success-btn)] hover:bg-[var(--status-success-btn-hover)]',
+      style: { boxShadow: 'var(--shadow-btn-primary)' },
     },
     danger: {
-      cls: 'border hover:brightness-95',
-      style: {
-        backgroundColor: 'var(--status-danger-bg)',
-        borderColor: 'var(--status-danger-border)',
-        color: 'var(--status-danger-text)',
-      },
+      cls: 'border bg-[var(--status-danger-bg)] border-[var(--status-danger-border)] text-[var(--status-danger-text)] hover:bg-[var(--status-danger-hover-bg)] hover:border-[var(--status-danger-hover-border)]',
     },
     secondary: {
-      cls: 'border hover:bg-[var(--bg-hover)]',
-      style: {
-        backgroundColor: 'var(--bg-surface)',
-        borderColor: 'var(--border-strong)',
-        color: 'var(--text-primary)',
-      },
+      cls: 'border bg-[var(--bg-surface)] border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-hover)]',
+      style: { boxShadow: 'var(--shadow-btn-secondary)' },
     },
     ghost: {
-      cls: 'hover:bg-[var(--bg-hover)]',
-      style: { color: 'var(--text-secondary)' },
+      cls: 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
     },
   };
 
@@ -55,7 +46,7 @@ export function Button({
   return (
     <button
       {...rest}
-      className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-55 ${sizeCls} ${v.cls} ${className}`}
+      className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-[background-color,border-color,color,box-shadow,transform] duration-100 active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-55 disabled:active:scale-100 ${sizeCls} ${v.cls} ${className}`}
       style={{ ...v.style, ...rest.style }}
     >
       {children}
@@ -87,12 +78,7 @@ export function ThemeLangControls({ compact = false }: { compact?: boolean }) {
         onClick={cycleTheme}
         title={themeLabel}
         aria-label={themeLabel}
-        className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
-        style={{
-          backgroundColor: 'transparent',
-          borderColor: 'var(--border-subtle)',
-          color: 'var(--text-secondary)',
-        }}
+        className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-transparent px-2 text-xs font-medium text-[var(--text-secondary)] transition-[background-color,border-color,color,transform] duration-100 hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.98]"
       >
         <ThemeIcon className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
         {!compact && <span className="hidden sm:inline">{themeLabel}</span>}
@@ -103,12 +89,7 @@ export function ThemeLangControls({ compact = false }: { compact?: boolean }) {
         onClick={toggleLocale}
         title={langTitle}
         aria-label={langTitle}
-        className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
-        style={{
-          backgroundColor: 'transparent',
-          borderColor: 'var(--border-subtle)',
-          color: 'var(--text-secondary)',
-        }}
+        className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-transparent px-2 text-xs font-medium text-[var(--text-secondary)] transition-[background-color,border-color,color,transform] duration-100 hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.98]"
       >
         <Languages className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
         <span>{locale === 'zh-CN' ? 'EN' : '中文'}</span>

@@ -422,7 +422,7 @@ export function MigrationCutoverWorkbench({
             </span>
             {polling && (
               <StatusBadge tone="info" pulse>
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Loader2 className="h-3 w-3 motion-safe:animate-spin" />
                 {t('mig.pollingBadge', { status: job.status })}
               </StatusBadge>
             )}
@@ -453,20 +453,20 @@ export function MigrationCutoverWorkbench({
               }
               onClick={() => syncMut.mutate(currentJobWatermark)}
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${syncMut.isPending ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-3.5 w-3.5 ${syncMut.isPending ? 'motion-safe:animate-spin' : ''}`} />
               {syncMut.isPending ? t('mig.syncing') : t('mig.syncBtn')}
             </Button>
           )}
           <Button
             size="sm"
-            variant="ghost"
+            variant="secondary"
             aria-label={t('common.refresh')}
             title={t('common.refresh')}
             onClick={handleRefreshAll}
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${
-                reconcileQuery.isFetching || readinessQuery.isFetching ? 'animate-spin' : ''
+                reconcileQuery.isFetching || readinessQuery.isFetching ? 'motion-safe:animate-spin' : ''
               }`}
             />
           </Button>
@@ -623,7 +623,7 @@ export function MigrationCutoverWorkbench({
               <div className="space-y-4">
                 {/* Compact 6-KPI Hairline Strip */}
                 <div
-                  className="grid grid-cols-2 divide-y overflow-hidden rounded-lg border sm:grid-cols-3 lg:grid-cols-6 lg:divide-x lg:divide-y-0"
+                  className="grid grid-cols-2 divide-y overflow-hidden rounded-lg border sm:grid-cols-3 xl:grid-cols-6 xl:divide-x xl:divide-y-0"
                   style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
                 >
                   <KpiCell label={t('mig.kpiTotalRepos')} value={String(readinessData.total)} />
@@ -917,7 +917,7 @@ export function MigrationCutoverWorkbench({
                     disabled={isBusy}
                     onClick={() => syncMut.mutate(currentJobWatermark)}
                   >
-                    <RefreshCw className={`h-3.5 w-3.5 ${syncMut.isPending ? 'animate-spin' : ''}`} />
+                    <RefreshCw className={`h-3.5 w-3.5 ${syncMut.isPending ? 'motion-safe:animate-spin' : ''}`} />
                     {syncMut.isPending ? t('mig.syncing') : t('mig.syncBtn')}
                   </Button>
                 </div>

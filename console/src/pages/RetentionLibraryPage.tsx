@@ -18,6 +18,7 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { AppSelect } from '../components/ui/Select';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { AppSwitch } from '../components/ui/Switch';
+import { ListSkeleton } from '../components/ui/TableSkeleton';
 import { useToast } from '../components/ui/Toast';
 import { unwrap } from '../lib/api';
 import { useI18n } from '../lib/i18n';
@@ -132,11 +133,11 @@ export function RetentionLibraryPage() {
       <Button size="sm" variant="secondary" onClick={() => setOverview(true)}>{t('cleanupOverview.title')}</Button>
       {newButton}
     </>} />
-    {focus && <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-6 py-2">
+    {focus && <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2 md:px-6">
       <Link className={link} to={`/repositories/${focus.id}?tab=retention`}>{focus.name} · {t('repoDetail.tabRetention')} <ArrowUpRight className="size-3" /></Link>
     </div>}
     {library.isError || repos.isError ? <ErrorState error={library.error ?? repos.error} onRetry={() => { void library.refetch(); void repos.refetch(); }} />
-      : library.isLoading || repos.isLoading ? <p className="p-6 text-xs">{t('common.loading')}</p>
+      : library.isLoading || repos.isLoading ? <ListSkeleton rows={4} />
       : !definitions.length ? <EmptyState icon={<Archive className="size-4" />} title={t('library.empty')} description={t('library.emptyHint')} />
       : <>
         <div className="lin-toolbar flex flex-wrap items-center gap-3">
@@ -148,20 +149,20 @@ export function RetentionLibraryPage() {
             label={t('versions.include', { count: archivedCount })} />}
         </div>
         {!listed.length && <EmptyState compact title={t('library.noMatches')} />}
-        <div aria-live="polite">
+        <div aria-live="polite" className="divide-y divide-[var(--border-subtle)]">
         {listed.map((d) => {
           const family = versions.get(d.name) ?? [];
           const current = family.find((v) => !v.archived);
           const assigned = hosted.filter((r) => d.repoIds?.includes(r.id));
           const prior = assigned.length ? older(d)[0] : undefined;
-          return <section key={d.id} className="flex flex-wrap items-start justify-between gap-3 border-t border-[var(--border-subtle)] px-6 py-4">
+          return <section key={d.id} className="lin-row flex flex-wrap items-start justify-between gap-3 px-4 py-4 md:px-6">
             <div className="min-w-0 flex-1 basis-80 space-y-2">
               <div className="flex flex-wrap items-center gap-2">
-                {d.protectOnly ? <ShieldCheck className="size-4" /> : <Archive className="size-4" />}
+                {d.protectOnly ? <ShieldCheck className="size-4 text-[var(--status-success-text)]" /> : <Archive className="size-4 text-[var(--text-muted)]" />}
                 <h2 className="break-all text-sm font-semibold">{d.name}</h2>
-                <StatusBadge tone="neutral">v{d.version}</StatusBadge>
-                {d.archived && <StatusBadge tone="neutral">{t('versions.archived')}</StatusBadge>}
-                <code className="break-all text-xs">{d.pathPrefix || t('library.all')}</code>
+                <StatusBadge tone="neutral" dot={false}>v{d.version}</StatusBadge>
+                {d.archived && <StatusBadge tone="neutral" dot={false}>{t('versions.archived')}</StatusBadge>}
+                <code className="break-all rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">{d.pathPrefix || t('library.all')}</code>
               </div>
               <p className={muted}>{d.protectOnly ? t('library.protect') : t(d.keepLatest && d.maxAgeDays ? 'library.summary' : d.keepLatest ? 'library.countOnly' : 'library.ageOnly', { keep: d.keepLatest, age: d.maxAgeDays })}</p>
               <div className="flex flex-wrap gap-3">

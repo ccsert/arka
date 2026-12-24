@@ -172,7 +172,7 @@ export function AuditsPage() {
               {t('audits.exportJson')}
             </Button>
             <Button size="sm" variant="secondary" onClick={() => void audits.refetch()}>
-              <RefreshCw className={`h-3.5 w-3.5 ${audits.isFetching ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-3.5 w-3.5 ${audits.isFetching ? 'motion-safe:animate-spin' : ''}`} />
               {t('common.refresh')}
             </Button>
           </>
@@ -319,12 +319,12 @@ export function AuditsPage() {
               }}
             >
               <tr>
-                <th className="w-10 whitespace-nowrap py-2.5 pl-6 pr-1" />
-                <th className="whitespace-nowrap px-3 py-2.5">{t('audits.colTime')}</th>
-                <th className="whitespace-nowrap px-3 py-2.5">{t('audits.colActor')}</th>
-                <th className="whitespace-nowrap px-3 py-2.5">{t('audits.colAction')}</th>
-                <th className="whitespace-nowrap px-3 py-2.5">{t('audits.colTargetSummary')}</th>
-                <th className="whitespace-nowrap px-3 py-2.5">{t('audits.colOutcome')}</th>
+                <th className="w-9 whitespace-nowrap py-2.5 pl-4 pr-1 xl:w-10 xl:pl-6" />
+                <th className="whitespace-nowrap px-2.5 py-2.5 xl:px-3">{t('audits.colTime')}</th>
+                <th className="whitespace-nowrap px-2.5 py-2.5 xl:px-3">{t('audits.colActor')}</th>
+                <th className="whitespace-nowrap px-2.5 py-2.5 xl:px-3">{t('audits.colAction')}</th>
+                <th className="whitespace-nowrap px-2.5 py-2.5 xl:px-3">{t('audits.colTargetSummary')}</th>
+                <th className="whitespace-nowrap py-2.5 pl-2.5 pr-4 xl:px-3">{t('audits.colOutcome')}</th>
                 <th className="hidden whitespace-nowrap py-2.5 pl-3 pr-6 text-right xl:table-cell">
                   {t('audits.colRequestId')}
                 </th>
@@ -376,19 +376,23 @@ export function AuditsPage() {
                         }}
                         onClick={() => setExpandedId(expanded ? '' : ev.id)}
                       >
-                        <td className="py-3 pl-6 pr-1 align-top" style={{ color: 'var(--text-muted)' }}>
-                          <Button variant="ghost" size="sm" aria-expanded={expanded}
-                            aria-label={t('audits.detailTitle') + ' · ' + actionLabel}>
+                        <td className="py-2.5 pl-4 pr-1 align-top xl:pl-6" style={{ color: 'var(--text-muted)' }}>
+                          <button
+                            type="button"
+                            aria-expanded={expanded}
+                            aria-label={t('audits.detailTitle') + ' · ' + actionLabel}
+                            className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                          >
                             {expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                          </Button>
+                          </button>
                         </td>
                         <td
-                          className="tabular-nums whitespace-nowrap px-3 py-3 align-top text-xs max-md:col-start-2 max-md:row-start-3"
+                          className="tabular-nums whitespace-nowrap px-2.5 py-3 align-top text-xs xl:px-3 max-md:col-start-2 max-md:row-start-3"
                           style={{ color: 'var(--text-muted)' }}
                         >
                           {formatDate(ev.createdAt)}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-3 align-top max-md:col-span-2 max-md:col-start-2 max-md:row-start-2 max-md:whitespace-normal max-md:break-all">
+                        <td className="whitespace-nowrap px-2.5 py-3 align-top xl:px-3 max-md:col-span-2 max-md:col-start-2 max-md:row-start-2 max-md:whitespace-normal max-md:break-all">
                           <div className="flex items-center gap-1.5">
                             <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
                               {ev.actor || '—'}
@@ -407,8 +411,8 @@ export function AuditsPage() {
                             )}
                           </div>
                         </td>
-                        <td className="whitespace-nowrap px-3 py-3 align-top max-md:col-start-2 max-md:row-start-1 max-md:whitespace-normal max-md:break-words" title={ev.action}>
-                          <div className="flex flex-wrap items-center gap-2">
+                        <td className="min-w-0 max-w-44 px-2.5 py-3 align-top xl:max-w-none xl:px-3 max-md:col-start-2 max-md:row-start-1 max-md:max-w-full max-md:break-words" title={ev.action}>
+                          <div className="flex flex-wrap items-center gap-1.5 xl:gap-2">
                             <StatusBadge tone={categoryTone(meta.category)} dot={false}>
                               {categoryLabel}
                             </StatusBadge>
@@ -425,7 +429,7 @@ export function AuditsPage() {
                           </div>
                         </td>
                         <td
-                          className="min-w-0 max-w-52 px-3 py-3 align-top max-md:max-w-full 2xl:max-w-md max-md:col-span-2 max-md:col-start-2 max-md:row-start-4"
+                          className="min-w-0 max-w-40 px-2.5 py-3 align-top xl:max-w-60 xl:px-3 2xl:max-w-md max-md:col-span-2 max-md:col-start-2 max-md:row-start-4 max-md:max-w-full"
                           style={{ color: 'var(--text-secondary)' }}
                           onClick={(e) => e.stopPropagation()}
                         >
@@ -468,7 +472,7 @@ export function AuditsPage() {
                             </p>
                           )}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-3 align-top max-md:col-start-3 max-md:row-start-1">
+                        <td className="whitespace-nowrap py-3 pl-2.5 pr-4 align-top xl:px-3 max-md:col-start-3 max-md:row-start-1">
                           <StatusBadge tone={outcome.tone} variant="dot">
                             {t(outcome.labelKey)}
                           </StatusBadge>

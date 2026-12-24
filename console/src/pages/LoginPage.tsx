@@ -10,6 +10,7 @@ import { Button, ThemeLangControls } from '../components/ui/Button';
 import { TextInput } from '../components/ui/Input';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { setStoredToken, unwrap } from '../lib/api';
+import { formatRegistryVersion } from '../lib/buildVersion';
 import { useAuth } from '../lib/auth';
 import { useBranding } from '../lib/branding';
 import { useI18n } from '../lib/i18n';
@@ -80,9 +81,7 @@ export function LoginPage() {
   };
 
   const versionLabel = healthQuery.data?.version
-    ? healthQuery.data.version.startsWith('v')
-      ? healthQuery.data.version
-      : `v${healthQuery.data.version}`
+    ? formatRegistryVersion(healthQuery.data.version)
     : '';
 
   return (
@@ -166,16 +165,6 @@ export function LoginPage() {
         </div>
 
         <div className="mx-auto my-auto w-full max-w-[360px] py-8">
-          <div className="mb-6 flex items-center gap-2.5 lg:hidden">
-            <BrandLogo size={28} className="shrink-0" />
-            <span
-              className="truncate text-[16px] font-semibold tracking-[-0.02em]"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              {branding.siteName}
-            </span>
-          </div>
-
           <div className="mb-6">
             <h1
               className="text-[22px] font-semibold tracking-[-0.025em]"
@@ -194,6 +183,8 @@ export function LoginPage() {
               value={username}
               onChange={setUsername}
               required
+              autoComplete="username"
+              autoFocus
               placeholder={t('login.usernamePlaceholder')}
               leftIcon={<User className="h-3.5 w-3.5" />}
             />
@@ -203,6 +194,7 @@ export function LoginPage() {
               value={password}
               onChange={setPassword}
               required
+              autoComplete="current-password"
               placeholder={t('login.passwordPlaceholder')}
               leftIcon={<Lock className="h-3.5 w-3.5" />}
             />
@@ -286,12 +278,12 @@ export function LoginPage() {
           </div>
         </div>
 
-        <div className="flex items-center justify-between text-[11px]">
-          <StatusBadge tone={healthQuery.data ? 'success' : 'neutral'} variant="dot">
+        <div className="flex items-center justify-between gap-3 text-[11px]">
+          <StatusBadge tone={healthQuery.data ? 'success' : 'neutral'} variant="dot" className="shrink-0 whitespace-nowrap">
             {healthQuery.data ? t('login.instanceOnline') : t('login.instanceChecking')}
           </StatusBadge>
           {versionLabel && (
-            <span className="font-mono" style={{ color: 'var(--text-muted)' }}>
+            <span className="min-w-0 truncate font-mono" style={{ color: 'var(--text-muted)' }} title={versionLabel}>
               {versionLabel}
             </span>
           )}

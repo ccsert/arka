@@ -124,8 +124,12 @@ export function HoldManager({ id, name, busy, changed }: {
   const reset = (n: number) => { select([]); go(n); };
   return <>
     <Button size="sm" variant="secondary" disabled={busy} onClick={() => { reset(0); setOpen(true); void query.refetch(); }}>
-      {t('holds.list')}{page && <> · {page.total}</>}
-      {Boolean(page?.expiring) && <span className="text-[var(--status-warning-text)]">{t('holds.soon', { count: page?.expiring ?? 0 })}</span>}
+      <span>{t('holds.list')}{page && <> · {page.total}</>}</span>
+      {Boolean(page?.expiring) && (
+        <span className="border-l border-[var(--border-subtle)] pl-1.5 text-[var(--status-warning-text)]">
+          {t('holds.soon', { count: page?.expiring ?? 0 })}
+        </span>
+      )}
     </Button>
     {open && <Modal open size="xl" title={t('holds.list')} description={name} onOpenChange={setOpen}>
       <div className="space-y-3">

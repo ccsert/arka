@@ -77,7 +77,7 @@ export function AssetSbomSection({
   const [expanded, setExpanded] = useState(false);
   if (!expanded && !doc && emptyAssessment && (sbomQuery.isSuccess || isNotFound)) {
     return (
-      <section data-testid="asset-sbom-section" className="flex flex-wrap items-center justify-between gap-2 px-6 py-2 text-xs text-[var(--text-muted)]">
+      <section data-testid="asset-sbom-section" className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs text-[var(--text-muted)] md:px-6">
         <span>{t('sbom.emptyOrRestricted')}</span>
         <Button size="sm" variant="ghost" onClick={() => setExpanded(true)}>{t('sbom.inspectorTitle')}</Button>
       </section>
@@ -86,7 +86,7 @@ export function AssetSbomSection({
 
   return (
     <section
-      className="px-6 py-4"
+      className="px-4 py-4 md:px-6"
       style={{ borderColor: 'var(--border-subtle)' }}
       data-testid="asset-sbom-section"
     >

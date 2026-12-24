@@ -30,6 +30,7 @@ import { TextInput } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
 import { NumberInput } from '../components/ui/NumberInput';
 import { PageHeader } from '../components/ui/PageHeader';
+import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { AppSelect } from '../components/ui/Select';
 import { StatusBadge, type StatusTone } from '../components/ui/StatusBadge';
 import { AppSwitch } from '../components/ui/Switch';
@@ -285,7 +286,7 @@ export function JobsPage() {
         actions={
           <>
             <Button size="sm" variant="secondary" onClick={() => void jobsQuery.refetch()}>
-              <RefreshCw className={`h-3.5 w-3.5 ${jobsQuery.isFetching ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-3.5 w-3.5 ${jobsQuery.isFetching ? 'motion-safe:animate-spin' : ''}`} />
               {t('common.refresh')}
             </Button>
             <Button size="sm" variant="primary" onClick={() => setDispatchOpen(true)}>
@@ -387,80 +388,76 @@ export function JobsPage() {
         </form>
       </Modal>
 
-      <div role="group" aria-label={t('jobs.attentionFilter')} className="flex flex-wrap gap-1.5 border-b border-[var(--border-subtle)] px-4 py-2 md:px-6">
-        {attentionFilters.map((value) => <Button key={value} type="button" size="sm" variant={attention === value ? 'secondary' : 'ghost'}
-          aria-pressed={attention === value} onClick={() => changeAttention(value)}>
-          {t(value === 'open' ? 'jobs.openFailures' : value === 'acknowledged' ? 'jobs.archivedFailures' : 'jobs.allJobs')}
-        </Button>)}
-      </div>
-      {/* Compact single-row filter bar */}
-      <div className="lin-toolbar flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <AppSelect
-            value={kindFilter}
-            onValueChange={(v) => {
-              if (v === '__all__' || (JOB_KINDS as readonly string[]).includes(v)) {
-                setKindFilter(v as '__all__' | JobKind);
-                setPage(0);
-              }
-            }}
-            className="w-48"
-            options={[
-              { value: '__all__', label: t('jobs.allKinds') },
-              ...JOB_KINDS.map((k) => ({ value: k, label: kindLabel(k) })),
-            ]}
-          />
+      {/* Compact filter bar */}
+      <div className="lin-toolbar space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <div role="group" aria-label={t('jobs.attentionFilter')}>
+              <SegmentedControl
+                value={attention}
+                onChange={changeAttention}
+                options={attentionFilters.map((value) => ({
+                  value,
+                  label: t(
+                    value === 'open'
+                      ? 'jobs.openFailures'
+                      : value === 'acknowledged'
+                        ? 'jobs.archivedFailures'
+                        : 'jobs.allJobs',
+                  ),
+                }))}
+              />
+            </div>
 
-          {!attention && <div
-            className="inline-flex flex-wrap rounded-md border p-0.5"
-            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-          >
-            <button
-              type="button"
-              onClick={() => { setStatusFilter(''); setPage(0); }}
-              className="h-6.5 cursor-pointer rounded px-2 text-xs font-medium transition-colors"
-              style={{
-                backgroundColor: statusFilter === '' ? 'var(--bg-active)' : 'transparent',
-                color: statusFilter === '' ? 'var(--text-primary)' : 'var(--text-muted)',
+            <AppSelect
+              value={kindFilter}
+              onValueChange={(v) => {
+                if (v === '__all__' || (JOB_KINDS as readonly string[]).includes(v)) {
+                  setKindFilter(v as '__all__' | JobKind);
+                  setPage(0);
+                }
+              }}
+              className="w-48"
+              options={[
+                { value: '__all__', label: t('jobs.allKinds') },
+                ...JOB_KINDS.map((k) => ({ value: k, label: kindLabel(k) })),
+              ]}
+            />
+
+            {!attention && (
+              <SegmentedControl
+                value={statusFilter}
+                onChange={(s) => {
+                  setStatusFilter(s);
+                  setPage(0);
+                }}
+                options={[
+                  { value: '' as const, label: t('jobs.allStatuses') },
+                  ...JOB_STATUSES.map((s) => ({
+                    value: s,
+                    label: statusLabel(s),
+                    dotColor: statusDotColor(s),
+                  })),
+                ]}
+              />
+            )}
+          </div>
+
+          {(kindFilter !== '__all__' || statusFilter !== '') && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setKindFilter('__all__');
+                setStatusFilter('');
+                setPage(0);
               }}
             >
-              {t('jobs.allStatuses')}
-            </button>
-            {JOB_STATUSES.map((s) => {
-              const active = statusFilter === s;
-              return (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => { setStatusFilter(s); setPage(0); }}
-                  className="inline-flex h-6.5 cursor-pointer items-center gap-1.5 rounded px-2 text-xs font-medium transition-colors"
-                  style={{
-                    backgroundColor: active ? 'var(--bg-active)' : 'transparent',
-                    color: active ? 'var(--text-primary)' : 'var(--text-muted)',
-                  }}
-                >
-                  <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: statusDotColor(s) }} />
-                  <span>{statusLabel(s)}</span>
-                </button>
-              );
-            })}
-          </div>}
+              <X className="h-3 w-3" />
+              {t('common.clearFilters')}
+            </Button>
+          )}
         </div>
-
-        {(kindFilter !== '__all__' || statusFilter !== '') && (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              setKindFilter('__all__');
-              setStatusFilter('');
-              setPage(0);
-            }}
-          >
-            <X className="h-3 w-3" />
-            {t('common.clearFilters')}
-          </Button>
-        )}
       </div>
 
       {/* Full-bleed Jobs table */}
@@ -707,7 +704,7 @@ export function JobsPage() {
       )}
 
       {(page > 0 || totalJobs > JOB_PAGE_SIZE) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-6 py-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-4 py-2.5 text-xs md:px-6">
           <span>{t('jobs.pageCount', { page: page + 1, total: totalJobs })}</span>
           <div className="flex gap-2">
             <Button size="sm" variant="secondary" disabled={page === 0 || jobsQuery.isFetching}

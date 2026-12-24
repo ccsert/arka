@@ -162,7 +162,7 @@ export function StoragePoolsPage() {
 
       {deleteError && (
         <div
-          className="flex items-center justify-between border-b px-6 py-2.5 text-xs"
+          className="flex items-center justify-between border-b px-4 py-2.5 text-xs md:px-6"
           style={{
             backgroundColor: 'var(--status-danger-bg)',
             borderColor: 'var(--status-danger-border)',
@@ -493,8 +493,7 @@ export function StoragePoolsPage() {
                         <button
                           type="button"
                           onClick={() => openEdit(pool)}
-                          className="cursor-pointer rounded p-1.5 transition-colors hover:bg-[var(--bg-hover)]"
-                          style={{ color: 'var(--text-muted)' }}
+                          className="cursor-pointer rounded p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                           title={t('pools.edit')}
                           aria-label={t('pools.edit')}
                         >
@@ -504,8 +503,7 @@ export function StoragePoolsPage() {
                           type="button"
                           disabled={pool.isDefault || deleteMut.isPending}
                           onClick={() => setPendingDelete(pool)}
-                          className="cursor-pointer rounded p-1.5 transition-colors hover:bg-[var(--status-danger-bg)] disabled:cursor-not-allowed disabled:opacity-35"
-                          style={{ color: 'var(--text-muted)' }}
+                          className="cursor-pointer rounded p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-text)] disabled:cursor-not-allowed disabled:opacity-35"
                           title={t('common.delete')}
                           aria-label={t('common.delete')}
                         >

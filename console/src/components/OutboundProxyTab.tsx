@@ -82,7 +82,7 @@ export function OutboundProxyTab() {
 
   if (proxyQuery.isError) {
     return (
-      <div className="px-6 py-5">
+      <div className="px-4 py-5 md:px-6">
         <ErrorState error={proxyQuery.error} onRetry={() => void proxyQuery.refetch()} />
       </div>
     );
@@ -146,7 +146,7 @@ export function OutboundProxyTab() {
             leftIcon={<Globe className="h-3.5 w-3.5" />}
           />
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2">
             <TextInput
               label={t('outboundProxy.fieldUsername')}
               value={username}

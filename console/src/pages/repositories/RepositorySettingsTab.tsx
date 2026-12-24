@@ -361,7 +361,7 @@ export function RepositorySettingsTab({ repo, active, isAdmin, canManageRouting,
                 disabled={reindexMut.isPending}
                 onClick={() => reindexMut.mutate()}
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${reindexMut.isPending ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`h-3.5 w-3.5 ${reindexMut.isPending ? 'motion-safe:animate-spin' : ''}`} />
                 {t('repoDetail.reindexBtn')}
               </Button>
             </div>

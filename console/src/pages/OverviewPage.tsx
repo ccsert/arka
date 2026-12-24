@@ -37,6 +37,7 @@ import {
   resolveActionMeta,
 } from '../lib/auditCatalog';
 import { formatBytes, formatDate, unwrap } from '../lib/api';
+import { formatRegistryVersion } from '../lib/buildVersion';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 
@@ -229,7 +230,7 @@ export function OverviewPage() {
       </div>
 
       {/* Compact Active Format Distribution Strip */}
-      <section className="px-6 py-3.5" style={{ borderColor: 'var(--border-subtle)' }}>
+      <section className="px-4 py-3.5 md:px-6" style={{ borderColor: 'var(--border-subtle)' }}>
         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
@@ -283,11 +284,12 @@ export function OverviewPage() {
                 <Link
                   key={fmt.name}
                   to={`/repositories?format=${encodeURIComponent(fmt.name)}`}
-                  className="inline-flex items-center gap-2 rounded-md border py-1 pr-2 pl-1.5 text-xs transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
+                  className="inline-flex items-center gap-2 rounded-md border py-1 pr-2 pl-1.5 text-xs transition-[background-color,border-color,transform] duration-100 hover:border-[var(--border-hover)] hover:bg-[var(--bg-hover)] active:scale-[0.985]"
                   style={{
                     backgroundColor: 'var(--bg-surface)',
                     borderColor: count > 0 ? 'var(--border-strong)' : 'var(--border-subtle)',
-                    opacity: count > 0 ? 1 : 0.72,
+                    boxShadow: count > 0 ? 'var(--shadow-btn-secondary)' : undefined,
+                    opacity: count > 0 ? 1 : 0.7,
                   }}
                 >
                   <FormatIcon format={fmt.name} size="sm" framed />
@@ -319,7 +321,7 @@ export function OverviewPage() {
         <div className="divide-y lg:col-span-7" style={{ borderColor: 'var(--border-subtle)' }}>
           <section style={{ borderColor: 'var(--border-subtle)' }}>
             <div
-              className="flex items-center justify-between border-b px-6 py-2.5"
+              className="flex items-center justify-between border-b px-4 py-2.5 md:px-6"
               style={{
                 backgroundColor: 'var(--bg-subtle)',
                 borderColor: 'var(--border-subtle)',
@@ -353,7 +355,7 @@ export function OverviewPage() {
                   return (
                     <div
                       key={repo.id}
-                      className="lin-row flex flex-nowrap items-center justify-between gap-3 px-6 py-2.5"
+                      className="lin-row flex flex-nowrap items-center justify-between gap-3 px-4 py-2.5 md:px-6"
                       style={{ borderColor: 'var(--border-subtle)' }}
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -402,7 +404,7 @@ export function OverviewPage() {
           {isAdmin && (
             <section style={{ borderColor: 'var(--border-subtle)' }}>
               <div
-                className="flex items-center justify-between border-b px-6 py-2.5"
+                className="flex items-center justify-between border-b px-4 py-2.5 md:px-6"
                 style={{
                   backgroundColor: 'var(--bg-subtle)',
                   borderColor: 'var(--border-subtle)',
@@ -446,36 +448,36 @@ export function OverviewPage() {
                     return (
                       <div
                         key={ev.id}
-                        className="lin-row flex flex-nowrap items-center justify-between gap-2 px-6 py-2.5 text-xs"
+                        className="lin-row flex flex-nowrap items-center justify-between gap-2.5 px-4 py-2.5 text-xs md:px-6"
                         style={{ borderColor: 'var(--border-subtle)' }}
                       >
-                        <div className="flex min-w-0 flex-1 items-center gap-2">
-                          <StatusBadge tone={outcome.tone} dot={false} className="shrink-0">
+                        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+                          <StatusBadge tone={outcome.tone} variant="dot" className="shrink-0">
                             {t(outcome.labelKey)}
                           </StatusBadge>
-                          <StatusBadge tone={categoryTone(meta.category)} dot={false} className="hidden shrink-0 sm:inline-flex">
+                          <StatusBadge tone={categoryTone(meta.category)} dot={false} className="hidden shrink-0 xl:inline-flex">
                             {t(getCategoryLabelKey(meta.category))}
                           </StatusBadge>
                           <span
-                            className="shrink-0 font-medium"
+                            className="min-w-0 truncate font-medium"
                             style={{ color: 'var(--text-primary)' }}
                             title={ev.action}
                           >
                             {actionLabel}
                           </span>
                           <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>·</span>
-                          <span className="shrink-0" style={{ color: 'var(--text-secondary)' }}>{ev.actor}</span>
+                          <span className="shrink-0 truncate max-w-24" style={{ color: 'var(--text-secondary)' }} title={ev.actor}>{ev.actor}</span>
                           {matchedRepo ? (
                             <Link
                               to={`/repositories/${matchedRepo.id}`}
-                              className="min-w-0 truncate text-[11px] font-medium hover:underline"
+                              className="hidden min-w-0 truncate text-[11px] font-medium hover:underline xl:inline"
                               style={{ color: 'var(--accent-text)' }}
                             >
                               {matchedRepo.name}
                             </Link>
                           ) : summary.resourceName && summary.resourceName !== '—' ? (
                             <span
-                              className="min-w-0 truncate text-[11px]"
+                              className="hidden min-w-0 truncate text-[11px] xl:inline"
                               style={{ color: 'var(--text-muted)' }}
                               title={`${ev.resourceType}:${ev.resourceId}`}
                             >
@@ -537,7 +539,7 @@ export function OverviewPage() {
                         {ready.data.replicaId}
                       </div>
                       <div className="font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                        Arka v{ready.data.version}
+                        Arka {formatRegistryVersion(ready.data.version)}
                       </div>
                     </div>
                     <StatusBadge tone={ready.data.status === 'ready' ? 'success' : 'danger'}>
@@ -617,7 +619,7 @@ export function OverviewPage() {
                   <ErrorState compact error={jobsQuery.error} onRetry={() => void jobsQuery.refetch()} />
                 ) : jobStats ? (
                   <>
-                    <div className="grid grid-cols-4 gap-2">
+                    <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
                       <MiniMetric
                         label={t('overview.jobsRunning')}
                         value={jobStats.running}
@@ -743,12 +745,12 @@ export function OverviewPage() {
 
 function KpiCell({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className="px-6 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
+    <div className="px-4 py-4 md:px-6" style={{ borderColor: 'var(--border-subtle)' }}>
       <div className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
         {label}
       </div>
       <div
-        className="tabular-nums mt-1 text-[26px] font-semibold tracking-tight"
+        className="tabular-nums mt-1.5 text-[26px] leading-8 font-semibold tracking-[-0.025em]"
         style={{ color: 'var(--text-primary)' }}
       >
         {value}

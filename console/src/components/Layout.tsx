@@ -290,14 +290,10 @@ function LayoutShell() {
         }}
         title={`${t('common.search').replace('...', '')} (${shortcutLabel})`}
         aria-label={t('common.search').replace('...', '')}
-        className={`mb-3 flex h-7.5 w-full cursor-pointer items-center rounded-md border text-xs transition-colors hover:bg-[var(--bg-hover)] ${
+        className={`mb-3 flex h-8 w-full cursor-pointer items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-muted)] transition-[background-color,border-color,color] duration-120 hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)] ${
           compact ? 'justify-center px-0' : 'justify-between px-2.5'
         }`}
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-subtle)',
-          color: 'var(--text-muted)',
-        }}
+        style={{ boxShadow: 'var(--shadow-btn-secondary)' }}
       >
         <span className="flex items-center gap-1.5 truncate">
           <Search className="h-3.5 w-3.5 shrink-0" />
@@ -328,7 +324,7 @@ function LayoutShell() {
                     end={item.end}
                     title={compact ? item.label : undefined}
                     aria-label={item.label}
-                    className={`flex h-8 items-center rounded-md text-[13px] font-medium transition-colors hover:bg-[var(--bg-hover)] ${
+                    className={`group relative flex h-8 items-center rounded-md text-[13px] font-medium transition-colors hover:bg-[var(--bg-hover)] ${
                       compact ? 'justify-center px-0' : 'gap-2.5 px-2.5'
                     }`}
                     style={({ isActive }) => ({
@@ -338,8 +334,15 @@ function LayoutShell() {
                   >
                     {({ isActive }) => (
                       <>
+                        {isActive && !compact && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full"
+                            style={{ backgroundColor: 'var(--accent)' }}
+                          />
+                        )}
                         <Icon
-                          className="h-3.5 w-3.5 shrink-0"
+                          className="h-3.5 w-3.5 shrink-0 transition-colors"
                           style={{ color: isActive ? 'var(--accent)' : 'var(--text-muted)' }}
                         />
                         {!compact && <span className="truncate">{item.label}</span>}
@@ -467,17 +470,17 @@ function LayoutShell() {
       {/* Mobile / Tablet Navigation Drawer (<1024px) */}
       <Dialog.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/45 lg:hidden" />
+          <Dialog.Overlay className="lin-scrim fixed inset-0 z-40 lg:hidden" />
           <Dialog.Content
-            className="fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r px-3 py-3 lg:hidden"
+            className="lin-drawer-animate fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r px-3 py-3 outline-none lg:hidden"
             style={{
               backgroundColor: 'var(--bg-app)',
               borderColor: 'var(--border-subtle)',
               boxShadow: 'var(--shadow-dialog)',
             }}
           >
-            <Dialog.Title className="sr-only">Navigation</Dialog.Title>
-            <Dialog.Description className="sr-only">Arka workspace navigation drawer</Dialog.Description>
+            <Dialog.Title className="sr-only">{t('nav.drawerTitle')}</Dialog.Title>
+            <Dialog.Description className="sr-only">{t('nav.drawerDesc')}</Dialog.Description>
             <div className="mb-1 flex justify-end">
               <Dialog.Close
                 aria-label={t('common.close')}

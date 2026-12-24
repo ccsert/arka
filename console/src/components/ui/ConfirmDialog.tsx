@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { AlertTriangle, ShieldAlert, X } from 'lucide-react';
 import { useI18n } from '../../lib/i18n';
@@ -44,6 +44,7 @@ export function ConfirmDialog({
   children,
 }: ConfirmDialogProps) {
   const { t } = useI18n();
+  const contentRef = useRef<HTMLDivElement>(null);
   const [typed, setTyped] = useState('');
   const [acknowledged, setAcknowledged] = useState(false);
 
@@ -74,11 +75,22 @@ export function ConfirmDialog({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
-        <Dialog.Content onCloseAutoFocus={(event) => {
-          const el = returnFocusTo?.();
-          if (el && !el.matches(':disabled')) { event.preventDefault(); el.focus(); }
-        }} className="lin-dialog fixed top-1/2 left-1/2 z-50 max-h-[88vh] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl p-5">
+        <Dialog.Overlay className="lin-scrim fixed inset-0 z-50" />
+        <Dialog.Content
+          ref={contentRef}
+          data-arka-modal
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            const textField = contentRef.current?.querySelector<HTMLInputElement>('input:not([disabled])');
+            if (textField) textField.focus({ preventScroll: true });
+            else contentRef.current?.focus({ preventScroll: true });
+          }}
+          onCloseAutoFocus={(event) => {
+            const el = returnFocusTo?.();
+            if (el && !el.matches(':disabled')) { event.preventDefault(); el.focus(); }
+          }}
+          className="lin-dialog lin-dialog-animate fixed inset-0 z-50 m-auto h-fit max-h-[88dvh] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-xl p-5"
+        >
           <div className="mb-3 flex items-start justify-between gap-3">
             <div className="flex items-start gap-2.5">
               <span
@@ -161,7 +173,10 @@ export function ConfirmDialog({
             </div>
           )}
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div
+            className="flex justify-end gap-2 border-t pt-3.5"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
             <Dialog.Close asChild>
               <Button type="button" variant="secondary" disabled={loading}>
                 {cancelLabel ?? t('common.cancel')}

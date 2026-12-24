@@ -254,7 +254,7 @@ export function MigrationJobsTab({
                           style={{ backgroundColor: 'var(--bg-active)' }}
                         >
                           <div
-                            className={`h-full rounded-full transition-all ${streamingFull ? 'animate-pulse' : ''}`}
+                            className={`h-full rounded-full transition-all ${streamingFull ? 'motion-safe:animate-pulse' : ''}`}
                             style={{
                               width: `${pct}%`,
                               backgroundColor:

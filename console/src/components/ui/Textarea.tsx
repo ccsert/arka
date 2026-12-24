@@ -54,16 +54,13 @@ export function Textarea({
         placeholder={placeholder}
         required={required}
         disabled={disabled}
-        className={`w-full rounded-md border px-2.5 py-2 text-xs outline-none transition-colors placeholder:text-[var(--text-muted)] ${
-          mono ? 'font-mono' : ''
-        }`}
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: focused ? 'var(--accent)' : 'var(--border-strong)',
-          boxShadow: focused ? '0 0 0 2px var(--accent-soft)' : 'none',
-          color: 'var(--text-primary)',
-          opacity: disabled ? 0.55 : 1,
-        }}
+        className={`w-full rounded-md border bg-[var(--bg-surface)] px-2.5 py-2 text-xs text-[var(--text-primary)] outline-none transition-[border-color,box-shadow] duration-120 placeholder:text-[var(--text-muted)] ${
+          focused
+            ? 'border-[var(--accent)] shadow-[0_0_0_2px_var(--accent-soft)]'
+            : disabled
+              ? 'border-[var(--border-strong)] opacity-55'
+              : 'border-[var(--border-strong)] hover:border-[var(--border-hover)]'
+        } ${mono ? 'font-mono' : ''}`}
       />
       {hint && (
         <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>

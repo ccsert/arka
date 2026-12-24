@@ -52,10 +52,10 @@ const edgeTypes = { route: RoutedEdge };
 function Zoom() {
   const { zoomIn, zoomOut, fitView } = useReactFlow();
   const { t } = useI18n();
-  return <Panel position="bottom-left" className="flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-    <Button size="sm" variant="ghost" aria-label={t('dag.out')} title={t('dag.out')} onClick={() => void zoomOut()}><Minus size={14} /></Button>
-    <Button size="sm" variant="ghost" aria-label={t('dag.in')} title={t('dag.in')} onClick={() => void zoomIn()}><Plus size={14} /></Button>
-    <Button size="sm" variant="ghost" aria-label={t('dag.fit')} title={t('dag.fit')} onClick={() => void fitView({ padding: 0.12 })}><Focus size={14} /></Button>
+  return <Panel position="bottom-left" className="flex divide-x divide-[var(--border-subtle)] overflow-hidden rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xs">
+    <Button size="sm" variant="ghost" className="rounded-none" aria-label={t('dag.out')} title={t('dag.out')} onClick={() => void zoomOut()}><Minus size={14} /></Button>
+    <Button size="sm" variant="ghost" className="rounded-none" aria-label={t('dag.in')} title={t('dag.in')} onClick={() => void zoomIn()}><Plus size={14} /></Button>
+    <Button size="sm" variant="ghost" className="rounded-none" aria-label={t('dag.fit')} title={t('dag.fit')} onClick={() => void fitView({ padding: 0.12 })}><Focus size={14} /></Button>
   </Panel>;
 }
 

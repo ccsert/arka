@@ -206,12 +206,14 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
                     </div>
                   )}
                 </div>
-                {repo.type === 'hosted' && (notConfigured || saved?.fileProtectionSupported) &&
-                  <HoldManager key={id} id={id} name={repo.name} busy={busy} changed={() => runRetentionMut.reset()} />}
-                <RetentionHistory key={id} id={id} name={repo.name} />
-                {repo.type === 'hosted' && <Link to={`/retention?repo=${id}`} className="inline-flex items-center gap-1 text-xs text-[var(--accent)] hover:underline">
-                  {t('nav.retention')} <ArrowRight className="size-3" />
-                </Link>}
+                <div className="flex flex-wrap items-center gap-2">
+                  {repo.type === 'hosted' && (notConfigured || saved?.fileProtectionSupported) &&
+                    <HoldManager key={id} id={id} name={repo.name} busy={busy} changed={() => runRetentionMut.reset()} />}
+                  <RetentionHistory key={id} id={id} name={repo.name} />
+                  {repo.type === 'hosted' && <Link to={`/retention?repo=${id}`} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--bg-hover)] hover:underline">
+                    {t('nav.retention')} <ArrowRight className="size-3" />
+                  </Link>}
+                </div>
               </div>
 
               {saved?.fileProtectionSupported && <RetentionProtection key={id + saved.updatedAt + '-guard'} policy={saved} name={repo.name}
@@ -239,7 +241,7 @@ export function RepositoryRetentionTab({ repo, active }: { repo: Repository; act
                     {templates.map((template) => (
                       <button key={template.id} type="button" disabled={!canUseTemplates}
                         onClick={() => applyTemplate(template)}
-                        className="group flex min-w-0 items-center justify-between gap-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-left hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] disabled:opacity-55">
+                        className="group flex min-w-0 cursor-pointer items-center justify-between gap-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-left transition-colors hover:border-[var(--border-hover)] hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-55">
                         <span className="min-w-0">
                           <span className="block text-[13px] font-medium">{t(`retention.template.${template.id}`)}</span>
                           <span className="mt-0.5 block text-xs text-[var(--text-muted)]">{t(`retention.templateDesc.${template.id}`)}</span>

@@ -157,7 +157,7 @@ export function DirectoryDeleteModal({
               color: 'var(--text-secondary)',
             }}
           >
-            <Loader2 className="h-4 w-4 animate-spin shrink-0" style={{ color: 'var(--accent)' }} />
+            <Loader2 className="h-4 w-4 motion-safe:animate-spin shrink-0" style={{ color: 'var(--accent)' }} />
             <span>{t('dirDelete.previewLoading')}</span>
           </div>
         ) : previewError ? (
