@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ccsert/arka/internal/domain"
@@ -151,8 +152,12 @@ func collectListing(ctx context.Context, rt spi.Runtime, repo domain.Repository,
 	if image != "" {
 		prefix = tagManifestPrefix + image + "/"
 	}
-	var budget *upstreamTagBudget
+	var proxyMembers []domain.Repository
+	hasLocalMember := false
 	for _, member := range members {
+		if member.Type != domain.RepoTypeProxy {
+			hasLocalMember = true
+		}
 		collect := func(ctx context.Context, path, item string) error {
 			if !page.matches(item, image != "") || !page.afterCursor(item) {
 				return nil
@@ -187,20 +192,31 @@ func collectListing(ctx context.Context, rt spi.Runtime, repo domain.Repository,
 		if err != nil {
 			return err
 		}
-		if member.Type == domain.RepoTypeProxy && image != "" {
-			if budget == nil {
-				upstreamCtx, cancel := context.WithTimeout(ctx, upstreamTagTimeout)
-				defer cancel()
-				budget = &upstreamTagBudget{upstreamCtx, maxUpstreamTagPages}
-			}
-			if err := collectUpstreamTags(budget, rt, member, image, func(tag string) error {
-				return collect(budget.ctx, prefix+tag, tag)
-			}); err != nil {
-				return err
-			}
+		if member.Type == domain.RepoTypeProxy && image != "" && !page.imagesOnly {
+			proxyMembers = append(proxyMembers, member)
 		}
 	}
-	return nil
+	if len(proxyMembers) == 0 {
+		return nil
+	}
+	// Standalone proxy repositories keep strict single-upstream semantics.
+	if repo.Type == domain.RepoTypeProxy {
+		member := proxyMembers[0]
+		upstreamCtx, cancel := context.WithTimeout(ctx, upstreamTagTimeout)
+		defer cancel()
+		budget := &upstreamTagBudget{upstreamCtx, maxUpstreamTagPages}
+		return collectUpstreamTags(budget, rt, member, image, func(tag string) error {
+			if !page.matches(tag, true) || !page.afterCursor(tag) {
+				return nil
+			}
+			allowed, err := visibleListingAsset(budget.ctx, rt, member, principal, prefix+tag)
+			if allowed {
+				items[tag] = struct{}{}
+			}
+			return err
+		})
+	}
+	return collectGroupUpstreamTags(ctx, rt, proxyMembers, principal, image, prefix, page, items, hasLocalMember)
 }
 
 func walkListingAssets(ctx context.Context, rt spi.Runtime, repoID domain.RepoID, prefix string, visit func(domain.Asset) error) error {
@@ -246,11 +262,94 @@ func collectLegacyCatalogAsset(ctx context.Context, rt spi.Runtime, repo domain.
 }
 
 const (
-	maxTagPageBytes     = 4 << 20
-	upstreamTagPageSize = 1000
-	maxUpstreamTagPages = 128
-	upstreamTagTimeout  = 20 * time.Second
+	maxTagPageBytes             = 4 << 20
+	upstreamTagPageSize         = 1000
+	maxUpstreamTagPages         = 128
+	upstreamTagTimeout          = 20 * time.Second
+	groupUpstreamMemberTimeout  = 5 * time.Second
+	maxGroupUpstreamConcurrency = 4
 )
+
+type groupUpstreamResult struct {
+	tags []string
+	err  error
+}
+
+func collectGroupUpstreamTags(
+	ctx context.Context,
+	rt spi.Runtime,
+	proxyMembers []domain.Repository,
+	principal domain.Principal,
+	image, prefix string,
+	page listingPage,
+	items map[string]struct{},
+	hasLocalMember bool,
+) error {
+	groupCtx, cancel := context.WithTimeout(ctx, upstreamTagTimeout)
+	defer cancel()
+
+	results := make([]groupUpstreamResult, len(proxyMembers))
+	sem := make(chan struct{}, min(len(proxyMembers), maxGroupUpstreamConcurrency))
+	var wg sync.WaitGroup
+	for i, member := range proxyMembers {
+		wg.Add(1)
+		go func(idx int, repo domain.Repository) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-groupCtx.Done():
+				results[idx].err = domain.UpstreamError("upstream tag listing canceled or timed out", groupCtx.Err())
+				return
+			}
+			memberCtx, memberCancel := context.WithTimeout(groupCtx, groupUpstreamMemberTimeout)
+			defer memberCancel()
+			budget := &upstreamTagBudget{ctx: memberCtx, pages: maxUpstreamTagPages}
+			var tags []string
+			err := collectUpstreamTags(budget, rt, repo, image, func(tag string) error {
+				if page.matches(tag, true) && page.afterCursor(tag) {
+					tags = append(tags, tag)
+				}
+				return nil
+			})
+			results[idx] = groupUpstreamResult{tags: tags, err: err}
+		}(i, member)
+	}
+	wg.Wait()
+
+	if err := ctx.Err(); err != nil {
+		return domain.UpstreamError("upstream tag listing canceled or timed out", err)
+	}
+
+	var firstUpstreamErr error
+	anyHealthyUpstream := false
+	for i, res := range results {
+		if res.err != nil {
+			if !domain.IsCode(res.err, domain.ErrCodeUpstreamError) {
+				return res.err
+			}
+			if firstUpstreamErr == nil {
+				firstUpstreamErr = res.err
+			}
+			continue
+		}
+		anyHealthyUpstream = true
+		member := proxyMembers[i]
+		for _, tag := range res.tags {
+			allowed, err := visibleListingAsset(ctx, rt, member, principal, prefix+tag)
+			if err != nil {
+				return err
+			}
+			if allowed {
+				items[tag] = struct{}{}
+			}
+		}
+	}
+	if firstUpstreamErr != nil && !hasLocalMember && !anyHealthyUpstream && len(items) == 0 {
+		return firstUpstreamErr
+	}
+	return nil
+}
 
 type upstreamTagBudget struct {
 	ctx   context.Context

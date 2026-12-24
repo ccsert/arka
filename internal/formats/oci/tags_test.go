@@ -10,7 +10,10 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -417,5 +420,132 @@ func TestOCIVersionOrderedTagsShareCursorWithSearch(t *testing.T) {
 	ascending, _ := fetch("team/app/tags/list?n=1")
 	if !reflect.DeepEqual(ascending, []string{"2.19.10"}) {
 		t.Fatalf("conventional client ordering changed: %v", ascending)
+	}
+}
+
+type perRepoUpstreamRuntime struct {
+	*mockRuntime
+	byRepo map[domain.RepoID]func(ctx context.Context, relPath string) (*spi.UpstreamResponse, error)
+	calls  atomic.Int32
+}
+
+func (rt *perRepoUpstreamRuntime) FetchUpstream(ctx context.Context, repo domain.Repository, relPath string) (*spi.UpstreamResponse, error) {
+	rt.calls.Add(1)
+	if fn, ok := rt.byRepo[repo.ID]; ok {
+		return fn(ctx, relPath)
+	}
+	return &spi.UpstreamResponse{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
+}
+
+func TestOCIImagesViewTagsSkipsUpstreamProxyDiscovery(t *testing.T) {
+	d := New()
+	hosted := domain.Repository{ID: domain.NewRepoID(), Name: "docker-hosted", Type: domain.RepoTypeHosted}
+	proxy := domain.Repository{ID: domain.NewRepoID(), Name: "gcr-io-proxy", Type: domain.RepoTypeProxy}
+	group := domain.Repository{ID: domain.NewRepoID(), Name: "docker-group", Type: domain.RepoTypeGroup}
+
+	rt := &perRepoUpstreamRuntime{
+		mockRuntime: newMockRuntime(),
+		byRepo: map[domain.RepoID]func(context.Context, string) (*spi.UpstreamResponse, error){
+			proxy.ID: func(_ context.Context, _ string) (*spi.UpstreamResponse, error) {
+				return nil, domain.UpstreamError("upstream should not be queried for view=images", errors.New("timeout"))
+			},
+		},
+	}
+	rt.groupMap[group.ID] = []domain.Repository{hosted, proxy}
+	if _, err := rt.PutAsset(t.Context(), spi.PutAssetRequest{
+		Repository: hosted, RelPath: tagManifestPrefix + "team/app/v1.0.0", Body: strings.NewReader(`{"schemaVersion":2}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.PutAsset(t.Context(), spi.PutAssetRequest{
+		Repository: proxy, RelPath: tagManifestPrefix + "team/app/v0.9.0", Body: strings.NewReader(`{"schemaVersion":2}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	w := serveTestV2(d, rt, group, http.MethodGet, "team/app/tags/list?n=50&view=images&order=version-desc", nil)
+	if w.Code != http.StatusOK || w.Body.String() != `{"name":"team/app","tags":["v1.0.0","v0.9.0"]}` {
+		t.Fatalf("group view=images tags: %d %s", w.Code, w.Body.String())
+	}
+	if got := rt.calls.Load(); got != 0 {
+		t.Fatalf("group view=images made %d upstream calls, want 0", got)
+	}
+
+	w = serveTestV2(d, rt, proxy, http.MethodGet, "team/app/tags/list?n=50&view=images&order=version-desc", nil)
+	if w.Code != http.StatusOK || w.Body.String() != `{"name":"team/app","tags":["v0.9.0"]}` {
+		t.Fatalf("proxy view=images tags: %d %s", w.Code, w.Body.String())
+	}
+	if got := rt.calls.Load(); got != 0 {
+		t.Fatalf("proxy view=images made %d upstream calls, want 0", got)
+	}
+}
+
+func TestOCIGroupTagsIsolatesFailingProxiesAndPreservesHealthyMembers(t *testing.T) {
+	d := New()
+	hosted := domain.Repository{ID: domain.NewRepoID(), Name: "docker-hosted", Type: domain.RepoTypeHosted}
+	healthyProxy := domain.Repository{ID: domain.NewRepoID(), Name: "quay-proxy", Type: domain.RepoTypeProxy}
+	brokenProxy := domain.Repository{ID: domain.NewRepoID(), Name: "gcr-proxy", Type: domain.RepoTypeProxy}
+	group := domain.Repository{ID: domain.NewRepoID(), Name: "docker-group", Type: domain.RepoTypeGroup}
+
+	var mu sync.Mutex
+	inFlight := 0
+	maxInFlight := 0
+
+	rt := &perRepoUpstreamRuntime{
+		mockRuntime: newMockRuntime(),
+		byRepo: map[domain.RepoID]func(context.Context, string) (*spi.UpstreamResponse, error){
+			healthyProxy.ID: func(_ context.Context, _ string) (*spi.UpstreamResponse, error) {
+				mu.Lock()
+				inFlight++
+				if inFlight > maxInFlight {
+					maxInFlight = inFlight
+				}
+				mu.Unlock()
+				time.Sleep(40 * time.Millisecond)
+				mu.Lock()
+				inFlight--
+				mu.Unlock()
+				return &spi.UpstreamResponse{
+					StatusCode: http.StatusOK,
+					URL:        "https://quay.invalid/v2/team/app/tags/list",
+					Body:       io.NopCloser(strings.NewReader(`{"tags":["proxy-ok"]}`)),
+				}, nil
+			},
+			brokenProxy.ID: func(_ context.Context, _ string) (*spi.UpstreamResponse, error) {
+				mu.Lock()
+				inFlight++
+				if inFlight > maxInFlight {
+					maxInFlight = inFlight
+				}
+				mu.Unlock()
+				time.Sleep(40 * time.Millisecond)
+				mu.Lock()
+				inFlight--
+				mu.Unlock()
+				return nil, domain.UpstreamError("dial tcp timeout", context.DeadlineExceeded)
+			},
+		},
+	}
+	rt.groupMap[group.ID] = []domain.Repository{hosted, brokenProxy, healthyProxy}
+	if _, err := rt.PutAsset(t.Context(), spi.PutAssetRequest{
+		Repository: hosted, RelPath: tagManifestPrefix + "team/app/local-tag", Body: strings.NewReader(`{"schemaVersion":2}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	w := serveTestV2(d, rt, group, http.MethodGet, "team/app/tags/list", nil)
+	if w.Code != http.StatusOK || w.Body.String() != `{"name":"team/app","tags":["local-tag","proxy-ok"]}` {
+		t.Fatalf("group tags with one broken proxy: %d %s", w.Code, w.Body.String())
+	}
+	if maxInFlight < 2 {
+		t.Fatalf("expected concurrent group proxy upstream fan-out, maxInFlight=%d", maxInFlight)
+	}
+
+	// A proxy-only group where every member fails and no cached tags exist must still fail closed with 502.
+	allBrokenGroup := domain.Repository{ID: domain.NewRepoID(), Name: "broken-group", Type: domain.RepoTypeGroup}
+	rt.groupMap[allBrokenGroup.ID] = []domain.Repository{brokenProxy}
+	w = serveTestV2(d, rt, allBrokenGroup, http.MethodGet, "team/app/tags/list", nil)
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("all-broken proxy group: got %d %s, want 502", w.Code, w.Body.String())
 	}
 }
