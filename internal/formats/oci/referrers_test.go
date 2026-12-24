@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -330,5 +331,85 @@ func TestProxyReferrersLimitsReturnOCI413(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestOCIGroupReferrersIsolatesFailingProxiesAndPreservesHealthyMembers(t *testing.T) {
+	d := New()
+	const image = "team/app"
+	subject := strings.Repeat("a", 64)
+	hostedRef := fmt.Sprintf(`{"schemaVersion":2,"subject":{"mediaType":%q,"digest":"sha256:%s","size":0},"artifactType":"application/vnd.example.hosted"}`, defaultManifestContentType, subject)
+	hostedDigest := sha256Hex([]byte(hostedRef))
+	proxyDigest := strings.Repeat("d", 64)
+	proxyBody := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"manifests":[{"mediaType":%q,"digest":"sha256:%s","size":12,"artifactType":"application/vnd.example.proxy"}]}`, indexContentType, defaultManifestContentType, proxyDigest)
+
+	hosted := domain.Repository{ID: domain.NewRepoID(), Name: "docker-hosted", Type: domain.RepoTypeHosted}
+	brokenProxy := domain.Repository{ID: domain.NewRepoID(), Name: "gcr-proxy", Type: domain.RepoTypeProxy}
+	healthyProxy := domain.Repository{ID: domain.NewRepoID(), Name: "quay-proxy", Type: domain.RepoTypeProxy}
+	group := domain.Repository{ID: domain.NewRepoID(), Name: "docker-group", Type: domain.RepoTypeGroup}
+
+	var mu sync.Mutex
+	inFlight := 0
+	maxInFlight := 0
+
+	rt := &perRepoUpstreamRuntime{
+		mockRuntime: newMockRuntime(),
+		byRepo: map[domain.RepoID]func(context.Context, string) (*spi.UpstreamResponse, error){
+			brokenProxy.ID: func(_ context.Context, _ string) (*spi.UpstreamResponse, error) {
+				mu.Lock()
+				inFlight++
+				if inFlight > maxInFlight {
+					maxInFlight = inFlight
+				}
+				mu.Unlock()
+				time.Sleep(40 * time.Millisecond)
+				mu.Lock()
+				inFlight--
+				mu.Unlock()
+				return nil, domain.UpstreamError("dial tcp timeout", context.DeadlineExceeded)
+			},
+			healthyProxy.ID: func(_ context.Context, _ string) (*spi.UpstreamResponse, error) {
+				mu.Lock()
+				inFlight++
+				if inFlight > maxInFlight {
+					maxInFlight = inFlight
+				}
+				mu.Unlock()
+				time.Sleep(40 * time.Millisecond)
+				mu.Lock()
+				inFlight--
+				mu.Unlock()
+				return &spi.UpstreamResponse{
+					StatusCode:  http.StatusOK,
+					ContentType: indexContentType,
+					URL:         "https://quay.invalid/v2/" + image + "/referrers/sha256:" + subject,
+					Body:        io.NopCloser(strings.NewReader(proxyBody)),
+				}, nil
+			},
+		},
+	}
+	rt.groupMap[group.ID] = []domain.Repository{hosted, brokenProxy, healthyProxy}
+	if put := serveTestV2(d, rt, hosted, http.MethodPut, image+"/manifests/att", strings.NewReader(hostedRef)); put.Code != http.StatusCreated {
+		t.Fatalf("seed hosted referrer: %d %s", put.Code, put.Body)
+	}
+
+	w := serveTestV2(d, rt, group, http.MethodGet, image+"/referrers/sha256:"+subject, nil)
+	var idx referrersIndex
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &idx) != nil || len(idx.Manifests) != 2 {
+		t.Fatalf("group referrers with one failing proxy: status %d body=%s", w.Code, w.Body.String())
+	}
+	if idx.Manifests[0].Digest != "sha256:"+hostedDigest || idx.Manifests[1].Digest != "sha256:"+proxyDigest {
+		t.Fatalf("unexpected group referrers order/digests: %+v", idx.Manifests)
+	}
+	if maxInFlight < 2 {
+		t.Fatalf("expected concurrent group proxy referrers fan-out, maxInFlight=%d", maxInFlight)
+	}
+
+	// Proxy-only group where every member fails and nothing is cached must still fail closed with 502.
+	allBroken := domain.Repository{ID: domain.NewRepoID(), Name: "all-broken", Type: domain.RepoTypeGroup}
+	rt.groupMap[allBroken.ID] = []domain.Repository{brokenProxy}
+	w = serveTestV2(d, rt, allBroken, http.MethodGet, image+"/referrers/sha256:"+subject, nil)
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("all-broken referrers group: status %d, want 502: %s", w.Code, w.Body.String())
 	}
 }

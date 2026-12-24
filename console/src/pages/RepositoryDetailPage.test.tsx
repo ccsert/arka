@@ -416,3 +416,31 @@ it('drops the reviewed plan immediately after a deletion in the mounted assets t
   await waitForUI(() => expect(button('Execute Cleanup')?.disabled).toBe(true));
   expect(container.textContent).toContain('This plan is no longer valid. Preview again.');
 });
+
+it('skips full version-ordered asset list queries when opening OCI images or group repositories', async () => {
+  const ociHosted: Repository = { ...repository('oci-hosted'), name: 'docker-hosted', format: 'oci', type: 'hosted', assetCount: 33565 };
+  const ociGroup: Repository = { ...repository('oci-group'), name: 'docker-group', format: 'oci', type: 'group', assetCount: 0, totalBytes: 0 };
+  queryClient.setQueryData(['repository', ociHosted.id], ociHosted);
+  queryClient.setQueryData(['repository', ociGroup.id], ociGroup);
+
+  const assetListCalls: string[] = [];
+  client.setConfig({ fetch: async (request) => {
+    const req = request instanceof Request ? request : new Request(request);
+    const url = new URL(req.url);
+    if (url.pathname.endsWith('/assets') && req.method === 'GET') {
+      assetListCalls.push(url.pathname + url.search);
+    }
+    if (url.pathname.endsWith('/_catalog')) return Response.json({ repositories: [] });
+    if (url.pathname === `/api/v1/repositories/${ociHosted.id}`) return Response.json(ociHosted);
+    if (url.pathname === `/api/v1/repositories/${ociGroup.id}`) return Response.json(ociGroup);
+    return fixtureAPI(req);
+  } });
+
+  await renderPage(`/repositories/${ociHosted.id}`);
+  await waitForUI(() => expect(container.textContent).toContain('docker-hosted'));
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await renderPage(`/repositories/${ociGroup.id}`);
+  await waitForUI(() => expect(container.textContent).toContain('docker-group'));
+  expect(assetListCalls).toEqual([]);
+});

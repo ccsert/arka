@@ -21,6 +21,31 @@ func (k *Kernel) propertyAsset(ctx context.Context, store spi.AssetPropertyStore
 		return err
 	}
 	if asset.RepoID != repo.ID {
+		if perm != domain.PermRead || repo.Type != domain.RepoTypeGroup {
+			return domain.NotFound("asset not found")
+		}
+		if !check(k.AssetScope(repo, asset.Path, nil)) {
+			return domain.Forbidden("insufficient repository permission")
+		}
+		members, err := k.ResolveGroupMembers(k.ProtocolAssetContext(ctx, repo, asset.Path), repo, actor)
+		if err != nil {
+			return err
+		}
+		for _, member := range members {
+			if member.ID != asset.RepoID {
+				continue
+			}
+			memberCheck, err := k.auth.RepositoryAccess(ctx, actor, member, domain.PermRead)
+			if err != nil {
+				if domain.IsCode(err, domain.ErrCodeForbidden) || domain.IsCode(err, domain.ErrCodeUnauthorized) {
+					continue
+				}
+				return err
+			}
+			if memberCheck(k.AssetScope(member, asset.Path, nil)) {
+				return nil
+			}
+		}
 		return domain.NotFound("asset not found")
 	}
 	if !check(k.AssetScope(repo, asset.Path, nil)) {

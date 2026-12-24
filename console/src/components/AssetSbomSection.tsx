@@ -23,20 +23,26 @@ export function AssetSbomSection({
   repo,
   assessmentRepositoryId,
   fallbackLicense,
+  sbomCount,
 }: {
   assetId: string;
   filename: string;
   repo: Pick<Repository, 'id' | 'type'>;
   assessmentRepositoryId?: string;
   fallbackLicense?: AssetLicenseAssessment;
+  sbomCount?: number;
 }) {
   const { t } = useI18n();
   const [format, setFormat] = useState<SbomFormatFilter>('cyclonedx');
+  const [expanded, setExpanded] = useState(false);
   const repositoryId = assessmentRepositoryId || resolveAssetSbomRepositoryId(repo);
+  const shouldFetchSbom =
+    Boolean(assetId) &&
+    (expanded || Boolean(assessmentRepositoryId) || repo.type === 'group' || sbomCount === undefined || sbomCount > 0);
 
   const sbomQuery = useQuery({
     queryKey: buildAssetSbomQueryKey(assetId, repositoryId, format),
-    enabled: Boolean(assetId),
+    enabled: shouldFetchSbom,
     retry: false,
     queryFn: async () =>
       unwrap(
@@ -74,8 +80,7 @@ export function AssetSbomSection({
     !assessment.hasEvidence && assessment.componentCount === 0 && assessment.outcome === 'unknown' &&
     !assessment.violations?.length && !assessment.licenseExpressions?.length
   );
-  const [expanded, setExpanded] = useState(false);
-  if (!expanded && !doc && emptyAssessment && (sbomQuery.isSuccess || isNotFound)) {
+  if (!expanded && !doc && emptyAssessment && (!shouldFetchSbom || sbomQuery.isSuccess || isNotFound)) {
     return (
       <section data-testid="asset-sbom-section" className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs text-[var(--text-muted)] md:px-6">
         <span>{t('sbom.emptyOrRestricted')}</span>

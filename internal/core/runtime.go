@@ -316,6 +316,118 @@ func (k *Kernel) GetAssetArtifact(ctx context.Context, repo domain.Repository, a
 	return k.store.GetArtifactByID(ctx, repo.ID, *asset.ArtifactID)
 }
 
+// PrepareListingContext snapshots effective RBAC grants across the listing repositories
+// and their group ancestors so large protocol listings avoid per-asset grant queries.
+func (k *Kernel) PrepareListingContext(ctx context.Context, actor domain.Principal, repos []domain.Repository) (context.Context, error) {
+	if len(repos) == 0 {
+		return ctx, nil
+	}
+	seen := make(map[domain.RepoID]struct{}, len(repos))
+	all := make([]domain.Repository, 0, len(repos))
+	add := func(r domain.Repository) {
+		if r.ID.IsZero() {
+			return
+		}
+		if _, ok := seen[r.ID]; ok {
+			return
+		}
+		seen[r.ID] = struct{}{}
+		all = append(all, r)
+	}
+	for _, r := range repos {
+		add(r)
+		for _, ancestor := range r.GroupAncestors {
+			add(ancestor)
+		}
+	}
+	return k.directoryContext(ctx, actor, all)
+}
+
+// GetAssetArtifacts batch-resolves catalog coordinates for authorized assets in a repository.
+func (k *Kernel) GetAssetArtifacts(ctx context.Context, repo domain.Repository, assets []domain.Asset) (map[domain.AssetID]domain.Artifact, error) {
+	if len(assets) == 0 {
+		return nil, nil
+	}
+	check, err := k.auth.RepositoryAccess(ctx, auth.PrincipalFrom(ctx), repo, domain.PermRead)
+	if err != nil {
+		if domain.IsCode(err, domain.ErrCodeForbidden) || domain.IsCode(err, domain.ErrCodeUnauthorized) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if !check(auth.ResourceScope{RepoDiscoveryOnly: true}) {
+		return nil, nil
+	}
+	var proxyCheck func(context.Context, string) error
+	if repo.Type == domain.RepoTypeProxy {
+		proxyCheck, err = k.proxyPathCheck(ctx, repo.ID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	fullAccess := check(auth.ResourceScope{})
+	authorized := make([]domain.Asset, 0, len(assets))
+	seenIDs := make(map[domain.ArtifactID]struct{})
+	ids := make([]domain.ArtifactID, 0)
+	for _, a := range assets {
+		if a.RepoID != repo.ID || a.ArtifactID == nil {
+			continue
+		}
+		if proxyCheck != nil {
+			if err := proxyCheck(ctx, k.canonicalProxyPath(ctx, repo, a.Path)); err != nil {
+				if domain.IsCode(err, domain.ErrCodeForbidden) {
+					continue
+				}
+				return nil, err
+			}
+		}
+		if !fullAccess && !check(k.AssetScope(repo, a.Path, nil)) {
+			continue
+		}
+		authorized = append(authorized, a)
+		if _, ok := seenIDs[*a.ArtifactID]; !ok {
+			seenIDs[*a.ArtifactID] = struct{}{}
+			ids = append(ids, *a.ArtifactID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	byArtifact := make(map[domain.ArtifactID]domain.Artifact, len(ids))
+	if batch, ok := k.store.(interface {
+		TreeCoordinates(context.Context, domain.RepoID, []domain.ArtifactID) (map[domain.ArtifactID]domain.Artifact, error)
+	}); ok {
+		const chunkSize = 500
+		for start := 0; start < len(ids); start += chunkSize {
+			part, err := batch.TreeCoordinates(ctx, repo.ID, ids[start:min(start+chunkSize, len(ids))])
+			if err != nil {
+				return nil, err
+			}
+			for id, art := range part {
+				byArtifact[id] = art
+			}
+		}
+	} else {
+		for _, id := range ids {
+			art, err := k.store.GetArtifactByID(ctx, repo.ID, id)
+			if domain.IsCode(err, domain.ErrCodeNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			byArtifact[id] = art
+		}
+	}
+	out := make(map[domain.AssetID]domain.Artifact, len(authorized))
+	for _, a := range authorized {
+		if art, ok := byArtifact[*a.ArtifactID]; ok {
+			out[a.ID] = art
+		}
+	}
+	return out, nil
+}
+
 func (k *Kernel) DeleteAsset(ctx context.Context, repo domain.Repository, relPath string) error {
 	if err := k.authorizeAssetMutation(ctx, repo, relPath, nil); err != nil {
 		return err

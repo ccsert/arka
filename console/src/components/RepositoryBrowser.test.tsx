@@ -425,3 +425,52 @@ it('uses the visible compact directory for deletion preview and never deletes be
   expect(confirm?.disabled).toBe(true);
   expect(calls.filter(([method]) => method !== 'GET').map(([method]) => method)).toEqual(['POST']);
 });
+
+it('renders OCI group repositories cleanly in Images view without dead Tree/List toggles and queries properties via group ID', async () => {
+  const groupRepo: Repository = { ...repo, id: 'docker-group-id', name: 'docker-group', format: 'oci', type: 'group', assetCount: 0, totalBytes: 0 };
+  const calls: string[] = [];
+  mockAPI((url) => {
+    calls.push(url.pathname + url.search);
+    if (url.pathname === '/v2/docker-group/_catalog') return Response.json({ repositories: ['aerok-ai'] });
+    if (url.pathname === '/v2/docker-group/aerok-ai/tags/list') return Response.json({ name: 'aerok-ai', tags: ['latest'] });
+    if (url.pathname === '/v2/docker-group/aerok-ai/manifests/latest') {
+      return new Response(JSON.stringify({ schemaVersion: 2, layers: [{ digest: 'sha256:' + 'b'.repeat(64), size: 128 }] }), {
+        headers: { 'Content-Type': 'application/vnd.oci.image.manifest.v1+json', 'Docker-Content-Digest': 'sha256:' + 'a'.repeat(64) },
+      });
+    }
+    if (url.pathname === '/api/v1/repositories/docker-group-id/assets/detail') {
+      return Response.json({
+        asset: { ...asset('manifests/tags/aerok-ai/latest', 'a'.repeat(64)), id: 'asset-1', repoId: 'docker-hosted-id' },
+        artifact: { id: 'art-1', repoId: 'docker-hosted-id', namespace: 'aerok-ai', name: 'aerok-ai', version: 'latest', createdAt: now, updatedAt: now },
+        filename: 'latest', repoName: 'docker-group', format: 'oci', repoType: 'group',
+        downloadPath: '/v2/docker-group/aerok-ai/manifests/latest', siblingAssets: [],
+        usageSnippets: [{ title: 'docker pull', language: 'bash', description: 'Pull image', content: 'docker pull registry.test/docker-group/aerok-ai:latest' }],
+        security: { criticalCount: 0, highCount: 0, lowCount: 0, mediumCount: 0, latestScanStatus: 'unscanned', quarantineReason: '', quarantined: false, sbomCount: 0, verifiedSignatures: 0 },
+      });
+    }
+    if (url.pathname === '/api/v1/repositories/docker-group-id/assets/asset-1/properties') {
+      return Response.json({ items: [{ key: 'env', value: 'prod' }], total: 1 });
+    }
+    if (url.pathname === '/api/v1/assets/asset-1/sbom') {
+      return Response.json({ items: [], total: 0, assetId: 'asset-1', repoId: 'docker-group-id', sha256: 'a'.repeat(64), policyRevision: 1 });
+    }
+    return Response.json({}, { status: 404 });
+  });
+
+  await renderView(
+    <RepositoryBrowser repo={groupRepo} totalAssetCount={0} canWrite={false} showAssetEvidence={false} onDeleteAsset={() => {}} deletingAsset={false} />,
+    '/?path=' + encodeURIComponent('manifests/tags/aerok-ai/latest'),
+  );
+
+  await waitForUI(() => {
+    expect(container.textContent).toContain('docker pull registry.test/docker-group/aerok-ai:latest');
+    expect(container.textContent).toContain('env');
+    expect(container.textContent).toContain('prod');
+  });
+  // Dead Tree and List controls must not appear on OCI group repos.
+  expect(control(container, 'button', 'Tree')).toBeUndefined();
+  expect(control(container, 'button', 'List')).toBeUndefined();
+  // Never queries direct /assets list for group repos, and uses group repo ID for properties.
+  expect(calls.some((c) => c.startsWith('/api/v1/repositories/docker-group-id/assets?'))).toBe(false);
+  expect(calls).toContain('/api/v1/repositories/docker-group-id/assets/asset-1/properties');
+});

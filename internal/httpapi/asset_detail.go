@@ -17,22 +17,42 @@ func (s *Server) getRepositoryAssetDetail(ctx context.Context, in *api.AssetDeta
 	if err != nil {
 		return nil, toAPIError(ctx, domain.InvalidInput("invalid repository id"))
 	}
+	var out api.AssetDetailResponse
+	load := func(ctx context.Context) error {
+		var err error
+		out, err = s.loadRepositoryAssetDetail(ctx, id, in.Path)
+		return err
+	}
+	if snapshots, ok := s.kernel.Store().(interface {
+		WithReadSnapshot(context.Context, func(context.Context) error) error
+	}); ok {
+		err = snapshots.WithReadSnapshot(ctx, load)
+	} else {
+		err = load(ctx)
+	}
+	if err != nil {
+		return nil, toAPIError(ctx, err)
+	}
+	return &assetDetailOutput{Body: out}, nil
+}
+
+func (s *Server) loadRepositoryAssetDetail(ctx context.Context, id domain.RepoID, relPath string) (api.AssetDetailResponse, error) {
 	store := s.kernel.Store()
 	repo, err := store.GetRepository(ctx, id)
 	if err != nil {
-		return nil, toAPIError(ctx, err)
+		return api.AssetDetailResponse{}, err
 	}
 	principal := auth.PrincipalFrom(ctx)
 	check, err := s.kernel.Auth().RepositoryAccess(ctx, principal, repo, domain.PermRead)
 	if err != nil {
-		return nil, toAPIError(ctx, err)
+		return api.AssetDetailResponse{}, err
 	}
-	if !check(s.kernel.AssetScope(repo, in.Path, nil)) {
-		return nil, toAPIError(ctx, domain.Forbidden("insufficient repository permission"))
+	if !check(s.kernel.AssetScope(repo, relPath, nil)) {
+		return api.AssetDetailResponse{}, domain.Forbidden("insufficient repository permission")
 	}
-	asset, err := store.GetAssetByPath(ctx, id, in.Path)
+	ownerRepo, ownerCheck, asset, err := s.resolveAssetDetailTarget(ctx, repo, principal, check, relPath)
 	if err != nil {
-		return nil, toAPIError(ctx, err)
+		return api.AssetDetailResponse{}, err
 	}
 	base := s.kernel.BaseURL()
 	out := api.AssetDetailResponse{
@@ -42,11 +62,11 @@ func (s *Server) getRepositoryAssetDetail(ctx context.Context, in *api.AssetDeta
 	}
 	var artifact *domain.Artifact
 	if asset.ArtifactID != nil {
-		a, err := store.GetArtifactByID(ctx, id, *asset.ArtifactID)
+		a, err := store.GetArtifactByID(ctx, ownerRepo.ID, *asset.ArtifactID)
 		if err != nil {
-			return nil, toAPIError(ctx, err)
+			return api.AssetDetailResponse{}, err
 		}
-		if !check(auth.ResourceScope{}) {
+		if !check(auth.ResourceScope{}) || !ownerCheck(auth.ResourceScope{}) {
 			a.Attributes = nil
 			a.UpdatedAt = asset.UpdatedAt
 			a.CreatedAt = asset.CreatedAt
@@ -64,15 +84,17 @@ func (s *Server) getRepositoryAssetDetail(ctx context.Context, in *api.AssetDeta
 		artifact = &a
 		mapped := mapArtifact(a)
 		out.Artifact = &mapped
-		facts := s.kernel.AssetFacts(ctx, repo, asset, a, check)
+		facts := s.kernel.AssetFacts(ctx, ownerRepo, asset, a, ownerCheck)
 		out.Aliases, out.Withdrawn = facts.Aliases, facts.Withdrawn
 		out.RequiredSDK, out.DependencyNames = facts.RequiredSDK, facts.DependencyNames
-		siblings, err := store.ListAssetsByArtifact(ctx, id, a.ID)
+		siblings, err := store.ListAssetsByArtifact(ctx, ownerRepo.ID, a.ID)
 		if err != nil {
-			return nil, toAPIError(ctx, err)
+			return api.AssetDetailResponse{}, err
 		}
 		for _, sibling := range siblings {
-			if sibling.ID != asset.ID && check(s.kernel.AssetScope(repo, sibling.Path, nil)) {
+			if sibling.ID != asset.ID &&
+				check(s.kernel.AssetScope(repo, sibling.Path, nil)) &&
+				ownerCheck(s.kernel.AssetScope(ownerRepo, sibling.Path, nil)) {
 				view := s.mapAsset(base, repo, sibling)
 				view.DownloadURL = base + s.kernel.AssetDownloadPath(repo, sibling, artifact)
 				out.SiblingAssets = append(out.SiblingAssets, view)
@@ -87,7 +109,7 @@ func (s *Server) getRepositoryAssetDetail(ctx context.Context, in *api.AssetDeta
 	if s.securityService != nil && principal.Authenticated {
 		summary, err := s.securityService.AssetSummary(ctx, repo, asset)
 		if err != nil {
-			return nil, toAPIError(ctx, err)
+			return api.AssetDetailResponse{}, err
 		}
 		view := api.AssetSecuritySummary{LatestScanStatus: summary.LatestScanStatus, CriticalCount: summary.CriticalCount,
 			HighCount: summary.HighCount, MediumCount: summary.MediumCount, LowCount: summary.LowCount,
@@ -99,7 +121,46 @@ func (s *Server) getRepositoryAssetDetail(ctx context.Context, in *api.AssetDeta
 		}
 		out.Security = &view
 	}
-	return &assetDetailOutput{Body: out}, nil
+	return out, nil
+}
+
+func (s *Server) resolveAssetDetailTarget(
+	ctx context.Context,
+	repo domain.Repository,
+	principal domain.Principal,
+	check func(auth.ResourceScope) bool,
+	relPath string,
+) (domain.Repository, func(auth.ResourceScope) bool, domain.Asset, error) {
+	store := s.kernel.Store()
+	if repo.Type != domain.RepoTypeGroup {
+		asset, err := store.GetAssetByPath(ctx, repo.ID, relPath)
+		return repo, check, asset, err
+	}
+	members, err := s.kernel.ResolveGroupMembers(s.kernel.ProtocolAssetContext(ctx, repo, relPath), repo, principal)
+	if err != nil {
+		return domain.Repository{}, nil, domain.Asset{}, err
+	}
+	for _, member := range members {
+		memberCheck, err := s.kernel.Auth().RepositoryAccess(ctx, principal, member, domain.PermRead)
+		if err != nil {
+			if domain.IsCode(err, domain.ErrCodeForbidden) || domain.IsCode(err, domain.ErrCodeUnauthorized) {
+				continue
+			}
+			return domain.Repository{}, nil, domain.Asset{}, err
+		}
+		if !memberCheck(s.kernel.AssetScope(member, relPath, nil)) {
+			continue
+		}
+		asset, err := store.GetAssetByPath(ctx, member.ID, relPath)
+		if domain.IsCode(err, domain.ErrCodeNotFound) {
+			continue
+		}
+		if err != nil {
+			return domain.Repository{}, nil, domain.Asset{}, err
+		}
+		return member, memberCheck, asset, nil
+	}
+	return domain.Repository{}, nil, domain.Asset{}, domain.NotFound("asset not found")
 }
 
 func mapArtifact(a domain.Artifact) api.Artifact {

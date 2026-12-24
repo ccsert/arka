@@ -108,9 +108,12 @@ export function RepositoryBrowser({
   const [searchParams, setSearchParams] = useSearchParams();
   const initialPath = searchParams.get('path') ?? '';
   const isOCI = repo.format === 'oci';
-  const hasPackages = !isOCI && !fileOnly(repo.format);
+  const isGroup = repo.type === 'group';
+  const isGroupOCI = isOCI && isGroup;
+  const hasPackages = !isOCI && !isGroup && !fileOnly(repo.format);
   const initialView = searchParams.get('view');
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    if (isGroupOCI) return 'images';
     if (initialUploadOpen) return 'tree';
     if (initialView === 'packages' && hasPackages) return 'packages';
     if (initialView === 'list' || initialView === 'tree') return initialView;
@@ -147,9 +150,13 @@ export function RepositoryBrowser({
     }
   }, [queryPath]);
   useEffect(() => {
+    if (isGroupOCI) {
+      setViewMode('images');
+      return;
+    }
     if (initialView === 'packages' && hasPackages) setViewMode('packages');
     if (initialView === 'list' || initialView === 'tree') setViewMode(initialView);
-  }, [initialView, hasPackages]);
+  }, [initialView, hasPackages, isGroupOCI]);
 
 
   const selectAssetPath = (path: string) => {
@@ -201,13 +208,13 @@ export function RepositoryBrowser({
         },
         signal,
       })),
-    enabled: Boolean(repo.id) && (viewMode === 'list' || (viewMode === 'tree' && (isFiltered || !selectedPath))),
+    enabled: Boolean(repo.id) && !isGroup && (viewMode === 'list' || (viewMode === 'tree' && (isFiltered || !selectedPath))),
   });
 
   // Server-side paginated logical artifacts query (used in Packages mode).
   const pagedArtifactsQuery = useQuery({
     queryKey: ['repository', repo.id, 'artifact-components', filter.trim(), pkgOffset],
-    enabled: Boolean(repo.id) && viewMode === 'packages',
+    enabled: Boolean(repo.id) && !isGroup && viewMode === 'packages',
     queryFn: async () =>
       unwrap(
         await listRepositoryArtifacts({
@@ -296,7 +303,7 @@ export function RepositoryBrowser({
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Browser Toolbar */}
-      <div className="lin-toolbar flex shrink-0 flex-wrap items-center justify-between gap-2">
+      {!isGroupOCI && <div className="lin-toolbar flex shrink-0 flex-wrap items-center justify-between gap-2">
         <SegmentedControl<ViewMode>
           value={viewMode}
           options={[
@@ -370,7 +377,7 @@ export function RepositoryBrowser({
             </span>
           )}
         </div>
-      </div>
+      </div>}
 
       {canWrite && isReadOnlyHosted && (
         <div
@@ -1373,10 +1380,10 @@ function AssetInspectorPane({
       </section>
 
       <AssetSbomSection key={detail.asset.id} assetId={detail.asset.id} filename={detail.filename || detail.asset.path} repo={repo}
-        assessmentRepositoryId={assessmentRepositoryId} fallbackLicense={sec.license} />
+        assessmentRepositoryId={assessmentRepositoryId} fallbackLicense={sec.license} sbomCount={sec.sbomCount} />
 
       <AssetPropertiesSection
-        repoId={detail.asset.repoId || repo.id}
+        repoId={repo.type === 'group' ? repo.id : (detail.asset.repoId || repo.id)}
         assetId={detail.asset.id}
         canEdit={canDelete}
       />

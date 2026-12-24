@@ -174,9 +174,16 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
     setSearchParams(next, { replace: true });
   };
 
+  const ociImagesView = repoQuery.data?.format === 'oci' && (!searchParams.get('view') || searchParams.get('view') === 'images');
+  const needAssetsPage =
+    Boolean(id) &&
+    Boolean(repoQuery.data) &&
+    repoQuery.data?.type !== 'group' &&
+    ((tab === 'assets' && !ociImagesView) || (tab === 'security' && (isAdmin || canRepoWrite)));
+
   const assetsQuery = useQuery({
     ...repositoryAssetPage(id),
-    enabled: Boolean(id) && (tab === 'assets' || tab === 'security'),
+    enabled: needAssetsPage,
   });
 
   const promoteMut = useMutation({
@@ -361,7 +368,7 @@ function RepositoryDetail({ id, publicMode }: { id: string; publicMode: boolean 
         </AppTabsList>
 
         <Tabs.Content value="assets" className="min-h-0 flex-1 data-[state=inactive]:hidden">
-          {groupDirectory && assetsQuery.data?.total === 0 ? (
+          {groupDirectory ? (
             <div className="space-y-3 px-6 py-5 text-sm text-[var(--text-secondary)]">
               <p>{t('directory.group')}</p>
               <Button variant="secondary" onClick={() => handleTabChange('html')}>{t('directory.openGroup')}</Button>

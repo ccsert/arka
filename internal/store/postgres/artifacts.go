@@ -455,7 +455,7 @@ func (s *Store) ScanAssetsAfter(ctx context.Context, id domain.RepoID, prefix, a
 	args := []any{id, limit}
 	if prefix != "" {
 		query += " AND path LIKE $3"
-		args = append(args, prefix+"%")
+		args = append(args, treeLikeEscape.Replace(prefix)+"%")
 	}
 	if afterPath != "" {
 		query += fmt.Sprintf(" AND path > $%d", len(args)+1)

@@ -549,3 +549,95 @@ func TestOCIGroupTagsIsolatesFailingProxiesAndPreservesHealthyMembers(t *testing
 		t.Fatalf("all-broken proxy group: got %d %s, want 502", w.Code, w.Body.String())
 	}
 }
+
+type batchCatalogRuntime struct {
+	*listingRuntime
+	artifacts           map[domain.ArtifactID]domain.Artifact
+	authorizeCalls      int
+	singleArtifactCalls int
+	batchArtifactCalls  int
+}
+
+func (rt *batchCatalogRuntime) Authorize(ctx context.Context, p domain.Principal, repo domain.Repository, perm domain.Permission) error {
+	rt.authorizeCalls++
+	return rt.listingRuntime.Authorize(ctx, p, repo, perm)
+}
+
+func (rt *batchCatalogRuntime) GetAssetArtifact(_ context.Context, _ domain.Repository, asset domain.Asset) (domain.Artifact, error) {
+	rt.singleArtifactCalls++
+	if asset.ArtifactID == nil {
+		return domain.Artifact{}, domain.NotFound("not found")
+	}
+	art, ok := rt.artifacts[*asset.ArtifactID]
+	if !ok {
+		return domain.Artifact{}, domain.NotFound("not found")
+	}
+	return art, nil
+}
+
+func (rt *batchCatalogRuntime) GetAssetArtifacts(_ context.Context, _ domain.Repository, assets []domain.Asset) (map[domain.AssetID]domain.Artifact, error) {
+	rt.batchArtifactCalls++
+	out := make(map[domain.AssetID]domain.Artifact, len(assets))
+	for _, a := range assets {
+		if a.ArtifactID == nil || rt.denied[a.Path] {
+			continue
+		}
+		if art, ok := rt.artifacts[*a.ArtifactID]; ok {
+			out[a.ID] = art
+		}
+	}
+	return out, nil
+}
+
+func TestOCICatalogBatchesLegacyArtifactsAndDeduplicatesAuthorizations(t *testing.T) {
+	repo := domain.Repository{ID: domain.NewRepoID(), Name: "docker-hosted", Type: domain.RepoTypeHosted}
+	rt := &batchCatalogRuntime{
+		listingRuntime: &listingRuntime{
+			mockRuntime: newMockRuntime(),
+			assets:      make(map[domain.RepoID][]domain.Asset),
+			denied:      make(map[string]bool),
+		},
+		artifacts: make(map[domain.ArtifactID]domain.Artifact),
+	}
+	appArt := domain.Artifact{ID: domain.NewArtifactID(), RepoID: repo.ID, Name: "team/app", Version: "latest"}
+	legacyArt := domain.Artifact{ID: domain.NewArtifactID(), RepoID: repo.ID, Name: "team/legacy-only", Version: "sha256"}
+	hiddenArt := domain.Artifact{ID: domain.NewArtifactID(), RepoID: repo.ID, Name: "team/hidden", Version: "sha256"}
+	rt.artifacts[appArt.ID] = appArt
+	rt.artifacts[legacyArt.ID] = legacyArt
+	rt.artifacts[hiddenArt.ID] = hiddenArt
+
+	for i := range 100 {
+		digest := fmt.Sprintf("%064x", i+1)
+		rt.assets[repo.ID] = append(rt.assets[repo.ID],
+			domain.Asset{ID: domain.NewAssetID(), RepoID: repo.ID, ArtifactID: &appArt.ID, Path: fmt.Sprintf("manifests/tags/team/app/v%03d", i)},
+			domain.Asset{ID: domain.NewAssetID(), RepoID: repo.ID, ArtifactID: &appArt.ID, Path: publishedManifestDigestPath("team/app", digest)},
+			domain.Asset{ID: domain.NewAssetID(), RepoID: repo.ID, ArtifactID: &appArt.ID, Path: globalManifestPrefix + digest},
+		)
+	}
+	for i := range 50 {
+		digest := fmt.Sprintf("%064x", i+1000)
+		rt.assets[repo.ID] = append(rt.assets[repo.ID],
+			domain.Asset{ID: domain.NewAssetID(), RepoID: repo.ID, ArtifactID: &legacyArt.ID, Path: globalManifestPrefix + digest},
+		)
+		hiddenPath := globalManifestPrefix + fmt.Sprintf("%064x", i+2000)
+		rt.assets[repo.ID] = append(rt.assets[repo.ID],
+			domain.Asset{ID: domain.NewAssetID(), RepoID: repo.ID, ArtifactID: &hiddenArt.ID, Path: hiddenPath},
+		)
+		rt.denied[hiddenPath] = true
+	}
+
+	w := serveTestV2(New(), rt, repo, http.MethodGet, "_catalog?n=50&view=images", nil)
+	if w.Code != http.StatusOK || w.Body.String() != `{"repositories":["team/app","team/legacy-only"]}` {
+		t.Fatalf("catalog response: %d %s", w.Code, w.Body.String())
+	}
+	if rt.singleArtifactCalls != 0 {
+		t.Fatalf("expected 0 N+1 single GetAssetArtifact calls, got %d", rt.singleArtifactCalls)
+	}
+	if rt.batchArtifactCalls == 0 {
+		t.Fatalf("expected batched GetAssetArtifacts call for legacy manifests")
+	}
+	// 1 Authorize for repo read + 1 for team/app + 1 for team/legacy-only (NOT 350!).
+	if rt.authorizeCalls > 10 {
+		t.Fatalf("expected deduplicated authorization checks (<=10), got %d", rt.authorizeCalls)
+	}
+}

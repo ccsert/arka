@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/ccsert/arka/internal/domain"
 	"github.com/ccsert/arka/internal/spi"
@@ -181,9 +182,16 @@ func collectReferrers(ctx context.Context, rt spi.Runtime, repo domain.Repositor
 		index.Manifests = append(index.Manifests, encodedReferrer{RawMessage: raw, digest: descriptor.Digest})
 		return nil
 	}
+	type groupProxyReferrersResult struct {
+		descriptors []referrerDescriptor
+		err         error
+	}
+	var proxyMembers []domain.Repository
+	hasLocalMember := false
 	for _, member := range members {
 		start := len(index.Manifests)
 		if member.Type != domain.RepoTypeProxy {
+			hasLocalMember = true
 			if err := hostedReferrers(ctx, rt, member, image, subject, emit); err != nil {
 				return index, err
 			}
@@ -191,10 +199,11 @@ func collectReferrers(ctx context.Context, rt spi.Runtime, repo domain.Repositor
 			sort.Slice(entries, func(i, j int) bool { return entries[i].digest < entries[j].digest })
 			continue
 		}
-		descriptors, err := proxyReferrers(ctx, rt, member, principal, image, subject, filter)
-		if repo.Type == domain.RepoTypeGroup && (isManifestAccessDenied(err) || domain.IsCode(err, domain.ErrCodeUnauthorized)) {
+		if repo.Type == domain.RepoTypeGroup {
+			proxyMembers = append(proxyMembers, member)
 			continue
 		}
+		descriptors, err := proxyReferrers(ctx, rt, member, principal, image, subject, filter)
 		if err != nil {
 			return index, err
 		}
@@ -203,6 +212,60 @@ func collectReferrers(ctx context.Context, rt spi.Runtime, repo domain.Repositor
 				return index, err
 			}
 		}
+	}
+	if len(proxyMembers) == 0 {
+		return index, nil
+	}
+	groupCtx, cancel := context.WithTimeout(ctx, upstreamTagTimeout)
+	defer cancel()
+	results := make([]groupProxyReferrersResult, len(proxyMembers))
+	sem := make(chan struct{}, min(len(proxyMembers), maxGroupUpstreamConcurrency))
+	var wg sync.WaitGroup
+	for i, member := range proxyMembers {
+		wg.Add(1)
+		go func(idx int, m domain.Repository) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-groupCtx.Done():
+				results[idx].err = domain.UpstreamError("upstream referrers listing canceled or timed out", groupCtx.Err())
+				return
+			}
+			memberCtx, memberCancel := context.WithTimeout(groupCtx, groupUpstreamMemberTimeout)
+			defer memberCancel()
+			descriptors, err := proxyReferrers(memberCtx, rt, m, principal, image, subject, filter)
+			results[idx] = groupProxyReferrersResult{descriptors: descriptors, err: err}
+		}(i, member)
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return index, domain.UpstreamError("upstream referrers listing canceled or timed out", err)
+	}
+	var firstUpstreamErr error
+	anyHealthyUpstream := false
+	for _, res := range results {
+		if res.err != nil {
+			if isManifestAccessDenied(res.err) || domain.IsCode(res.err, domain.ErrCodeUnauthorized) {
+				continue
+			}
+			if domain.IsCode(res.err, domain.ErrCodeUpstreamError) {
+				if firstUpstreamErr == nil {
+					firstUpstreamErr = res.err
+				}
+				continue
+			}
+			return index, res.err
+		}
+		anyHealthyUpstream = true
+		for _, descriptor := range res.descriptors {
+			if err := emit(descriptor); err != nil {
+				return index, err
+			}
+		}
+	}
+	if firstUpstreamErr != nil && !hasLocalMember && !anyHealthyUpstream && len(index.Manifests) == 0 {
+		return index, firstUpstreamErr
 	}
 	return index, nil
 }

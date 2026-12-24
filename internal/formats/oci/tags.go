@@ -148,6 +148,15 @@ func collectListing(ctx context.Context, rt spi.Runtime, repo domain.Repository,
 			return err
 		}
 	}
+	if prep, ok := rt.(interface {
+		PrepareListingContext(context.Context, domain.Principal, []domain.Repository) (context.Context, error)
+	}); ok {
+		var err error
+		ctx, err = prep.PrepareListingContext(ctx, principal, members)
+		if err != nil {
+			return err
+		}
+	}
 	prefix := "manifests/"
 	if image != "" {
 		prefix = tagManifestPrefix + image + "/"
@@ -159,6 +168,9 @@ func collectListing(ctx context.Context, rt spi.Runtime, repo domain.Repository,
 			hasLocalMember = true
 		}
 		collect := func(ctx context.Context, path, item string) error {
+			if _, exists := items[item]; exists {
+				return nil
+			}
 			if !page.matches(item, image != "") || !page.afterCursor(item) {
 				return nil
 			}
@@ -168,6 +180,7 @@ func collectListing(ctx context.Context, rt spi.Runtime, repo domain.Repository,
 			}
 			return err
 		}
+		var legacyAssets []domain.Asset
 		err := walkListingAssets(ctx, rt, member.ID, prefix, func(asset domain.Asset) error {
 			if page.imagesOnly && asset.RoleOverride == string(spi.Evidence) {
 				return nil
@@ -185,12 +198,20 @@ func collectListing(ctx context.Context, rt spi.Runtime, repo domain.Repository,
 			if key.image != "" {
 				return collect(ctx, asset.Path, key.image)
 			}
-			return collectLegacyCatalogAsset(ctx, rt, member, asset, func(path, image string) error {
-				return collect(ctx, path, image)
-			})
+			if asset.ArtifactID != nil {
+				legacyAssets = append(legacyAssets, asset)
+			}
+			return nil
 		})
 		if err != nil {
 			return err
+		}
+		if len(legacyAssets) > 0 {
+			if err := collectLegacyCatalogAssets(ctx, rt, member, legacyAssets, func(path, img string) error {
+				return collect(ctx, path, img)
+			}); err != nil {
+				return err
+			}
 		}
 		if member.Type == domain.RepoTypeProxy && image != "" && !page.imagesOnly {
 			proxyMembers = append(proxyMembers, member)
@@ -242,6 +263,37 @@ func visibleListingAsset(ctx context.Context, rt spi.Runtime, repo domain.Reposi
 		return false, nil
 	}
 	return err == nil, err
+}
+
+func collectLegacyCatalogAssets(ctx context.Context, rt spi.Runtime, repo domain.Repository, assets []domain.Asset, collect func(string, string) error) error {
+	if batch, ok := rt.(interface {
+		GetAssetArtifacts(context.Context, domain.Repository, []domain.Asset) (map[domain.AssetID]domain.Artifact, error)
+	}); ok {
+		const chunkSize = 500
+		for start := 0; start < len(assets); start += chunkSize {
+			chunk := assets[start:min(start+chunkSize, len(assets))]
+			resolved, err := batch.GetAssetArtifacts(ctx, repo, chunk)
+			if err != nil {
+				return err
+			}
+			for _, asset := range chunk {
+				art, ok := resolved[asset.ID]
+				if !ok || !isValidImageName(art.Name) {
+					continue
+				}
+				if err := collect(asset.Path, art.Name); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	for _, asset := range assets {
+		if err := collectLegacyCatalogAsset(ctx, rt, repo, asset, collect); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func collectLegacyCatalogAsset(ctx context.Context, rt spi.Runtime, repo domain.Repository, asset domain.Asset, collect func(string, string) error) error {

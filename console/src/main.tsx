@@ -7,6 +7,7 @@ import { ToastProvider } from './components/ui/Toast';
 import { AuthProvider } from './lib/auth';
 import { BrandingProvider } from './lib/branding';
 import { I18nProvider } from './lib/i18n';
+import { shouldRetryQuery } from './lib/queryRetry';
 import { ThemeProvider } from './lib/theme';
 import './index.css';
 
@@ -15,6 +16,7 @@ const queryClient = new QueryClient({
     queries: {
       staleTime: 10_000,
       refetchOnWindowFocus: false,
+      retry: shouldRetryQuery,
     },
   },
 });

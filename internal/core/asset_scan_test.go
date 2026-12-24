@@ -51,3 +51,44 @@ func TestProtocolAssetScanBoundaries(t *testing.T) {
 		}
 	}
 }
+
+type batchArtifactStore struct {
+	spi.Store
+	coords map[domain.ArtifactID]domain.Artifact
+	calls  int
+}
+
+func (s *batchArtifactStore) TreeCoordinates(_ context.Context, _ domain.RepoID, ids []domain.ArtifactID) (map[domain.ArtifactID]domain.Artifact, error) {
+	s.calls++
+	out := make(map[domain.ArtifactID]domain.Artifact, len(ids))
+	for _, id := range ids {
+		if art, ok := s.coords[id]; ok {
+			out[id] = art
+		}
+	}
+	return out, nil
+}
+
+func TestKernelGetAssetArtifactsBatchesTreeCoordinates(t *testing.T) {
+	repo := domain.Repository{ID: domain.NewRepoID(), Name: "hosted", Format: "test", Type: domain.RepoTypeHosted, Online: true, AnonymousRead: true}
+	art1 := domain.Artifact{ID: domain.NewArtifactID(), RepoID: repo.ID, Name: "team/app", Version: "1"}
+	art2 := domain.Artifact{ID: domain.NewArtifactID(), RepoID: repo.ID, Name: "team/lib", Version: "2"}
+	store := &batchArtifactStore{coords: map[domain.ArtifactID]domain.Artifact{art1.ID: art1, art2.ID: art2}}
+	k := NewKernel(KernelOptions{Store: store, Auth: auth.NewService(store, "batch-artifacts-key", 0)})
+
+	a1 := domain.Asset{ID: domain.NewAssetID(), RepoID: repo.ID, ArtifactID: &art1.ID, Path: "manifests/sha256/1"}
+	a2 := domain.Asset{ID: domain.NewAssetID(), RepoID: repo.ID, ArtifactID: &art1.ID, Path: "manifests/sha256/2"}
+	a3 := domain.Asset{ID: domain.NewAssetID(), RepoID: repo.ID, ArtifactID: &art2.ID, Path: "manifests/sha256/3"}
+	other := domain.Asset{ID: domain.NewAssetID(), RepoID: domain.NewRepoID(), ArtifactID: &art2.ID, Path: "manifests/sha256/4"}
+
+	got, err := k.GetAssetArtifacts(t.Context(), repo, []domain.Asset{a1, a2, a3, other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.calls != 1 {
+		t.Fatalf("expected 1 batched TreeCoordinates call, got %d", store.calls)
+	}
+	if len(got) != 3 || got[a1.ID].Name != "team/app" || got[a2.ID].Name != "team/app" || got[a3.ID].Name != "team/lib" {
+		t.Fatalf("unexpected batched artifacts: %+v", got)
+	}
+}
