@@ -33,7 +33,7 @@ kubectl -n arka create secret generic arka-runtime \
 
 ### Image Tag & Digest Rules
 
-The Helm Chart (`deploy/helm/arka/Chart.yaml`, `version: 1.4.0`, `appVersion: "1.4.0"`) uses structured image blocks for both the server and the optional scanner:
+The Helm Chart (`deploy/helm/arka/Chart.yaml`, `version: 1.5.0`, `appVersion: "1.5.0"`) uses structured image blocks for both the server and the optional scanner:
 
 - `image.{repository, tag, digest, pullPolicy}` (default repository: `ghcr.io/ccsert/arka`)
 - `scanner.image.{repository, tag, digest, pullPolicy}` (default repository: `ghcr.io/ccsert/arka-scanner`)
@@ -51,7 +51,7 @@ replicaCount: 2
 
 image:
   repository: ghcr.io/ccsert/arka
-  tag: ""          # Empty inherits Chart.AppVersion (e.g. 1.4.0)
+  tag: ""          # Empty inherits Chart.AppVersion (e.g. 1.5.0)
   digest: ""       # Optional: pin sha256:... (overrides tag)
   pullPolicy: IfNotPresent
 
@@ -154,7 +154,7 @@ kubectl kustomize "$stage"
 ```bash
 # Install directly from the published OCI Helm Chart (pin the release version)
 helm upgrade --install arka oci://ghcr.io/ccsert/charts/arka \
-  --version 1.4.0 \
+  --version 1.5.0 \
   -n arka \
   -f values-prod.yaml \
   --post-renderer ./arka-post-renderer \
@@ -165,7 +165,7 @@ kubectl -n arka rollout status deployment/arka
 curl -fsS https://registry.example.com/api/v1/ready
 ```
 
-> **Deploying from a local checkout or air-gapped `.tgz`**: Replace `oci://ghcr.io/ccsert/charts/arka --version 1.4.0` with `./deploy/helm/arka` or the verified `./arka-1.4.0.tgz` chart archive from GitHub Releases.
+> **Deploying from a local checkout or air-gapped `.tgz`**: Replace `oci://ghcr.io/ccsert/charts/arka --version 1.5.0` with `./deploy/helm/arka` or the verified `./arka-1.5.0.tgz` chart archive from GitHub Releases.
 
 > The manifests in this checkout require an Arka server image that implements `/api/v1/health/live` and `ARKA_METRICS_REQUIRE_AUTH`. Pin a compatible published tag or digest, or build the image from this checkout. Verify that a request to the liveness path returns the JSON health response. When the Console is enabled, older images can return HTTP 200 with `index.html` for the unknown path.
 
@@ -208,7 +208,7 @@ scanner:
   replicaCount: 1
   image:
     repository: ghcr.io/ccsert/arka-scanner
-    tag: ""       # Inherits Chart.AppVersion (e.g. 1.4.0)
+    tag: ""       # Inherits Chart.AppVersion (e.g. 1.5.0)
     digest: ""
     pullPolicy: IfNotPresent
   existingSecret: arka-scanner
@@ -270,7 +270,7 @@ For full manual air-gap DB seeding, all 5 `arka_scanner_db_*` metrics, and SBOM 
 
 ## 4. Deploy with Kustomize
 
-The Kustomize base (`deploy/kustomize/base/`) pins `ghcr.io/ccsert/arka:1.4.0` and uses an `initContainer` for migrations.
+The Kustomize base (`deploy/kustomize/base/`) pins `ghcr.io/ccsert/arka:1.5.0` and uses an `initContainer` for migrations.
 
 1. Create namespace `arka`, Secret `arka-runtime` (with `ARKA_CREDENTIAL_KEY`), and TLS Secret `arka-tls`.
 2. In `deploy/kustomize/overlays/prod/`, update `configmap.yaml` (`ARKA_BASE_URL`, `ARKA_S3_ENDPOINT`, `ARKA_S3_PUBLIC_ENDPOINT`), update `ingress.yaml` host/TLS, and add `credential-env.patch.yaml` to `patches` in `kustomization.yaml`.
@@ -329,11 +329,59 @@ Filesystem storage (`storage.driver: fs`) requires `replicaCount: 1`, `autoscali
 
 ---
 
-## 7. Ingress, Large Uploads, Prometheus & OTLP Tracing
+## 7. Ingress, Standalone Nginx, Large Uploads, Prometheus & OTLP Tracing
 
-- **Large Uploads**: Keep `Prefix /` so `/repository/*`, `/v2/*`, and `/api/v1/*` reach Arka unmodified. For ingress-nginx, the default annotations set `proxy-body-size: "0"`, `proxy-request-buffering: "off"`, and 600s read/send timeouts. For Traefik, omit Buffering middleware and raise entrypoint timeouts. For Gateway API, attach an `HTTPRoute` to Service port `80` and verify limits on any outer CDN/WAF.
+- **Large Uploads**: Keep `Prefix /` so `/repository/*`, `/v2/*`, `/directory/*`, `/browse/*`, and `/api/v1/*` reach Arka unmodified. For ingress-nginx, the default annotations set `proxy-body-size: "0"`, `proxy-request-buffering: "off"`, and 600s read/send timeouts. For Traefik, omit Buffering middleware and raise entrypoint timeouts. For Gateway API, attach an `HTTPRoute` to Service port `80` and verify limits on any outer CDN/WAF.
 - **OTLP Tracing**: Set `observability.otlpEndpoint` (`OTEL_EXPORTER_OTLP_ENDPOINT`) to your OTLP/HTTP collector base URL; Arka appends `/v1/traces` and uses `OTEL_SERVICE_NAME` (default `arka`).
 - **Private Upstream CA**: Mount a PEM bundle read-only and set `ARKA_TLS_CA_CERTIFICATES` to its file path to trust private HTTPS package upstreams.
+
+### Standalone Nginx Reverse Proxy
+
+When terminating TLS or routing traffic in front of Arka with standalone Nginx, configure the proxy location to stream large uploads/downloads, preserve raw percent-encoded package paths, and avoid spilling Console static bundles to temporary disk files:
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name registry.example.com;
+
+    # Allow large OCI layers, AI models, and package archives to stream without Nginx caps.
+    client_max_body_size 0;
+
+    location / {
+        # IMPORTANT: omit a trailing slash on proxy_pass so encoded scoped package paths
+        # (such as npm @scope%2fpkg) and /v2/* routes reach Arka untouched.
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+
+        # Stream uploads directly to Arka and avoid buffering large downloads or Console JS
+        # chunks (e.g. elk-worker / DependencyCanvas / i18n) to disk temporary files.
+        proxy_request_buffering off;
+        proxy_buffering off;
+        # If you must keep proxy_buffering on (e.g. for response caching or sub_filter),
+        # raise buffers instead of using Nginx's tiny 64k default:
+        # proxy_buffer_size 128k;
+        # proxy_buffers 16 256k;
+        # proxy_busy_buffers_size 512k;
+
+        proxy_connect_timeout 30s;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+
+        # Forward public origin and client metadata (match ARKA_BASE_URL to https://registry.example.com).
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Connection "";
+    }
+}
+```
+
+Key checks when placing Nginx in front of Arka:
+1. **No trailing slash on `proxy_pass`**: Writing `proxy_pass http://127.0.0.1:8080/;` causes Nginx to decode and normalize URIs, breaking encoded npm scopes (`@org%2fpkg`) and paths containing special characters.
+2. **Request & response buffering**: Always set `client_max_body_size 0;` and `proxy_request_buffering off;`. Keep `proxy_buffering off;` (or enlarge `proxy_buffers` to ≥ 2–4 MiB) so large artifact streams and Console static chunks do not trigger `an upstream response is buffered to a temporary file` disk I/O warnings.
+3. **Preserve protocol headers & routes**: Do not strip `Range`, `If-None-Match`, `X-Arka-Download` (used by private Console downloads), or `package-type` (OHPM), and keep `/api/v1/*`, `/v2/*`, `/repository/*`, `/directory/*`, and `/browse/*` routed to Arka.
+4. **Match `ARKA_BASE_URL` & trusted proxies**: Set `ARKA_BASE_URL=https://registry.example.com` so OCI upload `Location` headers, OIDC callbacks, and package index URLs advertise the external HTTPS origin. If using local `fs` storage with `X-Accel-Redirect`, also configure `ARKA_TRUSTED_PROXIES` per [Filesystem Download Offload](guides/filesystem-offload.md).
 
 ### Size Temporary Storage for Publishing
 

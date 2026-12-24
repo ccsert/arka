@@ -94,7 +94,7 @@ export ARKA_CONSOLE_DIST_DIR="/opt/arka/console/dist"
   nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
   nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
   ```
-- **Standalone Nginx**: Add `client_max_body_size 0;`, `proxy_request_buffering off;`, `proxy_read_timeout 600s;`, `proxy_send_timeout 600s;`.
+- **Standalone Nginx**: Add `client_max_body_size 0;`, `proxy_request_buffering off;`, `proxy_buffering off;` (or enlarge `proxy_buffers` to avoid `buffered to a temporary file` disk warnings on large Console JS bundles and artifact streams), `proxy_read_timeout 600s;`, `proxy_send_timeout 600s;`, and omit any trailing slash on `proxy_pass` so encoded package paths reach Arka intact. See the [Standalone Nginx Reverse Proxy guide](../deploy/README.md#standalone-nginx-reverse-proxy) for a complete config.
 - **Traefik / Gateway API / Cloud LB / CDN**: Detach any Buffering middleware, raise entrypoint read/write timeouts, and check outer WAF/CDN request body size limits.
 - **Check `ARKA_BASE_URL`**: If OCI `POST /v2/.../uploads/` returns an `http://` or `localhost` `Location` header, set `ARKA_BASE_URL` to your exact external `https://...` origin.
 
@@ -109,6 +109,7 @@ export ARKA_CONSOLE_DIST_DIR="/opt/arka/console/dist"
 - **Scanner evidence required**: License evaluation reads digest-bound SBOM evidence produced by `arka-scanner`. Ensure `scanOnPublish: true` and `scannerExecution: sidecar` (or `scannerDriver: sidecar`) are enabled on the repository and the scan completed.
 - **Dual-licensed expressions (`OR`)**: `MIT OR GPL-3.0-only` **passes** when `MIT` is allowed (or when only `GPL-3.0-only` is denied) because a consumer can legally choose the `MIT` branch. `MIT AND GPL-3.0-only` is blocked when `GPL-3.0-only` is denied.
 - **Unknown licenses (`NONE`, `NOASSERTION`, unparseable)**: Controlled strictly by `blockUnknownLicense` (`--block-unknown`). Leave it `false` during initial rollout until unknown rates drop.
+- **Large repositories (100k+ assets)**: `GET /api/v1/repositories/{id}/security/license-compliance` evaluates assets inside a read snapshot in 100-asset batches. On very large repositories with full sidecar scanning enabled, prefer off-peak audits or `arkactl security licenses summary "$REPO_ID" --json`.
 
 ---
 

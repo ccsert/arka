@@ -94,7 +94,7 @@ export ARKA_CONSOLE_DIST_DIR="/opt/arka/console/dist"
   nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
   nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
   ```
-- **独立 Nginx 反代**：配置 `client_max_body_size 0;`、`proxy_request_buffering off;`、`proxy_read_timeout 600s;`、`proxy_send_timeout 600s;`。
+- **独立 Nginx 反代**：配置 `client_max_body_size 0;`、`proxy_request_buffering off;`、`proxy_buffering off;`（或调大 `proxy_buffers` 以避免大体积 Console JS chunk 和制品流触发 `buffered to a temporary file` 临时文件落盘告警）、`proxy_read_timeout 600s;`、`proxy_send_timeout 600s;`，并确保 `proxy_pass` 末尾不带 `/`。完整模板见[前置独立 Nginx 反向代理配置要点](deployment.md#前置独立-nginx-反向代理配置要点)。
 - **Traefik / Gateway API / 云 LB / WAF**：不要挂接 Buffering 中间件，调大 entrypoint 读写超时，并检查外层 CDN/WAF 的请求体上限。
 - **核对 `ARKA_BASE_URL`**：若 OCI 上传握手返回的 `Location` 是 `http://` 或 `localhost`，请将 `ARKA_BASE_URL` 改为真实对外 `https://` 域名。
 
@@ -109,6 +109,7 @@ export ARKA_CONSOLE_DIST_DIR="/opt/arka/console/dist"
 - **需具备扫描器 SBOM 证据**：许可证判定依赖 `arka-scanner` 生成的摘要绑定 SBOM。确认仓库已开启 `scanOnPublish: true` 且 `scannerExecution: sidecar`（或简写 `scannerDriver: sidecar`），并已完成扫描。
 - **双许可 `OR` 不会误杀**：`MIT OR GPL-3.0-only` 在允许 `MIT`（或仅拒绝 `GPL-3.0-only`）时会**放行**，因为使用方可以合法选择 `MIT` 分支；而 `MIT AND GPL-3.0-only` 在拒绝 `GPL-3.0-only` 时会被阻断。
 - **未知许可证处理**：`NONE`、`NOASSERTION`、空值或无法解析的表达式由 `blockUnknownLicense`（`--block-unknown`）开关控制，灰度初期建议保持 `false`。
+- **超大规模仓库（10 万+ 资产）**：`GET /api/v1/repositories/{id}/security/license-compliance` 会在一致性只读快照中按每批 100 条资产聚合许可证证据；若开启全量外部漏洞扫描且单仓资产规模超过十万级，建议在低峰期通过 `arkactl security licenses summary "$REPO_ID" --json` 或分段巡检执行。
 
 ---
 

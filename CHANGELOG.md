@@ -4,19 +4,29 @@ All notable changes to Arka are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-24
+
 ### Breaking changes
 
 - Arka maintains one release line. The previous v1.x management API compatibility guarantee and fixed dual-support window end after v1.4.0. Stored artifacts, configuration, grants and supported native client protocols remain protected.
-- **Manual retention requires confirmation.** `POST /api/v1/repositories/{id}/retention/run` with `dryRun=false` and no `planId`, and `POST /api/v1/jobs` for a destructive `retention_run`, return HTTP 409. Replace direct execution with preview, review and confirmation. Manual jobs can only preview. See the [v1.5.0 candidate upgrade steps](docs/releases/v1.5.0.md#upgrade-and-rollback) and [中文迁移说明](docs/zh-CN/operations-and-cli.md#留存清理升级预检).
+- **Manual retention requires confirmation.** `POST /api/v1/repositories/{id}/retention/run` with `dryRun=false` and no `planId`, and `POST /api/v1/jobs` for a destructive `retention_run`, return HTTP 409. Replace direct execution with preview, review and confirmation. Manual jobs can only preview. See the [v1.5.0 upgrade steps](docs/releases/v1.5.0.md#upgrade-and-rollback) and [中文迁移说明](docs/zh-CN/operations-and-cli.md#留存清理升级预检).
 
-### Other changes
+### Added & Changed
 
 - Add read-only `arkactl retention preflight` checks for legacy cleanup calls and active jobs. Record unconfirmed requests in the audit log and validate manual cleanup inputs across CLI entry points.
 - Reuse versioned retention policies across repositories, review combined candidates and recover protected batches for hosted Raw, Maven, npm and OCI repositories.
-- Browse permission-scoped HTML directories and Raw reports, inspect OCI dependencies and review shared storage usage.
+- Browse permission-scoped HTML directories and Raw reports, inspect OCI dependencies with React Flow and ELK, and review shared storage usage and duplicate content across pages.
+- Centralize user repository access, outbound proxy settings, and async Blob GC tracking in Console; complete a full-site UI craft, contrast, motion, and responsive layout polish across all views and Light/Dark themes.
+- Resolve group repository members in priority order for `GET /api/v1/repositories/{id}/assets/detail` and read-only `GetAssetProperties` while preserving group download/snippet URLs and fail-closed per-member authorization.
 - Recheck repository availability before committing shared scheduled cleanup. Invalidate Console previews on file changes and align recovery history with elapsed protection time.
-- Keep filtered lists accurate, return protocol download URLs in file and tree results, and point OCI writers to client push commands.
+- Document standalone Nginx reverse-proxy configuration (`client_max_body_size 0`, `proxy_request_buffering off`, `proxy_buffering off` / enlarged `proxy_buffers`, preserving raw percent-encoded paths and protocol headers).
 - Exercise upgrades and binary rollback from v1.3.0 and v1.4.0 against the complete migration list.
+
+### Fixed
+
+- Skip upstream proxy fan-out for OCI `view=images` tag listings, bound and isolate failing proxy members in OCI group `tags/list` and `referrers` so unreachable upstreams never block healthy members, and hide dead Tree/List toggles on OCI group repositories.
+- Eliminate O(N) per-row `GetArtifactByID` queries and redundant `Authorize` checks in OCI `_catalog` via batched `TreeCoordinates` lookups and effective RBAC grant snapshotting.
+- Stop TanStack Query from retrying deterministic HTTP 4xx errors 3× (eliminating 7-second skeleton stalls), skip unnecessary full version-ordered `/assets` scans when opening OCI Images or group repositories, defer empty SBOM fetches until expanded, and escape LIKE wildcards in `ScanAssetsAfter`.
 
 ## [1.4.0] - 2026-12-22
 

@@ -33,7 +33,7 @@ kubectl -n arka create secret generic arka-runtime \
 
 ### 镜像版本与 Digest 继承规则
 
-Helm Chart（`deploy/helm/arka/Chart.yaml`，`version: 1.4.0`，`appVersion: "1.4.0"`）对服务端与扫描器均采用结构化配置：
+Helm Chart（`deploy/helm/arka/Chart.yaml`，`version: 1.5.0`，`appVersion: "1.5.0"`）对服务端与扫描器均采用结构化配置：
 
 - 服务端：`image.{repository, tag, digest, pullPolicy}`（默认仓库 `ghcr.io/ccsert/arka`）
 - 扫描器：`scanner.image.{repository, tag, digest, pullPolicy}`（默认仓库 `ghcr.io/ccsert/arka-scanner`）
@@ -49,7 +49,7 @@ replicaCount: 2
 
 image:
   repository: ghcr.io/ccsert/arka
-  tag: ""          # 留空自动继承 Chart.AppVersion（例如 1.4.0）
+  tag: ""          # 留空自动继承 Chart.AppVersion（例如 1.5.0）
   digest: ""       # 可选：填写 sha256:...，优先级高于 tag
   pullPolicy: IfNotPresent
 
@@ -152,7 +152,7 @@ kubectl kustomize "$stage"
 ```bash
 # 直接从官方 OCI Helm Chart 安装（显式固定版本号）
 helm upgrade --install arka oci://ghcr.io/ccsert/charts/arka \
-  --version 1.4.0 \
+  --version 1.5.0 \
   -n arka \
   -f values-prod.yaml \
   --post-renderer ./arka-post-renderer \
@@ -163,7 +163,7 @@ kubectl -n arka rollout status deployment/arka
 curl -fsS https://registry.example.com/api/v1/ready
 ```
 
-> **本地源码或离线 Chart 归档安装**：把 `oci://ghcr.io/ccsert/charts/arka --version 1.4.0` 替换为 `./deploy/helm/arka` 或已验签的 `./arka-1.4.0.tgz` 即可。
+> **本地源码或离线 Chart 归档安装**：把 `oci://ghcr.io/ccsert/charts/arka --version 1.5.0` 替换为 `./deploy/helm/arka` 或已验签的 `./arka-1.5.0.tgz` 即可。
 
 ### 迁移模式、水平扩缩与密钥更新
 
@@ -203,7 +203,7 @@ scanner:
   replicaCount: 1
   image:
     repository: ghcr.io/ccsert/arka-scanner
-    tag: ""       # 自动继承 Chart.AppVersion（如 1.4.0）
+    tag: ""       # 自动继承 Chart.AppVersion（如 1.5.0）
     digest: ""
     pullPolicy: IfNotPresent
   existingSecret: arka-scanner
@@ -264,7 +264,7 @@ scrape_configs:
 
 ## 4. 使用 Kustomize 部署
 
-Kustomize 基线（`deploy/kustomize/base/`）当前默认镜像为 `ghcr.io/ccsert/arka:1.4.0`，使用 `initContainer` 执行迁移。
+Kustomize 基线（`deploy/kustomize/base/`）当前默认镜像为 `ghcr.io/ccsert/arka:1.5.0`，使用 `initContainer` 执行迁移。
 
 1. 预建命名空间 `arka`、包含 `ARKA_CREDENTIAL_KEY` 的 Secret `arka-runtime` 与 TLS Secret `arka-tls`。
 2. 编辑 `deploy/kustomize/overlays/prod/configmap.yaml`（设置真实 `ARKA_BASE_URL`、`ARKA_S3_ENDPOINT`、`ARKA_S3_PUBLIC_ENDPOINT`）与 `ingress.yaml`（域名与 TLS），并在 `kustomization.yaml` 的 `patches` 中引入 `credential-env.patch.yaml`。
@@ -321,12 +321,58 @@ arkactl pools test "$POOL_ID"
 
 ---
 
-## 7. Ingress 大文件上传、监控与 OTLP 追踪
+## 7. Ingress、独立 Nginx 反向代理、监控与 OTLP 追踪
 
-- **大文件上传**：Ingress 必须保留 `Prefix /` 使 `/repository/*`、`/v2/*` 与 `/api/v1/*` 原样透传。ingress-nginx 默认注解已关闭请求体上限（`proxy-body-size: "0"`）与缓冲（`proxy-request-buffering: "off"`）并设为 600s 超时；Traefik 请勿挂载 Buffering 中间件并调大 entrypoint 超时；Gateway API 请核对控制器及外层 CDN/WAF 的单请求体积和超时限制。
+- **大文件上传**：Ingress 必须保留 `Prefix /` 使 `/repository/*`、`/v2/*`、`/directory/*`、`/browse/*` 与 `/api/v1/*` 原样透传。ingress-nginx 默认注解已关闭请求体上限（`proxy-body-size: "0"`）与缓冲（`proxy-request-buffering: "off"`）并设为 600s 超时；Traefik 请勿挂载 Buffering 中间件并调大 entrypoint 超时；Gateway API 请核对控制器及外层 CDN/WAF 的单请求体积和超时限制。
 - **Prometheus 监控**：安装 Prometheus Operator 后开启 `metrics.serviceMonitor.enabled: true` 并配置匹配标签。默认在独立内网端口 `9090` 暴露 `/metrics`；若需在主端口 `:8080` 以 Bearer Token 保护，设 `metrics.dedicatedPort: false`、`metrics.serviceMonitor.useAuthToken: true` 并在 Secret 中提供 `ARKA_METRICS_AUTH_TOKEN`。可直接导入 `deploy/grafana/arka-dashboard.json`。
 - **OTLP 追踪**：设置 `observability.otlpEndpoint`（`OTEL_EXPORTER_OTLP_ENDPOINT`）指向 OTLP/HTTP Collector，Arka 自动追加 `/v1/traces` 并以 `OTEL_SERVICE_NAME`（默认 `arka`）上报。
 - **私有上游 CA**：将 PEM 证书包只读挂载并设置 `ARKA_TLS_CA_CERTIFICATES` 指向该路径，使出站代理上游请求信任私有 CA。
+
+### 前置独立 Nginx 反向代理配置要点
+
+如果使用独立 Nginx 在 Arka 前终止 TLS 或做域名反代，建议按以下生产模板配置，避免大文件上传被截断、URI 被二次解码或大静态 JS 文件落盘告警：
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name registry.example.com;
+
+    # 关闭 Nginx 请求体体积限制，允许大型 OCI 镜像层、模型权重与制品归档流式上传
+    client_max_body_size 0;
+
+    location / {
+        # 关键：proxy_pass 末尾不要加斜杠 /，避免 Nginx 规范化重写 URI 破坏 npm @scope%2fpkg 等编码路径
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+
+        # 关闭请求与响应落盘缓冲：大文件直通流式传输，同时避免 Console 大体积静态 JS
+        # （如 elk-worker / DependencyCanvas / i18n）触发 "buffered to a temporary file" 磁盘告警
+        proxy_request_buffering off;
+        proxy_buffering off;
+        # 如因外层需要保留 proxy_buffering on，请调大内存缓冲区而非使用默认 64k：
+        # proxy_buffer_size 128k;
+        # proxy_buffers 16 256k;
+        # proxy_busy_buffers_size 512k;
+
+        proxy_connect_timeout 30s;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+
+        # 透传外部域名与协议头（确保 ARKA_BASE_URL 与 https://registry.example.com 一致）
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Connection "";
+    }
+}
+```
+
+接入独立 Nginx 时的 4 项必查清单：
+1. **`proxy_pass` 禁止带尾随斜杠**：写成 `proxy_pass http://127.0.0.1:8080/;` 会导致 Nginx 解码并重拼路径，破坏 npm 作用域包（`@org%2fpkg`）及含特殊字符路径的解析。
+2. **关闭缓冲或调大 `proxy_buffers`**：务必配置 `client_max_body_size 0;` 与 `proxy_request_buffering off;`；推荐同时设置 `proxy_buffering off;`（若必须开启缓冲，则将 `proxy_buffers` 调至 ≥ 2–4 MiB），避免大制品下载与 Console 静态 chunk 频繁写入临时目录并产生 `an upstream response is buffered to a temporary file` 日志告警。
+3. **完整透传协议头与路由**：不要剥离 `Range`、`If-None-Match`、`X-Arka-Download`（控制台私有同源下载依赖此头）与 `package-type`（OHPM 协议头），且确保 `/api/v1/*`、`/v2/*`、`/repository/*`、`/directory/*`、`/browse/*` 全部透传至 Arka。
+4. **对齐 `ARKA_BASE_URL` 与信任代理**：将 `ARKA_BASE_URL` 设为外部 HTTPS 入口地址，确保 OCI 上传握手 `Location`、OIDC 回调和索引元数据中的链接正确；若本地 `fs` 存储池需启用 `X-Accel-Redirect` 零拷贝下载，还需按[文件系统下载卸载参考](../guides/filesystem-offload.md)配置 `ARKA_TRUSTED_PROXIES`。
 
 在仓库根目录可一键校验全部 11 套 Helm 与 Kustomize 渲染输出：
 
